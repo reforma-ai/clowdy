@@ -1,9 +1,110 @@
 @reference '@clowdy/styles/rulesets';
 
-.list {
+.cloudHero {
     display: flex;
     flex-direction: column;
+    align-items: center;
+    gap: var(--spacing-xl);
+    padding: var(--spacing-32) var(--spacing-xl);
+    text-align: center;
+}
+
+.cloudBadge {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: var(--spacing-48);
+    height: var(--spacing-48);
+    border-radius: calc(var(--radius-xl) * var(--squircle-radius-factor));
+    corner-shape: superellipse(var(--squircle-value));
+    background-color: var(--color-secondary-muted-light);
+    color: var(--color-text);
+}
+
+.cloudCopy {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: var(--spacing-xs);
+}
+
+.cloudActions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: center;
+    gap: var(--spacing-md);
+}
+
+.cloudSignIn {
+    --clowdy-button-padding-inline: var(--spacing-20);
+}
+
+.signInProgress {
+    position: relative;
+}
+
+.signInProgress::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    width: var(--spacing-4);
+    height: var(--spacing-4);
+    margin: auto;
+    background: currentColor;
+}
+
+.cloudAccountTop {
+    display: flex;
+    flex-direction: column;
+    gap: var(--spacing-md);
+}
+
+.cloudAccountHeader {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
     gap: var(--spacing-lg);
+    min-width: 0;
+}
+
+.cloudAccountUser {
+    display: flex;
+    align-items: center;
+    gap: var(--spacing-md);
+    flex: 1;
+    min-width: 0;
+}
+
+.cloudAvatar {
+    --clowdy-avatar-size: var(--spacing-40);
+}
+
+.cloudAccountIdentity {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+}
+
+.cloudAccountBar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--spacing-md);
+}
+
+.cloudAccountLeft {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--spacing-md);
+}
+
+.selfHostedLink {
+    display: flex;
+    justify-content: center;
 }
 
 /* Keep names and statuses readable when the settings pane is narrow. */
@@ -26,6 +127,12 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+}
+
+.description {
+    display: flex;
+    flex-direction: column;
+    gap: var(--spacing-xxs);
 }
 
 .address {
@@ -62,7 +169,119 @@
     gap: var(--spacing-md);
 }
 
-.sectionAction {
+.deviceCard {
     display: flex;
-    margin-inline-start: auto;
+    flex-direction: column;
+    gap: var(--spacing-lg);
+}
+
+.computerHeader {
+    display: flex;
+    align-items: center;
+    gap: var(--spacing-lg);
+    min-width: 0;
+}
+
+.computerBadge {
+    display: flex;
+    flex-shrink: 0;
+    align-items: center;
+    justify-content: center;
+    width: var(--spacing-44);
+    height: var(--spacing-44);
+    border-radius: calc(var(--radius-xl) * var(--squircle-radius-factor));
+    corner-shape: superellipse(var(--squircle-value));
+    background-color: var(--color-secondary-muted-light);
+    color: var(--color-text);
+}
+
+.computerIdentity {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    gap: var(--spacing-xxs);
+    min-width: 0;
+}
+
+.pairEmptyCard {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: var(--spacing-xs);
+    padding: var(--spacing-32) var(--spacing-xl);
+    text-align: center;
+}
+
+.pairEmptyIcon {
+    margin-bottom: var(--spacing-xs);
+    color: var(--color-secondary-muted-text);
+}
+
+.pairedSection {
+    display: flex;
+    flex-direction: column;
+    gap: var(--spacing-md);
+}
+
+.pairedHeader {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--spacing-md);
+}
+
+.pairedTitle {
+    display: flex;
+    align-items: baseline;
+    gap: var(--spacing-sm);
+}
+
+.devicesActions {
+    display: flex;
+    align-items: center;
+    gap: var(--spacing-xs);
+    flex-shrink: 0;
+}
+
+.pairedRow {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--spacing-lg);
+    padding: var(--spacing-lg) var(--spacing-xl);
+}
+
+.pairedDevice {
+    display: flex;
+    align-items: center;
+    gap: var(--spacing-md);
+    flex: 1;
+    min-width: 0;
+}
+
+.pairedBadge {
+    display: flex;
+    flex-shrink: 0;
+    align-items: center;
+    justify-content: center;
+    width: var(--spacing-36);
+    height: var(--spacing-36);
+    border-radius: calc(var(--radius-lg) * var(--squircle-radius-factor));
+    corner-shape: superellipse(var(--squircle-value));
+    background-color: var(--color-secondary-muted-light);
+    color: var(--color-text);
+}
+
+.pairedIdentity {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+}
+
+.pairedMeta {
+    display: flex;
+    align-items: center;
+    gap: var(--spacing-md);
+    flex-shrink: 0;
 }

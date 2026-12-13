@@ -408,6 +408,8 @@ describe('QuestionPanel', () => {
                 'Cancel',
                 'Next',
             ]);
+            expect(prevBtn()?.dataset.size).toBe('sm');
+            expect(nextBtn()?.dataset.size).toBe('sm');
             expect(prevBtn()?.disabled).toBe(true);
             expect(nextBtn()?.disabled).toBe(false);
 
@@ -421,11 +423,14 @@ describe('QuestionPanel', () => {
 
             await act(async () => nextBtn()!.click());
             expect(scrolledTo).toEqual([questionBlocks[1]]);
+            expect(questionBlocks[1]?.hasAttribute('data-highlighted')).toBe(true);
             expect(prevBtn()?.disabled).toBe(false);
             expect(nextBtn()?.disabled).toBe(true);
 
             await act(async () => prevBtn()!.click());
             expect(scrolledTo).toEqual([questionBlocks[1], questionBlocks[0]]);
+            expect(questionBlocks[0]?.hasAttribute('data-highlighted')).toBe(true);
+            expect(questionBlocks[1]?.hasAttribute('data-highlighted')).toBe(false);
             expect(prevBtn()?.disabled).toBe(true);
 
             // Clicking Send before answering refuses and flags both unanswered cards.
@@ -436,9 +441,13 @@ describe('QuestionPanel', () => {
 
             await act(async () => row('Browser')!.click());
             expect(container.textContent).toContain('1 of 2 answered');
+            const badges = () => [...container.querySelectorAll<HTMLElement>('[class*="proseNumber"]')];
+            expect(badges()[0]?.hasAttribute('data-active')).toBe(false);
+            expect(badges()[1]?.hasAttribute('data-active')).toBe(true);
 
             await act(async () => row('Auth')!.click());
             expect(container.textContent).toContain('2 of 2 answered');
+            expect(badges()[1]?.hasAttribute('data-active')).toBe(false);
 
             await act(async () => row('Billing')!.click());
             await act(async () => send()!.click());
@@ -447,6 +456,70 @@ describe('QuestionPanel', () => {
                 platform: { answer: 'Browser' },
                 features: { answer: 'Auth, Billing' },
             });
+        });
+
+        it('scrolls the enclosing stream scroller smoothly to the target question heading on Prev/Next', async () => {
+            const scroller = document.createElement('div');
+            scroller.style.overflowY = 'auto';
+            container.append(scroller);
+            Object.defineProperties(scroller, {
+                clientHeight: { value: 600, configurable: true },
+                scrollHeight: { value: 1800, configurable: true },
+            });
+            scroller.scrollTop = 100;
+            const scrollTo = vi.fn(({ top }: ScrollToOptions) => {
+                if (typeof top === 'number') scroller.scrollTop = top;
+            });
+            scroller.scrollTo = scrollTo;
+
+            const innerRoot = createRoot(scroller);
+            const multiQuestion: Question = {
+                kind: 'question',
+                questionId: 'q-scroll',
+                title: 'First?',
+                options: [],
+                questions: [
+                    { id: 'q1', prompt: 'Question one?', options: [{ id: 'a', label: 'A' }] },
+                    { id: 'q2', prompt: 'Question two?', options: [{ id: 'b', label: 'B' }] },
+                ],
+            };
+
+            try {
+                await act(async () =>
+                    innerRoot.render(<QuestionPanel question={multiQuestion} onAnswerQuestions={vi.fn()} />)
+                );
+
+                const blocks = [...scroller.querySelectorAll<HTMLElement>('[class*="question"]')];
+                vi.spyOn(scroller, 'getBoundingClientRect').mockReturnValue({ top: 50 } as DOMRect);
+                vi.spyOn(blocks[0]!, 'getBoundingClientRect').mockImplementation(
+                    () =>
+                        ({
+                            top: 120 - scroller.scrollTop,
+                        }) as DOMRect
+                );
+                vi.spyOn(blocks[1]!, 'getBoundingClientRect').mockImplementation(
+                    () =>
+                        ({
+                            top: 620 - scroller.scrollTop,
+                        }) as DOMRect
+                );
+
+                await act(async () =>
+                    scroller.querySelector<HTMLButtonElement>('button[aria-label="Next question"]')?.click()
+                );
+                // 100 + (520 - 50) - 24 = 546
+                expect(scrollTo).toHaveBeenLastCalledWith({ top: 546, behavior: 'smooth' });
+
+                await act(async () =>
+                    scroller.querySelector<HTMLButtonElement>('button[aria-label="Previous question"]')?.click()
+                );
+                // 546 + ((120 - 546) - 50) - 24 = 46
+                expect(scrollTo).toHaveBeenLastCalledWith({ top: 46, behavior: 'smooth' });
+            } finally {
+                act(() => innerRoot.unmount());
+                vi.restoreAllMocks();
+                dropQuestionDraft('q-scroll');
+            }
         });
 
         it('keeps recommended options marked (not preselected) in multi-select and combines choices with custom words', async () => {

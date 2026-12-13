@@ -14,6 +14,7 @@ afterEach(() => {
     dispose();
     Object.defineProperty(Element.prototype, 'animate', { value: animate, configurable: true });
     vi.unstubAllGlobals();
+    window.sessionStorage.clear();
     document.body.innerHTML = '';
 });
 async function mount(content: React.ReactNode) {
@@ -81,4 +82,36 @@ it('prevents disconnecting the last usable provider when no password exists', as
             button => button.disabled
         )
     ).toEqual([true, false]);
+});
+
+it('saves desktop loopback port locally and strips it from social start payload', async () => {
+    const requests: unknown[] = [];
+    vi.stubGlobal('fetch', async (path: string, init: RequestInit) => {
+        requests.push({ path, body: JSON.parse(String(init.body)) });
+        return Response.json({ url: 'https://provider.example.test/' });
+    });
+    const host = await mount(
+        <SocialButtons
+            providers={['google']}
+            intent="sign-in"
+            desktop={{ id: 'desktop', state: 'state', port: 54321 }}
+            pending={false}
+            start={action => {
+                void action().catch(() => {});
+            }}
+        />
+    );
+    await act(async () => host.querySelector('button')!.click());
+    expect({
+        requests,
+        savedPort: window.sessionStorage.getItem('clowdy-desktop-callback'),
+    }).toEqual({
+        requests: [
+            {
+                path: '/auth/social/start',
+                body: { provider: 'google', intent: 'sign-in', desktop: { id: 'desktop', state: 'state' } },
+            },
+        ],
+        savedPort: JSON.stringify({ id: 'desktop', state: 'state', port: 54321 }),
+    });
 });

@@ -16,6 +16,8 @@ import { PanelEmptyState } from '../Panel';
 import { Text } from '../Text';
 import styles from './SettingsKit.module.css';
 
+import type { Spacing } from '../types';
+
 export interface SettingsSectionProps {
     title: string;
     /** A small count or chip after the title. */
@@ -24,16 +26,22 @@ export interface SettingsSectionProps {
     action?: ReactNode;
     /** What the group is, under the heading. */
     description?: ReactNode;
+    /** Space between the header and content blocks. */
+    gap?: Spacing;
     /** Usually a `SettingsLayout.Card`. */
     children?: ReactNode;
 }
 
 /** A group of settings: an `h2` that names the section, a line on what it is, and the card that holds them. */
-function Section({ title, aside, action, description, children }: SettingsSectionProps) {
+function Section({ title, aside, action, description, gap, children }: SettingsSectionProps) {
     const titleId = useId();
 
     return (
-        <section className={styles.section} aria-labelledby={titleId}>
+        <section
+            className={styles.section}
+            aria-labelledby={titleId}
+            style={gap ? { gap: `var(--spacing-${gap})` } : undefined}
+        >
             <div className={styles.sectionHeader}>
                 <div className={styles.caption}>
                     <div className={styles.heading}>

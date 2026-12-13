@@ -1,4 +1,7 @@
 import { afterAll, afterEach, expect, test } from 'bun:test';
+import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { BACKEND_WORKSPACE_CONFIRMATION } from '@clowdy/protocol';
 
 import { workerStoreFor } from '../src/backend/client';
@@ -218,4 +221,37 @@ test('a workspace of another project keeps its native not found result', async (
         })
     );
     expect(await response.json()).toMatchObject({ ok: false, error: { code: 'not_found' } });
+});
+
+test('owner can browse host directories over the tunnel while granted members are refused', async () => {
+    const f = await fixture();
+    const bob = f.store.createUser(f.admin.principal, 'Bob');
+    f.store.setMembership(f.admin.principal, f.team.id, bob.user.id, 'member');
+    f.machines.update(f.client.principal, f.machine.id, { teamId: f.team.id }, false);
+    f.machines.setSpaceGrant(f.client.principal, f.machine.id, f.space.id, true);
+    f.machines.grantWorkspace(f.client.principal, f.machine.id, bob.user.id, {
+        confirmation: BACKEND_WORKSPACE_CONFIRMATION,
+    });
+    const rootDir = mkdtempSync(join(tmpdir(), 'clowdy-browse-'));
+    try {
+        mkdirSync(join(rootDir, 'packages'));
+        mkdirSync(join(rootDir, 'apps'));
+
+        const ownerAnswer = await f.remote(f.client.token, `fs/directories?path=${encodeURIComponent(rootDir)}`, 'GET');
+        expect(ownerAnswer.status).toBe(200);
+        const body = (await ownerAnswer.json()) as {
+            path: string;
+            entries: { name: string; path: string }[];
+        };
+        expect(body.entries.map(e => e.name)).toEqual(expect.arrayContaining(['apps', 'packages']));
+
+        const memberAnswer = await f.remote(
+            bob.credential.token,
+            `fs/directories?path=${encodeURIComponent(rootDir)}`,
+            'GET'
+        );
+        expect(memberAnswer.status).toBe(403);
+    } finally {
+        rmSync(rootDir, { recursive: true, force: true });
+    }
 });

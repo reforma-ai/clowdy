@@ -12,7 +12,7 @@ import type { Transport } from '../../daemon/transport';
 
 /** What the tests of the backends slice share: connections, a bridge whose requests a test answers, and a daemon transport with spies. */
 
-export const ME = { id: 'user_max', name: 'Max' };
+export const ME = { id: 'user_max', name: 'Max', email: 'max@example.com' };
 
 export const LOCAL: BackendConnection = {
     id: 'local',

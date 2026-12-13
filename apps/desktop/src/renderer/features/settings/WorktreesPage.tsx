@@ -17,7 +17,13 @@ const CHAT_WORKTREES = [
     { id: 'new', label: 'New worktree' },
 ] as const;
 
-export const WorktreesPage = observer(function WorktreesPage({ footerTarget }: { footerTarget: HTMLElement | null }) {
+export const WorktreesPage = observer(function WorktreesPage({
+    headerTarget,
+    footerTarget,
+}: {
+    headerTarget: HTMLElement | null;
+    footerTarget: HTMLElement | null;
+}) {
     const root = useRootStore();
     const { ui } = root;
     const target = ui.settingsWorktreeTarget;
@@ -71,6 +77,7 @@ export const WorktreesPage = observer(function WorktreesPage({ footerTarget }: {
             <SettingsLayout.Section
                 title="Spaces and folders"
                 description="Choose a space to manage its worktrees and set up individual folders"
+                gap="xxl"
                 action={
                     project && (
                         <Select
@@ -99,6 +106,7 @@ export const WorktreesPage = observer(function WorktreesPage({ footerTarget }: {
                     <FolderWorktreesList
                         key={project.id}
                         project={project}
+                        headerTarget={headerTarget}
                         footerTarget={footerTarget}
                         targetFolderId={target?.projectId === project.id ? target.folderId : undefined}
                     />

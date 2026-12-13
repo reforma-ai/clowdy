@@ -81,7 +81,17 @@ export const IPC_CHANNELS = {
     copyFiles: 'desktop:copy-files',
     /** Renderer to main: copy files and folders of the system clipboard into a folder. */
     pasteFiles: 'desktop:paste-files',
+    /** Renderer to main: local computer hardware and OS specs. */
+    computerInfo: 'desktop:computer-info',
 } as const;
+
+/** Local hardware and OS specs shown in Settings > Machines. */
+export interface ComputerInfo {
+    model?: string;
+    chip?: string;
+    memory?: string;
+    osVersion?: string;
+}
 
 /** What the app knows about its updates: the versions running, and what waits to be applied. Settings > About shows it. */
 export interface UpdateStatus {
@@ -356,6 +366,8 @@ export interface DesktopBridge {
     backends?: BackendsBridge;
     /** Voice dictation on this computer: the model, the microphone permission and the recognizer, all local. Absent in a shell that predates it. */
     speech?: SpeechBridge;
+    /** Local hardware and OS specs (model, chip, memory, OS version). */
+    computerInfo?: () => Promise<ComputerInfo>;
     /** Asks the person for one or more folders with the system dialog. Resolves an empty list when they cancel. */
     chooseDirectories: () => Promise<string[]>;
     saveMarkdown?: (filename: string, content: string) => Promise<boolean>;

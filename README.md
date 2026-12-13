@@ -96,7 +96,7 @@ A monorepo, frontend and backend in separate repositories, or a dozen unrelated 
 
 - **Spaces:** Group related conversations, tasks, documents and repositories. Switch projects without interrupting agents already at work.
 - **Folders:** Add or clone multiple repositories, wherever they live on disk, and manage each one's branches and worktrees independently.
-- **Worktrees:** Give parallel features separate checkouts, choose where each chat works, see exactly which changes belong to which agent, and bring completed work together. A dedicated Worktrees settings page for defaults, folder setup, and management is awaiting integration. Automatic cleanup of merged, clean worktrees belonging to long-archived chats is awaiting integration.
+- **Worktrees:** Give parallel features separate checkouts, choose where each chat works, see exactly which changes belong to which agent, and bring completed work together. [Share worktree setup in your repository](./docs/worktree-setup.md). A dedicated Worktrees settings page for defaults, folder setup, and management is awaiting integration. Automatic cleanup of merged, clean worktrees belonging to long-archived chats is awaiting integration.
 
 #### Git, without the busywork
 

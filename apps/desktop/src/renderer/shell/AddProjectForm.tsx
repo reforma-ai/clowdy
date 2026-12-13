@@ -1,11 +1,14 @@
 import { Button } from '@clowdy/components/Button';
 import { FormField } from '@clowdy/components/FormField';
 import { Input } from '@clowdy/components/Input';
+import { ListBoxItem } from '@clowdy/components/List';
 import { useModalContext } from '@clowdy/components/Modal';
+import { Select } from '@clowdy/components/Select';
 import { Text } from '@clowdy/components/Text';
 import { toast } from '@clowdy/components/Toast';
 import { type FormEvent, useEffect, useId, useRef, useState } from 'react';
 
+import { LOCAL_DAEMON_ID } from '../../shared/daemons';
 import { addFolders } from '../features/settings/projects/projectActions';
 import styles from './AddProjectForm.module.css';
 import { CloneProgress } from './CloneProgress';
@@ -13,6 +16,7 @@ import { FolderList } from './FolderList';
 import { useDraftFolders } from './useDraftFolders';
 
 import type { Project } from '@clowdy/protocol';
+import type { Transport } from '../daemon/transport';
 import type { RootStore } from '../stores';
 
 /**
@@ -24,7 +28,7 @@ import type { RootStore } from '../stores';
  * it when it is made. A space with nothing but clones is made when the first of them ends, so the daemon does not make it a folder of its own meanwhile. A clone that ends after the form was
  * closed does the same, so closing the form never loses it.
  */
-export function AddProjectForm({ root }: { root: RootStore }) {
+export function AddProjectForm({ root, initialDaemonId }: { root: RootStore; initialDaemonId?: string }) {
     const { modal } = useModalContext();
     const foldersId = useId();
     const active = useRef(true);
@@ -37,6 +41,15 @@ export function AddProjectForm({ root }: { root: RootStore }) {
     const [typedName, setTypedName] = useState<string | null>(null);
     const [error, setError] = useState('');
     const [isPending, setIsPending] = useState(false);
+    const machines = root.availableCreateMachines?.() ?? [];
+    const initialMachine =
+        initialDaemonId && machines.some(machine => machine.daemonId === initialDaemonId)
+            ? initialDaemonId
+            : LOCAL_DAEMON_ID;
+    const [selectedDaemonId, setSelectedDaemonId] = useState<string>(initialMachine);
+    const [targetTransport, setTargetTransport] = useState<Transport>(root.transport);
+    const [loadingMachine, setLoadingMachine] = useState(initialMachine !== LOCAL_DAEMON_ID);
+    const selectedDaemonRef = useRef(initialMachine);
     // What a clone that ends later does needs the name as it is by then, and the space this form has made: both are kept outside the render.
     const space = useRef<{ project?: Project; tail: Promise<unknown> }>({ tail: Promise.resolve() });
     const latestName = useRef('');
@@ -61,7 +74,7 @@ export function AddProjectForm({ root }: { root: RootStore }) {
             // The window stays where it is: the person is likely in the middle of something else by the time a clone ends.
             const result = await root.addProject(
                 { ...(latestName.current && { name: latestName.current }), folders: [folder] },
-                { select: false }
+                { select: false, daemonId: selectedDaemonRef.current }
             );
 
             if (!result.ok) {
@@ -109,7 +122,10 @@ export function AddProjectForm({ root }: { root: RootStore }) {
         setError('');
 
         const result = await inOrder(async () => {
-            const added = await root.addProject({ ...(name && { name }), folders: ready });
+            const added = await root.addProject(
+                { ...(name && { name }), folders: ready },
+                { daemonId: selectedDaemonRef.current }
+            );
 
             if (added.ok) space.current.project = added.data.project;
 
@@ -131,6 +147,61 @@ export function AddProjectForm({ root }: { root: RootStore }) {
             toast.info({ message: `Opened ${result.data.project.name}, it has the same folders` });
     };
 
+    const switchMachine = async (nextId: string) => {
+        if (nextId === selectedDaemonId) return;
+        setSelectedDaemonId(nextId);
+        selectedDaemonRef.current = nextId;
+        draft.reset();
+        setError('');
+        const chosen = machines.find(m => m.daemonId === nextId);
+        if (!chosen || chosen.isLocal || !chosen.connectionId || !chosen.machineId) {
+            setTargetTransport(root.transport);
+            return;
+        }
+        setLoadingMachine(true);
+        try {
+            const peer = await root.openEnrolledDaemon({
+                connectionId: chosen.connectionId,
+                machineId: chosen.machineId,
+                backendId: chosen.backendId,
+            });
+            if (selectedDaemonRef.current === nextId) setTargetTransport(peer.gatedTransport);
+        } catch (err) {
+            if (selectedDaemonRef.current === nextId) {
+                setError(err instanceof Error ? err.message : 'Remote machine unavailable');
+            }
+        } finally {
+            if (selectedDaemonRef.current === nextId) setLoadingMachine(false);
+        }
+    };
+
+    useEffect(() => {
+        if (initialMachine === LOCAL_DAEMON_ID) return;
+        const chosen = machines.find(m => m.daemonId === initialMachine);
+        if (!chosen || chosen.isLocal || !chosen.connectionId || !chosen.machineId) return;
+        void root
+            .openEnrolledDaemon({
+                connectionId: chosen.connectionId,
+                machineId: chosen.machineId,
+                backendId: chosen.backendId,
+            })
+            .then(peer => {
+                if (active.current && selectedDaemonRef.current === initialMachine) {
+                    setTargetTransport(peer.gatedTransport);
+                }
+            })
+            .catch(err => {
+                if (active.current && selectedDaemonRef.current === initialMachine) {
+                    setError(err instanceof Error ? err.message : 'Remote machine unavailable');
+                }
+            })
+            .finally(() => {
+                if (active.current && selectedDaemonRef.current === initialMachine) {
+                    setLoadingMachine(false);
+                }
+            });
+    }, []);
+
     return (
         <form className={styles.form} onSubmit={event => void submit(event)}>
             <Text variant="heading-3">Add space</Text>
@@ -147,6 +218,22 @@ export function AddProjectForm({ root }: { root: RootStore }) {
                 />
             </FormField>
 
+            {machines.length > 1 && (
+                <FormField layout="vertical">
+                    <FormField.Label>Machine</FormField.Label>
+                    <Select
+                        aria-label="Machine"
+                        items={machines}
+                        selectedKey={selectedDaemonId}
+                        onSelectionChange={(key: unknown) => {
+                            if (key !== null) void switchMachine(String(key));
+                        }}
+                    >
+                        {machine => <ListBoxItem id={machine.daemonId} text={machine.name} />}
+                    </Select>
+                </FormField>
+            )}
+
             <div className={styles.field} role="group" aria-labelledby={foldersId}>
                 <Text id={foldersId} variant="heading-5">
                     Folders
@@ -162,7 +249,7 @@ export function AddProjectForm({ root }: { root: RootStore }) {
                     onReorder={next => draft.reorder(next.map(entry => entry.path))}
                     onAdd={draft.add}
                     onClone={draft.startClone}
-                    transport={root.transport}
+                    transport={targetTransport}
                     empty="Without folders, Clowdy creates one named after the space"
                 />
             </div>
@@ -174,7 +261,13 @@ export function AddProjectForm({ root }: { root: RootStore }) {
             )}
 
             {/* No Cancel: the window's close button, Escape and a click outside already close it. */}
-            <Button type="submit" color="contrast" fullWidth isDisabled={!canSubmit} isPending={isPending}>
+            <Button
+                type="submit"
+                color="contrast"
+                fullWidth
+                isDisabled={!canSubmit || loadingMachine}
+                isPending={isPending || loadingMachine}
+            >
                 Add space
             </Button>
         </form>

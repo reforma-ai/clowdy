@@ -3,7 +3,7 @@ import { makeAutoObservable, observable, observableRef, reaction, runInAction, w
 import { enrolledDaemonId, isValidDaemonId, LOCAL_DAEMON_ID, parseEnrolledDaemonId } from '../../shared/daemons';
 import { DaemonRegistry } from '../daemon/registry';
 import { chatOfRun, visibleChats } from '../features/agents/agentTree';
-import { prepareLocalSpace } from '../features/backends/backendActions';
+import { prepareLocalSpace, prepareSpaceForMachine } from '../features/backends/backendActions';
 import { keyOf, readSharedSpaces, type SharedSpace } from '../features/backends/sharedSpaceDirectory';
 import { BackendTaskSource, isTaskCommand } from '../features/backends/taskSource';
 import { keepEqual } from '../features/changes/keepEqual';
@@ -205,7 +205,8 @@ export class RootStore {
     sharedSpaces: SharedSpace[] = [];
     #sharedRead = 0;
     #sharedReading: Promise<void> | undefined;
-    get navigationProjects(): Project[] {
+    /** Connected enrolled peer projects that are not already represented by a local Space or shared Space entry. */
+    get extraEnrolledProjects(): Project[] {
         const extraEnrolled: Project[] = [];
         for (const peer of this.enrolled.values()) {
             for (const project of peer.projects) {
@@ -224,7 +225,15 @@ export class RootStore {
                 if (!represented) extraEnrolled.push(project);
             }
         }
-        return [...this.projects, ...this.sharedSpaces.map(choice => this.sharedProject(choice)), ...extraEnrolled];
+        return extraEnrolled;
+    }
+
+    get navigationProjects(): Project[] {
+        return [
+            ...this.projects,
+            ...this.sharedSpaces.map(choice => this.sharedProject(choice)),
+            ...this.extraEnrolledProjects,
+        ];
     }
 
     setWorktreeStart(value: WorktreeStart, expectedRevision?: number): void {
@@ -1035,6 +1044,59 @@ export class RootStore {
             : undefined;
     }
 
+    /** Online local and connected remote/SSH machines available when creating a new Space. */
+    availableCreateMachines(): Array<{
+        daemonId: string;
+        name: string;
+        isLocal: boolean;
+        connectionId?: string;
+        machineId?: string;
+        backendId?: string;
+    }> {
+        const localConn = this.#backends?.connected.find(c => c.kind === 'local');
+        const ownLocalId =
+            localConn && this.#backends?.worker.memberships.find(m => m.backendId === localConn.backendId)?.machineId;
+        const localName =
+            (localConn &&
+                ownLocalId &&
+                this.#backends?.directories.get(localConn.id)?.machines.find(m => m.id === ownLocalId)?.name) ||
+            'This computer';
+        const choices: Array<{
+            daemonId: string;
+            name: string;
+            isLocal: boolean;
+            connectionId?: string;
+            machineId?: string;
+            backendId?: string;
+        }> = [{ daemonId: LOCAL_DAEMON_ID, name: localName, isLocal: true }];
+        if (!this.#backends) return choices;
+        const seenMachineIds = new Set<string>();
+        const ordered = [
+            ...this.#backends.connected.filter(c => c.kind === 'local'),
+            ...this.#backends.connected.filter(c => c.kind !== 'local'),
+        ];
+        for (const conn of ordered) {
+            const ownId = this.#backends.worker.memberships.find(m => m.backendId === conn.backendId)?.machineId;
+            const machines = this.#backends.directories.get(conn.id)?.machines ?? [];
+            for (const machine of machines) {
+                if (machine.id === ownId || !machine.online) continue;
+                const access = machine.workspace?.access;
+                if (access !== 'owner' && access !== 'granted') continue;
+                if (seenMachineIds.has(machine.id)) continue;
+                seenMachineIds.add(machine.id);
+                choices.push({
+                    daemonId: enrolledDaemonId(conn.id, machine.id),
+                    name: machine.name,
+                    isLocal: false,
+                    connectionId: conn.id,
+                    machineId: machine.id,
+                    ...(conn.backendId && { backendId: conn.backendId }),
+                });
+            }
+        }
+        return choices;
+    }
+
     /** All online/known machines available for starting chats in a sidebar project/Space. */
     spaceMachineChoices(uiProjectId: ProjectId): DaemonMachineChoice[] {
         const bindings = this.projectBindings(uiProjectId);
@@ -1587,8 +1649,79 @@ export class RootStore {
      */
     async addProject(
         input: { name?: string; folders: string[] },
-        { select = true }: { select?: boolean } = {}
+        { select = true, daemonId }: { select?: boolean; daemonId?: string } = {}
     ): Promise<CommandResult<AddedProject>> {
+        const enrolled = daemonId && daemonId !== LOCAL_DAEMON_ID ? parseEnrolledDaemonId(daemonId) : undefined;
+        if (enrolled) {
+            let peer: EnrolledDaemonSession;
+            try {
+                peer = await this.openEnrolledDaemon(enrolled);
+            } catch (error) {
+                return {
+                    ok: false,
+                    requestId: 'unsent',
+                    error: {
+                        code: 'unavailable',
+                        message: error instanceof Error ? error.message : 'Remote machine unavailable',
+                    },
+                };
+            }
+            const knownRemote =
+                input.folders.length > 0 &&
+                peer.projects.find(
+                    project =>
+                        project.folders.length === input.folders.length &&
+                        project.folders.every(folder => input.folders.includes(folder.path))
+                );
+            if (knownRemote) {
+                await this.#ensurePeerProjectLoaded(peer, knownRemote);
+                if (select) this.selectProject(knownRemote.id, { daemonId: peer.daemonId });
+                return { ok: true, requestId: 'existing', data: { project: knownRemote, existing: true } };
+            }
+            let remoteBackend: { backendId: string; spaceId: string } | undefined;
+            if (this.#canonicalLocalSpaces && this.#backends?.available) {
+                try {
+                    const name = input.name || input.folders[0]?.split(/[\\/]/).filter(Boolean).at(-1);
+                    if (!name) throw new Error('Enter a Space name');
+                    remoteBackend = await prepareSpaceForMachine(
+                        this.#backends,
+                        enrolled.connectionId,
+                        enrolled.machineId,
+                        name
+                    );
+                } catch (error) {
+                    return {
+                        ok: false,
+                        requestId: 'unsent',
+                        error: {
+                            code: 'unavailable',
+                            message: error instanceof Error ? error.message : 'Backend unavailable',
+                        },
+                    };
+                }
+            }
+            const remoteResult = await this.#commandOn(
+                peer.transport,
+                {
+                    type: 'project.add',
+                    ...(remoteBackend && { backend: remoteBackend }),
+                    ...(input.name && { name: input.name }),
+                    ...(input.folders.length > 0 && { folders: input.folders }),
+                },
+                peer.daemonId
+            );
+            if (!remoteResult.ok) return remoteResult;
+            const { project, existing } = remoteResult.data as { project: Project; existing?: boolean };
+            await this.#resyncPeer(peer).catch(() => undefined);
+            const refreshedProject = peer.projects.find(candidate => candidate.id === project.id) ?? project;
+            await this.#ensurePeerProjectLoaded(peer, refreshedProject).catch(() => undefined);
+            if (select) {
+                this.selectProject(refreshedProject.id, { daemonId: peer.daemonId });
+                this.ui.forProject(refreshedProject.id).setDraftDaemon(peer.daemonId);
+            }
+            return { ...remoteResult, data: { project: refreshedProject, existing: existing === true } };
+        }
+
         let backend: { backendId: string; spaceId: string } | undefined;
         const known =
             input.folders.length > 0 &&

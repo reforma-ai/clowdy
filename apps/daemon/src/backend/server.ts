@@ -19,6 +19,7 @@ import { BackendGitHub } from './github';
 import { EphemeralGitChannel, validRemoteBranchName } from './githubChannel';
 import { createTeamPullRequest } from './githubOperations';
 import { BackendMachines } from './machines';
+import { BackendProfiles } from './profiles';
 import { BackendPublicAccounts } from './publicAccounts';
 import { BackendSettingsService } from './settings';
 import { BackendSocialAuth, SOCIAL_START_PEER_LIMIT } from './social';
@@ -64,6 +65,7 @@ async function readText(request: Request, limit: number): Promise<string> {
 }
 type Route = (context: {
     actor: BackendPrincipal;
+    credentialId: string | null;
     params: string[];
     body: Body;
     query: URLSearchParams;
@@ -421,7 +423,16 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
         [
             'GET',
             /^\/v1\/identity$/,
-            ({ actor }) => ({ backendId: store.backendId, protocol: BACKEND_PROTOCOL_VERSION, principal: actor }),
+            ({ actor }) => {
+                const user =
+                    actor.kind === 'client' ? new BackendProfiles(store).identityUser(actor.userId) : undefined;
+                return {
+                    backendId: store.backendId,
+                    protocol: BACKEND_PROTOCOL_VERSION,
+                    principal: actor,
+                    ...(user && { user }),
+                };
+            },
         ],
         ['GET', /^\/v1\/users$/, ({ actor, query }) => store.users(actor, query.get('teamId') ?? undefined)],
         ['POST', /^\/v1\/users$/, ({ actor, body }) => store.createUser(actor, body.name as string)],
@@ -492,17 +503,36 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
                 }),
         ],
         ['POST', /^\/v1\/pairings$/, ({ actor, body }) => machines.createPairing(actor, body.ownerUserId)],
-        ['GET', /^\/v1\/machines$/, ({ actor }) => machines.list(actor, hub.online)],
+        [
+            'POST',
+            /^\/v1\/machines\/([^/]+)\/controller-pairings$/,
+            ({ actor, params: [machine] }) => machines.createControllerPairing(actor, machine),
+        ],
+        [
+            'POST',
+            /^\/v1\/controller-pairings\/redeem$/,
+            ({ actor, credentialId, body }) => machines.redeemControllerPairing(actor, credentialId, body, hub.online),
+        ],
+        [
+            'DELETE',
+            /^\/v1\/machines\/([^/]+)\/controllers\/([^/]+)$/,
+            ({ actor, params: [machine, controller] }) => {
+                machines.revokeController(actor, machine, controller);
+                return { ok: true };
+            },
+        ],
+        ['GET', /^\/v1\/machines$/, ({ actor, credentialId }) => machines.list(actor, hub.online, credentialId)],
         [
             'GET',
             /^\/v1\/machines\/([^/]+)$/,
-            ({ actor, params: [machine] }) => machines.get(actor, machine, hub.online(machine)),
+            ({ actor, credentialId, params: [machine] }) =>
+                machines.get(actor, machine, hub.online(machine), credentialId),
         ],
         [
             'PATCH',
             /^\/v1\/machines\/([^/]+)$/,
-            ({ actor, params: [machine], body }) => {
-                const view = machines.update(actor, machine, body, hub.online(machine));
+            ({ actor, credentialId, params: [machine], body }) => {
+                const view = machines.update(actor, machine, body, hub.online(machine), credentialId);
                 // Requests of users who lost the machine fail now rather than at the next delivery.
                 hub.flush(machine);
                 return view;
@@ -718,14 +748,21 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
         return body as Body;
     };
 
-    const dispatch = async (request: Request, actor: BackendPrincipal): Promise<Response> => {
+    const dispatch = async (
+        request: Request,
+        actor: BackendPrincipal,
+        credentialId: string | null = null
+    ): Promise<Response> => {
         const url = new URL(request.url);
         for (const [method, pattern, route] of routes) {
             const match = pattern.exec(url.pathname);
             if (!match || method !== request.method) continue;
             const body = method === 'POST' || method === 'PATCH' || method === 'PUT' ? await readBody(request) : {};
             const bearer = request.headers.get('authorization')?.match(/^Bearer (.+)$/i)?.[1];
-            if (bearer) actor = store.authenticate(bearer);
+            if (bearer) {
+                actor = store.authenticate(bearer);
+                credentialId = store.credentialId(bearer);
+            }
             let params: string[];
             try {
                 params = match.slice(1).map(decodeURIComponent);
@@ -737,7 +774,9 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
                 runId: header(request, 'x-clowdy-run'),
                 ownerUserId: header(request, 'x-clowdy-chat-owner'),
             };
-            return Response.json(await route({ actor, params, body, query: url.searchParams, execution }));
+            return Response.json(
+                await route({ actor, credentialId, params, body, query: url.searchParams, execution })
+            );
         }
         return Response.json({ error: 'not_found' }, { status: 404 });
     };
@@ -827,6 +866,7 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
                             (ratePath.startsWith('/auth/') ||
                                 ratePath === '/v1/pair' ||
                                 ratePath === '/v1/pairings' ||
+                                ratePath === '/v1/controller-pairings/redeem' ||
                                 /^\/v1\/users(?:\/[^/]+\/(?:credentials|setup))?$/.test(ratePath))) ||
                         // A provider callback spends a one-time state and calls the provider: counted per peer as well.
                         /^\/auth\/social\/[^/]+\/callback$/.test(ratePath);
@@ -1247,6 +1287,7 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
                                         if (
                                             req.method === 'POST' &&
                                             (path === '/v1/pairings' ||
+                                                path === '/v1/controller-pairings/redeem' ||
                                                 /^\/v1\/users(?:\/[^/]+\/credentials)?$/.test(path))
                                         ) {
                                             browserAuth.limiter.consume(`peer:${peer}`, AUTH_RATE_PEER_LIMIT);
@@ -1255,7 +1296,11 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
                                                 AUTH_RATE_ACCOUNT_LIMIT
                                             );
                                         }
-                                        return await dispatch(req, store.authenticate(token));
+                                        return await dispatch(
+                                            req,
+                                            store.authenticate(token),
+                                            store.credentialId(token)
+                                        );
                                     } catch (error) {
                                         return Response.json(
                                             { error: error instanceof BackendError ? error.code : 'internal' },
@@ -1303,7 +1348,7 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
                         if (server.upgrade(request, { data: { machineId: actor.machineId, ready: false } })) return;
                         throw new BackendError('invalid', 'Expected a WebSocket upgrade');
                     }
-                    const answer = await dispatch(request, actor);
+                    const answer = await dispatch(request, actor, store.credentialId(token));
                     // A grant, credential, account or enrollment change closes affected tunnel streams now, not at the next sweep.
                     if (request.method !== 'GET') tunnel.sweep();
                     return answer;

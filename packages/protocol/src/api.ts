@@ -292,6 +292,7 @@ export const ROUTES = {
     projectGitDiscard: (projectId: string) => `/v1/projects/${encodeURIComponent(projectId)}/git/discard`,
     gitCloneTarget: '/v1/git/clone-target',
     gitClone: '/v1/git/clone',
+    fsDirectories: '/v1/fs/directories',
     projectGitSync: (projectId: string) => `/v1/projects/${encodeURIComponent(projectId)}/git/sync`,
     projectGitRemote: (projectId: string, action: GitRemoteAction) =>
         `/v1/projects/${encodeURIComponent(projectId)}/git/${action}`,

@@ -2,7 +2,12 @@ import { inflateSync } from 'node:zlib';
 
 import { BackendError, digest, nameOf } from './store';
 
-import type { BackendBrowserProfile, BackendProfileAvatar, BackendProfileAvatarUpdate } from '@clowdy/protocol';
+import type {
+    BackendBrowserProfile,
+    BackendProfileAvatar,
+    BackendProfileAvatarUpdate,
+    BackendUser,
+} from '@clowdy/protocol';
 import type { BackendStore } from './store';
 
 function upload(dataUrl: unknown): string {
@@ -159,11 +164,17 @@ export class BackendProfiles {
         return value as BackendProfileAvatar;
     }
     get(userId: string): BackendBrowserProfile {
+        const profile = this.identityUser(userId);
+        if (!profile) throw new BackendError('unauthorized');
+        return profile as BackendBrowserProfile;
+    }
+    /** Safe user summary for `/v1/identity`: returns `undefined` if no matching user row exists. */
+    identityUser(userId: string): BackendUser | undefined {
         const row = this.store.db
             .query('SELECT u.id,u.name,e.email FROM users u LEFT JOIN account_emails e ON e.userId=u.id WHERE u.id=?')
             .get(userId) as Omit<BackendBrowserProfile, 'avatar'> | null;
-        if (!row) throw new BackendError('unauthorized');
-        return { ...row, avatar: this.avatar(userId) };
+        if (!row) return undefined;
+        return { id: row.id, name: row.name, email: row.email, avatar: this.avatar(userId) };
     }
     update(userId: string, body: Record<string, unknown>): BackendBrowserProfile {
         const name = body.name === undefined ? undefined : nameOf(body.name as string);

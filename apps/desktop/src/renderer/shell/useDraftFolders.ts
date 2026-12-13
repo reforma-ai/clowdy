@@ -86,6 +86,12 @@ export function useDraftFolders({ isOpen, onLate, onEdit }: DraftFoldersOptions)
             edit(current => current.filter(path => path !== entry.path));
         },
         reorder: (paths: string[]) => edit(() => paths),
+        reset: () => {
+            for (const job of waiting.current) job.cancel();
+            waiting.current.clear();
+            setJobs([]);
+            edit(() => []);
+        },
         startClone,
     };
 }

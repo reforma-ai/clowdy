@@ -413,7 +413,7 @@ describe('ProjectsPage project', () => {
         await flush();
 
         expect(getProjectWorktrees).toHaveBeenCalledWith(FIXTURE_EMPTY_PROJECT_ID);
-        expect(named('Tidy up…')).toBeDefined();
+        expect(named('Tidy up')).toBeDefined();
         expect(Modal.opened).toHaveLength(0);
     });
 
@@ -1109,7 +1109,7 @@ describe('Worktrees settings and folder names', () => {
     async function editSetup(folderId: string) {
         await act(async () => store.ui.openWorktreeSettings(FIXTURE_PROJECT_ID, folderId));
         const group = container.querySelector<HTMLElement>(`section[data-folder-id="${folderId}"]`)!;
-        await click(group.querySelector('button[aria-label^="Folder setup for"]')!);
+        await click(group.querySelector('button[aria-label^="Worktree settings for"]')!);
         await flush();
     }
 

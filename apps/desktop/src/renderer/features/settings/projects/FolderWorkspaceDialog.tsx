@@ -6,6 +6,7 @@ import { useModalContext } from '@clowdy/components/Modal';
 import { DialogLayout, openFormDialog } from '@clowdy/components/modals';
 import { Text } from '@clowdy/components/Text';
 import { Textarea } from '@clowdy/components/Textarea';
+import { GITHUB_URL } from '@clowdy/constants';
 import { AttentionCircle } from '@clowdy/icons/14';
 import { folderNames } from '@clowdy/protocol';
 import { reaction } from 'mobx';
@@ -19,6 +20,9 @@ import { isWorkspaceSaved, type WorkspaceFields, workspaceFields, workspacePatch
 
 import type { FolderGit, FolderId, ProjectId } from '@clowdy/protocol';
 import type { RootStore } from '../../../stores';
+
+// The permalink also works from builds made before the guide reaches the release branch.
+const WORKTREE_SETUP_GUIDE = `${GITHUB_URL}/blob/6bab7bc1442506d1c231813858b314465b632eeb/docs/worktree-setup.md`;
 
 export interface FolderWorkspaceDialogProps {
     root: RootStore;
@@ -244,6 +248,12 @@ function FolderWorkspaceForm({ root, projectId, folderId, name, section, draft }
                                     isResizable={false}
                                     textareaClassName={styles.code}
                                 />
+                                <Text as="p" variant="sm" color="secondary" className={styles.configNote}>
+                                    Share your setup in <code>.clowdy/config.json</code>.{' '}
+                                    <a href={WORKTREE_SETUP_GUIDE} target="_blank" rel="noreferrer">
+                                        Read the guide on GitHub
+                                    </a>
+                                </Text>
                             </FormField>
 
                             {git?.isRepository === false && (

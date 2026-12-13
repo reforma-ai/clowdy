@@ -133,3 +133,15 @@ export interface FsLocation {
     workspaceId?: WorkspaceId;
     path: string;
 }
+
+export interface DirectoryEntry {
+    name: string;
+    path: string;
+}
+
+export interface DirectoryListing {
+    path: string;
+    parent: string | null;
+    home: string;
+    entries: DirectoryEntry[];
+}

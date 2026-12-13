@@ -74,6 +74,14 @@ const PLATFORMS: Record<BackendMachinePlatform, string> = { darwin: 'macOS', lin
 
 export const platformLabel = (platform: BackendMachinePlatform): string => PLATFORMS[platform];
 
+export function localPlatform(
+    platform: string | undefined = globalThis.window?.desktop?.platform
+): BackendMachinePlatform {
+    if (platform === 'win32') return 'windows';
+    if (platform === 'linux') return 'linux';
+    return 'darwin';
+}
+
 /** The platform, and for a machine that is offline when it was last seen. */
 export function machineDescription(
     machine: Pick<BackendMachineView, 'platform' | 'online' | 'lastSeenAt'>,

@@ -1,6 +1,6 @@
-import { existsSync } from 'node:fs';
-import { cpus } from 'node:os';
-import { join } from 'node:path';
+import { existsSync, readdirSync, realpathSync, statSync } from 'node:fs';
+import { cpus, homedir } from 'node:os';
+import { dirname, join, resolve } from 'node:path';
 import {
     archiveRetentionSchema,
     browserAnnotationSchema,
@@ -1222,6 +1222,57 @@ export function createRoutes(context: RouteContext): Route[] {
                         url.searchParams.get('folder') ?? undefined
                     )
                 ),
+        },
+        {
+            method: 'GET',
+            pattern: /^\/v1\/fs\/directories$/,
+            handle: (request, url) => {
+                assertMachineOwner(actorOf(request), 'Only the machine owner can browse directories');
+                const home = homedir();
+                const raw = url.searchParams.get('path')?.trim() ?? '';
+                const candidate =
+                    !raw || raw === '~'
+                        ? home
+                        : raw.startsWith('~/') || raw.startsWith('~\\')
+                          ? join(home, raw.slice(2))
+                          : resolve(raw);
+                let resolved: string;
+                try {
+                    if (!statSync(candidate).isDirectory()) throw invalid('That path is not a folder');
+                    resolved = realpathSync(candidate);
+                } catch (error) {
+                    if (error instanceof CommandError) throw error;
+                    throw notFound('Folder', candidate);
+                }
+                const entries = readdirSync(resolved, { withFileTypes: true })
+                    .flatMap(entry => {
+                        if (entry.name === '.' || entry.name === '..') return [];
+                        const full = join(resolved, entry.name);
+                        let isDir = entry.isDirectory();
+                        if (!isDir && entry.isSymbolicLink()) {
+                            try {
+                                isDir = statSync(full).isDirectory();
+                            } catch {
+                                isDir = false;
+                            }
+                        }
+                        return isDir ? [{ name: entry.name, path: full }] : [];
+                    })
+                    .sort((a, b) => {
+                        const aHidden = a.name.startsWith('.');
+                        const bHidden = b.name.startsWith('.');
+                        if (aHidden !== bHidden) return aHidden ? 1 : -1;
+                        return a.name.localeCompare(b.name, undefined, { sensitivity: 'base' });
+                    })
+                    .slice(0, 500);
+                const parent = dirname(resolved);
+                return json({
+                    path: resolved,
+                    parent: parent !== resolved ? parent : null,
+                    home,
+                    entries,
+                });
+            },
         },
         {
             method: 'POST',

@@ -10,7 +10,7 @@ import type { RootStore } from '../stores';
  * keeps the dialog where it opens; window-type modals can be dragged by their title bar. 460px wide: a folder's row has its path beside
  * the controls.
  */
-export function openAddProject(root: RootStore): void {
+export function openAddProject(root: RootStore, options?: { daemonId?: string }): void {
     Modal.create({
         width: 460,
         shadow: true,
@@ -18,6 +18,6 @@ export function openAddProject(root: RootStore): void {
         closeOnEscape: true,
         closeButton: true,
         handle: false,
-        component: <AddProjectForm root={root} />,
+        component: <AddProjectForm root={root} initialDaemonId={options?.daemonId} />,
     });
 }

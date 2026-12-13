@@ -80,11 +80,13 @@ export function WorktreeArchiveButton({
 export function ArchiveList({
     chats,
     onClose,
+    onOpenChat,
     showContext = false,
     autoFocus = false,
 }: {
     chats: (Chat & { archivedAt: number })[];
     onClose: () => void;
+    onOpenChat?: (chatId: ChatId) => void;
     showContext?: boolean;
     autoFocus?: boolean;
 }) {
@@ -150,7 +152,8 @@ export function ArchiveList({
                         className={styles.list}
                         onAction={key => {
                             onClose();
-                            void openChat(root, project, ui, String(key));
+                            if (onOpenChat) onOpenChat(String(key));
+                            else void openChat(root, project, ui, String(key));
                         }}
                     >
                         {groups.map(group => (

@@ -3,10 +3,14 @@ import { useEffect, useState } from 'react';
 import type { BackendSignInPending, BackendsBridge } from '../../../shared/backends';
 
 /** The sign-in waiting for the browser, with the code to type there; null when none waits. */
-export function useSignInPending(bridge: BackendsBridge): BackendSignInPending | null {
+export function useSignInPending(bridge: BackendsBridge | undefined): BackendSignInPending | null {
     const [pending, setPending] = useState<BackendSignInPending | null>(null);
 
     useEffect(() => {
+        if (!bridge) {
+            setPending(null);
+            return;
+        }
         let live = true;
         const stop = bridge.onSignInChange(next => setPending(next));
 

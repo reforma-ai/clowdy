@@ -11,15 +11,56 @@ export interface Access {
     /** The browser session this page is signed in with (browser sessions only). */
     current?: boolean;
 }
+export interface DesktopRequest {
+    id: string;
+    state: string;
+    port?: number;
+}
+export function parseLoopbackPort(value: string | null): number | undefined {
+    if (!value || !/^\d{1,5}$/.test(value)) return undefined;
+    const port = Number(value);
+    return Number.isInteger(port) && port >= 1024 && port <= 65535 ? port : undefined;
+}
+const DESKTOP_CALLBACK = 'clowdy-desktop-callback';
+export function saveDesktopPort(desktop: DesktopRequest | null): void {
+    if (desktop?.port === undefined) return;
+    window.sessionStorage.setItem(
+        DESKTOP_CALLBACK,
+        JSON.stringify({ id: desktop.id, state: desktop.state, port: desktop.port })
+    );
+}
+export function takeDesktopPort(id: string, state: string): number | undefined {
+    const raw = window.sessionStorage.getItem(DESKTOP_CALLBACK);
+    if (!raw) return undefined;
+    window.sessionStorage.removeItem(DESKTOP_CALLBACK);
+    try {
+        const parsed = JSON.parse(raw) as { id?: unknown; state?: unknown; port?: unknown };
+        if (parsed.id === id && parsed.state === state && typeof parsed.port === 'number') {
+            return parseLoopbackPort(String(parsed.port));
+        }
+    } catch {
+        /* Ignore malformed stored callback */
+    }
+    return undefined;
+}
 export function readEntry(location: Pick<Location, 'href'>, history: Pick<History, 'replaceState'>) {
     const url = new URL(location.href);
     const fragment = new URLSearchParams(url.hash.slice(1));
     const token = fragment.get('setup') ?? '';
     const invitation = fragment.get('invite') ?? fragment.get('invitation') ?? '';
     const emailEntry = ['register', 'reset', 'email'].find(key => fragment.has(key));
-    if (url.hash) history.replaceState(null, '', `${url.pathname}${url.search}`);
+    const desktopCompleted = url.pathname === '/desktop-authorize' && url.searchParams.get('completed') === '1';
+    const desktopFailed = url.pathname === '/desktop-authorize' && url.searchParams.get('failed') === '1';
+    if (url.hash || desktopCompleted || desktopFailed) {
+        const cleanSearch = new URLSearchParams(url.search);
+        cleanSearch.delete('completed');
+        cleanSearch.delete('failed');
+        const query = cleanSearch.size ? `?${cleanSearch}` : '';
+        history.replaceState(null, '', `${url.pathname}${query}`);
+    }
     const id = url.searchParams.get('desktop');
     const state = url.searchParams.get('state');
+    const port = parseLoopbackPort(url.searchParams.get('port'));
     return {
         token,
         invitation,
@@ -30,7 +71,9 @@ export function readEntry(location: Pick<Location, 'href'>, history: Pick<Histor
         ...(emailEntry
             ? { emailEntry: { kind: emailEntry as 'register' | 'reset' | 'email', token: fragment.get(emailEntry)! } }
             : {}),
-        desktop: id && state ? { id, state } : null,
+        ...(desktopCompleted ? { desktopCompleted: true as const } : {}),
+        ...(desktopFailed ? { desktopFailed: true as const } : {}),
+        desktop: id && state ? ({ id, state, ...(port !== undefined ? { port } : {}) } as DesktopRequest) : null,
         invalidDesktop: !!(id || state) && !(id && state),
     };
 }

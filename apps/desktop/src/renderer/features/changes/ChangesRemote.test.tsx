@@ -1582,7 +1582,8 @@ describe('merging branches from the sync menu', () => {
         await settle();
 
         alert = dialog().querySelector('[role="alert"]');
-        expect(alert?.textContent).toBe('Check out dev before merging into it');
+        expect(alert?.textContent).toContain('Check out dev in the main worktree or another worktree');
+        expect(alert?.textContent).toContain('If dev is on your remote, you can create a pull request targeting it');
         expect(button('Create merge commit').disabled).toBe(true);
         expect(merge.mock.calls.map(call => call[2].action)).toEqual(['preview', 'preview']);
     });
@@ -1793,6 +1794,11 @@ describe('Create PR in the sidebar', () => {
         expect(model.facts.creatingPullRequest).toBe(false);
         expect(close).toHaveBeenCalledOnce();
         expect(success).toHaveBeenCalledOnce();
+        const confirmation = success.mock.calls[0]?.[0];
+        expect(confirmation?.message).toBe('PR #128 created');
+        expect(confirmation?.press?.label).toBe('Open PR #128');
+        confirmation?.press?.onPress();
+        expect(opened).toEqual(['https://github.com/acme/car-rental/pull/128']);
         expect(container.querySelector('[role="row"][aria-label^="Open pull request 128"]')).not.toBeNull();
     });
 
@@ -2913,7 +2919,12 @@ describe('merge requests of a repository on GitLab', () => {
             }),
             expect.any(AbortSignal)
         );
-        expect(success).toHaveBeenCalledWith({ message: 'Merge request created' });
+        expect(success).toHaveBeenCalledOnce();
+        const confirmation = success.mock.calls[0]?.[0];
+        expect(confirmation?.message).toBe('MR !128 created');
+        expect(confirmation?.press?.label).toBe('Open MR !128');
+        confirmation?.press?.onPress();
+        expect(opened).toEqual([`https://${SELF}/acme/car-rental/-/merge_requests/128`]);
     });
 
     it('names the merge request of the branch as GitLab does', async () => {

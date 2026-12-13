@@ -195,7 +195,7 @@ export function CreatePullRequest({ facts }: { facts: PlaceFacts }) {
                 if (!base) throw changed;
                 const attribution = await currentPullRequestAttribution(transport);
                 if (request?.signal.aborted) return;
-                await transport.createGitPullRequest(
+                const { url } = await transport.createGitPullRequest(
                     facts.key.projectId,
                     place,
                     {
@@ -206,7 +206,13 @@ export function CreatePullRequest({ facts }: { facts: PlaceFacts }) {
                     },
                     request?.signal
                 );
-                toast.success({ message: `${words.Request} created` });
+                const number = URL.parse(url)?.pathname.match(/\/(?:pull|merge_requests)\/(\d+)\/?$/)?.[1];
+                const reference = number ? `${words.short} ${words.reference(Number(number))}` : undefined;
+                toast.success({
+                    message: `${reference ?? words.Request} created`,
+                    timeout: 8_000,
+                    press: { label: `Open ${reference ?? words.request}`, onPress: () => openEffects.openUrl(url) },
+                });
             } else if (link) {
                 openEffects.openUrl(link);
             }

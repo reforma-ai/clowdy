@@ -43,6 +43,7 @@ import type {
     CommandResult,
     DatabaseCompactResult,
     DatabaseInfo,
+    DirectoryListing,
     DocsTree,
     FolderGit,
     FolderId,
@@ -796,6 +797,12 @@ export class HttpTransport implements Transport {
         const query = new URLSearchParams({ url, ...(folder !== undefined && { folder }) });
 
         return this.#read(`${ROUTES.gitCloneTarget}?${query}`, signal);
+    }
+
+    listDirectories(path?: string, signal?: AbortSignal): Promise<DirectoryListing> {
+        const query = path ? new URLSearchParams({ path }).toString() : '';
+
+        return this.#read(`${ROUTES.fsDirectories}${query ? `?${query}` : ''}`, signal);
     }
 
     async cloneGit(

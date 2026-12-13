@@ -3,10 +3,10 @@ import { Button } from '@clowdy/components/Button';
 import { For } from '@clowdy/components/For';
 import { ModalContext } from '@clowdy/components/Modal';
 import { PanelEmptyState } from '@clowdy/components/Panel';
-import { ArrowLeft, AttentionCircle, Broom } from '@clowdy/icons/14';
+import { AttentionCircle, Broom } from '@clowdy/icons/14';
 import { mainFolder } from '@clowdy/protocol';
-import { runInAction } from 'mobx';
-import { use, useEffect, useMemo, useRef, useState } from 'react';
+import { reaction, runInAction } from 'mobx';
+import { use, useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
 
 import { PlaceTransportProvider } from '../../daemon/usePlaceTransport';
@@ -23,28 +23,22 @@ import { WorktreeGroup, type WorktreeRowActions } from './WorktreeRow';
 import { WorktreesSkeleton } from './WorktreesSkeleton';
 import { repositoryGroups } from './worktreeView';
 
-import type { FolderId, FolderWorktrees, Project, WorktreeChat, WorktreeInfo } from '@clowdy/protocol';
+import type { FolderId, FolderWorktrees, Project, WorktreeInfo } from '@clowdy/protocol';
 
 export function FolderWorktreesList({
     project,
     targetFolderId,
+    headerTarget,
     footerTarget,
 }: {
     project: Project;
     targetFolderId?: FolderId;
+    headerTarget: HTMLElement | null;
     footerTarget: HTMLElement | null;
 }) {
     const projectId = project.id;
     const [tidy, setTidy] = useState(false);
     const [selected, setSelected] = useState<ReadonlySet<string>>();
-    const tidyButton = useRef<HTMLButtonElement>(null);
-    const restoreTidyFocus = useRef(false);
-    useEffect(() => {
-        if (!tidy && restoreTidyFocus.current) {
-            restoreTidyFocus.current = false;
-            tidyButton.current?.focus();
-        }
-    }, [tidy]);
     const root = useRootStore();
     const modal = use(ModalContext)?.modal;
     const resolvedDaemonId = root.resolveDaemonId({ projectId });
@@ -53,6 +47,27 @@ export function FolderWorktreesList({
     // Hold the preview the person selected from. A background refresh must not replace a selected checkout.
     const { folders, snapshot, failed } = cleanupRead ?? read;
     const { reload } = read;
+    const listedFolders = read.folders;
+    useEffect(() => {
+        const ids = new Set(
+            listedFolders?.flatMap(folder => folder.worktrees.flatMap(row => row.chats.map(chat => chat.id)))
+        );
+        if (ids.size === 0) return;
+        // Archive actions can restore or delete a linked chat without changing Git or window focus.
+        return reaction(
+            () => {
+                const state = root.projectState(projectId);
+                if (state?.status !== 'ready') return undefined;
+                return Array.from(ids, id => {
+                    const chat = state.chats.get(id);
+                    return chat ? (chat.archivedAt !== undefined ? 'archived' : 'active') : 'deleted';
+                }).join(',');
+            },
+            (current, previous) => {
+                if (current && previous) void reload();
+            }
+        );
+    }, [listedFolders, projectId, reload, root]);
     useEffect(
         () =>
             onTidyFinished((owner, id) => {
@@ -121,13 +136,13 @@ export function FolderWorktreesList({
                 draftDaemon
             );
         },
-        onOpenChat: (chat: WorktreeChat) => {
+        onOpenChat: chatId => {
             leaveSettings();
 
             const state = root.projectState(projectId);
 
-            if (state) void openChat(root, state, root.projectUi(projectId), chat.id);
-            else root.projectUi(projectId).openChat(chat.id);
+            if (state) void openChat(root, state, root.projectUi(projectId), chatId);
+            else root.projectUi(projectId).openChat(chatId);
         },
         onRemove: (group: FolderWorktrees, worktree: WorktreeInfo) =>
             void openRemoveWorktree({
@@ -212,60 +227,50 @@ export function FolderWorktreesList({
                     </For>
                 </div>
             </div>
-            {footerTarget &&
+            {headerTarget &&
+                createPortal(
+                    <Button
+                        color="contrast"
+                        size="sm"
+                        isDisabled={!tidy && (!groups || !snapshot || failed || read.refreshing)}
+                        onPress={() => {
+                            if (tidy) {
+                                setTidy(false);
+                                setCleanupRead(undefined);
+                                setSelected(undefined);
+                            } else {
+                                setCleanupRead(read);
+                                setSelected(defaults);
+                                setTidy(true);
+                            }
+                        }}
+                    >
+                        <Broom aria-hidden="true" />
+                        {tidy ? 'Exit tidy up' : 'Tidy up'}
+                    </Button>,
+                    headerTarget
+                )}
+            {tidy &&
+                footerTarget &&
                 createPortal(
                     <div className={styles.footer}>
-                        {tidy ? (
-                            <>
-                                <Button
-                                    variant="bordered"
-                                    iconOnly
-                                    autoFocus
-                                    aria-label="Back to worktrees"
-                                    tooltip="Back"
-                                    onPress={() => {
-                                        restoreTidyFocus.current = true;
-                                        setTidy(false);
-                                        setCleanupRead(undefined);
-                                        setSelected(undefined);
-                                    }}
-                                >
-                                    <ArrowLeft />
-                                </Button>
-                                <Button
-                                    color="danger"
-                                    fullWidth
-                                    isDisabled={!choices.length || !snapshot || failed || read.refreshing}
-                                    onPress={() => {
-                                        if (!snapshot) return;
-                                        confirmTidyWorktrees({
-                                            root,
-                                            project,
-                                            projectId,
-                                            choices,
-                                            snapshot,
-                                        });
-                                    }}
-                                >
-                                    Remove {choices.length} {choices.length === 1 ? 'worktree' : 'worktrees'}…
-                                </Button>
-                            </>
-                        ) : (
-                            <Button
-                                ref={tidyButton}
-                                color="contrast"
-                                fullWidth
-                                isDisabled={!groups || !snapshot || failed || read.refreshing}
-                                onPress={() => {
-                                    setCleanupRead(read);
-                                    setSelected(defaults);
-                                    setTidy(true);
-                                }}
-                            >
-                                <Broom />
-                                Tidy up…
-                            </Button>
-                        )}
+                        <Button
+                            color="danger"
+                            fullWidth
+                            isDisabled={!choices.length || !snapshot || failed || read.refreshing}
+                            onPress={() => {
+                                if (!snapshot) return;
+                                confirmTidyWorktrees({
+                                    root,
+                                    project,
+                                    projectId,
+                                    choices,
+                                    snapshot,
+                                });
+                            }}
+                        >
+                            Remove {choices.length} {choices.length === 1 ? 'worktree' : 'worktrees'}…
+                        </Button>
                     </div>,
                     footerTarget
                 )}
