@@ -288,6 +288,7 @@ export function CreatePullRequest({ facts }: { facts: PlaceFacts }) {
     }
 
     const browserKind = gitlab ? 'gitlab' : 'github';
+    const browserLabel = m.desktop_git_request_create_at({ request: words.short, site: words.site });
     const browserLink = gitlab ? gitLabLink : gitHubPullRequestLink(status, facts.repo);
     const browserAvailable = !!browserLink && mayPush(facts.github, browserKind) && facts.pullRequest.settled;
     const browserDisabled =
@@ -315,7 +316,7 @@ export function CreatePullRequest({ facts }: { facts: PlaceFacts }) {
                     ? phase === 'push'
                         ? m.desktop_workspace_pushing_origin()
                         : `Opening ${words.site}`
-                    : `Create ${words.short} on ${words.site}`}
+                    : browserLabel}
             </Text>
             {!facts.creatingPullRequest && <ArrowUpRight aria-hidden="true" />}
         </Button>
@@ -414,7 +415,7 @@ export function CreatePullRequest({ facts }: { facts: PlaceFacts }) {
                         size="sm"
                         onAction={openBrowser}
                     >
-                        <MenuItem id="browser" text={`Create ${words.short} on ${words.site}`} />
+                        <MenuItem id="browser" text={browserLabel} />
                     </Menu>
                 }
             >
