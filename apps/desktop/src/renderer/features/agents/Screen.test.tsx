@@ -631,24 +631,6 @@ describe('the new-chat row', () => {
             field()!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
         });
 
-    it('keeps a bound recovery draft and opens its existing chat without sending', async () => {
-        await draw(() => ui().openDraft());
-        const id = ui().draftId!;
-        await draw(() => {
-            expect(ui().newChatDrafts.beginDiscard(id)).toBe(true);
-            expect(ui().newChatDrafts.preserveBoundDraft(id, 'c-1', false)).toBe(true);
-        });
-        type('Unsent work');
-        const command = vi.spyOn(store, 'command');
-        await pressEnter();
-        expect(command).not.toHaveBeenCalled();
-        const button = [...container.querySelectorAll('button')].find(item => item.textContent === 'Open chat');
-        expect(button).toBeDefined();
-        await press(button!);
-        expect(ui().chatId).toBe('c-1');
-        expect(ui().newChatDrafts.get(id)).toBeDefined();
-    });
-
     it('opens a page with a message box, and makes no chat by being opened', async () => {
         const before = project().chats.size;
 
@@ -3748,6 +3730,31 @@ describe('worktree cards', () => {
             expect(remove).toHaveBeenCalledTimes(2);
         } finally {
             remove.mockRestore();
+        }
+    });
+
+    it('removes a draft when the daemon reports it was already bound in another window', async () => {
+        await restart();
+        await draw(() => {
+            ui().setChatListLayout('folder');
+            ui().openDraft([], null, { mode: 'existing', path: '/first' });
+        });
+        const id = ui().draftId!;
+        const { TransportError } = await import('../../daemon/transport');
+        const remove = vi
+            .spyOn(store.transport, 'deleteAnnotationDraft')
+            .mockRejectedValueOnce(new TransportError('Draft is bound', 409));
+        const getDraft = vi
+            .spyOn(store.transport, 'getAnnotationDraft')
+            .mockResolvedValueOnce({ state: 'bound', chatId: 'c-1' });
+        try {
+            await press(rowOf(`@draft:${id}`).querySelector<HTMLElement>('button[aria-label="Close draft"]')!);
+            await draw();
+            expect(ui().newChatDrafts.get(id)).toBeUndefined();
+            expect(ui().draft).toBe(false);
+        } finally {
+            remove.mockRestore();
+            getDraft.mockRestore();
         }
     });
 

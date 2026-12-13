@@ -10,7 +10,7 @@ import type { NewChatDrafts } from '../../stores/NewChatDrafts';
 /** Keep the local journal until the daemon confirms its idempotent tombstone. */
 export async function discardAnnotationDraft(
     drafts: NewChatDrafts,
-    transport: Pick<Transport, 'deleteAnnotationDraft' | 'getAnnotationDraft' | 'getProjectSnapshot'>,
+    transport: Pick<Transport, 'deleteAnnotationDraft' | 'getAnnotationDraft'>,
     projectId: ProjectId,
     id: string,
     key: string
@@ -29,16 +29,8 @@ export async function discardAnnotationDraft(
                     toast.warning({ message: 'This draft contains comments or a capture from another window' });
                     return false;
                 }
-                if (binding.state !== 'bound' || typeof binding.chatId !== 'string' || !binding.chatId)
-                    throw new Error('Unknown draft binding');
-                const snapshot = await transport.getProjectSnapshot(projectId);
-                const missing = !snapshot.chats.some(chat => chat.id === binding.chatId);
-                if (!drafts.preserveBoundDraft(id, binding.chatId, missing)) throw new Error('Could not save draft');
-                toast.warning({
-                    message: missing
-                        ? 'The chat for this draft no longer exists'
-                        : 'This draft was started in another window',
-                });
+                if (binding.state === 'bound' || binding.state === 'discarded') return drafts.remove(id);
+                throw new Error('Unknown draft binding');
             } catch {
                 toast.error({ message: 'Could not check the draft; try again' });
             }

@@ -38,9 +38,6 @@ export interface NewChatDraft {
     readonly annotationCaptures?: readonly string[];
     /** A deletion may already have reached the daemon; retry it before allowing edits. */
     readonly deleting?: true;
-    /** The same draft was used in another window; keep this copy separate. */
-    readonly boundChatId?: string;
-    readonly boundChatMissing?: boolean;
     readonly reply?: ReplyMessage;
     readonly engine?: string;
     readonly model?: string;
@@ -111,7 +108,7 @@ function restore(value: unknown): NewChatDraft[] {
     if (!Array.isArray(value)) return [];
     const ids = new Set<string>();
     return value
-        .filter((item): item is NewChatDraft => {
+        .filter((item): item is Record<string, unknown> => {
             if (
                 !isObject(item) ||
                 typeof item.id !== 'string' ||
@@ -120,22 +117,23 @@ function restore(value: unknown): NewChatDraft[] {
                 (item.folderId !== null && typeof item.folderId !== 'string') ||
                 !isWorkspace(item.workspace) ||
                 !isNode(item.doc) ||
-                item.doc.type !== 'doc' ||
+                item.doc.type !== 'doc'
+            )
+                return false;
+            const legacyBound = item.boundChatId !== undefined;
+            if (
                 (!nonempty(item.doc) &&
                     item.operation === undefined &&
                     item.firstMessage === undefined &&
                     item.reply === undefined &&
-                    (!Array.isArray(item.annotations) || item.annotations.length === 0) &&
-                    item.annotationEdit === undefined &&
-                    (!Array.isArray(item.annotationCaptures) || item.annotationCaptures.length === 0) &&
+                    (legacyBound || !Array.isArray(item.annotations) || item.annotations.length === 0) &&
+                    (legacyBound || item.annotationEdit === undefined) &&
+                    (legacyBound || !Array.isArray(item.annotationCaptures) || item.annotationCaptures.length === 0) &&
                     item.deleting !== true &&
-                    item.boundChatId === undefined &&
                     (!Array.isArray(item.attachments) || item.attachments.length === 0) &&
                     item.hasFiles !== true &&
                     (!Array.isArray(item.files) || item.files.length === 0)) ||
                 (item.hasFiles !== undefined && typeof item.hasFiles !== 'boolean') ||
-                (item.boundChatId !== undefined && (typeof item.boundChatId !== 'string' || !item.boundChatId)) ||
-                (item.boundChatMissing !== undefined && typeof item.boundChatMissing !== 'boolean') ||
                 (item.createdChat !== undefined &&
                     (!isObject(item.createdChat) || typeof item.createdChat.id !== 'string')) ||
                 (item.reply !== undefined &&
@@ -175,9 +173,17 @@ function restore(value: unknown): NewChatDraft[] {
             ids.add(item.id);
             return true;
         })
-        .map(
-            ({
-                id,
+        .map(item => {
+            const legacyBound = item.boundChatId !== undefined;
+            let id = item.id as string;
+            if (legacyBound) {
+                let nextId = crypto.randomUUID();
+                while (ids.has(nextId)) nextId = crypto.randomUUID();
+                ids.add(nextId);
+                id = nextId;
+            }
+            const typed = item as unknown as NewChatDraft;
+            const {
                 daemonId,
                 folderId,
                 workspace,
@@ -192,15 +198,14 @@ function restore(value: unknown): NewChatDraft[] {
                 annotationEdit,
                 annotationCaptures,
                 deleting,
-                boundChatId,
-                boundChatMissing,
                 reply,
                 engine,
                 model,
                 effort,
                 fast,
                 taskId,
-            }) => ({
+            } = typed;
+            return {
                 id,
                 ...(daemonId && { daemonId }),
                 folderId,
@@ -212,20 +217,18 @@ function restore(value: unknown): NewChatDraft[] {
                 ...(attachments && { attachments }),
                 ...(hasFiles && { hasFiles }),
                 ...(files && { files }),
-                ...(annotations && { annotations }),
-                ...(annotationEdit && { annotationEdit }),
-                ...(annotationCaptures && { annotationCaptures }),
+                ...(!legacyBound && annotations && { annotations }),
+                ...(!legacyBound && annotationEdit && { annotationEdit }),
+                ...(!legacyBound && annotationCaptures && { annotationCaptures }),
                 ...(deleting && { deleting }),
-                ...(boundChatId && { boundChatId }),
-                ...(boundChatMissing && { boundChatMissing }),
                 ...(reply && { reply }),
                 ...(engine && { engine }),
                 ...(model && { model }),
                 ...(effort && { effort }),
                 ...(fast && { fast: true }),
                 ...(taskId && { taskId }),
-            })
-        );
+            };
+        });
 }
 
 /** How long the lists that show the drafts wait, once the words of a draft stop changing, to be told of a letter (see `NewChatDrafts.updateDoc`). */
@@ -249,6 +252,9 @@ export class NewChatDrafts {
               })
             : raw;
         this.drafts = restore(migrated);
+        if (Array.isArray(raw) && raw.some(item => isObject(item) && item.boundChatId !== undefined)) {
+            this.persist();
+        }
         registerNewChatFiles(projectId, {
             read: id => this.get(id)?.files ?? [],
             write: (id, files) => this.updateFiles(id, files),
@@ -304,6 +310,7 @@ export class NewChatDrafts {
         return this.drafts.filter(
             draft =>
                 !draft.taskId &&
+                !draft.deleting &&
                 (draft.daemonId ?? undefined) === (daemonId ?? undefined) &&
                 draft.folderId === folderId &&
                 sameWorkspace(draft.workspace, workspace)
@@ -428,7 +435,6 @@ export class NewChatDrafts {
                         draft.annotationEdit ||
                         draft.annotationCaptures?.length ||
                         draft.deleting ||
-                        draft.boundChatId ||
                         draft.hasFiles ||
                         draft.reply
                 )
@@ -536,7 +542,6 @@ export class NewChatDrafts {
                         draft.annotationEdit ||
                         draft.annotationCaptures?.length ||
                         draft.deleting ||
-                        draft.boundChatId ||
                         draft.hasFiles ||
                         draft.reply
                 )
@@ -561,7 +566,7 @@ export class NewChatDrafts {
     /** Persist the intent before the daemon can tombstone the draft, so an uncertain response can be retried. */
     beginDiscard(id: string): boolean {
         const draft = this.get(id);
-        if (!draft || draft.createdChat || draft.boundChatId || draft.operation || draft.firstMessage) return false;
+        if (!draft || draft.createdChat || draft.operation || draft.firstMessage) return false;
         if (draft.deleting) return true;
         // A capture or upload may finish after the close button was rendered.
         if (
@@ -592,19 +597,6 @@ export class NewChatDrafts {
         return false;
     }
 
-    /** No merge: this window may have unsent data or a delayed capture. */
-    preserveBoundDraft(id: string, chatId: string, missing: boolean): boolean {
-        const draft = this.get(id);
-        if (!draft?.deleting) return false;
-        const previous = this.drafts;
-        this.drafts = this.drafts.map(item =>
-            item.id === id ? { ...item, deleting: undefined, boundChatId: chatId, boundChatMissing: missing } : item
-        );
-        if (this.persist()) return true;
-        this.drafts = previous;
-        return false;
-    }
-
     private persist(): boolean {
         return saveDraftStorage(
             this.#storage,
@@ -620,7 +612,6 @@ export class NewChatDrafts {
                     draft.annotationEdit ||
                     draft.annotationCaptures?.length ||
                     draft.deleting ||
-                    draft.boundChatId ||
                     draft.hasFiles ||
                     draft.reply
             )
