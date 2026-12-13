@@ -2666,7 +2666,7 @@
     "desktop_git_grant_repo_access": "Разрешить доступ к репозиторию",
     "desktop_git_remote_delete_desc": "Ветка в origin будет удалена для всех пользователей репозитория",
     "desktop_git_remote_delete": "Удалить в origin",
-    "desktop_git_change_base": "Изменить базовую ветку",
+    "desktop_git_change_base": "Базовая ветка",
     "desktop_git_merge_main_worktree": "Влить в основной Worktree…",
     "desktop_git_branches_empty": "Нет веток для показа",
     "desktop_git_show_unavailable_branches": "Показать недоступные ветки",
