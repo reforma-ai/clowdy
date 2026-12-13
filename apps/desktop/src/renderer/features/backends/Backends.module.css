@@ -310,6 +310,9 @@
 }
 
 .connectOptionCard {
+    --clowdy-button-bg: var(--color-background);
+    --clowdy-button-bg--hover: var(--color-secondary-muted-light);
+
     flex-direction: column;
     align-items: flex-start;
     justify-content: flex-start;
@@ -317,7 +320,6 @@
     padding: var(--spacing-lg);
     border-radius: calc(var(--radius-xl) * var(--squircle-radius-factor));
     corner-shape: superellipse(var(--squircle-value));
-    background-color: var(--color-background);
     white-space: normal;
     text-align: left;
 }

@@ -305,7 +305,7 @@ export const MachinesPage = observer(function MachinesPage() {
 
                                 {remoteControlOn &&
                                     (controllers.length === 0 ? (
-                                        <SettingsLayout.Card className={styles.pairEmptyCard}>
+                                        <SettingsLayout.Card divided={false} className={styles.pairEmptyCard}>
                                             <Laptop size={20} className={styles.pairEmptyIcon} aria-hidden />
                                             <Text variant="md" weight="medium">
                                                 Pair a device
@@ -314,7 +314,7 @@ export const MachinesPage = observer(function MachinesPage() {
                                                 {`Use a pairing code to access ${computerPhrase} from another device`}
                                             </Text>
                                             <Button
-                                                variant="transparent"
+                                                variant="filling"
                                                 color="secondary"
                                                 size="sm"
                                                 isPending={openingPairing}
@@ -335,7 +335,8 @@ export const MachinesPage = observer(function MachinesPage() {
                                                 </div>
                                                 <div className={styles.devicesActions}>
                                                     <Button
-                                                        variant="ghost"
+                                                        variant="filling"
+                                                        color="secondary"
                                                         size="xs"
                                                         iconOnly
                                                         aria-label="Refresh devices"
@@ -345,7 +346,7 @@ export const MachinesPage = observer(function MachinesPage() {
                                                         <Refresh size={14} aria-hidden />
                                                     </Button>
                                                     <Button
-                                                        variant="transparent"
+                                                        variant="filling"
                                                         color="secondary"
                                                         size="sm"
                                                         isPending={openingPairing}
@@ -407,7 +408,7 @@ export const MachinesPage = observer(function MachinesPage() {
                             <Text variant="heading-5">Remote machines</Text>
                             {hasMachines && (
                                 <MenuTrigger>
-                                    <Button variant="ghost" color="secondary" size="sm">
+                                    <Button variant="filling" color="secondary" size="sm">
                                         <Plus size={14} aria-hidden />
                                         Connect machine
                                         <ChevronDown aria-hidden />
@@ -438,7 +439,7 @@ export const MachinesPage = observer(function MachinesPage() {
                             </Text>
                         )}
                         {!hasMachines ? (
-                            <SettingsLayout.Card className={styles.remoteEmptyCard}>
+                            <SettingsLayout.Card divided={false} className={styles.remoteEmptyCard}>
                                 <div className={styles.remoteEmptyHeader}>
                                     <Desktop size={20} className={styles.pairEmptyIcon} aria-hidden />
                                     <Text variant="md" weight="medium">
@@ -550,7 +551,7 @@ export const MachinesPage = observer(function MachinesPage() {
                                                     canControl && (
                                                         <MenuTrigger>
                                                             <Button
-                                                                variant="ghost"
+                                                                variant="filling"
                                                                 color="secondary"
                                                                 size="sm"
                                                                 iconOnly

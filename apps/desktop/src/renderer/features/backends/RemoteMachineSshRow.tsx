@@ -216,7 +216,7 @@ export function RemoteMachineSshRow({
                     )}
                     <MenuTrigger>
                         <Button
-                            variant="ghost"
+                            variant="filling"
                             color="secondary"
                             size="sm"
                             iconOnly
