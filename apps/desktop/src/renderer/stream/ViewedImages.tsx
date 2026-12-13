@@ -182,7 +182,9 @@ export function ViewedImages({ items }: { items: StreamItem[] }) {
                                         type="button"
                                         className={styles.thumbnail}
                                         onClick={open}
-                                        aria-label={`View ${preview.name ?? 'viewed image'}`}
+                                        aria-label={m.desktop_view_name({
+                                            name: preview.name ?? m.desktop_viewed_image_file_name(),
+                                        })}
                                         title={
                                             preview.currentFile
                                                 ? m.desktop_conversation_current_file_which_may_have_changed_since_it_was_viewed()

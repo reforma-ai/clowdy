@@ -78,13 +78,8 @@ export function DictationLive({ target }: { target: DictationTarget }) {
  * adds the text to the draft, and Send, which adds it and sends the message at once. While the clip is transcribed the voice stops and the button
  * that was pressed spins; Cancel drops the clip.
  */
-export function DictationBar({
-    target,
-    sendLabel = m.desktop_conversation_send(),
-}: {
-    target: DictationTarget;
-    sendLabel?: string;
-}) {
+export function DictationBar({ target, isEditing = false }: { target: DictationTarget; isEditing?: boolean }) {
+    const sendLabel = isEditing ? m.desktop_dictation_stop_and_submit_edit() : m.desktop_dictation_stop_and_send();
     const bar = useRef<HTMLDivElement>(null);
     const primary = useRef<HTMLButtonElement>(null);
     const cancel = useRef<HTMLButtonElement>(null);
@@ -168,8 +163,8 @@ export function DictationBar({
                 size="sm"
                 iconOnly
                 rounded
-                aria-label={`Stop and ${sendLabel.toLowerCase()}`}
-                tooltip={`Stop and ${sendLabel.toLowerCase()}`}
+                aria-label={sendLabel}
+                tooltip={sendLabel}
                 isDisabled={!recording && delivery !== 'send'}
                 isPending={delivery === 'send'}
                 onPress={() => void dictation.finish('send')}

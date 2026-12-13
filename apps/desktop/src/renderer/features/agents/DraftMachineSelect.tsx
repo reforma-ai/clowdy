@@ -34,7 +34,7 @@ export function DraftMachineSelect({
     const trigger = (
         <ChipTrigger
             icon={selected.isLocal ? <Laptop aria-hidden="true" /> : <Server aria-hidden="true" />}
-            label={ensuring ? `Connecting ${selected.name}…` : selected.name}
+            label={ensuring ? m.desktop_connecting_name({ name: selected.name }) : selected.name}
             aria-label={`Machine: ${selected.name}`}
             isDisabled={disabled || ensuring}
             disabledReason={disabledReason}

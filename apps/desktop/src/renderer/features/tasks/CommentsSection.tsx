@@ -133,7 +133,9 @@ export function CommentsSection({ taskId, onOpenRun, onOpenTask, isReadOnly = fa
                 </StreamLinksContext>
             )}
 
-            {state.status === 'ready' && state.isCut && <None>{`Showing the first ${MAX_COMMENTS} comments`}</None>}
+            {state.status === 'ready' && state.isCut && (
+                <None>{m.desktop_first_comments({ count: MAX_COMMENTS })}</None>
+            )}
 
             {state.status === 'ready' && state.refreshError !== undefined && (
                 <InlineRetry message={m.desktop_task_comments_refresh_failed()} onRetry={retry} role="alert" />

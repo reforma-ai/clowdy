@@ -348,7 +348,10 @@ export class CommitDraft {
             runInAction(() => {
                 this.failure = {
                     what: 'sync',
-                    message: `Committed ${commit.shortSha}, sync failed: ${outcome.failure.message}`,
+                    message: m.desktop_git_committed_sync_failed({
+                        sha: commit.shortSha,
+                        error: outcome.failure.message,
+                    }),
                     syncBranch: branch,
                     details: outcome.failure.details,
                     ...(outcome.failure.hint !== undefined && { hint: outcome.failure.hint }),

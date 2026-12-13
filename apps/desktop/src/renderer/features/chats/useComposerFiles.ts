@@ -189,7 +189,9 @@ export function useComposerFiles(
     const validate = useCallback(
         async (held: readonly DraftFile[]) => {
             if (!projectId && held.length) {
-                toast.error({ message: "Couldn't check the files without a project. Select a project and try again." });
+                toast.error({
+                    message: m.desktop_couldn_t_check_the_files_without_a_project_select_a_project_and_try_again(),
+                });
                 return false;
             }
             if (!projectId) return true;

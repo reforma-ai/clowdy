@@ -152,7 +152,7 @@ function TerminalBar({
                         label={labels[index]}
                         icon={<Terminal aria-hidden="true" />}
                         active={session === active}
-                        closeLabel={`Close ${labels[index]}`}
+                        closeLabel={m.desktop_close_named({ name: labels[index] })}
                         onSelect={() => store.select(session)}
                         onClose={() => {
                             // The shell is gone from the list at once; the daemon is told meanwhile.

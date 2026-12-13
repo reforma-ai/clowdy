@@ -2874,5 +2874,854 @@
     "desktop_generated_image": "Сгенерированное изображение {number}",
     "desktop_image_view_label": "Открыть {image}",
     "desktop_tool_original_text": "Исходный текст",
-    "desktop_tool_requested_text": "Запрошенный текст"
+    "desktop_tool_requested_text": "Запрошенный текст",
+    "desktop_label_named": "Метка {name}",
+    "desktop_inside_task": "Внутри {key}",
+    "desktop_open_subtasks_named": "Открыть подзадачи {key}, {title}",
+    "desktop_priority_named": "Приоритет {name}",
+    "desktop_edit_label_named": "Изменить метку {name}",
+    "desktop_create_label_named": "Создать метку «{name}»",
+    "desktop_task_named": "Задача {key}",
+    "desktop_open_in_named": "Открыть в {name}",
+    "desktop_assignee_named": "Исполнитель {name}",
+    "desktop_open_named": "Открыть {name}",
+    "desktop_created_named": "Создано: {name}",
+    "desktop_actions_named": "Действия для {name}",
+    "desktop_removed_named": "Удалено: {name}",
+    "desktop_remove_reference_named": "Удалить ссылку {name}",
+    "desktop_remove_dependency_named": "Удалить зависимость {key}",
+    "desktop_task_level": "Уровень {level}",
+    "desktop_first_comments": "Показаны первые {count} комментариев",
+    "desktop_discard_path": "Отменить изменения в {path}",
+    "desktop_switching_branch": "Переключение на {name}",
+    "desktop_viewed_path": "Просмотрено: {path}",
+    "desktop_renamed_from": "Прежнее имя: {path}",
+    "desktop_stash_saved_on": "Сохранено в {branch}",
+    "desktop_stash_of": "Отложенные изменения {branch}",
+    "desktop_stash_restored": "Изменения {branch} восстановлены",
+    "desktop_stash_deleted": "Отложенные изменения {branch} удалены",
+    "desktop_stash_delete_question": "Удалить отложенные изменения {branch}?",
+    "desktop_stash_switch_restore": "Переключитесь на {branch}, чтобы восстановить отложенные изменения",
+    "desktop_delete_branch_named": "Удалить ветку {name}",
+    "desktop_remove_worktree_path": "Удалить {name}: {path}",
+    "desktop_more_named": "Ещё для {name}",
+    "desktop_worktree_settings_named": "Настройки Worktree для {name}",
+    "desktop_last_active_named": "Последняя активность: {date}",
+    "desktop_close_named": "Закрыть {name}",
+    "desktop_play_named": "Запустить {name}",
+    "desktop_stop_named": "Остановить {name}",
+    "desktop_show_output_named": "Показать вывод {name}",
+    "desktop_stop_failed_named": "Не удалось остановить {name}",
+    "desktop_read_write_failed_path": "Не удалось прочитать или записать {path}",
+    "desktop_open_failed_path": "Не удалось открыть {path}",
+    "desktop_label_type_create": "Введите имя, чтобы создать метку",
+    "desktop_labels_not_found": "Метки не найдены",
+    "desktop_label_find_create": "Найти или создать метку…",
+    "desktop_label_find": "Найти метку…",
+    "desktop_label_edit": "Изменить метку",
+    "desktop_label_delete": "Удалить метку",
+    "desktop_labels_shared_space": "Метки общие для этого Space",
+    "desktop_reference_folder_gone": "Её папки больше нет в Space",
+    "desktop_task_split_hint": "Разделите задачу на более мелкие",
+    "desktop_task_last_level": "Эта задача на последнем уровне и не может содержать подзадачи",
+    "desktop_task_updated": "Задача обновлена",
+    "desktop_task_working": "Работает над этой задачей",
+    "desktop_task_key_copied": "Ключ задачи скопирован",
+    "desktop_reference_no_matches": "Подходящих файлов и папок нет",
+    "desktop_reference_type_name": "Введите имя для поиска файла или папки",
+    "desktop_space_chat_unavailable": "Создание чатов недоступно в этом Space",
+    "desktop_space_chat_sign_in": "Войдите в backend этого Space, чтобы запускать его чаты",
+    "desktop_branch_nothing_waiting": "Нет ожидающих переключений",
+    "desktop_commit_no_files": "Этот коммит не меняет файлов",
+    "desktop_run_no_files": "Этот запуск не изменил файлов",
+    "desktop_files_not_counted": "Некоторые файлы не учтены",
+    "desktop_server_the_port": "Порт",
+    "desktop_server_still_starting": "Сервер ещё запускается",
+    "desktop_server_stopped": "Сервер остановлен",
+    "desktop_server_no_output": "У этого сервера нет вывода",
+    "desktop_task_child_of": "Подзадача {key}",
+    "desktop_task_in_parent": "в {key}",
+    "desktop_task_status_change": "Изменить статус",
+    "desktop_task_status_value": "Статус: {status}",
+    "desktop_task_subtasks_create_failed": "Не удалось создать подзадачи для {task}",
+    "desktop_task_reference": "задачи",
+    "desktop_side_panel_connecting": "Подключение к {machine}…",
+    "desktop_side_panel_this_machine": "этому компьютеру",
+    "desktop_panel_memory_global": "Одинаково во всех Spaces",
+    "desktop_panel_memory_space": "Для каждого Space",
+    "desktop_panel_memory_place": "Для каждой папки или Worktree",
+    "desktop_panel_memory_chat": "Для каждого чата",
+    "desktop_git_abort_merge_title": "Прервать слияние?",
+    "desktop_git_abort_rebase_title": "Прервать перебазирование?",
+    "desktop_git_abort_merge_body": "Изменения для разрешения конфликтов при слиянии будут отброшены",
+    "desktop_git_abort_rebase_body": "Изменения для разрешения конфликтов при перебазировании будут отброшены",
+    "desktop_git_abort_merge_action": "Прервать слияние",
+    "desktop_git_abort_rebase_action": "Прервать перебазирование",
+    "desktop_git_committed_sync_failed": "Коммит {sha} создан, синхронизация не удалась: {error}",
+    "desktop_git_merge_requires_fast_forward": "Не удалось выполнить слияние с {target}: Git требует перемотку вперёд",
+    "desktop_git_checkout_to_merge": "Переключитесь на {target} в основном или другом Worktree, затем снова откройте этот диалог",
+    "desktop_git_merge_conflict": "Не удалось выполнить слияние с {target} из-за конфликтов между ветками",
+    "desktop_git_squash_conflict": "Не удалось выполнить squash-слияние с {target} из-за конфликтов между ветками",
+    "desktop_git_rebase_aborted": "Перебазирование {target} прервано",
+    "desktop_git_merge_aborted": "Слияние с {target} прервано",
+    "desktop_git_sync_failed_reason": "Не удалось синхронизировать: {reason}",
+    "desktop_git_paused_in": "Приостановлено в {target}",
+    "desktop_git_commit_to": "Создать коммит в {name}",
+    "desktop_git_current_branch_label": "Текущая ветка: {label}",
+    "desktop_git_team_pull_request": "Из {head} в {base} в {repository} через приложение GitHub команды",
+    "desktop_git_unchanged_from": "Нет отличий от {base}",
+    "desktop_git_leave_changes": "Оставить мои изменения в {name}",
+    "desktop_git_bring_changes": "Перенести мои изменения в {name}",
+    "desktop_git_changes_choice": "Выберите, что сделать с изменениями",
+    "desktop_git_update_from": "Обновить из {name}",
+    "desktop_git_open_repository_provider": "Открыть репозиторий на {provider}",
+    "desktop_git_open_on_provider": "Открыть на {provider}",
+    "desktop_git_deleted_branch": "Ветка {name} удалена",
+    "desktop_git_discard_changes_question": "Отменить изменения в {name}?",
+    "desktop_git_delete_file_question": "Удалить {name}?",
+    "desktop_git_discard_untracked": "Файла нет в Git, он будет удалён",
+    "desktop_git_discard_uncommitted": "Файл не попадал в коммиты и будет удалён",
+    "desktop_git_discard_restores_file": "Файл будет восстановлен из последнего коммита",
+    "desktop_git_no_commit_message": "Нет сообщения коммита",
+    "desktop_search_documents": "Поиск документов",
+    "desktop_search_file_text": "Поиск текста в файлах",
+    "desktop_toggle_hidden_files": "Показать или скрыть скрытые файлы",
+    "desktop_worktree_forget_missing": "Папка Worktree отсутствует. Запись о ней будет удалена из Git.",
+    "desktop_worktree_remove_submodules": "Будут удалены извлечённые подмодули и все их незакоммиченные изменения",
+    "desktop_worktree_remove_folder": "Папка Worktree будет удалена",
+    "desktop_worktree_branch_unmerged": "При удалении этой ветки несоединённые коммиты могут быть потеряны",
+    "desktop_worktree_branch_unknown": "Не удалось проверить, слита ли эта ветка. При её удалении коммиты могут быть потеряны.",
+    "desktop_worktree_branch_base": "Это базовая ветка",
+    "desktop_worktree_remove_action": "Удалить Worktree",
+    "desktop_worktree_stranded_warning": "Коммиты без ветки могут быть потеряны",
+    "desktop_worktree_uncommitted_warning": "Незакоммиченные изменения будут потеряны",
+    "desktop_worktree_detached_warning": "Коммиты без ветки могут быть потеряны",
+    "desktop_worktree_linked_archive": "Связанные чаты и их ветки будут архивированы",
+    "desktop_worktree_skip_running": "Worktrees с работающими чатами будут пропущены",
+    "desktop_worktree_changes_lost": [
+        {
+            "declarations": ["input count", "local category = count: plural"],
+            "selectors": ["category"],
+            "match": {
+                "category=one": "Будет потеряно {count} незакоммиченное изменение",
+                "category=few": "Будут потеряны {count} незакоммиченных изменения",
+                "category=many": "Будут потеряны {count} незакоммиченных изменений",
+                "category=*": "Будут потеряны {count} незакоммиченного изменения"
+            }
+        }
+    ],
+    "desktop_worktree_removed_count": [
+        {
+            "declarations": ["input count", "local category = count: plural"],
+            "selectors": ["category"],
+            "match": {
+                "category=one": "Удалён {count} Worktree",
+                "category=few": "Удалено {count} Worktrees",
+                "category=many": "Удалено {count} Worktrees",
+                "category=*": "Удалено {count} Worktrees"
+            }
+        }
+    ],
+    "desktop_git_discard_rename": "Переименование будет отменено, файл вернётся к состоянию последнего коммита",
+    "desktop_git_discard_restore_version": "Файл вернётся к состоянию последнего коммита",
+    "desktop_git_request_creating": "Создание {request}",
+    "desktop_git_request_existing": "Для этой ветки уже есть {request}",
+    "desktop_git_request_created": "{request} создан",
+    "desktop_git_request_open": "Открыть {request}",
+    "desktop_git_request_create_failed": "Не удалось создать {request}",
+    "desktop_git_request_create_at": "Создать {request} на {site}",
+    "desktop_git_request_open_to_create": "Открыть {site}, чтобы создать {request}",
+    "desktop_git_request_commits": "В {request} войдут {commits}",
+    "desktop_git_request_stop_generation": "Остановить генерацию {request}",
+    "desktop_git_request_generate": "Сгенерировать {request}",
+    "desktop_git_request_ai_help": "ИИ напишет заголовок и описание и создаст {request}",
+    "desktop_git_request_more": "Дополнительные действия с {request}",
+    "desktop_git_request_actions": "Действия с {request}",
+    "desktop_git_branch_requests": "{request} для ветки",
+    "desktop_git_requests_list": "Список {request}",
+    "desktop_git_branch_archived_requests": "Архивные {request}",
+    "desktop_git_init_folder": "Превратить эту папку в репозиторий Git",
+    "desktop_git_create_repo_to_publish": "Создать репозиторий на GitHub и опубликовать эту ветку",
+    "desktop_git_add_origin_for_sync": "Добавить удалённый репозиторий origin для синхронизации",
+    "desktop_git_delete_branch_failed": "Не удалось удалить ветку",
+    "desktop_git_updated_sync_verify_failed": "Локальная ветка обновлена. Не удалось проверить её перед синхронизацией.",
+    "desktop_git_wait_for_current_operation": "Дождитесь завершения текущей операции Git",
+    "desktop_git_updated_sync_failed": "Локальные изменения сохранены. Не удалось синхронизировать: {reason}",
+    "desktop_reference_folder_missing": "В Space больше нет папки со ссылкой на {noun}",
+    "desktop_reference_elsewhere": "{noun} находится в другой папке Space",
+    "desktop_reference_missing_worktree": "В этом Worktree отсутствует {noun}",
+    "desktop_reference_missing_disk": "На диске отсутствует {noun}",
+    "desktop_reference_noun_folder": "папка",
+    "desktop_reference_noun_file": "файл",
+    "desktop_git_publish_title": "Опубликовать репозиторий",
+    "desktop_git_publish_account": "Учётная запись",
+    "desktop_git_publish_private": "Оставить этот код приватным",
+    "desktop_git_publish_organization": "Организация",
+    "desktop_git_publish_destination": "Назначение",
+    "desktop_git_publish_group": "Группа",
+    "desktop_git_publish_loading": "Загрузка учётной записи GitHub…",
+    "desktop_git_publish_loadinggitlab": "Загрузка учётной записи GitLab…",
+    "desktop_git_publish_accountfailedgitlab": "Не удалось прочитать учётную запись GitLab",
+    "desktop_git_publish_noghhint": "Установите CLI в настройках, затем опубликуйте репозиторий",
+    "desktop_git_publish_notsignedinhint": "Войдите в настройках, затем опубликуйте репозиторий",
+    "desktop_git_publish_opensettings": "Открыть настройки",
+    "desktop_git_publish_accountfailed": "Не удалось прочитать учётную запись GitHub",
+    "desktop_git_publish_createdhint": "Нажмите «Опубликовать ветку» в боковой панели, чтобы отправить ветку в этот репозиторий",
+    "desktop_git_create_action": "Создать репозиторий",
+    "desktop_git_create_running": "Создание репозитория",
+    "desktop_git_create_line": "На main, с первым коммитом",
+    "desktop_git_create_failed": "Не удалось создать репозиторий",
+    "desktop_git_publish_sync_action": "Опубликовать репозиторий",
+    "desktop_git_publish_sync_line": "Опубликовать этот репозиторий на GitHub",
+    "desktop_git_publish_glab_not_signed_in": "В GitLab CLI не выполнен вход на {host}",
+    "desktop_the_daemon_cannot_be_reached": "Не удалось подключиться к демону",
+    "desktop_couldn_t_check_the_files_without_a_project_select_a_project_and_try_again": "Не удалось проверить файлы без проекта. Выберите проект и повторите попытку.",
+    "desktop_couldn_t_fork_the_chat": "Не удалось создать ответвление чата",
+    "desktop_couldn_t_save_the_recovered_message_press_send_to_try_again": "Не удалось сохранить восстановленное сообщение. Нажмите «Отправить», чтобы повторить попытку.",
+    "desktop_couldn_t_complete_the_send_press_send_to_try_again": "Не удалось завершить отправку. Нажмите «Отправить», чтобы повторить попытку.",
+    "desktop_couldn_t_check_the_browser_comments_so_the_message_was_not_sent_send_it_again": "Не удалось проверить комментарии браузера, поэтому сообщение не отправлено. Отправьте его снова.",
+    "desktop_couldn_t_save_the_message_before_sending_it_so_it_stays_in_the_box": "Не удалось сохранить сообщение перед отправкой, поэтому оно осталось в поле ввода",
+    "desktop_the_message_was_sent_but_its_draft_couldn_t_be_closed_press_send_to_finish": "Сообщение отправлено, но не удалось закрыть черновик. Нажмите «Отправить», чтобы завершить.",
+    "desktop_couldn_t_download_chat": "Не удалось скачать чат",
+    "desktop_there_is_nothing_to_hand_off_yet_the_chat_has_no_messages": "Пока нечего передавать: в чате нет сообщений",
+    "desktop_that_answer_is_no_longer_in_the_conversation": "Этого ответа больше нет в беседе",
+    "desktop_multiple_drafts_use_this_location_finish_or_move_one_before_handing_off": "Несколько черновиков используют это расположение. Завершите или переместите один перед передачей",
+    "desktop_finish_sending_the_existing_draft_before_handing_off": "Завершите отправку текущего черновика перед передачей",
+    "desktop_draft_could_not_be_saved_reloading_may_restore_older_content_or_lose_changes": "Не удалось сохранить черновик; перезагрузка может восстановить старое содержимое или потерять изменения",
+    "desktop_the_message_is_no_longer_available": "Сообщение больше недоступно",
+    "desktop_couldn_t_edit_the_message": "Не удалось изменить сообщение",
+    "desktop_this_draft_contains_comments_or_a_capture_from_another_window": "Этот черновик содержит комментарии или снимок из другого окна",
+    "desktop_the_chat_for_this_draft_no_longer_exists": "Чат этого черновика больше не существует",
+    "desktop_this_draft_was_started_in_another_window": "Этот черновик создан в другом окне",
+    "desktop_could_not_check_the_draft_try_again": "Не удалось проверить черновик; повторите попытку",
+    "desktop_could_not_delete_draft_try_again": "Не удалось удалить черновик; повторите попытку",
+    "desktop_needs_git_first": "Сначала нужен Git",
+    "desktop_needs_gitlab_cli_first": "Сначала нужен GitLab CLI",
+    "desktop_signed_in": "Вход выполнен",
+    "desktop_sign_in_status_unavailable": "Статус входа недоступен",
+    "desktop_not_signed_in": "Вход не выполнен",
+    "desktop_could_not_tell_who_is_signed_in": "Не удалось определить, кто вошёл",
+    "desktop_program_not_found": "Программа не найдена",
+    "desktop_not_installed_turn_on_to_install": "Не установлено, включите для установки",
+    "desktop_needs_bun_to_start": "Для запуска нужен Bun",
+    "desktop_turned_off_in_clowdy": "Отключено в Clowdy",
+    "desktop_update_did_not_finish": "Обновление не завершено",
+    "desktop_installation_did_not_finish": "Установка не завершена",
+    "desktop_make_main_folder": "Сделать основной папкой",
+    "desktop_remove_folder": "Удалить папку",
+    "desktop_edit_ai_member": "Изменить ИИ-участника",
+    "desktop_add_ai_member": "Добавить ИИ-участника",
+    "desktop_configure_new_worktrees_created_from_this_folder": "Настройте новые Worktree, создаваемые из этой папки",
+    "desktop_default_branch": "Ветка по умолчанию",
+    "desktop_skills_from_this_computer": "Навыки с этого компьютера",
+    "desktop_no_global_skills_found": "Глобальные навыки не найдены",
+    "desktop_couldn_t_check_briefback_installation_try_again": "Не удалось проверить установку Briefback. Повторите попытку",
+    "desktop_reinstall_briefback": "Переустановить Briefback",
+    "desktop_update_briefback": "Обновить Briefback",
+    "desktop_install_briefback": "Установить Briefback",
+    "desktop_briefback_goes_in_agents_skills_and_claude_skills_replacing_any_copy_already_there": "Briefback устанавливается в ~/.agents/skills и ~/.claude/skills, заменяя существующие копии",
+    "desktop_briefback_installation_is_already_running": "Установка Briefback уже выполняется",
+    "desktop_installing_briefback": "Установка Briefback",
+    "desktop_briefback_is_ready": "Briefback готов",
+    "desktop_couldn_t_remove_the_model": "Не удалось удалить модель",
+    "desktop_view_name": "Просмотреть {name}",
+    "desktop_recorded_at_time": "Записано в {time}",
+    "desktop_open_name": "Открыть {name}",
+    "desktop_switched_to_branch": "Переключено на {branch}",
+    "desktop_thread_in_another_chat_name": "Поток в другом чате: {name}",
+    "desktop_connecting_name": "Подключение {name}…",
+    "desktop_actions_of_name": "Действия для {name}",
+    "desktop_runs_on_name": "Выполняется на {name}",
+    "desktop_replying_to_name": "Ответ на {name}",
+    "desktop_could_not_copy_name": "Не удалось скопировать {name}",
+    "desktop_signed_in_as_login": "Вход выполнен как @{login}",
+    "desktop_remove_name": "Удалить {name}?",
+    "desktop_sign_in_to_name": "Войти в {name}",
+    "desktop_edit_name": "Изменить {name}",
+    "desktop_install_name": "Установить {name}",
+    "desktop_line_number_is_not_key_value": "Строка {number} не соответствует формату KEY=VALUE",
+    "desktop_viewed_image_file_name": "просмотренное изображение",
+    "desktop_workspace_file_name": "рабочая область",
+    "desktop_branches_of_new_worktrees_are_named_like_prefix_feature": "Ветки новых Worktree называются {prefix}/feature",
+    "desktop_description_providers_have_different_saved_choices_until_you_change_this_switch": "{description}. У провайдеров сохранены разные настройки, пока вы не измените этот переключатель.",
+    "desktop_the_main_worktree_changes_to_branch_when_the_chat_starts": "Основной Worktree переключится на {branch} при запуске чата",
+    "desktop_open_commit_subject_in_changes": "Открыть коммит {subject} в изменениях",
+    "desktop_use_provider_default_name": "Использовать настройки провайдера по умолчанию, {name}",
+    "desktop_context_usage_usage": "Использование контекста, {usage}",
+    "desktop_the_conversation_could_not_be_loaded_detail": "Не удалось загрузить беседу{detail}",
+    "desktop_this_chat_ran_on_engine_which_clowdy_no_longer_has": "Этот чат выполнялся на «{engine}», которого больше нет в Clowdy",
+    "desktop_name_needs_bun_to_start": "Для запуска {name} нужен Bun",
+    "desktop_couldn_t_read_name_as_a_picture": "Не удалось прочитать {name} как изображение",
+    "desktop_make_name_the_main_folder": "Сделать {name} основной папкой?",
+    "desktop_rename_name": "Переименовать {name}",
+    "desktop_worktree_setup_for_name": "Настройка Worktree для {name}",
+    "desktop_would_you_like_to_install_name": "Установить {name}?",
+    "desktop_use_name_in_clowdy": "Использовать {name} в Clowdy",
+    "desktop_skills_could_not_be_loaded_error": "Не удалось загрузить навыки: {error}",
+    "desktop_skills_from_name": "Навыки из {name}",
+    "desktop_no_skills_found_in_name": "Навыки в {name} не найдены",
+    "desktop_github_could_not_be_checked_error": "Не удалось проверить GitHub. {error}",
+    "desktop_gitlab_could_not_be_checked_error": "Не удалось проверить GitLab. {error}",
+    "desktop_the_agents_could_not_be_loaded_error": "Не удалось загрузить агентов. {error}",
+    "desktop_the_agents_could_not_be_read_again_so_what_is_shown_may_be_out_of_date_error": "Не удалось повторно прочитать агентов, поэтому данные могут устареть. {error}",
+    "desktop_show_completed_threads": "Показывать завершённые потоки",
+    "desktop_keeps_finished_delegated_work_in_the_chat_list": "Сохраняет завершённую делегированную работу в списке чатов",
+    "desktop_expand_working_threads": "Разворачивать работающие потоки",
+    "desktop_shows_ongoing_delegated_work_under_collapsed_chats": "Показывает текущую делегированную работу под свёрнутыми чатами",
+    "desktop_show_unused_worktrees": "Показывать неиспользуемые Worktree",
+    "desktop_shows_worktrees_without_chats_in_the_list": "Показывает Worktree без чатов в списке",
+    "desktop_last_used": "Последний выбор",
+    "desktop_name_unavailable": "{name} (недоступен)",
+    "desktop_preparing_space_on_name": "Подготовка Space на {name}…",
+    "desktop_where_it_runs_worktree_detail": "Место выполнения: Worktree, {detail}",
+    "desktop_detached_at_name": "отсоединено на {name}",
+    "desktop_branch_name": "ветка {name}",
+    "desktop_from_base": "от {base}",
+    "desktop_where_it_runs_new_worktree_detail": "Место выполнения: новый Worktree{detail}",
+    "desktop_switching_to": "Переключение на",
+    "desktop_switch_to": "Переключить на",
+    "desktop_where_it_runs_main_worktree_detail": "Место выполнения: основной Worktree{detail}",
+    "desktop_open_path_in_changes_detail": "Открыть {path} в изменениях, {detail}",
+    "desktop_reference_searching": "Поиск…",
+    "desktop_reference_search_failed": "Не удалось выполнить поиск по файлам",
+    "desktop_worktree_from_branch": "От {branch}",
+    "desktop_worktree_start_from_branch": "Начать с ветки: {branch}",
+    "desktop_project_icon_too_large": "Размер файла {file} превышает {size} МБ",
+    "desktop_reasoning_level_none": "Без рассуждений",
+    "desktop_reasoning_level_minimal": "Минимальный",
+    "desktop_reasoning_level_low": "Низкий",
+    "desktop_reasoning_level_medium": "Средний",
+    "desktop_reasoning_level_high": "Высокий",
+    "desktop_reasoning_level_extra_high": "Очень высокий",
+    "desktop_reasoning_level_max": "Максимальный",
+    "desktop_reasoning_level_ultra": "Ультра",
+    "desktop_tool_verb_browser": "Используется браузер",
+    "desktop_tool_verb_workspace_preparing": "Подготовка рабочей области",
+    "desktop_tool_verb_workspace_prepare": "Подготовить рабочую область",
+    "desktop_tool_verb_workspace_prepared": "Рабочая область подготовлена",
+    "desktop_tool_verb_call": "Вызов",
+    "desktop_tool_verb_read_file": "Чтение файла",
+    "desktop_tool_verb_write_file": "Запись файла",
+    "desktop_tool_verb_edit_file": "Редактирование файла",
+    "desktop_tool_verb_fetch_page": "Загрузка страницы",
+    "desktop_tool_verb_list_resources": "Получение списка ресурсов",
+    "desktop_tool_verb_read_resource": "Чтение ресурса",
+    "desktop_tool_verb_search_tools": "Поиск инструментов",
+    "desktop_tool_verb_use_skill": "Используется навык",
+    "desktop_tool_verb_stop_task": "Остановка задачи",
+    "desktop_tool_verb_remove_file": "Удаление файла",
+    "desktop_tool_verb_move_file": "Перемещение файла",
+    "desktop_tool_verb_create_folder": "Создание папки",
+    "desktop_tool_verb_find_files": "Поиск файлов",
+    "desktop_tool_verb_generic": "Инструмент",
+    "desktop_tool_activity_call": "Вызов",
+    "desktop_tool_activity_read_file": "Чтение",
+    "desktop_tool_activity_write_file": "Запись",
+    "desktop_tool_activity_edit_file": "Редактирование",
+    "desktop_tool_activity_find_files": "Поиск",
+    "desktop_agent_exploring": "Исследование",
+    "desktop_agent_planning": "Планирование",
+    "desktop_agent_verifying": "Проверка",
+    "desktop_agent_named": "Агент {name}",
+    "desktop_agent_running": "Агент работает",
+    "desktop_agent_running_named": "Работает {agent}",
+    "desktop_tool_running_target": "Выполняется {target}",
+    "desktop_tool_running_a_command": "Выполняется команда",
+    "desktop_tool_using_name": "Используется {tool}",
+    "desktop_tool_activity_target": "{activity} {target}",
+    "desktop_agent_finishing_reply": "Завершение ответа",
+    "desktop_agent_starting": "Запуск…",
+    "desktop_background_monitor": "Мониторинг: {title}",
+    "desktop_background_wakeup": "Пробуждение: {title}",
+    "desktop_background_task": "Задача: {title}",
+    "desktop_background_subagent": "Субагент: {title}",
+    "desktop_background_command": "Команда: {title}",
+    "desktop_activity_task_created": "Задача создана",
+    "desktop_activity_task_linked": "Задача связана",
+    "desktop_activity_task_read": "Задача прочитана",
+    "desktop_activity_task_comments_read": "Комментарии к задаче прочитаны",
+    "desktop_activity_task_commented": "Добавлен комментарий к задаче",
+    "desktop_activity_task_updated": "Задача обновлена",
+    "desktop_activity_task_location_added": "Добавлено расположение задачи",
+    "desktop_activity_task_location_updated": "Расположение задачи обновлено",
+    "desktop_activity_task_location_removed": "Расположение задачи удалено",
+    "desktop_activity_tasks_archived": "Задачи архивированы",
+    "desktop_activity_tasks_archived_none": "Задачи не архивированы",
+    "desktop_activity_tasks_restored": "Задачи восстановлены",
+    "desktop_activity_tasks_restored_none": "Задачи не восстановлены",
+    "desktop_activity_task_status_set": "установлен статус {status}",
+    "desktop_activity_task_location_id": "Расположение: {id}",
+    "desktop_activity_workflow_queued": "Процесс поставлен в очередь",
+    "desktop_activity_workflow_started": "Процесс запущен",
+    "desktop_activity_workflow_stopped": "Процесс остановлен",
+    "desktop_activity_workflow_validated": "Процесс проверен",
+    "desktop_activity_workflow_validation_failed": "При проверке процесса найдены ошибки",
+    "desktop_activity_workflow_not_stopped": "Процесс не остановлен",
+    "desktop_activity_workflow_status_read": "Статус процесса прочитан",
+    "desktop_activity_workflow_history_read": "История процесса прочитана",
+    "desktop_activity_calls": "Вызовы",
+    "desktop_activity_error_named": "Ошибка: {error}",
+    "desktop_activity_tasks_listed": [
+        {
+            "declarations": ["input count", "local category = count: plural"],
+            "selectors": ["category"],
+            "match": {
+                "category=one": "Перечислено {count} задача",
+                "category=few": "Перечислено {count} задачи",
+                "category=*": "Перечислено {count} задач"
+            }
+        }
+    ],
+    "desktop_activity_tasks_listed_total": "Перечислено {count} из {total} задач",
+    "desktop_activity_chats_listed": [
+        {
+            "declarations": ["input count", "local category = count: plural"],
+            "selectors": ["category"],
+            "match": {
+                "category=one": "Найдено {count} чат",
+                "category=few": "Найдено {count} чата",
+                "category=*": "Найдено {count} чатов"
+            }
+        }
+    ],
+    "desktop_activity_chats_listed_total": "Найдено {count} из {total} чатов",
+    "desktop_activity_runs_listed": [
+        {
+            "declarations": ["input count", "local category = count: plural"],
+            "selectors": ["category"],
+            "match": {
+                "category=one": "Перечислено {count} процесс",
+                "category=few": "Перечислено {count} процесса",
+                "category=*": "Перечислено {count} процессов"
+            }
+        }
+    ],
+    "desktop_activity_runs_listed_total": "Перечислено {count} из {total} процессов",
+    "desktop_activity_in_background": "В фоновом режиме: {items}",
+    "desktop_activity_task_category_counts": "Задачи в области по категориям",
+    "desktop_activity_task_archived_count": "Архивные задачи: {count}",
+    "desktop_activity_list_on_page": "{summary} на этой странице",
+    "desktop_activity_text_truncated_count": "Текст сокращён (всего символов: {count})",
+    "desktop_activity_text_truncated": "Текст сокращён",
+    "desktop_tool_group_thread_spawn": [
+        {
+            "declarations": ["input count", "local category = count: plural"],
+            "selectors": ["category"],
+            "match": {
+                "category=one": "запустил {count} ветку",
+                "category=few": "запустил {count} ветки",
+                "category=*": "запустил {count} веток"
+            }
+        }
+    ],
+    "desktop_tool_group_thread_tell": [
+        {
+            "declarations": ["input count", "local category = count: plural"],
+            "selectors": ["category"],
+            "match": {
+                "category=one": "отправил сообщения в {count} ветку",
+                "category=few": "отправил сообщения в {count} ветки",
+                "category=*": "отправил сообщения в {count} веток"
+            }
+        }
+    ],
+    "desktop_tool_group_thread_stop": [
+        {
+            "declarations": ["input count", "local category = count: plural"],
+            "selectors": ["category"],
+            "match": {
+                "category=one": "остановил {count} ветку",
+                "category=few": "остановил {count} ветки",
+                "category=*": "остановил {count} веток"
+            }
+        }
+    ],
+    "desktop_tool_group_thread_wait": [
+        {
+            "declarations": ["input count", "local category = count: plural"],
+            "selectors": ["category"],
+            "match": {
+                "category=one": "дождался {count} ветку",
+                "category=few": "дождался {count} ветки",
+                "category=*": "дождался {count} веток"
+            }
+        }
+    ],
+    "desktop_tool_group_thread_output": [
+        {
+            "declarations": ["input count", "local category = count: plural"],
+            "selectors": ["category"],
+            "match": {
+                "category=one": "прочитал {count} ветку",
+                "category=few": "прочитал {count} ветки",
+                "category=*": "прочитал {count} веток"
+            }
+        }
+    ],
+    "desktop_tool_group_thread_list": [
+        {
+            "declarations": ["input count", "local category = count: plural"],
+            "selectors": ["category"],
+            "match": {
+                "category=one": "перечислил {count} ветку",
+                "category=few": "перечислил {count} ветки",
+                "category=*": "перечислил {count} веток"
+            }
+        }
+    ],
+    "desktop_tool_group_thread_fallback": [
+        {
+            "declarations": ["input count", "local category = count: plural"],
+            "selectors": ["category"],
+            "match": {
+                "category=one": "использовал {count} ветку",
+                "category=few": "использовал {count} ветки",
+                "category=*": "использовал {count} веток"
+            }
+        }
+    ],
+    "desktop_tool_group_task_create": [
+        {
+            "declarations": ["input count", "local category = count: plural"],
+            "selectors": ["category"],
+            "match": {
+                "category=one": "создал {count} задачу",
+                "category=few": "создал {count} задачи",
+                "category=*": "создал {count} задач"
+            }
+        }
+    ],
+    "desktop_tool_group_task_update": [
+        {
+            "declarations": ["input count", "local category = count: plural"],
+            "selectors": ["category"],
+            "match": {
+                "category=one": "обновил {count} задачу",
+                "category=few": "обновил {count} задачи",
+                "category=*": "обновил {count} задач"
+            }
+        }
+    ],
+    "desktop_tool_group_task_comment": [
+        {
+            "declarations": ["input count", "local category = count: plural"],
+            "selectors": ["category"],
+            "match": {
+                "category=one": "прокомментировал {count} задачу",
+                "category=few": "прокомментировал {count} задачи",
+                "category=*": "прокомментировал {count} задач"
+            }
+        }
+    ],
+    "desktop_tool_group_task_link": [
+        {
+            "declarations": ["input count", "local category = count: plural"],
+            "selectors": ["category"],
+            "match": {
+                "category=one": "связал {count} задачу",
+                "category=few": "связал {count} задачи",
+                "category=*": "связал {count} задач"
+            }
+        }
+    ],
+    "desktop_tool_group_task_archive": [
+        {
+            "declarations": ["input count", "local category = count: plural"],
+            "selectors": ["category"],
+            "match": {
+                "category=one": "архивировал {count} задачу",
+                "category=few": "архивировал {count} задачи",
+                "category=*": "архивировал {count} задач"
+            }
+        }
+    ],
+    "desktop_tool_group_task_unarchive": [
+        {
+            "declarations": ["input count", "local category = count: plural"],
+            "selectors": ["category"],
+            "match": {
+                "category=one": "восстановил {count} задачу",
+                "category=few": "восстановил {count} задачи",
+                "category=*": "восстановил {count} задач"
+            }
+        }
+    ],
+    "desktop_tool_group_task_get": [
+        {
+            "declarations": ["input count", "local category = count: plural"],
+            "selectors": ["category"],
+            "match": {
+                "category=one": "прочитал {count} задачу",
+                "category=few": "прочитал {count} задачи",
+                "category=*": "прочитал {count} задач"
+            }
+        }
+    ],
+    "desktop_tool_group_task_list": [
+        {
+            "declarations": ["input count", "local category = count: plural"],
+            "selectors": ["category"],
+            "match": {
+                "category=one": "перечислил {count} задачу",
+                "category=few": "перечислил {count} задачи",
+                "category=*": "перечислил {count} задач"
+            }
+        }
+    ],
+    "desktop_tool_group_task_fallback": [
+        {
+            "declarations": ["input count", "local category = count: plural"],
+            "selectors": ["category"],
+            "match": {
+                "category=one": "использовал {count} задачу",
+                "category=few": "использовал {count} задачи",
+                "category=*": "использовал {count} задач"
+            }
+        }
+    ],
+    "desktop_tool_group_chat_read": [
+        {
+            "declarations": ["input count", "local category = count: plural"],
+            "selectors": ["category"],
+            "match": {
+                "category=one": "прочитал {count} чат",
+                "category=few": "прочитал {count} чата",
+                "category=*": "прочитал {count} чатов"
+            }
+        }
+    ],
+    "desktop_tool_group_chat_fallback": [
+        {
+            "declarations": ["input count", "local category = count: plural"],
+            "selectors": ["category"],
+            "match": {
+                "category=one": "использовал {count} чат",
+                "category=few": "использовал {count} чата",
+                "category=*": "использовал {count} чатов"
+            }
+        }
+    ],
+    "desktop_tool_group_workflow_run": [
+        {
+            "declarations": ["input count", "local category = count: plural"],
+            "selectors": ["category"],
+            "match": {
+                "category=one": "выполнил {count} процесс",
+                "category=few": "выполнил {count} процесса",
+                "category=*": "выполнил {count} процессов"
+            }
+        }
+    ],
+    "desktop_tool_group_workflow_validate": [
+        {
+            "declarations": ["input count", "local category = count: plural"],
+            "selectors": ["category"],
+            "match": {
+                "category=one": "проверил {count} процесс",
+                "category=few": "проверил {count} процесса",
+                "category=*": "проверил {count} процессов"
+            }
+        }
+    ],
+    "desktop_tool_group_workflow_stop": [
+        {
+            "declarations": ["input count", "local category = count: plural"],
+            "selectors": ["category"],
+            "match": {
+                "category=one": "остановил {count} процесс",
+                "category=few": "остановил {count} процесса",
+                "category=*": "остановил {count} процессов"
+            }
+        }
+    ],
+    "desktop_tool_group_workflow_status": [
+        {
+            "declarations": ["input count", "local category = count: plural"],
+            "selectors": ["category"],
+            "match": {
+                "category=one": "прочитал {count} процесс",
+                "category=few": "прочитал {count} процесса",
+                "category=*": "прочитал {count} процессов"
+            }
+        }
+    ],
+    "desktop_tool_group_workflow_list": [
+        {
+            "declarations": ["input count", "local category = count: plural"],
+            "selectors": ["category"],
+            "match": {
+                "category=one": "перечислил {count} процесс",
+                "category=few": "перечислил {count} процесса",
+                "category=*": "перечислил {count} процессов"
+            }
+        }
+    ],
+    "desktop_tool_group_workflow_fallback": [
+        {
+            "declarations": ["input count", "local category = count: plural"],
+            "selectors": ["category"],
+            "match": {
+                "category=one": "использовал {count} процесс",
+                "category=few": "использовал {count} процесса",
+                "category=*": "использовал {count} процессов"
+            }
+        }
+    ],
+    "desktop_tool_group_used_clowdy": "использовал Clowdy",
+    "desktop_git_branch_held": "Активна в {place}",
+    "desktop_git_branch_main_worktree": "основном worktree",
+    "desktop_git_branch_recent": "Недавние",
+    "desktop_git_branch_other": "Другие ветки",
+    "desktop_git_branch_default": "Ветка по умолчанию",
+    "desktop_git_branch_default_named": "Ветка по умолчанию ({name})",
+    "desktop_git_branch_current": "Текущая ветка",
+    "desktop_git_branch_current_named": "Текущая ветка ({name})",
+    "desktop_git_branch_default_description": "Это ветка репозитория по умолчанию. Выберите её, чтобы начать работу независимо от текущей ветки.",
+    "desktop_git_branch_current_description": "Эта ветка сейчас активна. Выберите её, чтобы продолжить начатую в ней работу.",
+    "desktop_git_pull_request_closed": "Закрыт",
+    "desktop_git_change_modified": "Изменён",
+    "desktop_git_change_deleted": "Удалён",
+    "desktop_git_change_renamed": "Переименован",
+    "desktop_git_change_type_changed": "Изменён тип",
+    "desktop_git_change_conflicted": "Есть конфликт",
+    "desktop_git_access_install_glab": "Установите glab, чтобы видеть запросы на слияние",
+    "desktop_git_access_sign_in_glab": "Войдите через glab",
+    "desktop_git_access_install_gh": "Установите gh, чтобы видеть пул-реквесты",
+    "desktop_git_access_sign_in_gh": "Войдите через gh",
+    "desktop_git_access_grant_github": "Предоставьте доступ к GitHub",
+    "desktop_git_access_settings_install_gitlab": "Открывает настройки для установки GitLab CLI",
+    "desktop_git_access_settings_install_github": "Открывает настройки для установки GitHub CLI",
+    "desktop_git_access_settings_sign_in_github": "Открывает настройки для входа в GitHub",
+    "desktop_git_access_grant_repository": "Предоставьте приложению Clowdy для GitHub доступ к этому репозиторию",
+    "desktop_git_access_settings_sign_in_named": "Открывает настройки для входа в {host}",
+    "desktop_git_github_identity_named": "Учётная запись GitHub: {label}",
+    "desktop_git_github_identity_local": "Git и gh на этом компьютере",
+    "desktop_git_github_identity_choose": "Выберите учётную запись",
+    "desktop_git_github_grant_empty": "нет разрешений",
+    "desktop_git_github_grant_summary": "{repository}: {operations}",
+    "desktop_git_github_fetch": "Получение изменений",
+    "desktop_git_github_push": "Отправка изменений",
+    "desktop_git_github_create_pull_request": "Пул-реквесты",
+    "desktop_git_github_personal": "Ваша учётная запись GitHub",
+    "desktop_git_github_team": "Приложение команды для GitHub",
+    "desktop_git_stage_ahead": [
+        {
+            "declarations": ["input count", "input base", "local category = count: plural"],
+            "selectors": ["category"],
+            "match": {
+                "category=one": "Коммит вне {base}: {count}",
+                "category=few": "Коммита вне {base}: {count}",
+                "category=*": "Коммитов вне {base}: {count}"
+            }
+        }
+    ],
+    "desktop_git_stage_uncommitted": [
+        {
+            "declarations": ["input count", "input suffix", "local category = count: plural"],
+            "selectors": ["category"],
+            "match": {
+                "category=one": "{count}{suffix} файл без коммита",
+                "category=few": "{count}{suffix} файла без коммита",
+                "category=*": "{count}{suffix} файлов без коммита"
+            }
+        }
+    ],
+    "desktop_git_stage_merge_conflicts": "При слиянии возникли конфликты",
+    "desktop_git_stage_rebase_paused": "Перебазирование приостановлено",
+    "desktop_git_stage_checks_failed": "Проверки для №{number} не проходят",
+    "desktop_git_stage_changes_requested": "Запрошены изменения для №{number}",
+    "desktop_git_stage_request_conflicts": "Пул-реквест №{number} конфликтует с {base}",
+    "desktop_git_stage_draft_pending": "Черновик пул-реквеста №{number}, идут проверки",
+    "desktop_git_stage_draft": "Черновик пул-реквеста №{number}",
+    "desktop_git_stage_open_pending": "Пул-реквест №{number} открыт, идут проверки",
+    "desktop_git_stage_open": "Пул-реквест №{number} открыт",
+    "desktop_git_stage_merged": "Пул-реквест №{number} влит",
+    "desktop_task_undo_updated": "{subject}: обновлено",
+    "desktop_task_undo_renamed": "{subject}: переименовано",
+    "desktop_task_undo_description": "{subject}: изменено описание",
+    "desktop_task_undo_dependencies": "{subject}: изменены зависимости",
+    "desktop_task_undo_parent": "{subject}: изменена родительская задача",
+    "desktop_task_undo_references": "{subject}: изменены ссылки",
+    "desktop_task_undo_labels": "{subject}: изменены метки",
+    "desktop_task_undo_assignee": "{subject}: изменён исполнитель",
+    "desktop_task_undo_priority": "{subject}: изменён приоритет",
+    "desktop_task_undo_estimate": "{subject}: изменена оценка",
+    "desktop_task_undo_moved_to": "{subject}: перемещено в {name}",
+    "desktop_task_undo_moved": "{subject}: перемещено",
+    "desktop_task_undo_undone": "Отменено: {label}",
+    "desktop_task_undo_stale": "{subject}: после этого были изменения, поэтому действие нельзя отменить",
+    "desktop_task_undo_stale_partial_one": "{subject}: последующие изменения сохранены",
+    "desktop_task_undo_stale_partial_many": "{subject}: последующие изменения сохранены",
+    "desktop_worktree_thread_count": [
+        {
+            "declarations": ["input count", "local category = count: plural"],
+            "selectors": ["category"],
+            "match": {
+                "category=one": "{count} ветка",
+                "category=few": "{count} ветки",
+                "category=*": "{count} веток"
+            }
+        }
+    ],
+    "desktop_worktree_archive_outside": [
+        {
+            "declarations": ["input count", "input subject", "local category = count: plural"],
+            "selectors": ["category"],
+            "match": {
+                "category=one": "Архивация: {subject}, из них {count} в другом worktree",
+                "category=*": "Архивация: {subject}, из них {count} в других worktrees"
+            }
+        }
+    ],
+    "desktop_worktree_delete_consequence": "Будет удалено навсегда: {subject}",
+    "desktop_worktree_archive_consequence": "Архивация: {subject}",
+    "desktop_worktree_chat_running": "Чат «{title}» ещё работает",
+    "desktop_worktree_origin_deletion_unconfirmed": "Не удалось подтвердить удаление в origin для операции {id}",
+    "desktop_worktree_delete_chat_permanently": "Удалить чат навсегда",
+    "desktop_worktree_delete_chats_permanently": "Удалить чаты навсегда",
+    "desktop_worktree_delete_thread_permanently": "Удалить ветку навсегда",
+    "desktop_worktree_delete_threads_permanently": "Удалить ветки навсегда",
+    "desktop_worktree_delete_chat_and_threads": "Удалить чат и его ветки навсегда",
+    "desktop_worktree_delete_chats_and_threads": "Удалить чаты и ветки навсегда",
+    "desktop_worktree_no_longer_listed": "Git больше не показывает этот worktree",
+    "desktop_worktree_linked_chats_changed": "Чаты, связанные с этим worktree, изменились. Попробуйте снова.",
+    "desktop_worktree_location_changed": "Расположение worktree изменилось. Закройте и снова откройте это окно.",
+    "desktop_worktree_verify_branch_failed": "Не удалось проверить коммит ветки",
+    "desktop_worktree_removal_target_changed": "Worktree изменился. Закройте и снова откройте окно.",
+    "desktop_worktree_removal_chats_changed": "Связанные чаты изменились. Попробуйте снова.",
+    "desktop_queue_browser_comment_count": [
+        {
+            "declarations": ["input count", "local category = count: plural"],
+            "selectors": ["category"],
+            "match": {
+                "category=one": "{count} комментарий браузера",
+                "category=few": "{count} комментария браузера",
+                "category=*": "{count} комментариев браузера"
+            }
+        }
+    ],
+    "desktop_queue_comment_with_text": "Комментарий {number}: {text}",
+    "desktop_queue_comment_number": "Комментарий {number}",
+    "desktop_queue_paused_stopped": "Очередь приостановлена после остановки агента. Чтобы продолжить, нажмите стрелку вверх рядом с сообщением.",
+    "desktop_queue_paused_failed": "Очередь приостановлена из-за ошибки ответа. Чтобы продолжить, нажмите стрелку вверх рядом с сообщением.",
+    "desktop_where_worktree_branch": "Место выполнения: Worktree, ветка {name}",
+    "desktop_where_main_worktree_switching": "Место выполнения: основной Worktree, переключается на ветку {branch}{detail}",
+    "desktop_where_main_worktree_switch": "Место выполнения: основной Worktree, переключить на ветку {branch}{detail}",
+    "desktop_remove_named_action": "Удалить {name}",
+    "desktop_worktree_finish_removal_named": "Завершить удаление worktree {name}",
+    "desktop_worktree_finish_removal": "Завершить удаление worktree",
+    "desktop_worktree_remove_record_named": "Удалить запись о worktree {name}",
+    "desktop_worktree_remove_named": "Удалить worktree {name}",
+    "desktop_worktree_reopen_after_failure": "{error}. Закройте и снова откройте это окно, чтобы повторить попытку.",
+    "desktop_worktree_at_path": "по пути {path}",
+    "desktop_worktree_removing_label": "Удаление worktree {name}",
+    "desktop_worktree_finished_removal_label": "Завершено удаление worktree {name}",
+    "desktop_worktree_removed_label": "Удалён worktree {name}",
+    "desktop_worktree_forgotten_note": "Git больше не показывает этот worktree. Оставшиеся файлы и ветка будут сохранены.",
+    "desktop_dictation_stop_and_submit_edit": "Остановить и отправить правку",
+    "desktop_dictation_stop_and_send": "Остановить и отправить",
+    "desktop_background_stop_monitor": "Остановить мониторинг: {title}",
+    "desktop_background_stop_wakeup": "Отменить пробуждение: {title}",
+    "desktop_background_stop_task": "Остановить задачу: {title}",
+    "desktop_background_stop_command": "Остановить команду: {title}"
 }

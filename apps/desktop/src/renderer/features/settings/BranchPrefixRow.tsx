@@ -19,7 +19,9 @@ export function BranchPrefixRow() {
     return (
         <SettingsLayout.Row
             title={m.desktop_settings_extra_branch_prefix()}
-            description={`Branches of new worktrees are named like ${branchPrefix.value}/feature`}
+            description={m.desktop_branches_of_new_worktrees_are_named_like_prefix_feature({
+                prefix: branchPrefix.value,
+            })}
             controlWidth
             footer={
                 problem && (

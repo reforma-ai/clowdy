@@ -24,7 +24,7 @@ export interface ReplyCardProps {
  */
 export function ReplyCard({ message, who, onRemove, onOpen, disabled }: ReplyCardProps) {
     return (
-        <div className={styles.card} role="group" aria-label={`Replying to ${who}`}>
+        <div className={styles.card} role="group" aria-label={m.desktop_replying_to_name({ name: who })}>
             <div className={styles.text}>
                 {onOpen ? (
                     <button

@@ -1,4 +1,5 @@
 import { toast } from '@clowdy/components/Toast';
+import * as m from '@clowdy/i18n/messages';
 import { when } from 'mobx';
 
 import { displayError } from '../../shared/i18nDaemon';
@@ -37,7 +38,7 @@ export async function forkChat({
     const result = await root.command({ type: 'chat.fork', chatId, itemId });
 
     if (!result.ok) {
-        toast.error({ message: displayError(result.error) || "Couldn't fork the chat" });
+        toast.error({ message: displayError(result.error) || m.desktop_couldn_t_fork_the_chat() });
 
         return false;
     }

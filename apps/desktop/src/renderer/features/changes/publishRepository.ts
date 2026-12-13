@@ -13,49 +13,79 @@ export const MAX_REPOSITORY_DESCRIPTION = 350;
 
 /** The words of the dialog that publishes a repository, in one place so the view and its tests say the same words. */
 export const PUBLISH_DIALOG_TEXT = {
-    title: 'Publish Repository',
-    publish: 'Publish Repository',
+    get title() {
+        return m.desktop_git_publish_title();
+    },
+    get publish() {
+        return m.desktop_git_publish_title();
+    },
     get cancel() {
         return m.common_cancel();
     },
-    account: 'Account',
+    get account() {
+        return m.desktop_git_publish_account();
+    },
     get name() {
         return m.desktop_settings_copy_name();
     },
     get description() {
         return m.desktop_workspace_description();
     },
-    private: 'Keep this code private',
-    organization: 'Organization',
+    get private() {
+        return m.desktop_git_publish_private();
+    },
+    get organization() {
+        return m.desktop_git_publish_organization();
+    },
     get noOrganization() {
         return m.desktop_settings_copy_none();
     },
-    destination: 'Destination',
-    group: 'Group',
+    get destination() {
+        return m.desktop_git_publish_destination();
+    },
+    get group() {
+        return m.desktop_git_publish_group();
+    },
     get noGroup() {
         return m.desktop_settings_copy_none();
     },
-    loading: 'Loading your GitHub account…',
-    loadingGitLab: 'Loading your GitLab account…',
+    get loading() {
+        return m.desktop_git_publish_loading();
+    },
+    get loadingGitLab() {
+        return m.desktop_git_publish_loadinggitlab();
+    },
     get noGlab() {
         return m.desktop_workspace_gitlab_cli_is_not_installed();
     },
-    notSignedInGitLab: (host: string) => `GitLab CLI is not signed in to ${host}`,
-    accountFailedGitLab: "Couldn't read your GitLab account",
+    notSignedInGitLab: (host: string) => m.desktop_git_publish_glab_not_signed_in({ host }),
+    get accountFailedGitLab() {
+        return m.desktop_git_publish_accountfailedgitlab();
+    },
     get noGh() {
         return m.desktop_workspace_github_cli_is_not_installed();
     },
-    noGhHint: 'Install it in Settings, then publish',
+    get noGhHint() {
+        return m.desktop_git_publish_noghhint();
+    },
     get notSignedIn() {
         return m.desktop_workspace_github_cli_is_not_signed_in();
     },
-    notSignedInHint: 'Sign in in Settings, then publish',
-    openSettings: 'Open Settings',
-    accountFailed: "Couldn't read your GitHub account",
+    get notSignedInHint() {
+        return m.desktop_git_publish_notsignedinhint();
+    },
+    get openSettings() {
+        return m.desktop_git_publish_opensettings();
+    },
+    get accountFailed() {
+        return m.desktop_git_publish_accountfailed();
+    },
     get retry() {
         return m.desktop_try_again();
     },
-    createdHint: 'Use Publish branch in the sidebar to send this branch to it',
+    get createdHint() {
+        return m.desktop_git_publish_createdhint();
+    },
 } as const;
 
 /** How the active account is shown in the dialog: GitHub Desktop's `@login - GitHub.com`. */

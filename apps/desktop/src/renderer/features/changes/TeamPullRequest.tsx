@@ -105,7 +105,7 @@ function PullRequestForm({
     return (
         <DialogLayout
             title={m.desktop_workspace_create_pull_request()}
-            description={`${head} into ${base} in ${repository} with the team GitHub App`}
+            description={m.desktop_git_team_pull_request({ head, base, repository })}
             onSubmit={() => {
                 if (!canSubmit) return;
                 modal.cancel();

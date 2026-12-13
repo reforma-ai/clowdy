@@ -779,7 +779,7 @@ export function Composer({
                     annotations,
                 })
             ) {
-                toast.error({ message: "Couldn't save the recovered message. Press Send to try again." });
+                toast.error({ message: m.desktop_couldn_t_save_the_recovered_message_press_send_to_try_again() });
                 return;
             }
             syncAnnotations();
@@ -837,7 +837,7 @@ export function Composer({
         try {
             await sendChecked(from, mod, pending, held, message);
         } catch {
-            toast.error({ message: "Couldn't complete the send. Press Send to try again." });
+            toast.error({ message: m.desktop_couldn_t_complete_the_send_press_send_to_try_again() });
         } finally {
             checkingKeys.current.delete(key);
             setCheckingRevision(current => current + 1);
@@ -892,7 +892,7 @@ export function Composer({
                 state = await refreshComments(key);
             } catch {
                 toast.error({
-                    message: "Couldn't check the browser comments, so the message was not sent. Send it again.",
+                    message: m.desktop_couldn_t_check_the_browser_comments_so_the_message_was_not_sent_send_it_again(),
                 });
                 return;
             }
@@ -960,7 +960,9 @@ export function Composer({
                     },
                 })
             ) {
-                toast.error({ message: "Couldn't save the message before sending it, so it stays in the box" });
+                toast.error({
+                    message: m.desktop_couldn_t_save_the_message_before_sending_it_so_it_stays_in_the_box(),
+                });
                 return;
             }
             syncDraft(key, emptyComposerDoc());
@@ -1004,7 +1006,9 @@ export function Composer({
             if (sendKey !== key) {
                 if (!setFiles(sendKey, [...filesOf(sendKey), ...filesOf(key)])) {
                     setDraftSending(sendKey, false);
-                    toast.error({ message: "Couldn't save the message before sending it, so it stays in the box" });
+                    toast.error({
+                        message: m.desktop_couldn_t_save_the_message_before_sending_it_so_it_stays_in_the_box(),
+                    });
                     return;
                 }
                 takeFiles(key);
@@ -1294,7 +1298,7 @@ export function Composer({
                     // The daemon took the message, but the page could not let go of the draft: it keeps the same request, which Send repeats without sending it twice.
                     entrance?.clearEntrances();
                     toast.error({
-                        message: "The message was sent, but its draft couldn't be closed. Press Send to finish.",
+                        message: m.desktop_the_message_was_sent_but_its_draft_couldn_t_be_closed_press_send_to_finish(),
                     });
                     return;
                 }
@@ -1513,7 +1517,7 @@ export function Composer({
                     file.source ??
                     (file.attachment && (await transport.getAttachment(source.projectId, file.attachment.id)));
                 if (!blob) {
-                    toast.error({ message: `Could not copy ${file.name}` });
+                    toast.error({ message: m.desktop_could_not_copy_name({ name: file.name }) });
                     return;
                 }
                 // The same composer can be reused for another chat while the source is being read.
@@ -1553,7 +1557,7 @@ export function Composer({
                     );
                 }
             } catch {
-                toast.error({ message: `Could not copy ${file.name}` });
+                toast.error({ message: m.desktop_could_not_copy_name({ name: file.name }) });
             }
         };
         void copy();
@@ -1734,12 +1738,7 @@ export function Composer({
 
                         {/* While the box dictates, its bar takes the place of the controls: attach, the model and Send come back when it ends. */}
                         {dictating ? (
-                            <DictationBar
-                                target={dictationTarget}
-                                sendLabel={
-                                    editMode ? m.desktop_conversation_submit_edit() : m.desktop_conversation_send()
-                                }
-                            />
+                            <DictationBar target={dictationTarget} isEditing={Boolean(editMode)} />
                         ) : (
                             <>
                                 <DictationError target={dictationTarget} />
@@ -1754,7 +1753,7 @@ export function Composer({
                                             >
                                                 {model.noProvider
                                                     ? m.desktop_conversation_set_up_a_provider()
-                                                    : `Sign in to ${agentName}`}
+                                                    : m.desktop_sign_in_to_name({ name: agentName })}
                                             </Button>
                                         )}
                                         <Button

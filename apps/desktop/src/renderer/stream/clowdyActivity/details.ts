@@ -43,7 +43,7 @@ function line(entry: unknown): string {
         edited && m.desktop_conversation_edited_value0({ value0: edited }),
         (typeof entry.parent === 'string' || isRecord(entry.parent)) &&
             m.desktop_conversation_parent_value0({ value0: references([entry.parent]) }),
-        entry.running === true && 'In progress',
+        entry.running === true && m.desktop_conversation_in_progress(),
         entry.done === false && m.desktop_conversation_incomplete(),
         entry.replayed === true && m.desktop_conversation_replayed(),
         typeof entry.attempts === 'number' &&
@@ -62,10 +62,10 @@ function line(entry: unknown): string {
             m.desktop_conversation_children_total_value0({ value0: entry.childrenTotal }),
         typeof entry.resumedFrom === 'string' &&
             m.desktop_conversation_resumed_from_value0({ value0: entry.resumedFrom }),
-        entry.archived === true && typeof entry.archivedAt !== 'string' && 'Archived',
+        entry.archived === true && typeof entry.archivedAt !== 'string' && m.desktop_conversation_archived(),
         typeof entry.archivedAt === 'string' && m.desktop_conversation_archived_value0({ value0: entry.archivedAt }),
         ...taskProgress(entry),
-        countLine('Calls', entry.calls),
+        countLine(m.desktop_activity_calls(), entry.calls),
         workflowAffiliation(entry),
         Array.isArray(entry.references) &&
             entry.references.length > 0 &&
@@ -74,7 +74,7 @@ function line(entry: unknown): string {
             entry.chats.length > 0 &&
             m.desktop_conversation_chats_value0({ value0: references(entry.chats) }),
         ...taskWork(entry, line),
-        isRecord(entry.workspace) && place(entry.workspace, 'Worktree'),
+        isRecord(entry.workspace) && place(entry.workspace, m.desktop_conversation_worktree()),
         ...taskRelations(entry),
         Array.isArray(entry.open) &&
             entry.open.length > 0 &&
@@ -120,7 +120,11 @@ export function content(value: Record<string, unknown>): string {
         if (isRecord(item) && typeof item.text !== 'string') throw new Error('Result needs the shell display');
         if (text) sections.push(text);
         if (isRecord(item) && item.truncated === true)
-            sections.push(`Truncated${typeof item.chars === 'number' ? ` (${item.chars} characters total)` : ''}`);
+            sections.push(
+                typeof item.chars === 'number'
+                    ? m.desktop_activity_text_truncated_count({ count: item.chars })
+                    : m.desktop_activity_text_truncated()
+            );
     }
     if (typeof value.description === 'string' && value.description.length > 0) sections.push(value.description);
     if (typeof value.notice === 'string' && value.notice.length > 0)

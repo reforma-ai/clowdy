@@ -117,7 +117,7 @@ export const SharedTaskChats = observer(function SharedTaskChats({
                                 tone="neutral"
                                 shape="pill"
                                 icon={<StatusDot tone={row.claim ? 'accent' : 'neutral'} />}
-                                title={row.claim ? 'Working on this task' : undefined}
+                                title={row.claim ? m.desktop_task_working() : undefined}
                             >
                                 {row.status}
                             </Chip>

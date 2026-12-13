@@ -217,7 +217,7 @@ function MembersSection({
                                             variant="ghost"
                                             size="sm"
                                             onPress={() => edit(member)}
-                                            aria-label={`Edit ${member.name}`}
+                                            aria-label={m.desktop_edit_name({ name: member.name })}
                                         >
                                             {m.desktop_settings_copy_edit()}
                                         </Button>
@@ -257,7 +257,7 @@ function MemberForm({ member, save }: { member?: AiMember; save: SaveMember }) {
     };
     return (
         <DialogLayout
-            title={member ? 'Edit AI member' : 'Add AI member'}
+            title={member ? m.desktop_edit_ai_member() : m.desktop_add_ai_member()}
             onSubmit={() => void submit(draft)}
             actions={
                 <>

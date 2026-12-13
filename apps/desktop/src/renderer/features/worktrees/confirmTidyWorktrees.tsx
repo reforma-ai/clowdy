@@ -123,12 +123,11 @@ function TidyConfirmation({
     const label = m.desktop_workspace_remove_worktree_count({ count: previews.length });
     const warnings = [
         previews.some(({ row }) => !row.missing && (row.changes > 0 || row.submodules)) &&
-            'Uncommitted changes will be lost',
-        previews.some(({ row }) => removalPlan(row).stranded) && 'Detached commits may be lost',
+            m.desktop_worktree_uncommitted_warning(),
+        previews.some(({ row }) => removalPlan(row).stranded) && m.desktop_worktree_detached_warning(),
         previews.some(({ chats }) => chats.affected.some(chat => chat.archivedAt === undefined)) &&
-            'Linked chats and their threads will be archived',
-        previews.some(({ row, chats }) => row.active || chats.blocker) &&
-            'Worktrees with running chats will be skipped',
+            m.desktop_worktree_linked_archive(),
+        previews.some(({ row, chats }) => row.active || chats.blocker) && m.desktop_worktree_skip_running(),
     ].filter(Boolean);
     return (
         <ConfirmModalContent
@@ -366,7 +365,7 @@ export function confirmTidyWorktrees({
                             });
                         } else if (removed) {
                             toast.success({
-                                message: `Removed ${removed} ${removed === 1 ? 'worktree' : 'worktrees'}`,
+                                message: m.desktop_worktree_removed_count({ count: removed }),
                             });
                         }
                     })

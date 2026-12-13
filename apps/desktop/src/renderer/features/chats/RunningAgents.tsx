@@ -309,7 +309,7 @@ function BackgroundItems({ runId, items }: { runId: RunId; items: BackgroundItem
                                         size="xs"
                                         variant="ghost"
                                         color="secondary"
-                                        aria-label={`Stop ${title.charAt(0).toLowerCase()}${title.slice(1)}`}
+                                        aria-label={backgroundItemText(item, 'stop')}
                                         onPress={() =>
                                             void perform(root, { type: 'run.stopBackground', runId, itemId: item.id })
                                         }

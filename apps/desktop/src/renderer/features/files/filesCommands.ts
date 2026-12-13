@@ -23,7 +23,7 @@ export function filesCommands({ toggleHidden }: FilesCommandsDeps): Command[] {
     return [
         {
             id: SHOW_HIDDEN_COMMAND,
-            title: 'Show or hide hidden files',
+            title: m.desktop_toggle_hidden_files(),
             group: 'Files',
             keys: SHOW_HIDDEN_KEYS,
             scope: FILES_SCOPE,

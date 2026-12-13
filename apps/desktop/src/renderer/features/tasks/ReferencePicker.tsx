@@ -80,12 +80,12 @@ export function ReferencePicker({ anchor, taken, onPick, onClose }: ReferencePic
         [found.paths, query, place.folder.id, taken]
     );
 
-    let empty = 'No matching files or folders';
+    let empty = m.desktop_reference_no_matches();
 
     if (!isPlaceReady(place)) empty = m.desktop_workspace_the_worktree_is_not_made_yet();
-    else if (query.trim() === '') empty = 'Type a name to find a file or folder';
-    else if (isSearching) empty = 'Searching…';
-    else if (found.isFailed) empty = "Couldn't search the files";
+    else if (query.trim() === '') empty = m.desktop_reference_type_name();
+    else if (isSearching) empty = m.desktop_reference_searching();
+    else if (found.isFailed) empty = m.desktop_reference_search_failed();
 
     return (
         <PickerPopover

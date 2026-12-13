@@ -2,6 +2,7 @@ import { Autocomplete, useAutocompleteEnterAction } from '@clowdy/components/Aut
 import { ListBox, ListBoxHeader, ListBoxItem, ListBoxSection } from '@clowdy/components/List';
 import { Popover } from '@clowdy/components/Popover';
 import * as m from '@clowdy/i18n/messages';
+import { useAppLocale } from '@clowdy/i18n/react';
 import { Check } from '@clowdy/icons/14';
 import { cn } from '@clowdy/lib';
 import { type KeyboardEvent, type ReactNode, useLayoutEffect, useMemo, useRef, useState } from 'react';
@@ -30,6 +31,8 @@ export interface PickerOption {
     isDisabled?: boolean;
     /** The heading of the group the option is under (`Local`, `Remote`): options that name one are listed in groups, in the order the first of each appeared. Options with none are listed as they come. */
     group?: string;
+    /** Localized group heading when the group has a stable identifier. */
+    groupLabel?: () => string;
 }
 
 export interface PickerListProps {
@@ -81,14 +84,18 @@ export const isInPickerPopover = (element: Element): boolean => element.closest(
 export type PickerRequest = Omit<PickerPopoverProps, 'anchor' | 'onClose'>;
 
 /** The options as the list draws them: in sections by `group` when any option names one, else one list that has no heading. */
-function groupsOf(options: readonly PickerOption[]): Array<{ id: string; title?: string; items: PickerOption[] }> {
-    const groups: Array<{ id: string; title?: string; items: PickerOption[] }> = [];
+function groupsOf(
+    options: readonly PickerOption[]
+): Array<{ id: string; title?: string; label?: () => string; items: PickerOption[] }> {
+    const groups: Array<{ id: string; title?: string; label?: () => string; items: PickerOption[] }> = [];
 
     for (const option of options) {
         const id = option.group ?? '';
         const group =
             groups.find(candidate => candidate.id === id) ??
-            (groups[groups.push({ id, title: option.group, items: [] }) - 1] as (typeof groups)[number]);
+            (groups[
+                groups.push({ id, title: option.group, label: option.groupLabel, items: [] }) - 1
+            ] as (typeof groups)[number]);
 
         group.items.push(option);
     }
@@ -162,7 +169,7 @@ export function PickerList({
     const current = new Set(selectedIds);
     const groups = useMemo(() => groupsOf(options), [options]);
     // The rows are built once per option and kept: what a row reads from here (the mark of the current option) has to be said to the list, or it stays as it was.
-    const dependencies = [selectedIds.join('\n'), highlightSelected];
+    const dependencies = [selectedIds.join('\n'), highlightSelected, useAppLocale()];
 
     return (
         <Autocomplete
@@ -192,8 +199,8 @@ export function PickerList({
                 }
             >
                 {group => (
-                    <ListBoxSection id={group.id} aria-label={group.title ?? ariaLabel}>
-                        {group.title !== undefined && <ListBoxHeader>{group.title}</ListBoxHeader>}
+                    <ListBoxSection id={group.id} aria-label={group.label?.() ?? group.title ?? ariaLabel}>
+                        {group.title !== undefined && <ListBoxHeader>{group.label?.() ?? group.title}</ListBoxHeader>}
                         <Collection items={group.items} dependencies={dependencies}>
                             {option => (
                                 <ListBoxItem

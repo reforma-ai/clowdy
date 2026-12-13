@@ -384,7 +384,7 @@ function ArchivedEnd({
             <PopoverTrigger isOpen={isOpen} onOpenChange={onOpenChange}>
                 <RowActionButton
                     icon={<More />}
-                    label={`Actions of ${chat.title}`}
+                    label={m.desktop_actions_of_name({ name: chat.title })}
                     tooltip={null}
                     // Kept while the menu is open, though the pointer has left the row.
                     data-show={isOpen ? undefined : listBoxItemDataShow.itemBoth}

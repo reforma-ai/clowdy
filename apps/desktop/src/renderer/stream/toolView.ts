@@ -1,3 +1,4 @@
+import * as m from '@clowdy/i18n/messages';
 export type ToolIcon =
     | 'file'
     | 'search'
@@ -275,20 +276,28 @@ function commandTitle(input: unknown, command?: string): string {
  * `Preparing workspace` while it runs and `Prepared workspace` once it is over (`Prepare workspace`, struck through, when it failed, which is why `status` is asked), with the branch it
  * makes the worktree on as its chip.
  */
-export function describeTool(name: string, input: unknown, output?: unknown, status?: ToolStatus): ToolView {
+export function describeTool(
+    name: string,
+    input: unknown,
+    output?: unknown,
+    status?: ToolStatus,
+    mode: 'card' | 'activity' = 'card'
+): ToolView {
+    const showsActivityTarget = mode === 'activity';
+
     if (isBrowserCall(name))
         return {
             icon: browserIcon(input),
-            verb: firstString(input, ['title'])?.trim() || 'Using browser',
+            verb: firstString(input, ['title'])?.trim() || m.desktop_tool_verb_browser(),
             shownKeys: ['title', 'url', 'pageTitle', 'operations'],
         };
     if (name === WORKSPACE_TOOL) {
         const verb =
             status?.state === 'running'
-                ? 'Preparing workspace'
+                ? m.desktop_tool_verb_workspace_preparing()
                 : status?.state === 'error'
-                  ? 'Prepare workspace'
-                  : 'Prepared workspace';
+                  ? m.desktop_tool_verb_workspace_prepare()
+                  : m.desktop_tool_verb_workspace_prepared();
 
         return { icon: 'workspace', verb, target: firstString(input, ['branch']), log: true };
     }
@@ -296,7 +305,7 @@ export function describeTool(name: string, input: unknown, output?: unknown, sta
     if (mcpCall) {
         return {
             icon: 'mcp',
-            verb: 'Call',
+            verb: showsActivityTarget ? m.desktop_tool_activity_call() : m.desktop_tool_verb_call(),
             target: formatMcpTool(mcpCall.tool),
             ...(mcpCall.fromInput && { shownKeys: ['server', 'tool', 'ServerName', 'ToolName'] }),
         };
@@ -316,23 +325,34 @@ export function describeTool(name: string, input: unknown, output?: unknown, sta
             icon: titled.operation === 'read' ? 'file' : 'edit',
             verb:
                 titled.operation === 'read'
-                    ? 'Reading file'
+                    ? showsActivityTarget
+                        ? m.desktop_tool_activity_read_file()
+                        : m.desktop_tool_verb_read_file()
                     : titled.operation === 'write'
-                      ? 'Writing file'
-                      : 'Editing file',
+                      ? showsActivityTarget
+                          ? m.desktop_tool_activity_write_file()
+                          : m.desktop_tool_verb_write_file()
+                      : showsActivityTarget
+                        ? m.desktop_tool_activity_edit_file()
+                        : m.desktop_tool_verb_edit_file(),
             target: titled.path,
             fileOperation: true,
         };
     }
 
     if (READ_TOOLS.includes(key))
-        return { icon: 'file', verb: 'Reading file', target: firstString(input, PATH_KEYS), fileOperation: true };
+        return {
+            icon: 'file',
+            verb: showsActivityTarget ? m.desktop_tool_activity_read_file() : m.desktop_tool_verb_read_file(),
+            target: firstString(input, PATH_KEYS),
+            fileOperation: true,
+        };
 
     if (EDIT_TOOLS.includes(key)) {
         return {
             icon: 'edit',
             ...(key !== 'applypatch' && { fileOperation: true as const }),
-            verb: 'Editing file',
+            verb: showsActivityTarget ? m.desktop_tool_activity_edit_file() : m.desktop_tool_verb_edit_file(),
             target: firstString(input, PATH_KEYS),
             diff: status && status.state !== 'done' ? undefined : diffStat(output),
         };
@@ -342,30 +362,39 @@ export function describeTool(name: string, input: unknown, output?: unknown, sta
         return {
             icon: 'edit',
             fileOperation: true,
-            verb: 'Writing file',
+            verb: showsActivityTarget ? m.desktop_tool_activity_write_file() : m.desktop_tool_verb_write_file(),
             target: firstString(input, PATH_KEYS),
             diff: status && status.state !== 'done' ? undefined : diffStat(output),
         };
     }
 
     if (['webfetch', 'fetch'].includes(key))
-        return { icon: 'web', verb: 'Fetching page', target: firstString(input, ['url']) };
+        return { icon: 'web', verb: m.desktop_tool_verb_fetch_page(), target: firstString(input, ['url']) };
 
     if (['listmcpresourcestool', 'listmcpresources', 'listresources'].includes(key))
-        return { icon: 'mcp', verb: 'Listing resources', target: firstString(input, ['server', 'ServerName']) };
+        return {
+            icon: 'mcp',
+            verb: m.desktop_tool_verb_list_resources(),
+            target: firstString(input, ['server', 'ServerName']),
+        };
 
     if (['readmcpresourcetool', 'readmcpresource', 'readresource'].includes(key))
-        return { icon: 'mcp', verb: 'Reading resource', target: firstString(input, ['uri', 'Uri']) };
+        return { icon: 'mcp', verb: m.desktop_tool_verb_read_resource(), target: firstString(input, ['uri', 'Uri']) };
 
     if (key === 'toolsearch') {
         const query = firstString(input, ['query']);
-        return { icon: 'search', verb: 'Searching tools', target: query?.replace(/^select:/i, ''), compactInput: true };
+        return {
+            icon: 'search',
+            verb: m.desktop_tool_verb_search_tools(),
+            target: query?.replace(/^select:/i, ''),
+            compactInput: true,
+        };
     }
 
     if (key === 'skill')
         return {
             icon: 'skill',
-            verb: 'Using skill',
+            verb: m.desktop_tool_verb_use_skill(),
             target: firstString(input, ['skill', 'name']),
             compactInput: true,
         };
@@ -373,35 +402,35 @@ export function describeTool(name: string, input: unknown, output?: unknown, sta
     if (key === 'taskstop')
         return {
             icon: 'stop',
-            verb: 'Stopping task',
+            verb: m.desktop_tool_verb_stop_task(),
             target: firstString(input, ['task_id', 'taskId']),
             compactInput: true,
         };
 
     if (DELETE_TOOLS.includes(key))
-        return { icon: 'file', verb: 'Removing file', target: firstString(input, PATH_KEYS) };
+        return { icon: 'file', verb: m.desktop_tool_verb_remove_file(), target: firstString(input, PATH_KEYS) };
 
     if (MOVE_TOOLS.includes(key))
         return {
             icon: 'file',
-            verb: 'Moving file',
+            verb: m.desktop_tool_verb_move_file(),
             target: firstString(input, [...PATH_KEYS, 'source', 'source_path']),
         };
 
     if (['createdirectory', 'mkdir'].includes(key))
-        return { icon: 'folder', verb: 'Creating folder', target: firstString(input, PATH_KEYS) };
+        return { icon: 'folder', verb: m.desktop_tool_verb_create_folder(), target: firstString(input, PATH_KEYS) };
 
     if (SEARCH_TOOLS.includes(key))
         return {
             icon: 'search',
-            verb: 'Searching',
+            verb: m.common_searching(),
             target: firstString(input, ['pattern', 'query', 'q', 'Pattern', 'Query']),
         };
 
     if ([...GLOB_TOOLS, ...LIST_TOOLS].includes(key))
         return {
             icon: 'search',
-            verb: 'Finding files',
+            verb: showsActivityTarget ? m.desktop_tool_activity_find_files() : m.desktop_tool_verb_find_files(),
             target: firstString(input, ['pattern', 'path', 'Path', 'SearchDirectory', 'DirectoryPath']),
         };
 
@@ -410,7 +439,7 @@ export function describeTool(name: string, input: unknown, output?: unknown, sta
 
         return {
             icon: 'terminal',
-            verb: commandTitle(input, command) || (command ? '' : 'Running command'),
+            verb: commandTitle(input, command) || (command ? '' : m.desktop_conversation_running_command()),
             target: command,
         };
     }
@@ -425,7 +454,7 @@ export function describeTool(name: string, input: unknown, output?: unknown, sta
     const target = targetEntry?.[1];
 
     const mcp = /^mcp(?:__|[/. :])/i.test(name);
-    const verb = summary || humanize(name) || 'Tool';
+    const verb = summary || humanize(name) || m.desktop_tool_verb_generic();
     const shownKeys = [summary ? 'toolSummary' : undefined, targetEntry?.[0]].filter(
         (key): key is string => key !== undefined
     );

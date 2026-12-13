@@ -768,7 +768,13 @@ export function ToolCard({ call, item, hideImages = false }: ToolCardProps) {
     const visual = !hideImages && isVisualAction(call) && (call.images?.length ?? 0) > 0;
     // The pictures of a browser call are shown small beside its title and in full when it is opened.
     const shots = browser && item && !hideImages ? (call.images ?? []) : [];
-    const blocks: { label: string; text?: string; items?: readonly [string, unknown][]; danger?: boolean }[] = [];
+    const blocks: {
+        label: string;
+        text?: string;
+        items?: readonly [string, unknown][];
+        danger?: boolean;
+        hideLabelWhenAlone?: boolean;
+    }[] = [];
 
     if (command === undefined) {
         const edited = typeof oldText === 'string' || typeof newText === 'string';
@@ -804,6 +810,7 @@ export function ToolCard({ call, item, hideImages = false }: ToolCardProps) {
         if (body)
             blocks.push({
                 label: browser ? m.desktop_conversation_code() : m.desktop_conversation_input(),
+                hideLabelWhenAlone: true,
                 text: payloadText(body),
             });
         if (hasOutput)
@@ -855,9 +862,7 @@ export function ToolCard({ call, item, hideImages = false }: ToolCardProps) {
                                     <Section
                                         key={block.label}
                                         label={
-                                            blocks.length === 1 && ['Input', 'Code'].includes(block.label)
-                                                ? undefined
-                                                : block.label
+                                            blocks.length === 1 && block.hideLabelWhenAlone ? undefined : block.label
                                         }
                                         text={block.text}
                                         items={block.items}

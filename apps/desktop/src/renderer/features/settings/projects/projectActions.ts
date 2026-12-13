@@ -1,5 +1,6 @@
 import { openConfirmModal } from '@clowdy/components/modals';
 import { toast } from '@clowdy/components/Toast';
+import * as m from '@clowdy/i18n/messages';
 import { folderNames, mainFolder, NO_PROJECT_ICON } from '@clowdy/protocol';
 import { runInAction } from 'mobx';
 
@@ -43,7 +44,9 @@ export async function setProjectDefaults(
  */
 export async function uploadProjectIcon(root: RootStore, project: Project, file: File): Promise<boolean> {
     if (file.size > MAX_ICON_SOURCE_BYTES) {
-        toast.error({ message: `${file.name} is over ${MAX_ICON_SOURCE_BYTES / 1024 / 1024} MB` });
+        toast.error({
+            message: m.desktop_project_icon_too_large({ file: file.name, size: MAX_ICON_SOURCE_BYTES / 1024 / 1024 }),
+        });
 
         return false;
     }
@@ -53,7 +56,7 @@ export async function uploadProjectIcon(root: RootStore, project: Project, file:
     try {
         icon = await squareIcon(file);
     } catch {
-        toast.error({ message: `Couldn't read ${file.name} as a picture` });
+        toast.error({ message: m.desktop_couldn_t_read_name_as_a_picture({ name: file.name }) });
 
         return false;
     }
@@ -168,9 +171,9 @@ export async function reorderFolders(
     const change = (current: readonly ProjectFolder[]) => [next, ...current.filter(folder => folder.id !== next.id)];
 
     return confirmNewMain(root, project, change, {
-        title: `Make ${name} the main folder?`,
+        title: m.desktop_make_name_the_main_folder({ name }),
         message: newMainMessage(project.name, next.path),
-        confirmLabel: 'Make main folder',
+        confirmLabel: m.desktop_make_main_folder(),
     });
 }
 
@@ -203,7 +206,11 @@ export async function removeFolder(
         ? newMainMessage(project.name, mainFolder({ folders }).path, folder.path)
         : removedFolderMessage(chats, name, names[0] ?? mainFolder(project).path);
 
-    return confirmNewMain(root, project, change, { title: `Remove ${name}?`, message, confirmLabel: 'Remove folder' });
+    return confirmNewMain(root, project, change, {
+        title: m.desktop_remove_name({ name }),
+        message,
+        confirmLabel: m.desktop_remove_folder(),
+    });
 }
 
 /**
@@ -256,13 +263,13 @@ export async function locateFolderByDialog(root: RootStore, project: Project, fo
 /** Asks, then removes the project from Clowdy. Its folders are never touched. */
 export function removeProject(root: RootStore, project: Project, info: ProjectInfo | undefined): void {
     openConfirmModal({
-        title: `Remove ${project.name}?`,
+        title: m.desktop_remove_name({ name: project.name }),
         message: removalMessage(
             project.name,
             project.folders.map(folder => folder.path),
             info
         ),
-        confirmLabel: 'Remove space',
+        confirmLabel: m.desktop_settings_copy_remove_space(),
         destructive: true,
         onConfirm: async () => {
             const result = await root.command({ type: 'project.delete', projectId: project.id });

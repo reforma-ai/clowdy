@@ -100,7 +100,12 @@ export const TaskAssigneeChip = observer(function TaskAssigneeChip({ task }: { t
     const name = assigneeName(task.assigneeUserId, source, project.settings);
     const Icon = memberIcon(task.assigneeUserId, source, project.settings);
     return (
-        <Chip icon={<Icon width={12} height={12} />} role="img" aria-label={`Assignee ${name}`} title={name}>
+        <Chip
+            icon={<Icon width={12} height={12} />}
+            role="img"
+            aria-label={m.desktop_assignee_named({ name })}
+            title={name}
+        >
             {name}
         </Chip>
     );

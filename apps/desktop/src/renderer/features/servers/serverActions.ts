@@ -52,7 +52,7 @@ export function serverFailure(error: unknown, action: 'start' | 'stop'): string 
         reason?: unknown;
         port?: unknown;
     };
-    const named = typeof port === 'number' ? m.desktop_workspace_server_port({ port }) : 'The port';
+    const named = typeof port === 'number' ? m.desktop_workspace_server_port({ port }) : m.desktop_server_the_port();
 
     if (reason === 'external')
         return action === 'start'
@@ -134,7 +134,7 @@ export async function startServer(
             () => false
         );
 
-        if (!waited) return refused('The server is still starting');
+        if (!waited) return refused(m.desktop_server_still_starting());
 
         const row = current();
 
@@ -170,7 +170,7 @@ export async function startServer(
             return refused(message);
         }
 
-        return refused('The server stopped');
+        return refused(m.desktop_server_stopped());
     } finally {
         progress.close();
         release();
@@ -193,7 +193,7 @@ export async function stopServer(context: ServerContext, server: ServerInfo): Pr
     } catch (error) {
         const message = serverFailure(error, 'stop');
 
-        toast.error({ title: `Couldn’t stop ${server.name}`, message });
+        toast.error({ title: m.desktop_stop_failed_named({ name: server.name }), message });
 
         return refused(message);
     }
@@ -304,7 +304,7 @@ export async function showServerOutput(context: ServerContext, server: ServerInf
 
     const { terminalId } = server;
 
-    if (terminalId === null) return refused('This server has no output');
+    if (terminalId === null) return refused(m.desktop_server_no_output());
 
     const ui = root.projectUi(projectId);
     const version = ui.beginSidePanelNavigation();
@@ -331,7 +331,7 @@ export async function showServerOutput(context: ServerContext, server: ServerInf
             },
         });
 
-        return refused('The terminal is gone');
+        return refused(m.desktop_workspace_the_terminal_is_gone_text());
     }
 
     terminals.select(session);

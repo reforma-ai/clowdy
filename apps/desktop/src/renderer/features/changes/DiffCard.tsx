@@ -194,7 +194,9 @@ export function DiffCard({
                                         truncate
                                         className={styles.from}
                                         title={renamedFrom}
-                                    >{`Renamed from ${renamedFrom}`}</Text>
+                                    >
+                                        {m.desktop_renamed_from({ path: renamedFrom })}
+                                    </Text>
                                 )}
                             </span>
                         </Button>
@@ -219,7 +221,7 @@ export function DiffCard({
                             className={styles.viewed}
                             isSelected={viewed}
                             isDisabled={model.readonlyTarget && !model.viewedWritable}
-                            aria-label={`Viewed ${file.path}`}
+                            aria-label={m.desktop_viewed_path({ path: file.path })}
                             onChange={selected => void model.setViewed(file, selected)}
                         >
                             <Text variant="xs" color="secondary">

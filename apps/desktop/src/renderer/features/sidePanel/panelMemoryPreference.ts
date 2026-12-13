@@ -1,3 +1,4 @@
+import * as m from '@clowdy/i18n/messages';
 import { makeAutoObservable } from 'mobx';
 
 import { browserStorage, type KeyValueStorage, readStored, writeStored } from '../../stores/storage';
@@ -8,10 +9,30 @@ export type SidePanelMemoryMode = (typeof SIDE_PANEL_MEMORY_MODES)[number];
 export const DEFAULT_PANEL_MEMORY_MODE: SidePanelMemoryMode = 'place';
 
 export const PANEL_MEMORY_OPTIONS: ReadonlyArray<{ id: SidePanelMemoryMode; label: string }> = [
-    { id: 'global', label: 'Stable across spaces' },
-    { id: 'space', label: 'By space' },
-    { id: 'place', label: 'By folder/worktree' },
-    { id: 'chat', label: 'By chat' },
+    {
+        id: 'global',
+        get label() {
+            return m.desktop_panel_memory_global();
+        },
+    },
+    {
+        id: 'space',
+        get label() {
+            return m.desktop_panel_memory_space();
+        },
+    },
+    {
+        id: 'place',
+        get label() {
+            return m.desktop_panel_memory_place();
+        },
+    },
+    {
+        id: 'chat',
+        get label() {
+            return m.desktop_panel_memory_chat();
+        },
+    },
 ];
 
 const KEY = 'clowdy:side-panel-memory';

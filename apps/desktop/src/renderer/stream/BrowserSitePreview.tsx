@@ -90,7 +90,7 @@ export function BrowserSitePreview({
                     type="button"
                     className={styles.press}
                     disabled={unavailable}
-                    aria-label={`Open ${name}`}
+                    aria-label={m.desktop_open_name({ name: name })}
                     aria-describedby={addressId}
                     onClick={open}
                 >

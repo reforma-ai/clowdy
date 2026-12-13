@@ -39,7 +39,7 @@ function FileProblemItem({ problem, onOpen }: { problem: ServerFileProblem; onOp
     return (
         <GridListItem
             id={`problem:${file}`}
-            textValue={`Couldn’t read ${file}`}
+            textValue={m.desktop_connections_read_server_file({ file })}
             className={styles.problem}
             data-testid="server-file-problem"
             onAction={() => onOpen(file)}

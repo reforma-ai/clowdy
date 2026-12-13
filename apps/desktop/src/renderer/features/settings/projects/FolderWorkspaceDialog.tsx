@@ -167,8 +167,8 @@ function FolderWorkspaceForm({ root, projectId, folderId, name, section, draft }
 
     return (
         <DialogLayout
-            title={naming ? `Rename ${name}` : `Worktree setup for ${name}`}
-            description={naming ? undefined : 'Configure new worktrees created from this folder'}
+            title={naming ? m.desktop_rename_name({ name }) : m.desktop_worktree_setup_for_name({ name })}
+            description={naming ? undefined : m.desktop_configure_new_worktrees_created_from_this_folder()}
             onSubmit={() => void submit()}
             actions={
                 // No Cancel: the window's close button, Escape and a click outside already close it.
@@ -212,7 +212,9 @@ function FolderWorkspaceForm({ root, projectId, folderId, name, section, draft }
                                     value={fields.baseBranch}
                                     onChange={baseBranch => change({ baseBranch })}
                                     placeholder={
-                                        detected && detected !== saved?.baseBranch ? detected : 'Default branch'
+                                        detected && detected !== saved?.baseBranch
+                                            ? detected
+                                            : m.desktop_default_branch()
                                     }
                                 />
                             </FormField>

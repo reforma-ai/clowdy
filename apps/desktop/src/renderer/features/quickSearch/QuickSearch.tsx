@@ -129,6 +129,8 @@ function Row({
 }
 
 function ChatRow({ found: { chat, run, unread, note }, query }: { found: FoundChat; query: string }) {
+    const lastActive = formatDate(chat.updatedAt);
+
     return (
         <>
             <span className={styles.chatIcon}>
@@ -147,7 +149,7 @@ function ChatRow({ found: { chat, run, unread, note }, query }: { found: FoundCh
                     variant="xs"
                     color="secondary"
                     className={styles.time}
-                    title={`Last active ${formatDate(chat.updatedAt)}`}
+                    title={lastActive ? m.desktop_last_active_named({ date: lastActive }) : undefined}
                 >
                     {formatRelativeDate(new Date(chat.updatedAt))}
                 </Text>

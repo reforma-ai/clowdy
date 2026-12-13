@@ -332,7 +332,7 @@ export function taskActivity(
     });
 
     if (task.updatedAt - task.createdAt > 1000)
-        activity.push({ id: 'updated', at: task.updatedAt, text: 'Task updated' });
+        activity.push({ id: 'updated', at: task.updatedAt, text: m.desktop_task_updated() });
 
     for (const run of taskRuns) {
         if (run.startedAt === undefined) {

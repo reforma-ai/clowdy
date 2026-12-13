@@ -693,7 +693,9 @@ function ModelList({
                                     data-engine={defaultProvider.id}
                                     text={m.desktop_provider_default()}
                                     aria-label={
-                                        recentView ? `Use provider default, ${defaultProvider.name}` : undefined
+                                        recentView
+                                            ? m.desktop_use_provider_default_name({ name: defaultProvider.name })
+                                            : undefined
                                     }
                                     icon={<Completed size={16} aria-hidden="true" />}
                                     endAffix={

@@ -105,13 +105,13 @@ export function DirtyChoiceForm({
                 >
                     <Radio value="leave" className={styles.radio}>
                         <Choice
-                            label={`Leave my changes on ${from}`}
+                            label={m.desktop_git_leave_changes({ name: from })}
                             description={m.desktop_workspace_they_are_saved_as_its_stash_ready_to_restore_when_you_come_back()}
                         />
                     </Radio>
                     <Radio value="carry" className={styles.radio}>
                         <Choice
-                            label={`Bring my changes to ${choice.branch}`}
+                            label={m.desktop_git_bring_changes({ name: choice.branch })}
                             description={m.desktop_workspace_they_come_along_and_stay_uncommitted()}
                         />
                     </Radio>
@@ -123,7 +123,7 @@ export function DirtyChoiceForm({
                         color="primary"
                         size="sm"
                         isDisabled={policy === undefined || model.busy}
-                        disabledReason={policy === undefined ? 'Choose what happens to your changes' : undefined}
+                        disabledReason={policy === undefined ? m.desktop_git_changes_choice() : undefined}
                     >
                         {action}
                     </Button>

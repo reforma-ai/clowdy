@@ -84,9 +84,14 @@ export function mainBranchOptions(
     const available = options.find(option => option.id === current);
 
     return [
-        ...(available ? [{ ...available, group: undefined }] : []),
+        ...(available ? [{ ...available, group: undefined, groupLabel: undefined }] : []),
         ...options
             .filter(option => option.id !== current)
-            .map(option => ({ ...option, group: UNAVAILABLE_BRANCH_GROUP, isDisabled: true })),
+            .map(option => ({
+                ...option,
+                group: UNAVAILABLE_BRANCH_GROUP,
+                groupLabel: m.desktop_workspace_unavailable,
+                isDisabled: true,
+            })),
     ];
 }

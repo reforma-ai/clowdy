@@ -2,6 +2,7 @@ import { Button } from '@clowdy/components/Button';
 import { SettingsLayout } from '@clowdy/components/SettingsLayout';
 import { Switch } from '@clowdy/components/Switch';
 import { toast } from '@clowdy/components/Toast';
+import * as m from '@clowdy/i18n/messages';
 import * as localizedMessages from '@clowdy/i18n/messages';
 import { observer } from 'mobx-react-lite';
 import { useState } from 'react';
@@ -37,7 +38,9 @@ export const SharedAgentSwitch = observer(function SharedAgentSwitch({
             title={title}
             description={
                 mixed
-                    ? `${description}. Providers have different saved choices until you change this switch.`
+                    ? m.desktop_description_providers_have_different_saved_choices_until_you_change_this_switch({
+                          description,
+                      })
                     : description
             }
         >

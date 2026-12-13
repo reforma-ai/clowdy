@@ -171,18 +171,34 @@ export interface SyncView {
 
 /** The words of the state where the sync button makes a folder a repository, and of the toast that says it failed, in one place so the view and its tests say the same words. */
 export const CREATE_REPOSITORY_TEXT = {
-    action: 'Create repository',
-    running: 'Creating repository',
-    line: 'On main, with a first commit',
-    title: 'Make this folder a git repository',
-    failed: "Couldn't create the repository",
+    get action() {
+        return m.desktop_git_create_action();
+    },
+    get running() {
+        return m.desktop_git_create_running();
+    },
+    get line() {
+        return m.desktop_git_create_line();
+    },
+    get title() {
+        return m.desktop_git_init_folder();
+    },
+    get failed() {
+        return m.desktop_git_create_failed();
+    },
 } as const;
 
 /** The words of the state where the sync button publishes a repository that has no origin to GitHub (GitHub Desktop's own), in one place so the view and its tests say the same words. */
 export const PUBLISH_REPOSITORY_TEXT = {
-    action: 'Publish repository',
-    line: 'Publish this repository to GitHub',
-    title: 'Create a repository on GitHub and publish this branch',
+    get action() {
+        return m.desktop_git_publish_sync_action();
+    },
+    get line() {
+        return m.desktop_git_publish_sync_line();
+    },
+    get title() {
+        return m.desktop_git_create_repo_to_publish();
+    },
 } as const;
 
 /**
@@ -240,7 +256,7 @@ export function syncButton(
             },
             line: 'Nothing to sync with',
             reason: m.desktop_workspace_no_origin_text(),
-            title: 'Add an origin remote to sync this repository',
+            title: m.desktop_git_add_origin_for_sync(),
         };
     }
 
@@ -456,7 +472,7 @@ export function updateFromBase(
         return undefined;
 
     return {
-        label: `Update from ${name}`,
+        label: m.desktop_git_update_from({ name }),
         behind: base.behind,
         title: `${commitsWords(base.behind)} to merge from ${name}`,
     };

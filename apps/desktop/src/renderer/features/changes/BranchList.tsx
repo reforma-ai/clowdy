@@ -72,7 +72,10 @@ export function BranchList({
                                 trailing: (
                                     <>
                                         {option.trailing}
-                                        <Spinner size="xs" aria-label={`Switching to ${option.label}`} />
+                                        <Spinner
+                                            size="xs"
+                                            aria-label={m.desktop_switching_branch({ name: option.label })}
+                                        />
                                     </>
                                 ),
                             }

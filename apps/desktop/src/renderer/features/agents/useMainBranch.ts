@@ -1,4 +1,5 @@
 import { toast } from '@clowdy/components/Toast';
+import * as m from '@clowdy/i18n/messages';
 import { useEffect, useState } from 'react';
 
 import { usePlaceTransport } from '../../daemon/usePlaceTransport';
@@ -88,7 +89,11 @@ export function useMainBranch(
                           const warning = (result.data as { warning?: unknown } | undefined)?.warning;
 
                           if (typeof warning === 'string')
-                              toast.warning({ title: `Switched to ${branch}`, message: warning, timeout: 12_000 });
+                              toast.warning({
+                                  title: m.desktop_switched_to_branch({ branch: branch }),
+                                  message: warning,
+                                  timeout: 12_000,
+                              });
                       }
 
                       return result;

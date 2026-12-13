@@ -55,7 +55,7 @@ export function BranchStashEntry({ facts, branch }: { facts: PlaceFacts; branch:
                     id="stash"
                     text={m.desktop_git_stashed_changes()}
                     icon={<Archive aria-hidden="true" />}
-                    description={`Saved on ${branch}`}
+                    description={m.desktop_stash_saved_on({ branch })}
                     stacked
                 />
             </ListBox>
@@ -70,7 +70,7 @@ const nativePermissions: StashPermissions = { restore: () => true, remove: () =>
 export function openBranchStash(stashes: BranchStashes, branch: string, permissions = nativePermissions): void {
     openFormDialog({
         width: 720,
-        ariaLabel: `Stash of ${branch}`,
+        ariaLabel: m.desktop_stash_of({ branch }),
         component: <StashDialog stashes={stashes} branch={branch} permissions={permissions} />,
     });
 }
@@ -184,7 +184,7 @@ const StashDialog = observer(function StashDialog({
     const changed = status?.isRepository === true ? status.entries.length : 0;
     const busy = stashes.running !== undefined || stashes.facts.switching;
     const restoreBlocked = !onBranch
-        ? `Switch to ${branch} to restore its stash`
+        ? m.desktop_stash_switch_restore({ branch })
         : changed > 0
           ? m.desktop_workspace_commit_or_discard_the_current_changes_first()
           : undefined;
@@ -198,7 +198,7 @@ const StashDialog = observer(function StashDialog({
         modal.setDismissable(true);
 
         if (outcome.ok) {
-            toast.success({ message: `Restored the changes of ${branch}` });
+            toast.success({ message: m.desktop_stash_restored({ branch }) });
             modal.close();
         } else setFailure(outcome.failure);
     };
@@ -208,7 +208,7 @@ const StashDialog = observer(function StashDialog({
 
         setFailure(undefined);
         openConfirmModal({
-            title: `Delete the stash of ${branch}?`,
+            title: m.desktop_stash_delete_question({ branch }),
             message:
                 m.desktop_workspace_the_saved_changes_are_deleted_for_good_the_files_in_the_checkout_stay_as_they_are(),
             confirmLabel: m.desktop_workspace_delete_stash_action(),
@@ -227,7 +227,7 @@ const StashDialog = observer(function StashDialog({
                             : outcome.failure.message
                     );
 
-                toast.success({ message: `Deleted the stash of ${branch}` });
+                toast.success({ message: m.desktop_stash_deleted({ branch }) });
                 modal.close();
             },
         });
@@ -235,7 +235,7 @@ const StashDialog = observer(function StashDialog({
 
     return (
         <DialogLayout
-            title={`Stash of ${branch}`}
+            title={m.desktop_stash_of({ branch })}
             description={files ? `${filesWord(files.length)} saved on ${branch}, not committed` : undefined}
             actions={
                 stash && (

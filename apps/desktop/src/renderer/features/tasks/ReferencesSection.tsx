@@ -94,7 +94,7 @@ export function ReferencesSection({
                                         <RowControls>
                                             <RowActionButton
                                                 icon={<Close />}
-                                                label={`Remove reference ${name}`}
+                                                label={m.desktop_remove_reference_named({ name })}
                                                 onPress={() => onRemove(reference)}
                                             />
                                         </RowControls>
@@ -104,7 +104,7 @@ export function ReferencesSection({
                                 <span
                                     title={
                                         index === -1
-                                            ? 'Its folder is no longer in the space'
+                                            ? m.desktop_reference_folder_gone()
                                             : `${place}${relativeOf(reference)}`
                                     }
                                     data-reference-name

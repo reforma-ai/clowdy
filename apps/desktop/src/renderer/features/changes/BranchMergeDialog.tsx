@@ -131,10 +131,10 @@ function mergeBlock(
 ): Failure | undefined {
     if (mode === 'up-to-date') return undefined;
     if (fastForwardOnly && mode === 'merge-commit')
-        return { message: `Can't merge into ${target} because Git is configured to require a fast-forward` };
+        return { message: m.desktop_git_merge_requires_fast_forward({ target }) };
     if (direction === 'into' && !targetPath)
         return {
-            message: `Check out ${target} in the main worktree or another worktree, then reopen this dialog`,
+            message: m.desktop_git_checkout_to_merge({ target }),
             ...(request && {
                 hint: `If ${target} is on your remote, you can create a ${request} targeting it instead`,
             }),
@@ -142,7 +142,10 @@ function mergeBlock(
 
     if (conflictCheck === 'conflicts')
         return {
-            message: `Can't ${mode === 'squash' ? 'squash' : 'merge'} into ${target} because the branches conflict`,
+            message:
+                mode === 'squash'
+                    ? m.desktop_git_squash_conflict({ target })
+                    : m.desktop_git_merge_conflict({ target }),
             hint: `In a chat on ${target}, use Merge from branch to merge ${source} and resolve the conflicts`,
         };
 
@@ -452,8 +455,8 @@ function BranchMergeDialog({
                     toast.info({
                         message:
                             response.operation === 'rebase'
-                                ? `Rebase of ${response.target} aborted`
-                                : `Merge into ${response.target} aborted`,
+                                ? m.desktop_git_rebase_aborted({ target: response.target })
+                                : m.desktop_git_merge_aborted({ target: response.target }),
                     });
                     return;
 
@@ -463,7 +466,11 @@ function BranchMergeDialog({
         } catch (error) {
             if (action === 'merge') setPreview(undefined);
             const cause = failureOf(error);
-            setFailure(action === 'sync' ? { ...cause, message: `Sync failed: ${cause.message}` } : cause);
+            setFailure(
+                action === 'sync'
+                    ? { ...cause, message: m.desktop_git_sync_failed_reason({ reason: cause.message }) }
+                    : cause
+            );
         } finally {
             gitFactsOf(transport).refreshFolder(placeKey);
             setPending(undefined);
@@ -525,7 +532,7 @@ function BranchMergeDialog({
                                     : m.desktop_workspace_merge_attention(),
                             message: conflicts.conflicts
                                 ? `${conflicts.conflicts} ${conflicts.conflicts === 1 ? 'conflict' : 'conflicts'} in ${conflicts.target}`
-                                : `Paused in ${conflicts.target}`,
+                                : m.desktop_git_paused_in({ target: conflicts.target }),
                             timeout: 0,
                             action: {
                                 get label() {
@@ -548,7 +555,10 @@ function BranchMergeDialog({
                                         return m.desktop_workspace_details();
                                     },
                                     onPress: () =>
-                                        reopen(response, { ...failure, message: `Sync failed: ${failure.message}` }),
+                                        reopen(response, {
+                                            ...failure,
+                                            message: m.desktop_git_sync_failed_reason({ reason: failure.message }),
+                                        }),
                                 },
                             });
                     } else if (response.canPush && autoSync) {
@@ -578,7 +588,7 @@ function BranchMergeDialog({
                                     title: m.desktop_workspace_sync_needs_attention(),
                                     message: conflicts.conflicts
                                         ? `${conflicts.conflicts} ${conflicts.conflicts === 1 ? 'conflict' : 'conflicts'} in ${conflicts.target}`
-                                        : `Paused in ${conflicts.target}`,
+                                        : m.desktop_git_paused_in({ target: conflicts.target }),
                                     timeout: 0,
                                     action: {
                                         get label() {
@@ -626,7 +636,10 @@ function BranchMergeDialog({
                             },
                             onPress: () => {
                                 if (saved?.state === 'done')
-                                    reopen(saved, { ...cause, message: `Sync failed: ${cause.message}` });
+                                    reopen(saved, {
+                                        ...cause,
+                                        message: m.desktop_git_sync_failed_reason({ reason: cause.message }),
+                                    });
                                 else
                                     showGitFailure(
                                         strategy === 'rebase'

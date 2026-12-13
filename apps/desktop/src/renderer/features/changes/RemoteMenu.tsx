@@ -173,7 +173,7 @@ export function RemoteMenu({
                   },
               }
             : mergePrimary && normalView
-              ? { ...normalView, label: 'Merge into main worktree…', action: undefined }
+              ? { ...normalView, label: m.desktop_git_merge_main_worktree(), action: undefined }
               : normalView;
 
     // A chat on a GitHub identity other than this computer's own Git: what each move to origin may do, and why not.

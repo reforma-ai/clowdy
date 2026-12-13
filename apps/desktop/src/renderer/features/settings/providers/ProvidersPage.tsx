@@ -74,7 +74,10 @@ export function ProvidersPage() {
     if (status === 'failed' && agents.length === 0) {
         return (
             <SettingsLayout.Page description={INTRO}>
-                <ReadFailed message={`The agents could not be loaded. ${error}`} onRetry={() => void refresh()} />
+                <ReadFailed
+                    message={m.desktop_the_agents_could_not_be_loaded_error({ error })}
+                    onRetry={() => void refresh()}
+                />
             </SettingsLayout.Page>
         );
     }
@@ -83,7 +86,9 @@ export function ProvidersPage() {
         <SettingsLayout.Page description={INTRO}>
             {status === 'failed' && (
                 <ReadFailed
-                    message={`The agents could not be read again, so what is shown may be out of date. ${error}`}
+                    message={m.desktop_the_agents_could_not_be_read_again_so_what_is_shown_may_be_out_of_date_error({
+                        error,
+                    })}
                     onRetry={() => void refresh()}
                 />
             )}

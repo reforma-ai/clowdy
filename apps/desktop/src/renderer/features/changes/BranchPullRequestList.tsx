@@ -61,9 +61,13 @@ export function BranchPullRequestList({
     );
 
     return (
-        <div className={styles.list} role="group" aria-label={`Branch ${words.request}s`}>
+        <div
+            className={styles.list}
+            role="group"
+            aria-label={m.desktop_git_branch_requests({ request: words.request })}
+        >
             {visible.length > 0 && (
-                <GridList size="sm" aria-label={`${words.Request}s`}>
+                <GridList size="sm" aria-label={m.desktop_git_requests_list({ request: words.Request })}>
                     {visible.map(row)}
                 </GridList>
             )}
@@ -81,7 +85,10 @@ export function BranchPullRequestList({
                         {expanded ? <ChevronDown /> : <ChevronRight />}
                     </Button>
                     {expanded && (
-                        <GridList size="sm" aria-label={`Archived ${words.request}s`}>
+                        <GridList
+                            size="sm"
+                            aria-label={m.desktop_git_branch_archived_requests({ request: words.request })}
+                        >
                             {archived.map(row)}
                         </GridList>
                     )}

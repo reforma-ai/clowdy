@@ -234,7 +234,7 @@ export function WorktreeRow({
                             size="sm"
                             isDisabled={!canRemove(worktree)}
                             isSelected={selection.isSelected(worktree)}
-                            aria-label={`Remove ${label}: ${worktree.path}`}
+                            aria-label={m.desktop_remove_worktree_path({ name: label, path: worktree.path })}
                             onChange={checked => selection.onChange(worktree, checked)}
                         />
                     ) : worktree.main ? (
@@ -268,7 +268,7 @@ export function WorktreeRow({
                             variant="filling"
                             size="sm"
                             iconOnly
-                            aria-label={`More for ${label}`}
+                            aria-label={m.desktop_more_named({ name: label })}
                             tooltip={m.desktop_workspace_more()}
                         >
                             <More />
@@ -328,7 +328,12 @@ export function WorktreeGroup({
         [scrollToFolder]
     );
     const setupAction = onSetup && (
-        <Button variant="filling" size="sm" aria-label={`Worktree settings for ${group.name}`} onPress={onSetup}>
+        <Button
+            variant="filling"
+            size="sm"
+            aria-label={m.desktop_worktree_settings_named({ name: group.name })}
+            onPress={onSetup}
+        >
             <Settings aria-hidden="true" />
             {m.desktop_worktree_settings_open()}
         </Button>

@@ -129,7 +129,12 @@ export function PriorityMark({ priority }: { priority: TaskPriority | undefined 
     const name = PRIORITY_NAMES[priority];
 
     return (
-        <span role="img" aria-label={`Priority ${name}`} title={`Priority ${name}`} className={styles.mark}>
+        <span
+            role="img"
+            aria-label={m.desktop_priority_named({ name })}
+            title={m.desktop_priority_named({ name })}
+            className={styles.mark}
+        >
             <PriorityIcon priority={priority} size={12} />
         </span>
     );

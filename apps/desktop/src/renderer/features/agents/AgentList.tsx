@@ -965,7 +965,7 @@ export function AgentList({
             <GridListItem
                 key={`@draft:${draft.id}`}
                 id={`@draft:${draft.id}`}
-                text="New chat"
+                text={m.desktop_workspace_new_chat()}
                 icon={<Plus />}
                 className={styles.chatRow}
                 data-depth={0}
@@ -1151,14 +1151,16 @@ export function AgentList({
                             <GridListItem
                                 key={`${LINKED_THREAD_PREFIX}${chat.id}`}
                                 id={`${LINKED_THREAD_PREFIX}${chat.id}`}
-                                text={`Thread in another chat: ${chat.title}`}
+                                text={m.desktop_thread_in_another_chat_name({ name: chat.title })}
                                 icon={<Summary />}
                                 className={styles.linkedThread}
                             >
                                 <span
                                     className={styles.title}
                                     title={m.desktop_conversation_also_shown_under_its_parent_chat()}
-                                >{`Thread in another chat: ${chat.title}`}</span>
+                                >
+                                    {m.desktop_thread_in_another_chat_name({ name: chat.title })}
+                                </span>
                             </GridListItem>
                         ))}
                         {!entry.isCollapsed &&

@@ -1,3 +1,4 @@
+import * as m from '@clowdy/i18n/messages';
 import { GITLAB_COM } from '@clowdy/protocol';
 
 import type { GitLabHost, GitLabSetup } from '@clowdy/protocol';
@@ -12,15 +13,19 @@ export function gitLabHostName(host: string): string {
 export function gitLabHostLine(setup: GitLabSetup, host: GitLabHost): ToolLine {
     const { signIn } = host;
 
-    if (!setup.glab.installed) return { text: 'Needs GitLab CLI first', tone: 'muted' };
+    if (!setup.glab.installed) return { text: m.desktop_needs_gitlab_cli_first(), tone: 'muted' };
     if (signIn?.status === 'signed-in') {
-        return { text: signIn.login ? `Signed in as @${signIn.login}` : 'Signed in', tone: 'default' };
+        return {
+            text: signIn.login ? m.desktop_signed_in_as_login({ login: signIn.login }) : m.desktop_signed_in(),
+            tone: 'default',
+        };
     }
 
-    if (!signIn) return { text: 'Sign-in status unavailable', tone: 'muted' };
-    if (signIn.status === 'signed-out') return { text: 'Not signed in', tone: 'warning', detail: signIn.detail };
+    if (!signIn) return { text: m.desktop_sign_in_status_unavailable(), tone: 'muted' };
+    if (signIn.status === 'signed-out')
+        return { text: m.desktop_not_signed_in(), tone: 'warning', detail: signIn.detail };
 
-    return { text: 'Sign-in status unavailable', tone: 'muted', detail: signIn.detail };
+    return { text: m.desktop_sign_in_status_unavailable(), tone: 'muted', detail: signIn.detail };
 }
 
 export function isGitLabHostSignedIn(host: GitLabHost): boolean {

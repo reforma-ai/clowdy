@@ -17,14 +17,24 @@ export type TeamGitHubOperation = Exclude<BackendGitHubOperation, 'clone'>;
 export const TEAM_OPERATIONS: readonly TeamGitHubOperation[] = ['fetch', 'push', 'create_pull_request'];
 
 export const TEAM_OPERATION_LABELS: Record<TeamGitHubOperation, string> = {
-    fetch: 'Fetch',
-    push: 'Push',
-    create_pull_request: 'Pull requests',
+    get fetch() {
+        return m.desktop_git_github_fetch();
+    },
+    get push() {
+        return m.desktop_git_github_push();
+    },
+    get create_pull_request() {
+        return m.desktop_git_github_create_pull_request();
+    },
 };
 
 export const IDENTITY_LABELS: Record<GitHubIdentityChoice, string> = {
-    personal: 'Your GitHub account',
-    team: 'Team GitHub App',
+    get personal() {
+        return m.desktop_git_github_personal();
+    },
+    get team() {
+        return m.desktop_git_github_team();
+    },
 };
 
 export const NOT_OWNER = 'Only the machine owner can use their own account';

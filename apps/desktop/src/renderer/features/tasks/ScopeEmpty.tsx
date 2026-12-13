@@ -54,11 +54,7 @@ export function ScopeEmpty({
     return (
         <PanelEmptyState
             title={m.desktop_workspace_no_sub_tasks_yet()}
-            description={
-                canHaveChildren
-                    ? 'Split this task into smaller ones'
-                    : 'This task is at the last level, so it cannot hold tasks'
-            }
+            description={canHaveChildren ? m.desktop_task_split_hint() : m.desktop_task_last_level()}
             action={
                 canHaveChildren && (
                     <Button variant="bordered" size="sm" onPress={onCreateSubtask}>

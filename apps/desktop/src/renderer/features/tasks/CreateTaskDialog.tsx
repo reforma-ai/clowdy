@@ -220,7 +220,9 @@ function CreateTaskForm({ root, project, ui, parentId, session }: CreateTaskDial
             toast.error({
                 title:
                     failed.length === subtasks.length
-                        ? `The sub-tasks of ${createdKey(result.data) ?? 'the task'} were not created`
+                        ? m.desktop_task_subtasks_create_failed({
+                              task: createdKey(result.data) ?? m.desktop_task_reference(),
+                          })
                         : `${failed.length} of ${subtasks.length} sub-tasks were not created`,
                 message: failed.join('\n'),
             });
@@ -241,7 +243,7 @@ function CreateTaskForm({ root, project, ui, parentId, session }: CreateTaskDial
 
             const key = createdKey(result.data);
 
-            if (key) toast.success({ message: `Created ${key}` });
+            if (key) toast.success({ message: m.desktop_created_named({ name: key }) });
 
             return;
         }

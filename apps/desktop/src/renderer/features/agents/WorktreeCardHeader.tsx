@@ -94,7 +94,7 @@ export function WorktreeCardHeader({
                         ? (card.daemonError ?? m.desktop_conversation_workspace_access_was_revoked())
                         : card.daemonStatus === 'offline'
                           ? (card.daemonError ?? m.desktop_conversation_this_machine_is_offline())
-                          : `Runs on ${card.machineName}`
+                          : m.desktop_runs_on_name({ name: card.machineName })
                 }
                 data-machine-badge={card.daemonId}
             >

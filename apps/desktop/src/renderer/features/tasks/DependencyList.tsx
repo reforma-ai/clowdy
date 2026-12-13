@@ -91,7 +91,9 @@ export function DependencyList({
                                         <RowControls>
                                             <RowActionButton
                                                 icon={<Close />}
-                                                label={`Remove dependency ${dependency?.key ?? ''}`.trim()}
+                                                label={m
+                                                    .desktop_remove_dependency_named({ key: dependency?.key ?? '' })
+                                                    .trim()}
                                                 onPress={() => onRemove(id)}
                                             />
                                         </RowControls>

@@ -60,7 +60,11 @@ export function SidePanel({ expanded, animateOnMount }: { expanded: boolean; ani
                 <Unreachable
                     message={
                         entry?.status === 'connecting'
-                            ? `Connecting to ${root?.daemonLabel(requestedUnavailableDaemonId) ?? 'this machine'}…`
+                            ? m.desktop_side_panel_connecting({
+                                  machine:
+                                      root?.daemonLabel(requestedUnavailableDaemonId) ??
+                                      m.desktop_side_panel_this_machine(),
+                              })
                             : (entry?.error ??
                               (entry?.status === 'revoked'
                                   ? m.desktop_conversation_workspace_access_was_revoked()

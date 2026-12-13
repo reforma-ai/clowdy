@@ -81,7 +81,7 @@ export function LabelForm({ label, carriers, onBack, isCreating = false, confirm
     return (
         <form
             className={styles.form}
-            aria-label={`Label ${label.name}`}
+            aria-label={m.desktop_label_named({ name: label.name })}
             onSubmit={event => {
                 event.preventDefault();
                 void save();
@@ -98,7 +98,9 @@ export function LabelForm({ label, carriers, onBack, isCreating = false, confirm
                 >
                     <ChevronLeft aria-hidden="true" />
                 </Button>
-                <Text className={styles.title}>{isCreating ? m.desktop_workspace_create_label() : 'Edit label'}</Text>
+                <Text className={styles.title}>
+                    {isCreating ? m.desktop_workspace_create_label() : m.desktop_label_edit()}
+                </Text>
             </div>
 
             <div className={styles.content}>
@@ -179,7 +181,7 @@ export function LabelForm({ label, carriers, onBack, isCreating = false, confirm
                                     message: `Delete this label from the Space? ${carriers} loaded ${carriers === 1 ? 'task carries' : 'tasks carry'} it.`,
                                     initialFocus: 'cancel',
                                     errorIn: 'dialog',
-                                    confirmLabel: 'Delete label',
+                                    confirmLabel: m.desktop_label_delete(),
                                     destructive: true,
                                     onConfirm: remove,
                                 })

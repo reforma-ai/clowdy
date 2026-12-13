@@ -1,3 +1,5 @@
+import * as m from '@clowdy/i18n/messages';
+
 import type { AgentInfo, AgentSignInSession, AgentUsageWindow } from '@clowdy/protocol';
 
 /** The daemon's registered agents, in the order it returns them. */
@@ -209,7 +211,7 @@ export function accountLine(agent: AgentInfo): AccountLine {
     if (agent.status === 'missing') {
         if (agent.overrides?.path) {
             return {
-                text: 'Program not found',
+                text: m.desktop_program_not_found(),
                 tone: 'warning',
                 detail: agent.detail,
             };
@@ -218,14 +220,14 @@ export function accountLine(agent: AgentInfo): AccountLine {
         const canOfferSetup = Boolean(agent.canInstall || agent.canInstallGlobally || agent.installGuide);
 
         return {
-            text: canOfferSetup ? 'Not installed, turn on to install' : 'Not installed',
+            text: canOfferSetup ? m.desktop_not_installed_turn_on_to_install() : m.desktop_connections_not_installed(),
             tone: 'muted',
             detail: agent.detail,
         };
     }
 
     if (agent.status === 'needs-runtime') {
-        return { text: 'Needs Bun to start', tone: 'warning', detail: agent.detail };
+        return { text: m.desktop_needs_bun_to_start(), tone: 'warning', detail: agent.detail };
     }
 
     const { signIn } = agent;
@@ -235,24 +237,24 @@ export function accountLine(agent: AgentInfo): AccountLine {
         const text =
             (account?.email ? `Signed in as ${account.email}` : undefined) ??
             (account?.name ? `Signed in as ${account.name}` : undefined) ??
-            (account?.method === 'api-key' ? 'Signed in with an API key' : 'Signed in');
+            (account?.method === 'api-key' ? 'Signed in with an API key' : m.desktop_signed_in());
 
         return { text, plan: account?.plan, tone: 'default', detail: signIn.detail };
     }
 
     if (agent.status === 'disabled') {
-        return { text: 'Turned off in Clowdy', tone: 'muted' };
+        return { text: m.desktop_turned_off_in_clowdy(), tone: 'muted' };
     }
 
     if (!signIn) {
-        return { text: 'Sign-in status unavailable', tone: 'muted' };
+        return { text: m.desktop_sign_in_status_unavailable(), tone: 'muted' };
     }
 
     if (signIn.status === 'signed-out') {
-        return { text: 'Not signed in', tone: 'warning', detail: signIn.detail };
+        return { text: m.desktop_not_signed_in(), tone: 'warning', detail: signIn.detail };
     }
 
-    return { text: 'Could not tell who is signed in', tone: 'muted', detail: signIn.detail };
+    return { text: m.desktop_could_not_tell_who_is_signed_in(), tone: 'muted', detail: signIn.detail };
 }
 
 /** A sign-in the daemon is still running. */
@@ -286,7 +288,7 @@ export function parseEnv(text: string): ParsedEnv {
         const key = equals === -1 ? '' : line.slice(0, equals).trim();
 
         if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(key)) {
-            return { ok: false, message: `Line ${index + 1} is not KEY=VALUE` };
+            return { ok: false, message: m.desktop_line_number_is_not_key_value({ number: index + 1 }) };
         }
 
         env[key] = line.slice(equals + 1).trim();

@@ -2,6 +2,7 @@ import { Button } from '@clowdy/components/Button';
 import { useModalContext } from '@clowdy/components/Modal';
 import { DialogLayout } from '@clowdy/components/modals';
 import { Text } from '@clowdy/components/Text';
+import * as m from '@clowdy/i18n/messages';
 import * as localizedMessages from '@clowdy/i18n/messages';
 
 import type { AgentInfo } from '@clowdy/protocol';
@@ -32,7 +33,7 @@ export function MissingProviderDialog({
             title={`${agent.name} is not installed`}
             description={
                 hasInstaller
-                    ? `Would you like to install ${agent.name}?`
+                    ? m.desktop_would_you_like_to_install_name({ name: agent.name })
                     : `${agent.name} was not found on this computer`
             }
             actions={

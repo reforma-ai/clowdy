@@ -79,7 +79,7 @@ export async function openDeleteBranch(
     const display = remote ? `origin/${branch}` : branch;
     const failure = (error: unknown) =>
         toast.error({
-            title: "Couldn't delete the branch",
+            title: localizedMessages.desktop_git_delete_branch_failed(),
             message: `${errorMessage(error)} — reopen the branch menu to try again`,
             timeout: 0,
         });
@@ -152,9 +152,13 @@ export async function openDeleteBranch(
                                     ...(preview.switchTo && { switchTo: preview.switchTo }),
                                 })
                             );
-                            if (result.state !== 'done') throw new Error("Couldn't delete the branch");
+                            if (result.state !== 'done')
+                                throw new Error(localizedMessages.desktop_git_delete_branch_failed());
                             if (result.warning) toast.warning({ message: result.warning, timeout: 0 });
-                            else toast.success({ message: `Deleted ${display}` });
+                            else
+                                toast.success({
+                                    message: localizedMessages.desktop_git_deleted_branch({ name: display }),
+                                });
                         } catch (error) {
                             failure(error);
                         } finally {

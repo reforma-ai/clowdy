@@ -77,7 +77,7 @@ export function ArchivedPanel({ task, crumbs }: ArchivedPanelProps) {
     };
 
     return (
-        <aside className={panelStyles.panel} aria-label={`Task ${task.key}`} data-archived>
+        <aside className={panelStyles.panel} aria-label={m.desktop_task_named({ key: task.key })} data-archived>
             <div className={panelStyles.head}>
                 <div className={panelStyles.crumbs}>{crumbs}</div>
                 <Button

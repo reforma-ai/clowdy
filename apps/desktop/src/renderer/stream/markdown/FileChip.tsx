@@ -308,7 +308,7 @@ function MachineFileChip({ path, lines, className }: FileChipProps) {
                 className={className}
                 icon={<FileIcon path={clean} kind={isDirectoryPath(path) ? 'directory' : 'file'} />}
                 tooltip={clean}
-                aria-label={`Open ${clean || 'workspace'}`}
+                aria-label={m.desktop_open_name({ name: clean || m.desktop_workspace_file_name() })}
                 onPressStart={onPressStart}
                 onPress={event => void open(event)}
                 {...contextMenu.areaProps}

@@ -103,7 +103,7 @@ export function TaskAttachments({
         );
         if (!result.ok) return;
         refresh();
-        recordUndo(undoStack, project.id, `Removed ${attachment.name}`, async () => {
+        recordUndo(undoStack, project.id, m.desktop_removed_named({ name: attachment.name }), async () => {
             const restored = await sendCommand(
                 root,
                 { type: 'task.attachment.add', taskId, attachmentId: attachment.id },
@@ -241,7 +241,10 @@ function AttachmentRow({ attachment, onRemove }: { attachment: TaskAttachment; o
                     <RowControls>
                         <span className={styles.size}>{attachmentSize(attachment.size)}</span>
                         <MenuTrigger>
-                            <RowActionButton icon={<More />} label={`Actions for ${attachment.name}`} />
+                            <RowActionButton
+                                icon={<More />}
+                                label={m.desktop_actions_named({ name: attachment.name })}
+                            />
                             <Popover>
                                 <Menu aria-label={m.desktop_workspace_attachment_actions()}>
                                     <MenuItem

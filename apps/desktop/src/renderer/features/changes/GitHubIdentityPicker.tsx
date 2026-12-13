@@ -14,7 +14,10 @@ import type { GitHubIdentity } from './gitHubIdentity';
 function teamGrantWords(identity: GitHubIdentity): string {
     const granted = identity.teamOperations.filter(operation => !operation.reason);
     const words = granted.map(({ operation }) => TEAM_OPERATION_LABELS[operation]).join(', ');
-    return `${identity.repository ?? ''}: ${words || 'nothing granted'}`;
+    return m.desktop_git_github_grant_summary({
+        repository: identity.repository ?? '',
+        operations: words || m.desktop_git_github_grant_empty(),
+    });
 }
 
 /**
@@ -23,7 +26,7 @@ function teamGrantWords(identity: GitHubIdentity): string {
  */
 export function GitHubIdentityPicker({ identity }: { identity: GitHubIdentity }) {
     const { selected, options, gate } = identity;
-    const label = selected ? IDENTITY_LABELS[selected] : 'Choose an identity';
+    const label = selected ? IDENTITY_LABELS[selected] : m.desktop_git_github_identity_choose();
     const reasonOf = (id: 'personal' | 'team') => options.find(option => option.id === id)?.disabledReason;
     const reason = gate?.kind === 'blocked' && (
         <Text variant="xs" color={selected === null ? 'secondary' : 'warning'} role="note">
@@ -41,7 +44,7 @@ export function GitHubIdentityPicker({ identity }: { identity: GitHubIdentity })
                     icon={<Github size={14} aria-hidden="true" />}
                     lead="GitHub"
                     label={label}
-                    aria-label={`GitHub identity: ${label}`}
+                    aria-label={m.desktop_git_github_identity_named({ label })}
                     missing={gate?.kind === 'blocked' && selected !== null}
                 />
                 <Popover placement="bottom start" spacing="xs" width={280}>
@@ -58,7 +61,7 @@ export function GitHubIdentityPicker({ identity }: { identity: GitHubIdentity })
                         <MenuItem
                             id="personal"
                             text={IDENTITY_LABELS.personal}
-                            description={reasonOf('personal') ?? 'Git and gh on this computer'}
+                            description={reasonOf('personal') ?? m.desktop_git_github_identity_local()}
                             stacked
                             isDisabled={reasonOf('personal') !== undefined}
                             endAffix={selected === 'personal' ? <Check aria-hidden="true" /> : undefined}

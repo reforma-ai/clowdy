@@ -1,3 +1,4 @@
+import * as m from '@clowdy/i18n/messages';
 import { errorMessage } from '@clowdy/lib';
 import { makeAutoObservable, runInAction } from 'mobx';
 
@@ -220,7 +221,7 @@ export class BranchSwitch {
     async choose(policy: DirtyPolicy): Promise<SwitchOutcome> {
         const { choice } = this;
 
-        if (!choice) return { ok: false, failure: { message: 'Nothing is waiting to switch' } };
+        if (!choice) return { ok: false, failure: { message: m.desktop_branch_nothing_waiting() } };
 
         this.choice = undefined;
 

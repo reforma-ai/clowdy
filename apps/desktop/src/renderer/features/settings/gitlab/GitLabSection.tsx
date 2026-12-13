@@ -49,7 +49,10 @@ export const GitLabSection = observer(function GitLabSection() {
     return (
         <SettingsLayout.Section title="GitLab">
             {status === 'failed' && (
-                <ReadFailed message={`GitLab could not be checked. ${error}`} onRetry={() => void gitlab.refresh()} />
+                <ReadFailed
+                    message={m.desktop_gitlab_could_not_be_checked_error({ error })}
+                    onRetry={() => void gitlab.refresh()}
+                />
             )}
             {!setup && status !== 'failed' && <GitHubToolLoadingCard tool={{ id: 'glab', name: 'GitLab CLI' }} />}
             {setup && (
@@ -58,8 +61,8 @@ export const GitLabSection = observer(function GitLabSection() {
                         tool={setup.glab}
                         line={
                             setup.glab.installed
-                                ? { text: 'Installed', tone: 'muted' }
-                                : { text: 'Not installed', tone: 'warning' }
+                                ? { text: m.desktop_settings_dictation_installed(), tone: 'muted' }
+                                : { text: m.desktop_connections_not_installed(), tone: 'warning' }
                         }
                         commands={commands}
                         watch={{
@@ -152,7 +155,7 @@ function GitLabHostRow({ setup, host, commands }: { setup: GitLabSetup; host: Gi
                 <SettingsLayout.RowActions>
                     <RowActionButton
                         icon={<Trash aria-hidden="true" />}
-                        label={`Remove ${name}`}
+                        label={m.desktop_remove_named_action({ name: name })}
                         color="danger"
                         size="sm"
                         isDisabled={running}
@@ -209,7 +212,7 @@ function TerminalSignIn({
     const dialog = (
         <OperationDialog
             name="gitlab-sign-in"
-            title={`Sign in to ${gitLabHostName(host)}`}
+            title={m.desktop_sign_in_to_name({ name: gitLabHostName(host) })}
             running={terminal.state === 'running'}
             isOpen={open}
             onOpenChange={setOpen}

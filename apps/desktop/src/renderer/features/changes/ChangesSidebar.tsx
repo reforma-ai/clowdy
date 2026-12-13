@@ -185,11 +185,13 @@ const NativeChangesSidebar = observer(function NativeChangesSidebar({
                         <PanelHeader.Button
                             aria-label={
                                 provider
-                                    ? `Open the repository on ${provider}`
+                                    ? m.desktop_git_open_repository_provider({ provider })
                                     : m.desktop_connections_open_repository_in_browser()
                             }
                             tooltip={
-                                provider ? `Open on ${provider}` : m.desktop_connections_open_repository_in_browser()
+                                provider
+                                    ? m.desktop_git_open_on_provider({ provider })
+                                    : m.desktop_connections_open_repository_in_browser()
                             }
                             tooltipPlacement="bottom"
                             onPress={() => openEffects.openUrl(repository)}

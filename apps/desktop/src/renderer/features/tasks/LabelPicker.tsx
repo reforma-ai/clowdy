@@ -41,13 +41,21 @@ function labelOptions(
         icon: <LabelDot color={label.color} />,
         action: onEdit && (
             <RowControls>
-                <RowActionButton icon={<Edit />} label={`Edit label ${label.name}`} onPress={() => onEdit(label.id)} />
+                <RowActionButton
+                    icon={<Edit />}
+                    label={m.desktop_edit_label_named({ name: label.name })}
+                    onPress={() => onEdit(label.id)}
+                />
             </RowControls>
         ),
     }));
 
     if (onEdit && typed !== '' && !labelNamed(labels, typed))
-        options.push({ id: CREATE_LABEL, label: `Create label "${typed}"`, icon: <Plus aria-hidden /> });
+        options.push({
+            id: CREATE_LABEL,
+            label: m.desktop_create_label_named({ name: typed }),
+            icon: <Plus aria-hidden />,
+        });
 
     return options;
 }
@@ -65,11 +73,7 @@ export function LabelPicker({ anchor, labelIds, onChange, onClose, canAdminister
     const [error, setError] = useState<string>();
     const anchorRef = useMemo(() => ({ current: anchor }), [anchor]);
     const typed = query.trim();
-    const options = useMemo(
-        () => labelOptions(project.labels, typed, canAdminister ? setEditing : undefined),
-        // `project.labels` is replaced whole on each label event.
-        [project.labels, typed, canAdminister]
-    );
+    const options = labelOptions(project.labels, typed, canAdminister ? setEditing : undefined);
     // A label that went away while its form was open leaves the list on show.
     const label = editing === null ? undefined : project.labelById.get(editing);
 
@@ -119,9 +123,9 @@ export function LabelPicker({ anchor, labelIds, onChange, onClose, canAdminister
                     <PickerList
                         options={options}
                         selectedIds={labelIds}
-                        empty={canAdminister ? 'Type a name to create a label' : 'No labels found'}
+                        empty={canAdminister ? m.desktop_label_type_create() : m.desktop_labels_not_found()}
                         aria-label={m.desktop_workspace_labels()}
-                        placeholder={canAdminister ? 'Find or create a label…' : 'Find a label…'}
+                        placeholder={canAdminister ? m.desktop_label_find_create() : m.desktop_label_find()}
                         onQueryChange={value => {
                             setQuery(value);
                             setError(undefined);

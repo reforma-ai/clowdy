@@ -167,7 +167,7 @@ export class RemoteActions {
         if (!target) {
             if (report) {
                 runInAction(() => {
-                    this.failure = { action: 'sync', message: "Updated locally. Couldn't verify the branch for sync" };
+                    this.failure = { action: 'sync', message: m.desktop_git_updated_sync_verify_failed() };
                 });
             }
             return outcome;
@@ -189,7 +189,7 @@ export class RemoteActions {
                 this.failure = {
                     ...synced.failure,
                     syncBranch: target.branch,
-                    message: `Updated locally, sync failed: ${synced.failure.message}`,
+                    message: m.desktop_git_updated_sync_failed({ reason: synced.failure.message }),
                     ...(hint && { hint }),
                 };
             });

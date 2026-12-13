@@ -1,6 +1,7 @@
+import * as m from '@clowdy/i18n/messages';
 import { isTerminalRunStatus, shownRunStatus } from '@clowdy/protocol';
 
-import { agentPurpose, subagentLabel } from '../../stream/subagents';
+import { agentPurpose, subagentLabel, subagentTitle } from '../../stream/subagents';
 import { orchestratorOf } from '../agents/agentTree';
 import { isRunActive } from './chatRun';
 
@@ -53,12 +54,32 @@ export function unlistedBackground(
 }
 
 /** What a row of its own says of a background item: what kind it is and what it runs, `Command: bun run test`. */
-export function backgroundItemText(item: Pick<BackgroundItem, 'kind' | 'title'>): string {
+export function backgroundItemText(item: Pick<BackgroundItem, 'kind' | 'title'>, action?: 'stop'): string {
     const scheduled = item.kind === 'task' ? /^(Monitor|Wakeup)(?: · |: )(.+)$/.exec(item.title) : null;
 
-    if (scheduled) return `${scheduled[1]}: ${scheduled[2]}`;
+    if (scheduled) {
+        const title = scheduled[2];
+        if (action === 'stop') {
+            return scheduled[1] === 'Monitor'
+                ? m.desktop_background_stop_monitor({ title })
+                : m.desktop_background_stop_wakeup({ title });
+        }
+        return scheduled[1] === 'Monitor'
+            ? m.desktop_background_monitor({ title })
+            : m.desktop_background_wakeup({ title });
+    }
 
-    return `${item.kind === 'task' ? 'Task' : item.kind === 'subagent' ? 'Sub-agent' : 'Command'}: ${item.title}`;
+    const { title } = item;
+    switch (item.kind) {
+        case 'task':
+            return action === 'stop' ? m.desktop_background_stop_task({ title }) : m.desktop_background_task({ title });
+        case 'subagent':
+            return m.desktop_background_subagent({ title });
+        default:
+            return action === 'stop'
+                ? m.desktop_background_stop_command({ title })
+                : m.desktop_background_command({ title });
+    }
 }
 
 /**
@@ -79,9 +100,9 @@ export function agentRowLabel(run: Pick<Run, 'name' | 'summary'>): string {
 
     if (purpose) return purpose;
 
-    const label = subagentLabel(run.name) ?? 'Sub-agent';
+    const label = subagentLabel(run.name);
 
-    return /agent$/i.test(label) ? label : `${label} agent`;
+    return label ? subagentTitle(label, false) : m.desktop_conversation_sub_agent();
 }
 
 /** A thread of the open chat that works now: the thread's chat and its orchestrator. */

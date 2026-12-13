@@ -82,7 +82,15 @@ export function SummaryBranchLists({
                                         data-summary-row-key={file.path}
                                         data-diff-row
                                         isDisabled={phase === 'exit'}
-                                        aria-label={`Open ${file.path} in Changes, ${file.additions !== undefined && file.deletions !== undefined ? fileDiffStatLabel(file.additions, file.deletions) : file.binary ? 'Binary' : 'Line counts unavailable'}`}
+                                        aria-label={m.desktop_open_path_in_changes_detail({
+                                            path: file.path,
+                                            detail:
+                                                file.additions !== undefined && file.deletions !== undefined
+                                                    ? fileDiffStatLabel(file.additions, file.deletions)
+                                                    : file.binary
+                                                      ? m.desktop_conversation_binary()
+                                                      : m.desktop_conversation_line_counts_unavailable(),
+                                        })}
                                         icon={<ChangeKindGlyph kind={file.kind} variant="xs" labelled />}
                                         endAffix={
                                             file.additions !== undefined && file.deletions !== undefined ? (

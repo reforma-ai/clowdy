@@ -49,7 +49,7 @@ const Summary = observer(function Summary({ model }: { model: PlaceChanges }) {
                     {VIEWED_TEXT.notSaved}
                 </Text>
             )}
-            <span className={styles.totals} title={summary.incomplete ? "Some files weren't counted" : undefined}>
+            <span className={styles.totals} title={summary.incomplete ? m.desktop_files_not_counted() : undefined}>
                 <DiffStat added={summary.additions} removed={summary.deletions} />
             </span>
         </div>

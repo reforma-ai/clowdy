@@ -72,7 +72,7 @@ function ContextRingReadout({
                 ref={trigger}
                 className={styles.readOnly}
                 data-context-ring=""
-                aria-label={`Context usage, ${fill.label}`}
+                aria-label={m.desktop_context_usage_usage({ usage: fill.label })}
                 aria-expanded={open}
                 aria-haspopup="dialog"
                 onPointerEnter={event => {

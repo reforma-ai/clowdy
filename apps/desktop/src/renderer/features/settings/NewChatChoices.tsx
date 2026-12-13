@@ -33,12 +33,18 @@ export function NewChatChoices({ engine, mode, onEngineChange, onModeChange, chi
     const { agents } = useAgents();
     const providers = providerAgents(agents);
     const agentChoices = [
-        { id: LAST_USED, label: 'Last used' },
+        { id: LAST_USED, label: m.desktop_last_used() },
         ...providers.filter(isUsableProvider).map(agent => ({ id: agent.id, label: agent.name })),
     ];
     const selected = agentChoices.some(choice => choice.id === engine);
     const unavailableName = providers.find(agent => agent.id === engine)?.name ?? engine;
-    const modeChoices = [{ id: LAST_USED, label: 'Last used' }, ...MODES];
+    const modeChoices = [
+        { id: LAST_USED, label: m.desktop_last_used() },
+        ...MODES.map(choice => ({
+            ...choice,
+            label: choice.id === 'autopilot' ? m.desktop_conversation_on() : m.desktop_conversation_off(),
+        })),
+    ];
 
     return (
         <SettingsLayout.Section title={m.desktop_settings_extra_new_chats()}>
@@ -52,7 +58,7 @@ export function NewChatChoices({ engine, mode, onEngineChange, onModeChange, chi
                         size="sm"
                         items={agentChoices}
                         selectedKey={selected ? engine : null}
-                        placeholder={selected ? undefined : `${unavailableName} (unavailable)`}
+                        placeholder={selected ? undefined : m.desktop_name_unavailable({ name: unavailableName })}
                         onSelectionChange={(key: unknown) => {
                             if (typeof key === 'string' && key !== engine) onEngineChange(key);
                         }}

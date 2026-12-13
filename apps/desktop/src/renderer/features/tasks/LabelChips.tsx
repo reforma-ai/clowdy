@@ -20,7 +20,7 @@ export function LabelChip({ label }: { label: TaskLabel }) {
             className={styles.chip}
             icon={<LabelDot color={label.color} />}
             role="img"
-            aria-label={`Label ${label.name}`}
+            aria-label={m.desktop_label_named({ name: label.name })}
             title={label.name}
             data-label-id={label.id}
         >

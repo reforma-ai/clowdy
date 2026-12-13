@@ -1,3 +1,4 @@
+import * as m from '@clowdy/i18n/messages';
 import { errorMessage } from '@clowdy/lib';
 import { runInAction } from 'mobx';
 
@@ -25,7 +26,7 @@ export async function changeComparisonBase(
     const gitFacts = gitFactsOf(transport);
     const remote = root ? remoteActionsOf(facts, transport, () => gitFacts.refresh(facts.key)) : undefined;
     if (remote?.busy || facts.switching || facts.changingBase) {
-        showGitFailure('Could not change base', { message: 'Wait for the current Git operation to finish' });
+        showGitFailure('Could not change base', { message: m.desktop_git_wait_for_current_operation() });
         return;
     }
     const { projectId, folderId, workspaceId } = facts.key;

@@ -1,3 +1,4 @@
+import * as m from '@clowdy/i18n/messages';
 import { makeAutoObservable } from 'mobx';
 
 import { browserStorage, type KeyValueStorage, readStored, writeStored } from '../../stores/storage';
@@ -56,22 +57,34 @@ export interface ChatListOption {
 export const CHAT_LIST_OPTIONS: readonly ChatListOption[] = [
     {
         id: 'completed',
-        title: 'Show completed threads',
-        description: 'Keeps finished delegated work in the chat list',
+        get title() {
+            return m.desktop_show_completed_threads();
+        },
+        get description() {
+            return m.desktop_keeps_finished_delegated_work_in_the_chat_list();
+        },
         isOn: () => chatListPreferences.showFinishedThreads,
         set: on => chatListPreferences.setShowFinishedThreads(on),
     },
     {
         id: 'active',
-        title: 'Expand working threads',
-        description: 'Shows ongoing delegated work under collapsed chats',
+        get title() {
+            return m.desktop_expand_working_threads();
+        },
+        get description() {
+            return m.desktop_shows_ongoing_delegated_work_under_collapsed_chats();
+        },
         isOn: () => chatListPreferences.expandRunningAgents,
         set: on => chatListPreferences.setExpandRunningAgents(on),
     },
     {
         id: 'unused',
-        title: 'Show unused worktrees',
-        description: 'Shows worktrees without chats in the list',
+        get title() {
+            return m.desktop_show_unused_worktrees();
+        },
+        get description() {
+            return m.desktop_shows_worktrees_without_chats_in_the_list();
+        },
         isOn: () => chatListPreferences.showUnusedWorktrees,
         set: on => chatListPreferences.setShowUnusedWorktrees(on),
     },

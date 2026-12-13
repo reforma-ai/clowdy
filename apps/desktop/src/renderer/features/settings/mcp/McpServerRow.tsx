@@ -90,7 +90,7 @@ export function McpServerRow({
                             size="sm"
                             isDisabled={isPending}
                             onPress={onEdit}
-                            aria-label={`Edit ${server.name}`}
+                            aria-label={m.desktop_edit_name({ name: server.name })}
                         >
                             {m.desktop_settings_copy_edit()}
                         </Button>
@@ -102,7 +102,7 @@ export function McpServerRow({
                             tooltip={m.common_remove()}
                             isDisabled={isPending}
                             onPress={onRemove}
-                            aria-label={`Remove ${server.name}`}
+                            aria-label={m.desktop_remove_named_action({ name: server.name })}
                         >
                             <Trash aria-hidden="true" />
                         </Button>
@@ -111,7 +111,7 @@ export function McpServerRow({
                         size="sm"
                         isSelected={server.enabled}
                         isPending={isPending}
-                        aria-label={`Use ${server.name}`}
+                        aria-label={m.desktop_use_computer({ name: server.name })}
                         onChange={onToggle}
                     />
                 </div>

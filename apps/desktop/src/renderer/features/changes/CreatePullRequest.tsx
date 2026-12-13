@@ -125,10 +125,10 @@ export function CreatePullRequest({ facts }: { facts: PlaceFacts }) {
         const request = kind === 'generated' ? new AbortController() : undefined;
         const progress = request
             ? toast.progress({
-                  title: `Creating ${words.request}`,
+                  title: m.desktop_git_request_creating({ request: words.request }),
                   total: 1,
                   initialValue: null,
-                  format: () => `Creating ${words.request}`,
+                  format: () => m.desktop_git_request_creating({ request: words.request }),
               })
             : undefined;
         runInAction(() => {
@@ -172,7 +172,7 @@ export function CreatePullRequest({ facts }: { facts: PlaceFacts }) {
                 throw new Error('Cannot verify the push destination. Refresh and try again');
             }
             if (openPullRequest(destination.pullRequest?.state)) {
-                throw new Error(`A ${words.request} already exists for this branch`);
+                throw new Error(m.desktop_git_request_existing({ request: words.request }));
             }
             if (
                 base &&
@@ -210,9 +210,12 @@ export function CreatePullRequest({ facts }: { facts: PlaceFacts }) {
                 const number = URL.parse(url)?.pathname.match(/\/(?:pull|merge_requests)\/(\d+)\/?$/)?.[1];
                 const reference = number ? `${words.short} ${words.reference(Number(number))}` : undefined;
                 toast.success({
-                    message: `${reference ?? words.Request} created`,
+                    message: m.desktop_git_request_created({ request: reference ?? words.Request }),
                     timeout: 8_000,
-                    press: { label: `Open ${reference ?? words.request}`, onPress: () => openEffects.openUrl(url) },
+                    press: {
+                        label: m.desktop_git_request_open({ request: reference ?? words.request }),
+                        onPress: () => openEffects.openUrl(url),
+                    },
                 });
             } else if (link) {
                 openEffects.openUrl(link);
@@ -221,7 +224,7 @@ export function CreatePullRequest({ facts }: { facts: PlaceFacts }) {
             if (!request?.signal.aborted)
                 runInAction(() => {
                     showGitFailure(
-                        `Could not create ${words.request}`,
+                        m.desktop_git_request_create_failed({ request: words.request }),
                         {
                             message: errorMessage(error),
                             details: error instanceof TransportError ? error.details : undefined,
@@ -301,8 +304,8 @@ export function CreatePullRequest({ facts }: { facts: PlaceFacts }) {
             color="secondary"
             size="sm"
             className={styles.button}
-            aria-label={`Create ${words.request} on ${words.site}`}
-            tooltip={`Open ${words.site} to create a ${words.request}`}
+            aria-label={m.desktop_git_request_create_at({ request: words.request, site: words.site })}
+            tooltip={m.desktop_git_request_open_to_create({ request: words.request, site: words.site })}
             tooltipPlacement="bottom"
             isDisabled={browserDisabled}
             onPress={openBrowser}
@@ -331,7 +334,9 @@ export function CreatePullRequest({ facts }: { facts: PlaceFacts }) {
     }
 
     const ahead = status?.isRepository && status.base.state === 'ready' ? status.base.ahead : 0;
-    const comparison = ahead ? `${commitsWords(ahead)} to include in the ${words.request}` : undefined;
+    const comparison = ahead
+        ? m.desktop_git_request_commits({ commits: commitsWords(ahead), request: words.request })
+        : undefined;
     const held =
         remote.busy ||
         facts.status.stale ||
@@ -348,7 +353,7 @@ export function CreatePullRequest({ facts }: { facts: PlaceFacts }) {
               : generating
                 ? `Creating ${words.short}`
                 : `Opening ${words.site}`
-        : `Generate ${words.short}`;
+        : m.desktop_git_request_generate({ request: words.short });
     const content = (
         <>
             {generating ? (
@@ -371,11 +376,13 @@ export function CreatePullRequest({ facts }: { facts: PlaceFacts }) {
         isPending: facts.creatingPullRequest && !generating,
         isDisabled: generating ? creation.stopping : facts.creatingPullRequest || held || pushUnverified,
         disabledReason: pushUnverified && !facts.creatingPullRequest && !held ? PUSH_FIRST : undefined,
-        'aria-label': generating ? `Stop generating ${words.request}` : `Generate ${words.short}`,
+        'aria-label': generating
+            ? m.desktop_git_request_stop_generation({ request: words.request })
+            : m.desktop_git_request_generate({ request: words.short }),
         'aria-describedby': comparison ? comparisonId : undefined,
         tooltip: generating
-            ? `Stop generating ${words.request}`
-            : `AI writes the title and description, then creates the ${words.request}`,
+            ? m.desktop_git_request_stop_generation({ request: words.request })
+            : m.desktop_git_request_ai_help({ request: words.request }),
         tooltipPlacement: 'bottom' as const,
         onPress: () => {
             if (creation.request) {
@@ -399,10 +406,14 @@ export function CreatePullRequest({ facts }: { facts: PlaceFacts }) {
                 fullWidth
                 showMenu={browserAvailable}
                 isMenuDisabled={browserDisabled}
-                menuLabel={`More ${words.request} actions`}
+                menuLabel={m.desktop_git_request_more({ request: words.request })}
                 menuWidth={220}
                 menu={
-                    <Menu aria-label={`${words.Request} actions`} size="sm" onAction={openBrowser}>
+                    <Menu
+                        aria-label={m.desktop_git_request_actions({ request: words.Request })}
+                        size="sm"
+                        onAction={openBrowser}
+                    >
                         <MenuItem id="browser" text={`Create ${words.short} on ${words.site}`} />
                     </Menu>
                 }

@@ -366,7 +366,7 @@ function statusCommands(deps: TaskCommandDeps): Command[] {
                     const shared = targets.every(task => task.statusId === targets[0].statusId);
 
                     openPicker({
-                        'aria-label': 'Change status',
+                        'aria-label': m.desktop_task_status_change(),
                         placeholder:
                             targets.length === 1
                                 ? m.desktop_workspace_change_status()

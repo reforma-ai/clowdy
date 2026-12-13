@@ -434,7 +434,7 @@ const NativeCommitBox = observer(function NativeCommitBox({ model, place, refres
         isPending: draft.writing,
         tooltip:
             hasChangesToCommit && reason === undefined && !merging && !commitAndSync && target
-                ? `Commit to ${target.name}`
+                ? m.desktop_git_commit_to({ name: target.name })
                 : undefined,
         tooltipPlacement: 'top',
         onPress: (event: PressEvent) => commit(event.shiftKey),

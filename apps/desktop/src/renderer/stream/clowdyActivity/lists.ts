@@ -7,6 +7,23 @@ import { taskProgress, taskRelations, taskResultDetails } from './taskDetails';
 import type { FormatContext } from './shared';
 import type { ClowdyActivity } from './types';
 
+function listSummary(field: 'tasks' | 'chats' | 'runs', count: number, total: number | undefined): string {
+    switch (field) {
+        case 'tasks':
+            return total === undefined
+                ? m.desktop_activity_tasks_listed({ count })
+                : m.desktop_activity_tasks_listed_total({ count, total });
+        case 'chats':
+            return total === undefined
+                ? m.desktop_activity_chats_listed({ count })
+                : m.desktop_activity_chats_listed_total({ count, total });
+        case 'runs':
+            return total === undefined
+                ? m.desktop_activity_runs_listed({ count })
+                : m.desktop_activity_runs_listed_total({ count, total });
+    }
+}
+
 /** Lists report the returned page separately from the total. Unknown data stays in the shell view. */
 export function formatList(context: FormatContext, field: 'tasks' | 'chats' | 'runs'): ClowdyActivity | undefined {
     const { value, args } = context;
@@ -81,14 +98,17 @@ export function formatList(context: FormatContext, field: 'tasks' | 'chats' | 'r
         const heading = [field === 'tasks' ? row.key : undefined, name, state].filter(Boolean).join(' — ');
         const background =
             field === 'chats' && Array.isArray(row.open) && row.open.length
-                ? `\nIn background: ${row.open.join(', ')}`
+                ? `\n${m.desktop_activity_in_background({ items: row.open.join(', ') })}`
                 : '';
-        const phase = field === 'runs' && typeof row.phase === 'string' ? `\nPhase: ${row.phase}` : '';
+        const phase =
+            field === 'runs' && typeof row.phase === 'string'
+                ? `\n${m.desktop_conversation_phase_value0({ value0: row.phase })}`
+                : '';
         const taskInfo =
             field === 'tasks'
                 ? [
-                      row.running === true && 'In progress',
-                      row.archivedAt && 'Archived',
+                      row.running === true && m.desktop_conversation_in_progress(),
+                      row.archivedAt && m.desktop_conversation_archived(),
                       typeof row.parent === 'string' && m.desktop_conversation_parent_value0({ value0: row.parent }),
                       ...taskProgress(row),
                       ...taskRelations(row),
@@ -96,31 +116,34 @@ export function formatList(context: FormatContext, field: 'tasks' | 'chats' | 'r
                       .filter(Boolean)
                       .join('\n')
                 : '';
-        const calls = field === 'runs' ? countLine('Calls', row.calls) : undefined;
+        const calls = field === 'runs' ? countLine(m.desktop_activity_calls(), row.calls) : undefined;
         if (field === 'runs' && row.error !== undefined && typeof row.error !== 'string') return undefined;
-        const failure = field === 'runs' && typeof row.error === 'string' && row.error ? `Error: ${row.error}` : '';
+        const failure =
+            field === 'runs' && typeof row.error === 'string' && row.error
+                ? m.desktop_activity_error_named({ error: row.error })
+                : '';
         const workspace =
             field === 'chats' && row.workspace !== undefined
-                ? place(isRecord(row.workspace) ? row.workspace : {}, 'Worktree')
+                ? place(isRecord(row.workspace) ? row.workspace : {}, m.desktop_conversation_worktree())
                 : undefined;
         details.push([heading + background + phase, taskInfo, calls, failure, workspace].filter(Boolean).join('\n'));
     }
     const count = rows.length;
-    const noun = field === 'tasks' ? 'task' : field === 'chats' ? 'chat' : 'workflow';
-    const verb = field === 'chats' ? 'Found' : 'Listed';
-    const total = typeof value.total === 'number' && value.total !== count ? ` of ${value.total}` : '';
+    const total = typeof value.total === 'number' && value.total !== count ? value.total : undefined;
+    const listed = listSummary(field, count, total);
     const paged =
         cursor != null ||
-        total !== '' ||
+        total !== undefined ||
         args.some(arg => ['--cursor', '--after'].includes(arg) || /^--(cursor|after)=/.test(arg));
     if (field === 'tasks') {
-        const counts = countLine('Tasks by category in scope', value.counts);
+        const counts = countLine(m.desktop_activity_task_category_counts(), value.counts);
         if (counts) details.push(counts);
-        if (typeof value.archived === 'number' && value.archived > 0) details.push(`Archived tasks: ${value.archived}`);
+        if (typeof value.archived === 'number' && value.archived > 0)
+            details.push(m.desktop_activity_task_archived_count({ count: value.archived }));
         taskResultDetails({ statuses: value.statuses, labels: value.labels }, details);
     }
     return {
-        before: `${verb} ${count}${total} ${count === 1 && !total ? noun : `${noun}s`}${paged ? ' on this page' : ''}`,
+        before: paged ? m.desktop_activity_list_on_page({ summary: listed }) : listed,
         ...(details.length && { details: details.join('\n\n') }),
     };
 }

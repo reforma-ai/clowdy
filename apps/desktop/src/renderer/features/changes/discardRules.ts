@@ -1,3 +1,5 @@
+import * as m from '@clowdy/i18n/messages';
+
 import { splitPath } from './gitSummary';
 
 import type { GitChangedFile, GitChanges, GitScope } from '@clowdy/protocol';
@@ -43,22 +45,23 @@ export interface DiscardWords {
 export function discardWords(file: Pick<GitChangedFile, 'path' | 'kind' | 'untracked'>): DiscardWords {
     const { name } = splitPath(file.path);
 
-    if (file.untracked) return { title: `Delete ${name}?`, body: 'The file is not in git and will be deleted' };
+    if (file.untracked)
+        return { title: m.desktop_git_delete_file_question({ name }), body: m.desktop_git_discard_untracked() };
 
     if (file.kind === 'added')
-        return { title: `Delete ${name}?`, body: 'The file was never committed and will be deleted' };
+        return { title: m.desktop_git_delete_file_question({ name }), body: m.desktop_git_discard_uncommitted() };
 
     if (file.kind === 'deleted')
-        return { title: `Discard changes to ${name}?`, body: 'The file comes back from the last commit' };
+        return { title: m.desktop_git_discard_changes_question({ name }), body: m.desktop_git_discard_restores_file() };
 
     if (file.kind === 'renamed')
         return {
-            title: `Discard changes to ${name}?`,
-            body: 'The rename is undone and the file goes back to the last commit',
+            title: m.desktop_git_discard_changes_question({ name }),
+            body: m.desktop_git_discard_rename(),
         };
 
     return {
-        title: `Discard changes to ${name}?`,
-        body: 'The file goes back to the last commit',
+        title: m.desktop_git_discard_changes_question({ name }),
+        body: m.desktop_git_discard_restore_version(),
     };
 }

@@ -60,7 +60,7 @@ export function scopeOptions(base: GitBase | undefined, runScope?: GitScope, now
         ...(comparison
             ? comparison.commits.map(commit => ({
                   scope: commitScope(commit.sha),
-                  label: commit.subject || 'No commit message',
+                  label: commit.subject || m.desktop_git_no_commit_message(),
                   note: commitNote(commit, now),
                   commit,
               }))

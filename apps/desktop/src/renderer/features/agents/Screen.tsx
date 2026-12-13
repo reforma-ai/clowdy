@@ -286,7 +286,9 @@ export function Screen() {
                         message={
                             ensuringMachine === unavailableBinding.daemonId ||
                             unavailableBinding.status === 'connecting'
-                                ? `Preparing Space on ${root.daemonLabel(unavailableBinding.daemonId)}…`
+                                ? m.desktop_preparing_space_on_name({
+                                      name: root.daemonLabel(unavailableBinding.daemonId),
+                                  })
                                 : (unavailableBinding.error ??
                                   (unavailableBinding.status === 'revoked'
                                       ? m.desktop_conversation_workspace_access_was_revoked()
@@ -320,7 +322,7 @@ export function Screen() {
                     <Unreachable
                         message={
                             ensuringMachine
-                                ? `Preparing Space on ${root.daemonLabel(ensuringMachine)}…`
+                                ? m.desktop_preparing_space_on_name({ name: root.daemonLabel(ensuringMachine) })
                                 : (machineError ?? m.desktop_conversation_no_machine_is_available_for_this_space_yet())
                         }
                         onRetry={() => {

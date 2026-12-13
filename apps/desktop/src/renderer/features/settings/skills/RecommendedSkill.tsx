@@ -86,8 +86,8 @@ export function RecommendedSkill({ onInstalled, revision }: { onInstalled: () =>
                                   kind: 'failed',
                                   message:
                                       error instanceof TransportError && error.status === 404
-                                          ? 'After active work finishes, restart Clowdy to use Briefback installation'
-                                          : "Couldn't check Briefback installation. Try again",
+                                          ? m.desktop_briefback_restart()
+                                          : m.desktop_couldn_t_check_briefback_installation_try_again(),
                               }
                     )
             );
@@ -118,20 +118,24 @@ export function RecommendedSkill({ onInstalled, revision }: { onInstalled: () =>
         const { status } = state;
         const reinstall = installed && update === 'up-to-date';
         openConfirmModal({
-            title: reinstall ? 'Reinstall Briefback' : installed ? 'Update Briefback' : 'Install Briefback',
-            message: 'Briefback goes in ~/.agents/skills and ~/.claude/skills, replacing any copy already there',
+            title: reinstall
+                ? m.desktop_reinstall_briefback()
+                : installed
+                  ? m.desktop_update_briefback()
+                  : m.desktop_install_briefback(),
+            message: m.desktop_briefback_goes_in_agents_skills_and_claude_skills_replacing_any_copy_already_there(),
             confirmLabel: reinstall ? 'Reinstall' : installed ? 'Update' : 'Install',
             confirmColor: 'contrast',
             initialFocus: 'cancel',
             onConfirm: () => {
                 if (activeInstalls.has(transport)) {
-                    toast.info({ message: 'Briefback installation is already running' });
+                    toast.info({ message: m.desktop_briefback_installation_is_already_running() });
                     return;
                 }
                 activeInstalls.add(transport);
                 setInstalling(true);
                 const progress = toast.progress({
-                    title: 'Installing Briefback',
+                    title: m.desktop_installing_briefback(),
                     total: 1,
                     initialValue: null,
                     format: () => 'Working…',
@@ -144,7 +148,7 @@ export function RecommendedSkill({ onInstalled, revision }: { onInstalled: () =>
                         setUpdateAttempt(n => n + 1);
                         setState({ kind: 'ready', status: next });
                         success = true;
-                        toast.success({ message: 'Briefback is ready' });
+                        toast.success({ message: m.desktop_briefback_is_ready() });
                     } catch (error) {
                         const message =
                             error instanceof TransportError && (error.status === 503 || error.status === 409)
@@ -180,10 +184,10 @@ export function RecommendedSkill({ onInstalled, revision }: { onInstalled: () =>
                 : unsupported
                   ? 'Unavailable'
                   : installed
-                    ? 'Installed'
+                    ? m.desktop_settings_dictation_installed()
                     : partial
                       ? 'Partially installed'
-                      : 'Not installed';
+                      : m.desktop_connections_not_installed();
     const retry = state.kind === 'failed' || needsRecovery || unsupported;
     const showUpdate = installed && !needsRecovery && !unsupported;
     const showAction = !retry && (installing || !installed || update !== 'checking');

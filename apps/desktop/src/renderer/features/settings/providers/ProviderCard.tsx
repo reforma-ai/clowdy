@@ -198,7 +198,7 @@ export function ProviderCard({ agent, unconfigured = false }: { agent: AgentInfo
                         isSelected={switchSelected}
                         isDisabled={!canToggle || installing}
                         isPending={commands.pending.has('enabled') || installing}
-                        aria-label={`Use ${agent.name} in Clowdy`}
+                        aria-label={m.desktop_use_name_in_clowdy({ name: agent.name })}
                         onChange={enabled => {
                             if (unconfigured && isCustom) {
                                 setConfiguringCustom(enabled);

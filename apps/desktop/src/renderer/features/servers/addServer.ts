@@ -1,5 +1,6 @@
 import { toast } from '@clowdy/components/Toast';
 import { FileSystemError } from '@clowdy/file-manager/provider';
+import * as m from '@clowdy/i18n/messages';
 import { SERVER_FILES } from '@clowdy/protocol';
 
 import { openInFiles } from '../files/openInFiles';
@@ -79,15 +80,15 @@ export async function addServer(
             }
         }
     } catch {
-        toast.error({ title: failure, message: `Couldn’t read or write ${at}` });
+        toast.error({ title: failure, message: m.desktop_read_write_failed_path({ path: at }) });
 
         return refused('Couldn’t read or write the launch file');
     }
 
     if (!(await openInFiles(root, projectId, place, file))) {
-        toast.error({ title: failure, message: `Couldn’t open ${file}` });
+        toast.error({ title: failure, message: m.desktop_open_failed_path({ path: file }) });
 
-        return refused(`Couldn’t open ${file}`);
+        return refused(m.desktop_open_failed_path({ path: file }));
     }
 
     return { ok: true, file, created };

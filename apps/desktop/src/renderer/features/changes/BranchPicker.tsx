@@ -118,9 +118,9 @@ export const BranchPickerView = observer(function BranchPickerView({
             isPending={model.running !== undefined}
             isDisabled={previewing || (model.busy && model.running === undefined)}
             spinnerPlacement="start"
-            aria-label={`Current branch: ${label}`}
+            aria-label={m.desktop_git_current_branch_label({ label })}
             // Constant while the popover is open or not: a button that gains or loses its tooltip is drawn in another place of the tree, and would lose the focus the popover gives back.
-            tooltip={`Current branch: ${label}`}
+            tooltip={m.desktop_git_current_branch_label({ label })}
             tooltipPlacement="bottom"
         >
             {model.running === undefined && <Version aria-hidden="true" className={styles.icon} />}

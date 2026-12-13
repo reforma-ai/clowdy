@@ -61,7 +61,7 @@ export function SkillRow({ skill, isPending, isDisabled, sourceFolder, onToggle 
                         isSelected={enabled}
                         isPending={isPending}
                         isDisabled={isDisabled}
-                        aria-label={`Use ${name}`}
+                        aria-label={m.desktop_use_computer({ name: name })}
                         onChange={onToggle}
                     />
                 ) : (

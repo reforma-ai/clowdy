@@ -1,4 +1,5 @@
 import { SettingsLayout } from '@clowdy/components/SettingsLayout';
+import * as m from '@clowdy/i18n/messages';
 import { observer } from 'mobx-react-lite';
 import { useEffect } from 'react';
 
@@ -33,7 +34,10 @@ export const GitHubSection = observer(function GitHubSection() {
     return (
         <SettingsLayout.Section title="GitHub">
             {status === 'failed' && (
-                <ReadFailed message={`GitHub could not be checked. ${error}`} onRetry={() => void github.refresh()} />
+                <ReadFailed
+                    message={m.desktop_github_could_not_be_checked_error({ error })}
+                    onRetry={() => void github.refresh()}
+                />
             )}
             {!setup && status !== 'failed' && <GitHubToolLoadingCard />}
             {setup && (

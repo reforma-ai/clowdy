@@ -195,7 +195,7 @@ export const ToolCard = observer(function ToolCard({
             {rows}
             <OperationDialog
                 name={`${tool.id === 'glab' ? 'gitlab' : 'github'}-install-${tool.id}`}
-                title={`Install ${tool.name}`}
+                title={localizedMessages.desktop_install_name({ name: tool.name })}
                 running={!fresh || maintenance?.state === 'running'}
                 isOpen={showUpdate}
                 onOpenChange={operation.changeOpen}

@@ -49,7 +49,11 @@ function WorkspaceLabel({ worktree, branch }: { worktree: string; branch?: strin
             <div
                 role="img"
                 className={styles.label}
-                aria-label={`Where it runs: Worktree${branch ? `, branch ${branch}` : ''}`}
+                aria-label={
+                    branch
+                        ? m.desktop_where_worktree_branch({ name: branch })
+                        : m.desktop_conversation_where_it_runs_worktree()
+                }
             >
                 <WorktreeFolder aria-hidden="true" />
                 <Text truncate>{branch ?? m.desktop_conversation_worktree()}</Text>
@@ -59,7 +63,8 @@ function WorkspaceLabel({ worktree, branch }: { worktree: string; branch?: strin
 }
 
 /** What a screen reader says of what is checked out: a branch, or on a detached HEAD the commit it is at. */
-const branchWords = (name: string, detached: boolean) => (detached ? `detached at ${name}` : `branch ${name}`);
+const branchWords = (name: string, detached: boolean) =>
+    detached ? m.desktop_detached_at_name({ name }) : m.desktop_branch_name({ name });
 
 /** Why a folder offers no worktrees when git could not be asked: the daemon's reason when it gave one. Nothing for an answer that is on its way or a folder that is no repository. */
 function whyUnread(repository: FolderRepository): string | undefined {
@@ -341,14 +346,20 @@ function WorkspaceChip({
                   get label() {
                       return m.desktop_conversation_worktree();
                   },
-                  trail: base === undefined ? undefined : `from ${base}`,
-                  ariaLabel: `Where it runs: New worktree${base === undefined ? '' : ` from ${base}`}`,
+                  trail: base === undefined ? undefined : m.desktop_from_base({ base }),
+                  ariaLabel: m.desktop_where_it_runs_new_worktree_detail({
+                      detail: base === undefined ? '' : ` ${m.desktop_from_base({ base })}`,
+                  }),
               }
             : choice?.mode === 'existing'
               ? {
                     label: chosen ? worktreeLabel(chosen) : m.desktop_conversation_worktree(),
                     ariaLabel: chosen
-                        ? `Where it runs: Worktree, ${chosen.branch ? `branch ${chosen.branch}` : worktreeLabel(chosen).toLowerCase()}`
+                        ? m.desktop_where_it_runs_worktree_detail({
+                              detail: chosen.branch
+                                  ? m.desktop_branch_name({ name: chosen.branch })
+                                  : worktreeLabel(chosen),
+                          })
                         : m.desktop_conversation_where_it_runs_worktree(),
                     tooltip: placeTooltip?.(
                         true,
@@ -358,18 +369,32 @@ function WorkspaceChip({
                 }
               : picked !== undefined
                 ? {
-                      lead: main?.running === picked ? 'Switching to' : 'Switch to',
+                      lead: main?.running === picked ? m.desktop_switching_to() : m.desktop_switch_to(),
                       label: picked,
-                      ariaLabel: `Where it runs: Main worktree, ${main?.running === picked ? 'switching' : 'switch'} to branch ${picked}${whyWords ? `, ${whyWords}` : ''}`,
+                      ariaLabel:
+                          main?.running === picked
+                              ? m.desktop_where_main_worktree_switching({
+                                    branch: picked,
+                                    detail: whyWords ? `, ${whyWords}` : '',
+                                })
+                              : m.desktop_where_main_worktree_switch({
+                                    branch: picked,
+                                    detail: whyWords ? `, ${whyWords}` : '',
+                                }),
                       tooltip: placeTooltip?.(
                           false,
-                          whyWords ?? `The main worktree changes to ${picked} when the chat starts`
+                          whyWords ??
+                              m.desktop_the_main_worktree_changes_to_branch_when_the_chat_starts({ branch: picked })
                       ),
                       missing: why !== undefined,
                   }
                 : {
                       label: branch ?? (loading ? '' : m.desktop_conversation_main_worktree()),
-                      ariaLabel: `Where it runs: Main worktree${branch ? `, ${branchWords(branch, folderHead?.detached ?? git.detached === true)}` : ''}`,
+                      ariaLabel: m.desktop_where_it_runs_main_worktree_detail({
+                          detail: branch
+                              ? `, ${branchWords(branch, folderHead?.detached ?? git.detached === true)}`
+                              : '',
+                      }),
                       tooltip: placeTooltip?.(false, undefined, folderHead?.detached ?? git.detached),
                   };
 
@@ -506,8 +531,8 @@ function WorkspaceChip({
                                     endAffix={
                                         canMakeOne && base !== undefined ? (
                                             <RowButton
-                                                name={`From ${base}`}
-                                                aria-label={`Start from: ${base}`}
+                                                name={m.desktop_worktree_from_branch({ branch: base })}
+                                                aria-label={m.desktop_worktree_start_from_branch({ branch: base })}
                                                 held={baseHeld}
                                                 onPress={event => openList(event.target as Element)}
                                             />

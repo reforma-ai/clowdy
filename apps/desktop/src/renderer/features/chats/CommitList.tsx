@@ -48,7 +48,11 @@ export function CommitList({
                                 key={commit.sha}
                                 id={commit.sha}
                                 textValue={commit.subject}
-                                aria-label={onCommit ? `Open commit ${commit.subject} in Changes` : commit.subject}
+                                aria-label={
+                                    onCommit
+                                        ? m.desktop_open_commit_subject_in_changes({ subject: commit.subject })
+                                        : commit.subject
+                                }
                                 className={cn(styles.commit, phase !== 'stable' && motionStyles[phase])}
                                 data-summary-row-key={commit.sha}
                                 isDisabled={phase === 'exit'}

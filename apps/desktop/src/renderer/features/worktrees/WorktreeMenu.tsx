@@ -98,7 +98,7 @@ export function WorktreeMenu({
 
     return (
         <PopoverScroll>
-            <Menu aria-label={`Actions for ${label}`} size="sm" onAction={key => run(String(key))}>
+            <Menu aria-label={m.desktop_actions_named({ name: label })} size="sm" onAction={key => run(String(key))}>
                 <MenuItem
                     id={NEW_CHAT}
                     icon={<NewChat aria-hidden="true" />}

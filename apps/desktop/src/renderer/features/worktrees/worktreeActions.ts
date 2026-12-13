@@ -1,3 +1,4 @@
+import { formatList } from '@clowdy/i18n';
 import * as m from '@clowdy/i18n/messages';
 import { isTerminalRunStatus } from '@clowdy/protocol';
 
@@ -65,7 +66,7 @@ export async function runWorktreeRemoval(
               .catch(() => undefined);
     const outcome = data as { originOutcome?: string; error?: string } | undefined;
     if (outcome?.originOutcome !== 'deleted')
-        throw new Error(outcome?.error ?? `Origin deletion could not be confirmed for operation ${operationId}`);
+        throw new Error(outcome?.error ?? m.desktop_worktree_origin_deletion_unconfirmed({ id: operationId }));
     return { ok: true as const, requestId, data };
 }
 
@@ -90,8 +91,7 @@ export async function readWorktree({ root, projectId, folderId, path, workspaceI
         managed: false,
         chats: [],
     };
-    if (!affectedChats(fallback, snapshot, folderId).ids.size)
-        throw new Error('This worktree is no longer listed by Git');
+    if (!affectedChats(fallback, snapshot, folderId).ids.size) throw new Error(m.desktop_worktree_no_longer_listed());
     return { worktree: fallback, snapshot, forgotten: true };
 }
 
@@ -121,7 +121,7 @@ export function affectedChats(
 ) {
     const chats = new Map(snapshot.chats.map(chat => [chat.id, chat]));
     const linked = linkedChatIds(worktree, snapshot, folderId);
-    if ([...linked].some(id => !chats.has(id))) throw new Error('The chats linked to this worktree changed. Try again');
+    if ([...linked].some(id => !chats.has(id))) throw new Error(m.desktop_worktree_linked_chats_changed());
     const affected = snapshot.chats.filter(
         chat => linked.has(chat.id) || ancestorChats(chats, chat.id).some(parent => linked.has(parent.id))
     );
@@ -141,20 +141,16 @@ export function affectedChats(
         ids,
         outside: affected.filter(chat => !linked.has(chat.id)).length,
         outsideUnarchived: affected.filter(chat => !linked.has(chat.id) && chat.archivedAt === undefined).length,
-        blocker: busyChat && `The chat "${busyChat.title}" is still working`,
+        blocker: busyChat && m.desktop_worktree_chat_running({ title: busyChat.title }),
     };
-}
-
-function countPhrase(count: number, one: string, many: string): string {
-    return `${count} ${count === 1 ? one : many}`;
 }
 
 /** Root chats and the threads under them, in the order a sentence reads them. */
 function chatsAndThreads(roots: number, threads: number): string {
-    return [
-        ...(roots ? [countPhrase(roots, 'chat', 'chats')] : []),
-        ...(threads ? [countPhrase(threads, 'thread', 'threads')] : []),
-    ].join(' and ');
+    return formatList([
+        ...(roots ? [m.desktop_workspace_chat_count({ count: roots })] : []),
+        ...(threads ? [m.desktop_worktree_thread_count({ count: threads })] : []),
+    ]);
 }
 
 function splitRoots(chats: readonly Chat[]): { roots: number; threads: number } {
@@ -179,25 +175,27 @@ export function removalConsequence(
     if (disposition === 'delete') {
         const { roots, threads } = splitRoots(chats);
         const subject = chatsAndThreads(roots, threads);
-        return subject ? `${subject} will be permanently deleted` : '';
+        return subject ? m.desktop_worktree_delete_consequence({ subject }) : '';
     }
     const live = chats.filter(chat => chat.archivedAt === undefined);
     const subject = chatsAndThreads(splitRoots(live).roots, splitRoots(live).threads);
     if (!subject) return '';
-    if (!outsideUnarchived) return `${subject} will be archived`;
-    const where =
-        outsideUnarchived === 1
-            ? 'including 1 in another worktree'
-            : `including ${outsideUnarchived} in other worktrees`;
-    return `${subject} will be archived, ${where}`;
+    if (!outsideUnarchived) return m.desktop_worktree_archive_consequence({ subject });
+    return m.desktop_worktree_archive_outside({ subject, count: outsideUnarchived });
 }
 
 /** The deletion switch, naming threads when the removal takes any. */
 export function deleteSwitchLabel(chats: readonly Chat[]): string {
     const { roots, threads } = splitRoots(chats);
-    if (!threads) return roots === 1 ? 'Delete the chat permanently' : 'Delete the chats permanently';
-    if (!roots) return threads === 1 ? 'Delete the thread permanently' : 'Delete the threads permanently';
-    return roots === 1 ? 'Delete the chat and its threads permanently' : 'Delete the chats and threads permanently';
+    if (!threads)
+        return roots === 1
+            ? m.desktop_worktree_delete_chat_permanently()
+            : m.desktop_worktree_delete_chats_permanently();
+    if (!roots)
+        return threads === 1
+            ? m.desktop_worktree_delete_thread_permanently()
+            : m.desktop_worktree_delete_threads_permanently();
+    return roots === 1 ? m.desktop_worktree_delete_chat_and_threads() : m.desktop_worktree_delete_chats_and_threads();
 }
 
 /** Archive state can change without the ids changing. Titles are not shown, so a rename does not refuse the removal. */
@@ -258,8 +256,7 @@ export interface RemovalRead {
 /** Reads the worktree and its chats for the confirmation, and refuses one that moved, is the project checkout, or cannot be removed now. */
 export async function readRemoval(target: WorktreeTarget, preview: RemovalPreview): Promise<RemovalRead> {
     const { worktree, snapshot, forgotten } = await readWorktree(target);
-    if (!samePath(worktree.path, target.path))
-        throw new Error('The worktree location changed. Close and reopen this dialog');
+    if (!samePath(worktree.path, target.path)) throw new Error(m.desktop_worktree_location_changed());
     const chats = affectedChats(worktree, snapshot, target.folderId);
     const hint = worktree.main
         ? m.desktop_workspace_this_is_the_folder_checkout_text()
@@ -274,7 +271,9 @@ export async function readRemoval(target: WorktreeTarget, preview: RemovalPrevie
               get confirmLabel() {
                   return m.desktop_workspace_finish_removal_text();
               },
-              notes: ['Git no longer lists this worktree. Any remaining files and the branch will be kept'],
+              get notes() {
+                  return [m.desktop_worktree_forgotten_note()];
+              },
               stranded: false,
           }
         : removalPlan(worktree);
@@ -291,15 +290,16 @@ export async function removeWorktree(
     { deleteBranch, disposition }: RemoveChoice,
     origin?: OriginRemoval
 ): Promise<void> {
-    if (deleteBranch && (!worktree.branch || !worktree.headOid)) throw new Error('Could not verify the branch commit');
+    if (deleteBranch && (!worktree.branch || !worktree.headOid))
+        throw new Error(m.desktop_worktree_verify_branch_failed());
     const discard = plan.kind === 'discard';
     const noChats = chats.ids.size === 0;
     try {
         const current = await readWorktree(target);
-        if (current.forgotten !== forgotten) throw new Error('The worktree changed. Close and reopen the dialog');
+        if (current.forgotten !== forgotten) throw new Error(m.desktop_worktree_removal_target_changed());
         const currentChats = affectedChats(current.worktree, current.snapshot, target.folderId);
         if (chatPreviewChanged(chats.affected, currentChats.affected))
-            throw new Error('The linked chats changed. Try again');
+            throw new Error(m.desktop_worktree_removal_chats_changed());
         const linkedNow = noChats ? currentChats.ids.size : 0;
         const drift = confirmedRemovalDrift(worktree, current.worktree, linkedNow, {
             deleteBranch,

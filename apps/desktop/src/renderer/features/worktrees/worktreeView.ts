@@ -197,17 +197,11 @@ export function removalPlan({
             get confirmLabel() {
                 return m.desktop_workspace_remove_record();
             },
-            notes: ['The worktree folder is missing. This removes its record from Git.'],
+            get notes() {
+                return [m.desktop_worktree_forget_missing()];
+            },
         };
     }
-
-    const notes: string[] = [];
-
-    if (changes > 0) notes.push(`${changes} uncommitted ${changes === 1 ? 'change' : 'changes'} will be lost`);
-
-    if (submodules) notes.push('Checked-out submodules and any uncommitted changes in them will be removed');
-
-    if (notes.length === 0) notes.push('The worktree folder will be deleted');
 
     return {
         ...common,
@@ -215,16 +209,29 @@ export function removalPlan({
         get title() {
             return m.desktop_workspace_remove_worktree_text();
         },
-        confirmLabel: 'Remove worktree',
-        notes,
+        get confirmLabel() {
+            return m.desktop_worktree_remove_action();
+        },
+        get notes() {
+            const notes: string[] = [];
+            if (changes > 0) notes.push(m.desktop_worktree_changes_lost({ count: changes }));
+            if (submodules) notes.push(m.desktop_worktree_remove_submodules());
+            return notes.length ? notes : [m.desktop_worktree_remove_folder()];
+        },
     };
 }
 
 const BRANCH_WARNINGS: Record<BranchChoice['standing'], string | undefined> = {
     merged: undefined,
-    unmerged: 'Unmerged commits may be lost if you delete this branch',
-    unknown: 'Couldn’t verify that this branch is merged. Deleting it may lose commits.',
-    base: 'This is the base branch',
+    get unmerged() {
+        return m.desktop_worktree_branch_unmerged();
+    },
+    get unknown() {
+        return m.desktop_worktree_branch_unknown();
+    },
+    get base() {
+        return m.desktop_worktree_branch_base();
+    },
 };
 
 /** What a branch that may be lost says beside its box, or `undefined` when its work is in the base. */
@@ -233,7 +240,7 @@ export function branchWarning({ standing }: BranchChoice): string | undefined {
 }
 
 /** What a detached HEAD whose commits are not in the base says: git may know no branch that keeps them once the worktree is gone. */
-export const STRANDED_WARNING = 'Commits that aren’t on a branch may be lost';
+export const strandedWarning = () => m.desktop_worktree_stranded_warning();
 
 /** What the person chose in a removal's confirmation besides removing. `branchTouched` and `chatsTouched` say they changed a switch themselves. */
 export interface RemoveChoice {

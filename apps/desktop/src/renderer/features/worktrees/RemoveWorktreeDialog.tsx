@@ -23,7 +23,7 @@ import {
     removalConsequence,
     removeWorktree,
 } from './worktreeActions';
-import { branchWarning, deleteBranchByDefault, reconcileChoice, removalPlan, STRANDED_WARNING } from './worktreeView';
+import { branchWarning, deleteBranchByDefault, reconcileChoice, removalPlan, strandedWarning } from './worktreeView';
 
 import type { Chat } from '@clowdy/protocol';
 import type { ReactNode } from 'react';
@@ -36,12 +36,12 @@ type ShownWorktree = { path: string; branch?: string; head?: string };
 const READING_PLAN: RemovalPlan = {
     kind: 'plain',
     title: '',
-    confirmLabel: 'Remove worktree',
+    get confirmLabel() {
+        return m.desktop_worktree_remove_action();
+    },
     notes: [],
     stranded: false,
 };
-
-const REOPEN = 'close and reopen this dialog to try again';
 
 function Risk({ children, id }: { children: ReactNode; id?: string }) {
     return (
@@ -54,11 +54,14 @@ function Risk({ children, id }: { children: ReactNode; id?: string }) {
     );
 }
 
-function removeTitle(worktree: ShownWorktree, plan: RemovalPlan): string {
+function removeTitle(worktree: ShownWorktree, plan: RemovalPlan, forgotten: boolean): string {
     const name = worktree.branch || worktree.head ? worktreeLabel(worktree) : '';
 
-    if (plan.confirmLabel === 'Finish removal') return `Finish worktree removal${name ? ` ${name}` : ''}`;
-    return plan.kind === 'record' ? `Remove worktree record ${name}` : `Remove worktree${name ? ` ${name}` : ''}`;
+    if (forgotten)
+        return name ? m.desktop_worktree_finish_removal_named({ name }) : m.desktop_worktree_finish_removal();
+    if (plan.kind === 'record')
+        return name ? m.desktop_worktree_remove_record_named({ name }) : m.desktop_workspace_remove_record_text();
+    return name ? m.desktop_worktree_remove_named({ name }) : m.desktop_workspace_remove_worktree_text();
 }
 
 interface RemoveMessageProps {
@@ -143,7 +146,7 @@ export function RemoveMessage({
                                     size="sm"
                                     isDisabled={locked}
                                     isSelected={deleteBranch}
-                                    aria-label={`Delete the branch ${branch.name}`}
+                                    aria-label={m.desktop_delete_branch_named({ name: branch.name })}
                                     aria-describedby={warning ? warningId : undefined}
                                     onChange={selected =>
                                         onChoice({ ...choice, branchTouched: true, deleteBranch: selected })
@@ -159,7 +162,7 @@ export function RemoveMessage({
             )}
 
             <Show when={plan.stranded}>
-                <Risk>{STRANDED_WARNING}</Risk>
+                <Risk>{strandedWarning()}</Risk>
             </Show>
             <Show when={readFailure}>
                 {text => (
@@ -167,9 +170,7 @@ export function RemoveMessage({
                         <AlertIcon>
                             <AttentionCircle />
                         </AlertIcon>
-                        <AlertDescription>
-                            {text} — {REOPEN}
-                        </AlertDescription>
+                        <AlertDescription>{m.desktop_worktree_reopen_after_failure({ error: text })}</AlertDescription>
                     </Alert>
                 )}
             </Show>
@@ -253,7 +254,7 @@ function ReadRemoval({ target, targetKey }: { target: WorktreeTarget; targetKey:
 
     return (
         <ConfirmModalContent
-            title={removeTitle(worktree, plan)}
+            title={removeTitle(worktree, plan, read?.forgotten ?? false)}
             message={
                 <Box gap="md">
                     <RemoveMessage
@@ -291,20 +292,20 @@ function ReadRemoval({ target, targetKey }: { target: WorktreeTarget; targetKey:
                 runningTargets.add(targetKey);
                 const label =
                     read.forgotten && !worktree.branch && !worktree.head
-                        ? `at ${worktree.path}`
+                        ? m.desktop_worktree_at_path({ path: worktree.path })
                         : worktreeLabel(worktree);
                 const progress = toast.progress({
-                    title: `Removing worktree ${label}`,
+                    title: m.desktop_worktree_removing_label({ name: label }),
                     total: 1,
                     initialValue: null,
-                    format: () => `Removing worktree ${label}`,
+                    format: () => m.desktop_worktree_removing_label({ name: label }),
                 });
                 void removeWorktree(target, read, choice, deleteOrigin ? origin : undefined)
                     .then(() =>
                         toast.success({
                             message: read.forgotten
-                                ? `Finished worktree removal ${label}`
-                                : `Removed worktree ${label}`,
+                                ? m.desktop_worktree_finished_removal_label({ name: label })
+                                : m.desktop_worktree_removed_label({ name: label }),
                         })
                     )
                     .catch(error =>

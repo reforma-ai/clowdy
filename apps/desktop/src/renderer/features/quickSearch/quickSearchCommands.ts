@@ -70,7 +70,7 @@ export function quickSearchCommands({ open, available }: QuickSearchCommandsDeps
         },
         {
             id: QUICK_SEARCH_DOCS_COMMAND,
-            title: 'Search documents',
+            title: m.desktop_search_documents(),
             group: 'General',
             keys: '$mod+Shift+d',
             inInputs: true,
@@ -80,7 +80,7 @@ export function quickSearchCommands({ open, available }: QuickSearchCommandsDeps
         },
         {
             id: QUICK_SEARCH_TEXT_COMMAND,
-            title: 'Search text in files',
+            title: m.desktop_search_file_text(),
             group: 'General',
             keys: '$mod+Shift+f',
             inInputs: true,

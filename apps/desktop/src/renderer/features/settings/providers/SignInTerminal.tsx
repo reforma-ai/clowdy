@@ -2,6 +2,7 @@ import { Button } from '@clowdy/components/Button';
 import { Dialog } from '@clowdy/components/Modal';
 import { DialogLayout } from '@clowdy/components/modals';
 import { Text } from '@clowdy/components/Text';
+import * as m from '@clowdy/i18n/messages';
 import { useEffect, useRef } from 'react';
 
 import { TerminalHost } from '../../terminal/TerminalHost';
@@ -48,7 +49,7 @@ export default function SignInTerminal({
             closeOnEscape
         >
             <DialogLayout
-                title={`Sign in to ${agent.name}`}
+                title={m.desktop_sign_in_to_name({ name: agent.name })}
                 actions={
                     <Button variant="bordered" size="sm" onPress={() => void store.close(session)}>
                         {running ? 'Cancel' : 'Close'}

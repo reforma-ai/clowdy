@@ -305,7 +305,9 @@ const TaskRowContent = memo(function TaskRowContent({ row }: { row: TreeRow }) {
     return (
         <span className={styles.line}>
             {/* A row carries no level (React Aria passes no `aria-level` through), so a screen reader is told it here, as the first words of the row. */}
-            <span className={styles.level} data-level="">{`Level ${depth + 1}`}</span>
+            <span className={styles.level} data-level="">
+                {m.desktop_task_level({ level: depth + 1 })}
+            </span>
             {/* A row with nothing inside leaves the room, so the titles of one level line up, and a press there is a press on the row. The keys fold from the keyboard, so the button is for the pointer. */}
             {hasFolds && (
                 <span className={styles.fold} data-fold="">
@@ -326,7 +328,7 @@ const TaskRowContent = memo(function TaskRowContent({ row }: { row: TreeRow }) {
             <span
                 className={styles.status}
                 role="img"
-                aria-label={`Status ${status?.name ?? m.desktop_conversation_unknown()}`}
+                aria-label={m.desktop_task_status_value({ status: status?.name ?? m.desktop_conversation_unknown() })}
                 title={status?.name ?? m.desktop_workspace_unknown_status_text()}
                 data-status-id={task.statusId}
             >

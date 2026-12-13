@@ -1,3 +1,4 @@
+import * as m from '@clowdy/i18n/messages';
 import { makeAutoObservable, observable, observableRef, reaction, runInAction, when } from 'mobx';
 
 import { enrolledDaemonId, isValidDaemonId, LOCAL_DAEMON_ID, parseEnrolledDaemonId } from '../../shared/daemons';
@@ -1584,10 +1585,18 @@ export class RootStore {
         }
         const isPeerState = Boolean(peerOwner) || (localState !== project && !project.backendOnly);
         if (!isPeerState && localState !== project && project.backendOnly)
-            return { ok: false, requestId: 'unsent', error: { code: 'unavailable', message: 'Space unavailable' } };
+            return {
+                ok: false,
+                requestId: 'unsent',
+                error: { code: 'unavailable', message: m.desktop_connections_space_unavailable() },
+            };
         if (project.source && isTaskCommand(input)) return project.source.command(input);
         if (project.backendOnly)
-            return { ok: false, requestId: 'unsent', error: { code: 'unavailable', message: 'Space unavailable' } };
+            return {
+                ok: false,
+                requestId: 'unsent',
+                error: { code: 'unavailable', message: m.desktop_connections_space_unavailable() },
+            };
         const daemonId = peerOwner
             ? peerOwner.daemonId
             : localState === project
@@ -1608,7 +1617,11 @@ export class RootStore {
             typeof input.projectId === 'string' &&
             input.projectId.startsWith('[\"')
         )
-            return { ok: false, requestId: 'unsent', error: { code: 'unavailable', message: 'Space unavailable' } };
+            return {
+                ok: false,
+                requestId: 'unsent',
+                error: { code: 'unavailable', message: m.desktop_connections_space_unavailable() },
+            };
         if (isTaskCommand(input)) {
             const state = this.#sourceStateOf(input);
 
@@ -1637,7 +1650,7 @@ export class RootStore {
                 requestId: 'unsent',
                 error: {
                     code: 'unavailable',
-                    message: error instanceof Error ? error.message : 'The daemon cannot be reached',
+                    message: error instanceof Error ? error.message : m.desktop_the_daemon_cannot_be_reached(),
                 },
             };
         }
@@ -1675,7 +1688,7 @@ export class RootStore {
                     requestId: 'unsent',
                     error: {
                         code: 'unavailable',
-                        message: error instanceof Error ? error.message : 'Remote machine unavailable',
+                        message: error instanceof Error ? error.message : m.desktop_settings_space_remote_unavailable(),
                     },
                 };
             }
@@ -1708,7 +1721,8 @@ export class RootStore {
                         requestId: 'unsent',
                         error: {
                             code: 'unavailable',
-                            message: error instanceof Error ? error.message : 'Backend unavailable',
+                            message:
+                                error instanceof Error ? error.message : m.desktop_connections_backend_unavailable(),
                         },
                     };
                 }
@@ -1758,7 +1772,8 @@ export class RootStore {
                     requestId: 'unsent',
                     error: {
                         code: 'unavailable',
-                        message: error instanceof Error ? error.message : 'Local backend unavailable',
+                        message:
+                            error instanceof Error ? error.message : m.desktop_connections_local_backend_unavailable(),
                     },
                 };
             }

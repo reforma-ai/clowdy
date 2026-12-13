@@ -1,4 +1,5 @@
 import { toast } from '@clowdy/components/Toast';
+import * as m from '@clowdy/i18n/messages';
 
 import { transcriptFileName, turnsOf } from './transcript';
 
@@ -84,6 +85,6 @@ export async function downloadChat(transport: Transport, chat: Chat): Promise<vo
         if (!window.desktop?.saveMarkdown) throw new Error('Save is unavailable');
         await window.desktop.saveMarkdown(transcriptFileName(chat.title), content);
     } catch {
-        toast.error({ message: "Couldn't download chat" });
+        toast.error({ message: m.desktop_couldn_t_download_chat() });
     }
 }

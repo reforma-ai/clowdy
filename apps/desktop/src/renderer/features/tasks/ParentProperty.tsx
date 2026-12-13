@@ -123,7 +123,7 @@ export function ParentProperty({
                     <Menu aria-label={m.desktop_workspace_parent()} size="sm">
                         <MenuItem
                             id="open"
-                            text={`Open ${parent.key}`}
+                            text={m.desktop_open_named({ name: parent.key })}
                             icon={<Layers />}
                             onAction={() => onOpen(parent.id)}
                         />

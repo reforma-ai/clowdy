@@ -151,7 +151,7 @@ export function DetailPanel({ task, crumbs, taskRuns, titleRef, onOpenSubtasks, 
     };
 
     return (
-        <aside {...fileDrag} className={styles.panel} aria-label={`Task ${task.key}`}>
+        <aside {...fileDrag} className={styles.panel} aria-label={m.desktop_task_named({ key: task.key })}>
             <FileDropOverlay open={fileOver} label={m.desktop_workspace_attach_files()} />
             <div className={styles.head}>
                 <div className={styles.crumbs}>{crumbs}</div>
@@ -396,7 +396,7 @@ export function DetailPanel({ task, crumbs, taskRuns, titleRef, onOpenSubtasks, 
                                     id="copy"
                                     text={m.desktop_task_copy_key()}
                                     icon={<Copy />}
-                                    onAction={() => copyWithToast(task.key, 'Task key copied')}
+                                    onAction={() => copyWithToast(task.key, m.desktop_task_key_copied())}
                                 />
                                 {onOpenSubtasks && (
                                     <MenuItem
@@ -409,7 +409,7 @@ export function DetailPanel({ task, crumbs, taskRuns, titleRef, onOpenSubtasks, 
                                 {link && (
                                     <MenuItem
                                         id="external"
-                                        text={`Open in ${link.label}`}
+                                        text={m.desktop_open_in_named({ name: link.label })}
                                         icon={<ArrowUpRight />}
                                         href={link.url}
                                         target="_blank"

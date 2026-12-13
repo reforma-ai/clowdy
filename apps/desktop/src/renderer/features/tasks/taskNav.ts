@@ -31,17 +31,19 @@ export async function openReference(
     project: ProjectState,
     { folderId, path }: TaskReference
 ): Promise<boolean> {
-    const noun = isFolderReference({ folderId, path }) ? 'folder' : 'file';
+    const noun = isFolderReference({ folderId, path })
+        ? m.desktop_reference_noun_folder()
+        : m.desktop_reference_noun_file();
     const current = currentPlace(project, root.ui.forProject(project.id));
 
     if (!project.project.folders.some(folder => folder.id === folderId)) {
-        toast.error({ message: `That ${noun}'s folder is no longer in the space` });
+        toast.error({ message: m.desktop_reference_folder_missing({ noun }) });
 
         return false;
     }
 
     if (folderId !== current.folder.id) {
-        toast.error({ message: `That ${noun} is in another folder of the space` });
+        toast.error({ message: m.desktop_reference_elsewhere({ noun }) });
 
         return false;
     }
@@ -61,7 +63,9 @@ export async function openReference(
 
     if (!opened)
         toast.error({
-            message: current.workspace ? `That ${noun} is not in this worktree` : `That ${noun} is not on the disk`,
+            message: current.workspace
+                ? m.desktop_reference_missing_worktree({ noun })
+                : m.desktop_reference_missing_disk({ noun }),
         });
 
     return opened;

@@ -29,7 +29,7 @@ export function DiscardButton({
             size="sm"
             iconOnly
             className={className}
-            aria-label={`Discard changes to ${file.path}`}
+            aria-label={m.desktop_discard_path({ path: file.path })}
             tooltip={m.desktop_workspace_discard_changes()}
             tooltipPlacement="bottom"
             data-discard={file.path}

@@ -43,7 +43,7 @@ const ManageLabels = observer(function ManageLabels({ project }: { project: Proj
     return (
         <DialogLayout
             title={m.desktop_workspace_manage_labels()}
-            description={readOnly ? UNSUPPORTED_REASON.labelAdmin : 'Labels are shared across this Space'}
+            description={readOnly ? UNSUPPORTED_REASON.labelAdmin : m.desktop_labels_shared_space()}
         >
             {editing && !readOnly ? (
                 <LabelForm

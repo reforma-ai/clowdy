@@ -45,12 +45,12 @@ export function queuedLabel(item: QueuedMessage): string {
             const index = comments.findIndex(comment => comment.id === id);
             if (index < 0) return reference;
             const text = comments[index]!.comment.trim().replace(/\s+/g, ' ');
-            return `Comment ${index + 1}${text ? `: ${text}` : ''}`;
+            return text
+                ? m.desktop_queue_comment_with_text({ number: index + 1, text })
+                : m.desktop_queue_comment_number({ number: index + 1 });
         }) ||
         (comments.length
-            ? comments.length === 1
-                ? '1 browser comment'
-                : `${comments.length} browser comments`
+            ? m.desktop_queue_browser_comment_count({ count: comments.length })
             : count > 0
               ? filesLabel(count)
               : m.desktop_conversation_queued_message());
@@ -61,8 +61,12 @@ export function queuedLabel(item: QueuedMessage): string {
 }
 
 const PAUSED: Record<QueuePause, string> = {
-    stopped: 'Queue paused after Stop.',
-    failed: 'Queue paused: the reply failed.',
+    get stopped() {
+        return m.desktop_queue_paused_stopped();
+    },
+    get failed() {
+        return m.desktop_queue_paused_failed();
+    },
 };
 
 /** The order a drop made, held until the daemon publishes the chat again, so the list does not jump back meanwhile. */
@@ -184,7 +188,7 @@ export function ComposerQueue({ chat, busy, running, onEdit }: ComposerQueueProp
             <Show when={chat.queuePaused}>
                 {pause => (
                     <Text role="status" variant="xs" color="secondary" className={styles.paused}>
-                        {`${PAUSED[pause]} Use the up arrow on a message to resume.`}
+                        {PAUSED[pause]}
                     </Text>
                 )}
             </Show>

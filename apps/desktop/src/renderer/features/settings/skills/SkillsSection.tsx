@@ -68,7 +68,7 @@ export const SkillsSection = observer(function SkillsSection() {
             />
         ));
     const error = (message: string) => (
-        <ReadFailed message={`Skills could not be loaded: ${message}`} onRetry={reload} />
+        <ReadFailed message={m.desktop_skills_could_not_be_loaded_error({ error: message })} onRetry={reload} />
     );
     const warnings = active.status === 'ready' ? active.catalog.warnings : [];
 
@@ -145,7 +145,9 @@ export const SkillsSection = observer(function SkillsSection() {
                         )}
                     </Select>
                 }
-                description={project ? `Skills from ${project.name}` : 'Skills from this computer'}
+                description={
+                    project ? m.desktop_skills_from_name({ name: project.name }) : m.desktop_skills_from_this_computer()
+                }
             >
                 {active.status === 'loading' ? (
                     <div role="status" aria-label={m.desktop_settings_extra_loading_skills()}>
@@ -163,7 +165,11 @@ export const SkillsSection = observer(function SkillsSection() {
                     </SettingsLayout.Card>
                 ) : (
                     <SettingsLayout.EmptyCard
-                        label={project ? `No skills found in ${project.name}` : 'No global skills found'}
+                        label={
+                            project
+                                ? m.desktop_no_skills_found_in_name({ name: project.name })
+                                : m.desktop_no_global_skills_found()
+                        }
                     />
                 )}
             </SettingsLayout.Section>

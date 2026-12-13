@@ -79,7 +79,7 @@ export function startTask(
 
     if (project.source) {
         if (!project.source.supports('start')) {
-            toast.error({ message: project.source.whyNot('start') ?? 'Chat creation is unavailable for this Space' });
+            toast.error({ message: project.source.whyNot('start') ?? m.desktop_space_chat_unavailable() });
             return false;
         }
         const backendId = project.source.target?.backendId;
@@ -87,7 +87,7 @@ export function startTask(
             backendId && root?.backends?.connections.some(c => c.backendId === backendId && Boolean(c.user))
         );
         if (!signedIn) {
-            toast.error({ message: 'Sign in to the backend of this Space to start its chats' });
+            toast.error({ message: m.desktop_space_chat_sign_in() });
             return false;
         }
         if (project.backendOnly) {
