@@ -694,7 +694,9 @@ describe('steering', () => {
         const gate = latch();
         const engine = new ScriptEngine(async function* (turn) {
             yield { type: 'session', sessionId: 's1' };
-            yield* turn.call('ask_user', { title: 'Which colour?', options: [{ id: 'blue', label: 'Blue' }] });
+            yield* turn.call('ask_user', {
+                questions: [{ id: 'colour', prompt: 'Which colour?', options: [{ id: 'blue', label: 'Blue' }] }],
+            });
             await gate.wait(turn.signal);
             yield { type: 'done', result: 'done' };
         });
