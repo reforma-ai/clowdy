@@ -95,6 +95,7 @@ function machineSubtitle(
 export const MachinesPage = observer(function MachinesPage() {
     const root = useOptionalRootStore();
     const [openingPairing, setOpeningPairing] = useState(false);
+    const [togglingRemote, setTogglingRemote] = useState(false);
     const [refreshing, setRefreshing] = useState(false);
     const [computerInfo, setComputerInfo] = useState<ComputerInfo>();
     const [sleepMode, setSleepMode] = useState<SleepMode>();
@@ -192,7 +193,7 @@ export const MachinesPage = observer(function MachinesPage() {
     };
 
     const openPairingCode = async () => {
-        if (!cloud || !cloudMachine || openingPairing) return;
+        if (!cloud || !cloudMachine || openingPairing || togglingRemote) return;
         setOpeningPairing(true);
         try {
             const pairing = await createControllerPairing(backends, cloud, cloudMachine.id);
@@ -215,16 +216,15 @@ export const MachinesPage = observer(function MachinesPage() {
     };
 
     const confirmTurnOffRemoteControl = async () => {
-        if (!cloud || !cloudMachine) return;
+        if (!cloud || !cloudMachine || togglingRemote) return;
         if (controllers.length === 0) {
-            if (openingPairing) return;
-            setOpeningPairing(true);
+            setTogglingRemote(true);
             try {
                 await disableRemoteControl(backends, cloud, cloudMachine);
             } catch (error) {
                 toast.error({ message: reasonOf(error) });
             } finally {
-                setOpeningPairing(false);
+                setTogglingRemote(false);
             }
             return;
         }
@@ -253,15 +253,15 @@ export const MachinesPage = observer(function MachinesPage() {
             openRemoteControlDialog({ store: backends });
             return;
         }
-        if (openingPairing) return;
-        setOpeningPairing(true);
+        if (togglingRemote || openingPairing) return;
+        setTogglingRemote(true);
         try {
             const enabled = await enableRemoteControl(backends, cloud);
             openRemoteControlDialog({ store: backends, initialPairing: enabled });
         } catch (error) {
             toast.error({ message: reasonOf(error) });
         } finally {
-            setOpeningPairing(false);
+            setTogglingRemote(false);
         }
     };
 
@@ -339,6 +339,7 @@ export const MachinesPage = observer(function MachinesPage() {
                                     <Switch
                                         size="sm"
                                         isDisabled={openingPairing}
+                                        isPending={togglingRemote}
                                         isSelected={remoteControlOn}
                                         onChange={next => void onToggleRemoteControl(next)}
                                     />

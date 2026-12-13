@@ -315,8 +315,27 @@ describe('Machines page', () => {
         await press(buttonNamed(container, 'Get pairing code'));
         await settle();
         expect(document.body.querySelector('[data-controller-code]')?.textContent).toBe('W9KP-4M2N');
+        await press(buttonNamed(document.body, 'Done'));
+        await settle();
+
+        let resolveLeave!: (value: typeof CLOUD_IN) => void;
+        const previousLeave = bridge.leave.getMockImplementation();
+        bridge.leave.mockImplementationOnce(
+            id =>
+                new Promise(resolve => {
+                    resolveLeave = value => {
+                        void previousLeave?.(id).then(() => resolve(value));
+                    };
+                })
+        );
 
         await press(remoteSwitch());
+        expect(remoteSwitch().closest('label')?.getAttribute('data-pending')).toBe('true');
+        const pairingButton = buttonNamed(container, 'Get pairing code')!;
+        expect(pairingButton.getAttribute('data-pending')).toBeNull();
+        expect(pairingButton.hasAttribute('disabled')).toBe(false);
+
+        await act(async () => resolveLeave(CLOUD_IN));
         await settle();
         expect(confirm).toHaveBeenCalledTimes(2);
         expect(bridge.leave).toHaveBeenCalledWith('cloud');
