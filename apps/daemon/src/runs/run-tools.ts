@@ -45,6 +45,15 @@ const optionSchema = z.object({
 
 const questionSchema = z.object({
     id: z.string().trim().min(1).describe('Unique question id'),
+    label: z
+        .string()
+        .trim()
+        .min(1)
+        .regex(/^[^\r\n]+$/)
+        .optional()
+        .describe(
+            'Optional short badge label shown above the question instead of Q1, Q2, etc. (for example "Q5", "Q3c", or a short name)'
+        ),
     prompt: z
         .string()
         .trim()
@@ -104,6 +113,7 @@ export function askUserTool({ runs, pauseQuestion, directQuestionDefault }: Tool
         async (input, signal, directQuestion) => {
             const normalized: QuestionEntry[] = input.questions.map(question => ({
                 id: question.id,
+                ...(question.label && { label: question.label }),
                 prompt: question.prompt,
                 ...(question.description && { description: question.description }),
                 ...(question.multiSelect && { multiSelect: true }),
