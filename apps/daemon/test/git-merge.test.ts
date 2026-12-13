@@ -690,3 +690,43 @@ test('returns conflicts on source when auto-updating before an outgoing merge hi
     expect(left(target)).toEqual([]);
     expect(left(path)).toEqual(['AA shared.txt']);
 });
+
+test('auto-updates source with unrelated unstaged or untracked changes, while refusing staged or overlapping files', async () => {
+    const path = makeRepo(tempDir('git-merge'));
+    identify(path);
+    const target = join(tempDir('git-merge'), 'next');
+    git(path, 'worktree', 'add', '-q', '-b', 'next', target);
+    const { call, result, preview, merge } = await open(path);
+    const selection = { direction: 'into', branch: 'next', current: 'main' } as const;
+
+    commitFile(path, 'main-1.txt', 'v1\n');
+    const plan = await preview(selection);
+    const movedTarget = commitFile(target, 'next-1.txt', 'from next\n');
+
+    // Staged changes in source are refused so the merge commit cannot swallow them.
+    writeFileSync(join(path, 'staged.txt'), 'staged\n');
+    git(path, 'add', 'staged.txt');
+    const stagedResp = await call({ ...merge(selection, plan), recheck: true, autoUpdateSource: true });
+    expect(stagedResp.status).toBe(409);
+    expect(await stagedResp.text()).toContain('Commit or stash the staged changes in main first');
+    git(path, 'reset', '-q', 'HEAD', '--', 'staged.txt');
+    unlinkSync(join(path, 'staged.txt'));
+
+    // Overlapping unstaged local changes are refused cleanly before touching files.
+    writeFileSync(join(path, 'next-1.txt'), 'local untracked\n');
+    const overlapResp = await call({ ...merge(selection, plan), recheck: true, autoUpdateSource: true });
+    expect(overlapResp.status).toBe(409);
+    expect(await overlapResp.text()).toContain('would be overwritten by merge');
+    expect(readFileSync(join(path, 'next-1.txt'), 'utf8')).toBe('local untracked\n');
+    unlinkSync(join(path, 'next-1.txt'));
+
+    // Unrelated unstaged edits and untracked files stay intact through update and outgoing merge.
+    writeFileSync(join(path, 'main-1.txt'), 'v1\nlocal edit\n');
+    writeFileSync(join(path, 'notes.md'), 'untracked note\n');
+    const merged = await result({ ...merge(selection, plan), recheck: true, autoUpdateSource: true });
+    expect(merged).toMatchObject({ state: 'done', target: 'next', canPush: false });
+    expect(git(path, 'rev-parse', 'HEAD')).toBe(git(target, 'rev-parse', 'HEAD'));
+    expect(git(target, 'merge-base', '--is-ancestor', movedTarget, 'HEAD')).toBe('');
+    expect(readFileSync(join(path, 'main-1.txt'), 'utf8')).toBe('v1\nlocal edit\n');
+    expect(readFileSync(join(path, 'notes.md'), 'utf8')).toBe('untracked note\n');
+});

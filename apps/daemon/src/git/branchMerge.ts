@@ -498,10 +498,15 @@ export class GitBranchMerge {
 
         if ((await checkoutOf(cwd, target)) === undefined) throw conflict(`Check out ${target} before merging into it`);
 
-        const [operation, changes] = await Promise.all([operationUnderWay(cwd), countChanges(cwd)]);
+        const [operation, staged] = await Promise.all([
+            operationUnderWay(cwd),
+            gitRead(cwd, ['diff', '--cached', '--name-only', '-z', '--no-ext-diff', '--ignore-submodules=none', '--'], {
+                parsed: true,
+            }),
+        ]);
         if (operation !== undefined) throw conflict(`${operation} is in progress in ${source}`);
-        if (changes === undefined) throw unavailable('git did not answer');
-        if (changes !== 0) throw conflict(`Commit or discard the changes in ${source} first`);
+        if (!staged.ok) throw unavailable("Couldn't read the staging area");
+        if (staged.stdout.length > 0) throw conflict(`Commit or stash the staged changes in ${source} first`);
 
         await this.#expectTarget(cwd, repo, source, sourceCommit);
 
