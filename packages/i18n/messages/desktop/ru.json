@@ -3865,7 +3865,7 @@
     "desktop_settings_skills_up_to_date": "Обновлений нет",
     "desktop_settings_preference_inherited": "Унаследовано",
     "desktop_settings_preference_override": "Задать свои настройки",
-    "desktop_settings_ssh_update_available": "Для {host} доступна новая версия сервера Clowdy ({version})",
+    "desktop_settings_ssh_update_available": "Доступна новая версия сервера",
     "desktop_settings_preference_days": [
         {
             "declarations": ["input count", "local category = count: plural"],

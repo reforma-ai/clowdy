@@ -321,7 +321,7 @@ function PairingCodeGuide({ store, cloud }: { store: Backends; cloud: BackendCon
             >
                 <ToggleButtonGroupItem value="desktop">
                     <Laptop />
-                    macOS / Windows
+                    Desktop
                 </ToggleButtonGroupItem>
                 <ToggleButtonGroupItem value="linux">
                     <Terminal />
