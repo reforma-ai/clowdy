@@ -247,6 +247,8 @@ const gitMergeBody = z.discriminatedUnion('action', [
         ...gitMergeSelection,
         action: z.literal('merge'),
         autoSync: z.boolean().optional(),
+        recheck: z.boolean().optional(),
+        autoUpdateSource: z.boolean().optional(),
         sourceCommit: gitCommitHash,
         targetCommit: gitCommitHash,
         expectedMode: z.enum(['up-to-date', 'fast-forward', 'merge-commit', 'squash', 'rebase']).optional(),

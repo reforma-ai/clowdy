@@ -2281,4 +2281,47 @@ withScripts('GitRemote', () => {
         await asked.fetch(place).catch(() => undefined);
         expect(readFileSync(seen, 'utf8').trim().split('\n').at(-1)).toBe('0 /tmp/clowdy-test/secretive.sock C');
     });
+
+    test('serializes update with destination sync on the same repository without comparison base conflicts', async () => {
+        const { path, origin } = repository();
+        const mainCommit = git(path, 'rev-parse', 'refs/heads/main');
+        const treeA = join(tempDir('git-remote'), 'tree-a');
+        const treeB = join(tempDir('git-remote'), 'tree-b');
+        git(path, 'worktree', 'add', '-q', '-b', 'topic-a', treeA);
+        git(path, 'worktree', 'add', '-q', '-b', 'topic-b', treeB);
+        const commitA = commitFile(treeA, 'a.txt');
+        commitFile(treeB, 'b.txt');
+
+        // Merge topic-a into main so main has a commit to sync to origin.
+        git(path, 'merge', '--ff-only', commitA);
+        const hold = join(tempDir('git-remote'), 'hold-push');
+        const entered = `${hold}.entered`;
+        writeFileSync(hold, '');
+        hook(path, 'pre-push', `touch "${entered}"; while test -f "${hold}"; do sleep 0.01; done`);
+
+        const h = await start();
+        const { project } = h.ok('project.add', { folders: [path, treeB] });
+        const folderId = project.folders[1].id;
+
+        // Start destination sync on main (slow pre-push hook) and immediately start update on treeB.
+        const syncPromise = h.fetch(`/v1/projects/${project.id}/git/sync`, {
+            method: 'POST',
+            body: JSON.stringify({ folderId, branch: 'main', commit: commitA, destination: true }),
+        });
+        await waitFor(() => existsSync(entered), 'pre-push hook');
+
+        const updatePromise = h.fetch(`/v1/projects/${project.id}/git/update`, {
+            method: 'POST',
+            body: JSON.stringify({ folderId, syncBase: true }),
+        });
+
+        // Release sync push; update must wait on the repo lock and finish cleanly against commitA.
+        rmSync(hold);
+        const [syncRes, updateRes] = await Promise.all([syncPromise, updatePromise]);
+        expect(syncRes.status).toBe(200);
+        expect(updateRes.status).toBe(200);
+        expect(git(origin, 'rev-parse', 'refs/heads/main')).toBe(commitA);
+        expect(await updateRes.json()).toMatchObject({ state: 'done', action: 'update', pulled: 1 });
+        expect(mainCommit).not.toBe(commitA);
+    });
 });
