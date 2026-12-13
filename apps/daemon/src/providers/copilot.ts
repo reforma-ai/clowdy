@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { commitMessageSetting } from '../engine/acp/catalog';
-import { failedRead, openedSession } from './acp-options';
+import { failedRead, failedReadMessage, openedSession } from './acp-options';
 import { RpcError } from './appserver';
 import { copilotModels } from './copilot-models';
 import { copilotCommitRecipe, copilotTitleRecipe } from './copilot-text';
@@ -55,9 +55,19 @@ async function copilotRead(context: ProbeContext): Promise<ProviderRead> {
         return { signIn: { status: 'signed-in' }, usage };
     } catch (error) {
         if (error instanceof RpcError && error.code === AUTH_REQUIRED)
-            return { signIn: { status: 'unknown', detail: NO_TEXT_LOGIN }, usage };
+            return {
+                signIn: { status: 'unknown', detail: NO_TEXT_LOGIN, detailMessage: { key: 'daemon_copilot_no_login' } },
+                usage,
+            };
 
-        return { signIn: { status: 'unknown', detail: failedRead(error, 'Copilot') }, usage };
+        return {
+            signIn: {
+                status: 'unknown',
+                detail: failedRead(error, 'Copilot'),
+                detailMessage: failedReadMessage(error, 'Copilot'),
+            },
+            usage,
+        };
     } finally {
         await rm(folder, { recursive: true, force: true }).catch(() => undefined);
     }
@@ -139,13 +149,19 @@ export const copilot: Provider = {
                 id: 'ask',
                 description:
                     'Asks before editing files and running most commands; read-only ones such as wc run without asking',
+                descriptionMessage: { key: 'daemon_74abbed5480c' },
             },
             {
                 id: 'auto',
                 description:
                     'Copilot reviews each request and approves the ones it judges safe, and asks about the rest',
+                descriptionMessage: { key: 'daemon_e8fb70e95d16' },
             },
-            { id: 'full', description: 'Clowdy allows everything the agent asks permission for' },
+            {
+                id: 'full',
+                description: 'Clowdy allows everything the agent asks permission for',
+                descriptionMessage: { key: 'daemon_abef6f6de195' },
+            },
         ],
         apply: preset => ({
             mode: preset === 'ask' ? 'off' : preset === 'auto' ? 'auto' : 'on',

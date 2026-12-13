@@ -197,7 +197,10 @@ export class ThreadNotices {
             chatId: thread.id,
             title: thread.title,
             outcome: run.status,
-            ...(run.status === 'failed' && { text: run.error ?? 'It failed without saying why' }),
+            ...(run.status === 'failed' && {
+                text: run.error ?? 'It failed without saying why',
+                ...(!run.error && { textMessage: { key: 'daemon_failure_unknown' } }),
+            }),
         });
     }
 

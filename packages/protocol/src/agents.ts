@@ -1,4 +1,5 @@
 import type { EngineId } from './domain';
+import type { MessageDescriptor } from './messages';
 import type { TerminalInfo } from './terminals';
 
 /**
@@ -22,6 +23,7 @@ export interface AgentInfo {
     status: AgentStatus;
     /** For a person: why the agent is not ready and what to install, or a note on how it starts. */
     detail?: string;
+    detailMessage?: MessageDescriptor;
     /** The agent's program, as found on this machine. */
     path?: string;
     version?: string;
@@ -176,6 +178,7 @@ export interface AgentSignIn {
     checkedAt: number;
     /** Why the status is `unknown`, or a note such as which key the agent runs on. */
     detail?: string;
+    detailMessage?: MessageDescriptor;
 }
 
 /** One meter of a plan: the 5-hour window, the weekly one, a weekly one for one model, a monthly plan. An agent lists them nearest first: the 5-hour window, then the weekly one, then the ones of single models. */
@@ -184,6 +187,7 @@ export interface AgentUsageWindow {
     id: string;
     /** Short, as a row label: `Session`, `Week`, `Fable` (the weekly limit of one model), `Plan usage`. */
     label: string;
+    labelMessage?: MessageDescriptor;
     /** How this window contributes to the usage badge. Absent on older daemons. */
     kind?: 'quota' | 'scoped' | 'spend';
     /** 0-100, how much of the window is used. */
@@ -202,6 +206,7 @@ export interface AgentUsage {
     fetchedAt?: number;
     /** What went wrong or why there is nothing to show, for a person. */
     detail?: string;
+    detailMessage?: MessageDescriptor;
 }
 
 export type SignInStep = 'starting' | 'waiting' | 'done' | 'failed' | 'cancelled';
@@ -258,9 +263,11 @@ export const PERMISSION_PRESET_NAMES: Record<PermissionPresetId, string> = {
 
 /** One preset an agent offers, with the agent's own description of what it does there. */
 export interface AgentPermissionPreset {
+    nameMessage?: MessageDescriptor;
     id: PermissionPresetId;
     name: string;
     description: string;
+    descriptionMessage?: MessageDescriptor;
 }
 
 /** Global presets, including the legacy Ask value so saved preferences remain intact. */
@@ -301,7 +308,9 @@ export interface AgentPermissions {
 export interface AgentSetting {
     id: string;
     label: string;
+    labelMessage?: MessageDescriptor;
     description?: string;
+    descriptionMessage?: MessageDescriptor;
     value: boolean;
     /** The value when the person has not chosen. */
     default: boolean;
@@ -341,6 +350,7 @@ export interface AgentModel {
     id: string;
     name: string;
     description?: string;
+    descriptionMessage?: MessageDescriptor;
     /** The model the agent runs when none is named. */
     isDefault?: boolean;
     /** The versioned model an alias stands for (`opus` is `claude-opus-5-5`), when the agent says. */
@@ -364,4 +374,5 @@ export interface AgentModels {
     /** Epoch milliseconds the list was read. */
     fetchedAt?: number;
     detail?: string;
+    detailMessage?: MessageDescriptor;
 }

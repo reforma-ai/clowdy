@@ -73,7 +73,12 @@ export async function openCodeModels(context: ProbeContext): Promise<AgentModels
     });
 
     if (run.error || run.timedOut || run.code !== 0) {
-        return { state: 'error', models: [], detail: 'OpenCode could not list its models' };
+        return {
+            state: 'error',
+            models: [],
+            detail: 'OpenCode could not list its models',
+            detailMessage: { key: 'daemon_038afcd66d08' },
+        };
     }
 
     const ids = [
@@ -86,7 +91,12 @@ export async function openCodeModels(context: ProbeContext): Promise<AgentModels
     ];
     return ids.length
         ? { state: 'ok', models: ids.map(id => ({ id, name: id })), fetchedAt: context.now() }
-        : { state: 'error', models: [], detail: 'OpenCode listed no models' };
+        : {
+              state: 'error',
+              models: [],
+              detail: 'OpenCode listed no models',
+              detailMessage: { key: 'daemon_36d09c2d92e8' },
+          };
 }
 
 const NOT_CONNECTED = 'Connect a provider with opencode auth login, or add a local model to the OpenCode configuration';
@@ -101,7 +111,14 @@ async function openCodeRead(context: ProbeContext): Promise<ProviderRead> {
     const own = await ownOpenCodeSetup(context.env);
 
     if (own.model || Object.keys(own.providers).length > 0)
-        return { signIn: { status: 'signed-in', detail: 'Uses the model set in the OpenCode configuration' }, usage };
+        return {
+            signIn: {
+                status: 'signed-in',
+                detail: 'Uses the model set in the OpenCode configuration',
+                detailMessage: { key: 'daemon_76324860ddea' },
+            },
+            usage,
+        };
 
     // `--standalone` is the 2.x flag that runs the command against a private server, not the background service every command would otherwise start and leave running.
     const major = await openCodeMajor(context.program, context.env, context.cwd, context.signal);
@@ -114,8 +131,18 @@ async function openCodeRead(context: ProbeContext): Promise<ProviderRead> {
     const said = listed.stdout.trim();
 
     return listed.code === 0 && said !== '' && !/no authenticated|\b0 credentials/i.test(said)
-        ? { signIn: { status: 'signed-in', detail: 'A provider is connected in OpenCode' }, usage }
-        : { signIn: { status: 'unknown', detail: NOT_CONNECTED }, usage };
+        ? {
+              signIn: {
+                  status: 'signed-in',
+                  detail: 'A provider is connected in OpenCode',
+                  detailMessage: { key: 'daemon_a95dbfff4a78' },
+              },
+              usage,
+          }
+        : {
+              signIn: { status: 'unknown', detail: NOT_CONNECTED, detailMessage: { key: 'daemon_opencode_connect' } },
+              usage,
+          };
 }
 
 export const opencode: Provider = {
@@ -183,8 +210,13 @@ export const opencode: Provider = {
             {
                 id: 'ask',
                 description: 'OpenCode asks you before it runs a shell command, changes a file or fetches a web page',
+                descriptionMessage: { key: 'daemon_71376b1e565a' },
             },
-            { id: 'full', description: 'OpenCode runs commands and changes files without asking you' },
+            {
+                id: 'full',
+                description: 'OpenCode runs commands and changes files without asking you',
+                descriptionMessage: { key: 'daemon_32d266f14a26' },
+            },
         ],
         apply: preset =>
             preset === 'full'

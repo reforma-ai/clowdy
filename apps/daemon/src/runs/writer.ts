@@ -1,3 +1,5 @@
+import { STOPPED_TOOL, STOPPED_TOOL_MESSAGE } from '@clowdy/protocol';
+
 import { nextSeq } from '../db/items';
 import { prepareToolImages, replaceToolImages } from '../db/toolImages';
 import { appendItem, rewriteItem } from '../domain/items';
@@ -145,6 +147,7 @@ export class TurnWriter {
                 state: event.state,
                 ...(event.output !== undefined && { output: event.output }),
                 ...(event.error !== undefined && { error: event.error }),
+                ...(event.errorMessage && { errorMessage: event.errorMessage }),
                 ...(images !== undefined && { images }),
                 ...(invalid
                     ? { imageError: 'The image result could not be displayed' }
@@ -182,7 +185,16 @@ export class TurnWriter {
 
             for (const [toolCallId, tool] of this.tools) {
                 if (tool.body.state === 'running' && !keep?.has(toolCallId)) {
-                    tool.body = { ...tool.body, state: 'error', error: reason };
+                    tool.body = {
+                        ...tool.body,
+                        state: 'error',
+                        error: reason,
+                        ...(reason === UNFINISHED_TOOL
+                            ? { errorMessage: { key: 'daemon_unfinished_tool' } }
+                            : reason === STOPPED_TOOL
+                              ? { errorMessage: STOPPED_TOOL_MESSAGE }
+                              : {}),
+                    };
                     tool.item = this.write(tool.item, tool.body);
                 }
             }

@@ -12,6 +12,8 @@ import {
 } from './domain';
 import { MCP_SERVER_NAME, MCP_TRANSPORTS, RESERVED_MCP_SERVER_NAME } from './mcp';
 
+import type { MessageDescriptor } from './messages';
+
 export { MCP_SERVER_NAME };
 
 /**
@@ -218,22 +220,52 @@ export const BUILTIN_DELEGATION_ROLES = [
     {
         id: 'default',
         label: 'Default',
+        labelMessage: { key: 'daemon_21b111cbfe6e' },
         description: 'Handle general tasks or work that does not fit a specialized role',
+        descriptionMessage: { key: 'daemon_1410b5a74736' },
     },
     {
         id: 'research',
         label: 'Research',
+        labelMessage: { key: 'daemon_979d6300fd98' },
         description: 'Investigate questions, explore code, and gather evidence to guide decisions',
+        descriptionMessage: { key: 'daemon_dc3be9ed79d0' },
     },
-    { id: 'code', label: 'Code', description: 'Implement features, fix bugs, and update tests' },
+    {
+        id: 'code',
+        label: 'Code',
+        labelMessage: { key: 'daemon_340f463033e0' },
+        description: 'Implement features, fix bugs, and update tests',
+        descriptionMessage: { key: 'daemon_e580d6f6d726' },
+    },
     {
         id: 'review',
         label: 'Review',
+        labelMessage: { key: 'daemon_aff0766a5290' },
         description: 'Independently review changes, identify defects, and verify results',
+        descriptionMessage: { key: 'daemon_9b183fb7bce0' },
     },
-    { id: 'advisor', label: 'Advisor', description: 'Evaluate options, trade-offs, and risks to recommend a decision' },
-    { id: 'qa', label: 'QA', description: 'Test product behavior, user flows, and edge cases' },
-    { id: 'design', label: 'Design', description: 'Design interfaces, user experiences, and visual solutions' },
+    {
+        id: 'advisor',
+        label: 'Advisor',
+        labelMessage: { key: 'daemon_28da8c1f9ede' },
+        description: 'Evaluate options, trade-offs, and risks to recommend a decision',
+        descriptionMessage: { key: 'daemon_adf779108959' },
+    },
+    {
+        id: 'qa',
+        label: 'QA',
+        labelMessage: { key: 'daemon_48947c06d09a' },
+        description: 'Test product behavior, user flows, and edge cases',
+        descriptionMessage: { key: 'daemon_398e15bb3e2b' },
+    },
+    {
+        id: 'design',
+        label: 'Design',
+        labelMessage: { key: 'daemon_0072e6b93494' },
+        description: 'Design interfaces, user experiences, and visual solutions',
+        descriptionMessage: { key: 'daemon_3cc8dd7a27e5' },
+    },
 ] as const;
 /** Old built-in copy may have been saved when another field of the role was edited. */
 const LEGACY_ROLE_DESCRIPTIONS = {
@@ -275,12 +307,24 @@ export const delegationSettingsSchema = z
     });
 export type DelegationSettings = z.infer<typeof delegationSettingsSchema>;
 
+/** User-edited roles keep their copy and the saved settings stay compatible with older daemons. */
+export function delegationRoleMessages(role: Pick<DelegationRoleProfile, 'id' | 'label' | 'description'>): {
+    labelMessage?: MessageDescriptor;
+    descriptionMessage?: MessageDescriptor;
+} {
+    const builtin = BUILTIN_DELEGATION_ROLES.find(candidate => candidate.id === role.id);
+    return {
+        ...(builtin?.label === role.label && { labelMessage: builtin.labelMessage }),
+        ...(builtin?.description === role.description && { descriptionMessage: builtin.descriptionMessage }),
+    };
+}
+
 export function delegationProfiles(settings: DelegationSettings): DelegationRoleProfile[] {
     const profiles = settings.profiles ?? [];
     return [
         ...BUILTIN_DELEGATION_ROLES.filter(
             builtin => builtin.id === 'default' || !settings.removedBuiltinRoles?.includes(builtin.id)
-        ).map(builtin => {
+        ).map(({ labelMessage: _labelMessage, descriptionMessage: _descriptionMessage, ...builtin }) => {
             const profile = profiles.find(profile => profile.id === builtin.id);
             const description =
                 isLegacyDelegationRole(builtin.id) && profile?.description === LEGACY_ROLE_DESCRIPTIONS[builtin.id]
@@ -1142,7 +1186,11 @@ export { actor as userActorSchema };
 
 export type CommandResult<T = unknown> =
     | { ok: true; requestId: string; data: T }
-    | { ok: false; requestId: string; error: { code: ErrorCode; message: string; details?: unknown } };
+    | {
+          ok: false;
+          requestId: string;
+          error: { code: ErrorCode; message: string; details?: unknown; messageDescriptor?: MessageDescriptor };
+      };
 
 export type ErrorCode =
     | 'invalid'

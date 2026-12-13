@@ -1,4 +1,4 @@
-import { STOPPED_TOOL } from '@clowdy/protocol';
+import { STOPPED_TOOL, STOPPED_TOOL_MESSAGE } from '@clowdy/protocol';
 
 import { getChatOwner } from '../actor';
 import { toAttachment } from '../attachments/service';
@@ -249,7 +249,7 @@ function inherited(body: StreamItemBody, copies: ReadonlyMap<string, Attachment>
     }
 
     if (body.kind === 'tool' && body.state === 'running') {
-        return { ...body, state: 'error', error: STOPPED_TOOL };
+        return { ...body, state: 'error', error: STOPPED_TOOL, errorMessage: STOPPED_TOOL_MESSAGE };
     }
 
     return body;

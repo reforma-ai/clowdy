@@ -305,7 +305,10 @@ function integerParam(raw: string | null, name: string, fallback: number): numbe
 
     // Digits only: `Number` would also take '', '1e3', '0x10' and ' 5'.
     if (!/^\d+$/.test(raw)) {
-        throw invalid(`${name} must be a non-negative integer`);
+        throw invalid(`${name} must be a non-negative integer`, undefined, {
+            key: 'daemon_da70d7a3ff9b',
+            values: { value0: name },
+        });
     }
 
     return Number(raw);
@@ -332,7 +335,8 @@ export function createRoutes(context: RouteContext): Route[] {
     // A merge or a commit can be followed by a second request to sync. Allow it to arrive before replacing the daemon.
     const gitBusy = () => gitOperations > 0 || Date.now() - gitFinishedAt < 1000;
     const gitOperation = async <T>(work: () => Promise<T>): Promise<T> => {
-        if (shuttingDown) throw unavailable('Clowdy is restarting. Try again');
+        if (shuttingDown)
+            throw unavailable('Clowdy is restarting. Try again', undefined, { key: 'daemon_e94671e1d0b2' });
 
         gitOperations++;
         try {
@@ -379,7 +383,11 @@ export function createRoutes(context: RouteContext): Route[] {
         const scope = parseGitScope(url.searchParams.get('scope') ?? 'all');
 
         if (!scope) {
-            throw invalid('The scope is none of all, branch, uncommitted, commit:<hash> and turn:<tree>:<tree>');
+            throw invalid(
+                'The scope is none of all, branch, uncommitted, commit:<hash> and turn:<tree>:<tree>',
+                undefined,
+                { key: 'daemon_5acef5f6927f' }
+            );
         }
 
         return scope;
@@ -453,7 +461,10 @@ export function createRoutes(context: RouteContext): Route[] {
             handle: (_request, url) => {
                 const value = parseArchiveRetention(url.searchParams.get('value'));
 
-                if (value === undefined) throw invalid('The value is none of never, 3, 7, 10, 14 and 30');
+                if (value === undefined)
+                    throw invalid('The value is none of never, 3, 7, 10, 14 and 30', undefined, {
+                        key: 'daemon_211748aa591e',
+                    });
 
                 return json({
                     value,
@@ -491,7 +502,9 @@ export function createRoutes(context: RouteContext): Route[] {
             pattern: /^\/v1\/shutdown$/,
             handle: (_request, url) => {
                 if (url.searchParams.get('ifGitIdle') === '1' && gitBusy())
-                    return failure('conflict', 'Git operations are in progress');
+                    return failure('conflict', 'Git operations are in progress', undefined, undefined, undefined, {
+                        key: 'daemon_fb10989bf938',
+                    });
 
                 shuttingDown = true;
                 context.shutdown();
@@ -592,7 +605,9 @@ export function createRoutes(context: RouteContext): Route[] {
                         throw error;
                     }
 
-                    return failure('invalid', 'The body is not valid JSON', undefined, '');
+                    return failure('invalid', 'The body is not valid JSON', undefined, '', undefined, {
+                        key: 'daemon_494771d6611d',
+                    });
                 }
 
                 const parsed = commandSchema.safeParse(body);
@@ -879,7 +894,9 @@ export function createRoutes(context: RouteContext): Route[] {
 
                 if (!scope) {
                     throw invalid(
-                        'The scope is none of all, branch, uncommitted, commit:<hash> and turn:<tree>:<tree>'
+                        'The scope is none of all, branch, uncommitted, commit:<hash> and turn:<tree>:<tree>',
+                        undefined,
+                        { key: 'daemon_5acef5f6927f' }
                     );
                 }
 
@@ -927,7 +944,9 @@ export function createRoutes(context: RouteContext): Route[] {
                 const folderId = url.searchParams.get('folderId');
                 const path = url.searchParams.get('path');
                 if ((folderId === null) !== (path === null))
-                    throw invalid('folderId and path must be provided together');
+                    throw invalid('folderId and path must be provided together', undefined, {
+                        key: 'daemon_8b67630a557f',
+                    });
                 if (fresh && folderId === null) forgetTreeReads();
                 return json(
                     await projectWorktrees(
@@ -1238,7 +1257,8 @@ export function createRoutes(context: RouteContext): Route[] {
                           : resolve(raw);
                 let resolved: string;
                 try {
-                    if (!statSync(candidate).isDirectory()) throw invalid('That path is not a folder');
+                    if (!statSync(candidate).isDirectory())
+                        throw invalid('That path is not a folder', undefined, { key: 'daemon_58a0438cb268' });
                     resolved = realpathSync(candidate);
                 } catch (error) {
                     if (error instanceof CommandError) throw error;
@@ -1280,7 +1300,8 @@ export function createRoutes(context: RouteContext): Route[] {
             handle: async request => {
                 const body = await readJson(request, gitCloneBody);
 
-                if (shuttingDown) throw unavailable('Clowdy is restarting. Try again');
+                if (shuttingDown)
+                    throw unavailable('Clowdy is restarting. Try again', undefined, { key: 'daemon_e94671e1d0b2' });
 
                 // A clone may run for many minutes. It is not a git write that must finish (`gitOperation`): closing the request ends it, and a restart ends it too, with what it made taken away.
                 context.keepOpen(request);
@@ -1365,7 +1386,11 @@ export function createRoutes(context: RouteContext): Route[] {
                                                 latest.workspace?.comparisonBase !== place.workspace?.comparisonBase ||
                                                 latest.folder.settings?.baseBranch !== place.folder.settings?.baseBranch
                                             )
-                                                throw conflict('The comparison base changed; refresh and try again');
+                                                throw conflict(
+                                                    'The comparison base changed; refresh and try again',
+                                                    undefined,
+                                                    { key: 'daemon_96e364445ec0' }
+                                                );
                                             return gitBaseOf(latest);
                                         },
                                         body.syncBase === true
@@ -1464,7 +1489,8 @@ export function createRoutes(context: RouteContext): Route[] {
                 const body = await readJson(request, gitSwitchBody);
                 const project = requireProject(store, id);
                 const place = resolvePlace(store, project, body.folderId, body.workspaceId, actorOf(request));
-                if (!body.create) throw invalid('Choose where the branch starts');
+                if (!body.create)
+                    throw invalid('Choose where the branch starts', undefined, { key: 'daemon_bf512511c985' });
                 context.keepOpen(request);
                 return gitOperation(async () =>
                     json(await services.gitSwitch.createBranch(place, body.branch, body.create!))
@@ -1848,7 +1874,10 @@ export function createRoutes(context: RouteContext): Route[] {
                 const icon = project.personal ? undefined : findProjectIcon(mainFolder(project).path);
 
                 if (!icon) {
-                    throw new CommandError('not_found', `${project.name} has no icon in its main folder`);
+                    throw new CommandError('not_found', `${project.name} has no icon in its main folder`, undefined, {
+                        key: 'daemon_02443993fa90',
+                        values: { value0: project.name },
+                    });
                 }
 
                 // A file of the project's own, read by the app as a picture; nothing here may be taken for a page.
@@ -1883,7 +1912,8 @@ export function createRoutes(context: RouteContext): Route[] {
             pattern: /^\/v1\/skills\/briefback$/,
             handle: () => {
                 const roots = services.config.userSkillRoots ?? [];
-                if (roots.length !== 2) throw unavailable('Two user skill folders are required');
+                if (roots.length !== 2)
+                    throw unavailable('Two user skill folders are required', undefined, { key: 'daemon_44c1b1a049f1' });
                 return json(briefbackStatus(roots));
             },
         },
@@ -1892,10 +1922,11 @@ export function createRoutes(context: RouteContext): Route[] {
             pattern: /^\/v1\/skills\/briefback\/update$/,
             handle: async (_request, url) => {
                 const roots = services.config.userSkillRoots ?? [];
-                if (roots.length !== 2) throw unavailable('Two user skill folders are required');
+                if (roots.length !== 2)
+                    throw unavailable('Two user skill folders are required', undefined, { key: 'daemon_44c1b1a049f1' });
                 const fingerprint = url.searchParams.get('fingerprint');
                 if (!fingerprint || !/^[a-f0-9]{64}$/.test(fingerprint))
-                    throw invalid('Invalid skill folder fingerprint');
+                    throw invalid('Invalid skill folder fingerprint', undefined, { key: 'daemon_89ca95985a79' });
                 return json(await checkBriefbackUpdate(roots, fingerprint));
             },
         },
@@ -1904,7 +1935,8 @@ export function createRoutes(context: RouteContext): Route[] {
             pattern: /^\/v1\/skills\/briefback$/,
             handle: async request => {
                 const roots = services.config.userSkillRoots ?? [];
-                if (roots.length !== 2) throw unavailable('Two user skill folders are required');
+                if (roots.length !== 2)
+                    throw unavailable('Two user skill folders are required', undefined, { key: 'daemon_44c1b1a049f1' });
                 const { fingerprint } = await readJson(request, z.object({ fingerprint: z.string().min(1).max(4096) }));
                 return json(await installBriefback(roots, fingerprint));
             },

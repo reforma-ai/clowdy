@@ -1,6 +1,8 @@
 import { randomBytes, randomInt } from 'node:crypto';
+import * as messages from '@clowdy/i18n/messages';
 
 import { hashPassword, normalizeEmail, validPassword } from './auth';
+import { type MailLocale } from './locale';
 import { renderLetterHtml } from './mailLetter';
 import { backendAuthMode, SOCIAL_PROVIDERS } from './publicAuthConfig';
 import { allocateOrganizationRoute, BackendError, digest, nameOf } from './store';
@@ -105,9 +107,15 @@ export class BackendPublicAccounts {
             .finally(() => this.deliveries.delete(delivery));
         this.deliveries.add(delivery);
     }
-    /** A message with the existing plain text and the letter as its HTML alternative. */
-    private letter(to: string, text: string, letter: BackendLetter): BackendMailMessage {
-        return { to, subject: letter.subject, text, html: renderLetterHtml(letter, this.config.publicOrigin!) };
+    /** Preserve the English plain-text copy and build the translated alternatives from the letter. */
+    private letter(to: string, englishText: string, letter: BackendLetter, locale: MailLocale): BackendMailMessage {
+        const text =
+            locale === 'en'
+                ? englishText
+                : [letter.headline, letter.lead, letter.code, letter.action?.url, letter.note]
+                      .filter(Boolean)
+                      .join('\n\n');
+        return { to, subject: letter.subject, text, html: renderLetterHtml(letter, this.config.publicOrigin!, locale) };
     }
     private link(purpose: Purpose, token: string) {
         const path = purpose === 'register' ? '/signup' : purpose === 'reset' ? '/reset-password' : '/login';
@@ -161,7 +169,7 @@ export class BackendPublicAccounts {
         return { kind: 'client' as const, backendId: this.auth.store.backendId, userId };
     }
 
-    async startSignup(origin: string, email: unknown, name: unknown, password: unknown) {
+    async startSignup(origin: string, email: unknown, name: unknown, password: unknown, locale: MailLocale = 'en') {
         const mailer = this.require(origin, 'registration');
         const address = this.address(email);
         const display = nameOf(name as string);
@@ -176,17 +184,21 @@ export class BackendPublicAccounts {
                 this.db.run('DELETE FROM pending_signups WHERE expiresAt<=?', [now]);
                 // Reuse durable address and global mail limits, without reserving an account or address.
                 if (!this.issue('notice', address, null)) throw new BackendError('rate_limited');
-                this.db.run('INSERT INTO pending_signups VALUES (?,?,?,?,?,?,?,?,?)', [
-                    digest(binder),
-                    address,
-                    display,
-                    hash,
-                    digest(binder + code),
-                    now + 15 * MINUTE,
-                    now,
-                    0,
-                    1,
-                ]);
+                this.db.run(
+                    'INSERT INTO pending_signups (binder,email,name,password,code,expiresAt,sentAt,attempts,sends,preferred_locale) VALUES (?,?,?,?,?,?,?,?,?,?)',
+                    [
+                        digest(binder),
+                        address,
+                        display,
+                        hash,
+                        digest(binder + code),
+                        now + 15 * MINUTE,
+                        now,
+                        0,
+                        1,
+                        locale,
+                    ]
+                );
             })
             .immediate();
         if (!this.ownerOf(address))
@@ -196,17 +208,18 @@ export class BackendPublicAccounts {
                     address,
                     `Your verification code is ${code}\n\nIt expires in 15 minutes. If you did not request it, ignore this email.`,
                     {
-                        subject: 'Your Clowdy verification code',
-                        headline: 'Confirm your email',
-                        lead: 'Enter this verification code to finish creating your Clowdy account.',
+                        subject: messages.emails_c87378e33dc9({}, { locale }),
+                        headline: messages.emails_0d1fe19967e2({}, { locale }),
+                        lead: messages.emails_e8f83ed113e6({}, { locale }),
                         code,
-                        note: 'It expires in 15 minutes. If you did not request it, ignore this email.',
-                    }
+                        note: messages.emails_ff966f98e783({}, { locale }),
+                    },
+                    locale
                 )
             );
         return { binder };
     }
-    resendSignup(origin: string, binder: string) {
+    resendSignup(origin: string, binder: string, locale?: MailLocale) {
         const mailer = this.require(origin, 'registration');
         const code = String(randomInt(0, 1_000_000)).padStart(6, '0');
         const row = this.db
@@ -223,6 +236,7 @@ export class BackendPublicAccounts {
                 return pending;
             })
             .immediate();
+        locale ??= row.preferred_locale ?? 'en';
         if (!this.ownerOf(row.email))
             this.send(
                 mailer,
@@ -230,12 +244,13 @@ export class BackendPublicAccounts {
                     row.email,
                     `Your verification code is ${code}\n\nUse it before your signup expires. If you did not request it, ignore this email.`,
                     {
-                        subject: 'Your Clowdy verification code',
-                        headline: 'Confirm your email',
-                        lead: 'Enter this new verification code to finish creating your Clowdy account.',
+                        subject: messages.emails_c87378e33dc9({}, { locale }),
+                        headline: messages.emails_0d1fe19967e2({}, { locale }),
+                        lead: messages.emails_ede22519cc00({}, { locale }),
                         code,
-                        note: 'Use it before your signup expires. If you did not request it, ignore this email.',
-                    }
+                        note: messages.emails_a8f6b3470e13({}, { locale }),
+                    },
+                    locale
                 )
             );
         return { ok: true };
@@ -248,11 +263,12 @@ export class BackendPublicAccounts {
             name: string;
             password: string;
             code: string;
+            preferred_locale: MailLocale | null;
             sends: number;
             sentAt: number;
         } | null;
     }
-    verifySignup(origin: string, binder: string, code: unknown) {
+    verifySignup(origin: string, binder: string, code: unknown, locale?: MailLocale) {
         this.require(origin, 'registration');
         const result = this.db
             .transaction(() => {
@@ -267,7 +283,11 @@ export class BackendPublicAccounts {
                 )
                     return null;
                 const userId = crypto.randomUUID();
-                this.db.run('INSERT INTO users (id,name) VALUES (?,?)', [userId, pending.name]);
+                this.db.run('INSERT INTO users (id,name,preferred_locale) VALUES (?,?,?)', [
+                    userId,
+                    pending.name,
+                    locale ?? pending.preferred_locale ?? null,
+                ]);
                 this.db.run('INSERT INTO account_passwords VALUES (?,?,?)', [userId, pending.email, pending.password]);
                 this.db.run('INSERT INTO account_emails VALUES (?,?,?)', [userId, pending.email, Date.now()]);
                 this.db.run('DELETE FROM pending_signups WHERE email=?', [pending.email]);
@@ -282,23 +302,30 @@ export class BackendPublicAccounts {
         return result;
     }
 
-    register(origin: string, email: unknown): { ok: true } {
+    register(origin: string, email: unknown, locale?: MailLocale): { ok: true } {
         const mailer = this.require(origin, 'registration');
         const address = this.address(email);
         const message = this.db
             .transaction((): BackendMailMessage | undefined => {
-                if (this.ownerOf(address)) {
+                const owner = this.ownerOf(address);
+                const mailLocale =
+                    locale ?? (owner ? this.auth.store.preferredLocale(owner.userId) : undefined) ?? 'en';
+                if (owner) {
                     if (!this.issue('notice', address, null)) return undefined;
                     return this.letter(
                         address,
                         `Someone tried to create a Clowdy account with this email address, but it already has one.\n\nTo sign in, open ${this.config.publicOrigin}/login. If you forgot your password, reset it from the sign-in page.\n\nIf this wasn't you, you can ignore this email.\n`,
                         {
-                            subject: 'Your Clowdy account',
-                            headline: 'You already have an account',
-                            lead: 'Someone tried to create a Clowdy account with this email address, but it already has one.',
-                            action: { title: 'Sign in', url: `${this.config.publicOrigin}/login` },
-                            note: "If you forgot your password, reset it from the sign-in page. If this wasn't you, you can ignore this email.",
-                        }
+                            subject: messages.emails_8729d0ae38a0({}, { locale: mailLocale }),
+                            headline: messages.emails_2f85548f7438({}, { locale: mailLocale }),
+                            lead: messages.emails_ee528f182c80({}, { locale: mailLocale }),
+                            action: {
+                                title: messages.emails_bfd402b2f6f3({}, { locale: mailLocale }),
+                                url: `${this.config.publicOrigin}/login`,
+                            },
+                            note: messages.emails_3ce6a1288cbe({}, { locale: mailLocale }),
+                        },
+                        mailLocale
                     );
                 }
                 const token = this.issue('register', address, null);
@@ -308,12 +335,13 @@ export class BackendPublicAccounts {
                     address,
                     `Open this link to finish creating your Clowdy account:\n\n${url}\n\nThe link works once and expires in 24 hours. If you didn't ask for an account, you can ignore this email.\n`,
                     {
-                        subject: 'Confirm your email for Clowdy',
-                        headline: 'Confirm your email',
-                        lead: 'Open this link to finish creating your Clowdy account.',
-                        action: { title: 'Create account', url },
-                        note: "The link works once and expires in 24 hours. If you didn't ask for an account, you can ignore this email.",
-                    }
+                        subject: messages.emails_f957e8a8ae60({}, { locale: mailLocale }),
+                        headline: messages.emails_0d1fe19967e2({}, { locale: mailLocale }),
+                        lead: messages.emails_654812f74b89({}, { locale: mailLocale }),
+                        action: { title: messages.emails_798ca2ce18bf({}, { locale: mailLocale }), url },
+                        note: messages.emails_40768608cb0f({}, { locale: mailLocale }),
+                    },
+                    mailLocale
                 );
             })
             .immediate();
@@ -331,7 +359,8 @@ export class BackendPublicAccounts {
         origin: string,
         token: unknown,
         name: unknown,
-        password: unknown
+        password: unknown,
+        locale?: MailLocale
     ): Promise<{ ok: true; userId: string }> {
         this.require(origin, 'registration');
         const display = nameOf(name as string);
@@ -345,7 +374,11 @@ export class BackendPublicAccounts {
                 if (!link || this.ownerOf(link.email)) return gone();
                 if (this.db.query('SELECT 1 FROM account_passwords WHERE login=?').get(link.email)) return gone();
                 const userId = crypto.randomUUID();
-                this.db.run('INSERT INTO users (id,name) VALUES (?,?)', [userId, display]);
+                this.db.run('INSERT INTO users (id,name,preferred_locale) VALUES (?,?,?)', [
+                    userId,
+                    display,
+                    locale ?? null,
+                ]);
                 this.db.run('INSERT INTO account_passwords VALUES (?,?,?)', [userId, link.email, hash]);
                 this.db.run('INSERT INTO account_emails VALUES (?,?,?)', [userId, link.email, Date.now()]);
                 this.db.run("DELETE FROM email_links WHERE email=? AND purpose='register'", [link.email]);
@@ -356,13 +389,14 @@ export class BackendPublicAccounts {
             })
             .immediate();
     }
-    recover(origin: string, email: unknown): { ok: true } {
+    recover(origin: string, email: unknown, locale?: MailLocale): { ok: true } {
         const mailer = this.require(origin, 'mail');
         const address = this.address(email);
         const message = this.db
             .transaction((): BackendMailMessage | undefined => {
                 const owner = this.ownerOf(address);
                 if (!owner || !this.auth.store.isActiveUser(owner.userId)) return undefined;
+                const mailLocale = locale ?? this.auth.store.preferredLocale(owner.userId) ?? 'en';
                 const token = this.issue('reset', address, owner.userId);
                 if (!token) return undefined;
                 const url = this.link('reset', token);
@@ -370,12 +404,13 @@ export class BackendPublicAccounts {
                     address,
                     `Open this link to choose a new password for your Clowdy account:\n\n${url}\n\nThe link works once and expires in 30 minutes. A new password signs you out everywhere, Clowdy Desktop included.\n\nIf you didn't ask for this, you can ignore this email; your password stays the same.\n`,
                     {
-                        subject: 'Reset your Clowdy password',
-                        headline: 'Reset your password',
-                        lead: 'Choose a new password for your Clowdy account. A new password signs you out everywhere, Clowdy Desktop included.',
-                        action: { title: 'Reset password', url },
-                        note: "The link works once and expires in 30 minutes. If you didn't ask for this, you can ignore this email; your password stays the same.",
-                    }
+                        subject: messages.emails_6786c137e052({}, { locale: mailLocale }),
+                        headline: messages.emails_59fa4379be1f({}, { locale: mailLocale }),
+                        lead: messages.emails_f1d8d70f39e2({}, { locale: mailLocale }),
+                        action: { title: messages.emails_e0edfeb3a71a({}, { locale: mailLocale }), url },
+                        note: messages.emails_ed0cf0ae7a42({}, { locale: mailLocale }),
+                    },
+                    mailLocale
                 );
             })
             .immediate();
@@ -383,7 +418,7 @@ export class BackendPublicAccounts {
         return { ok: true };
     }
     /** Like a recovery link from the administrator: the new password ends every browser session and Desktop sign-in. */
-    async reset(origin: string, token: unknown, password: unknown): Promise<{ ok: true }> {
+    async reset(origin: string, token: unknown, password: unknown, locale?: MailLocale): Promise<{ ok: true }> {
         this.require(origin, 'mail');
         if (!validPassword(password)) return invalid();
         if (!this.find('reset', token)) return gone();
@@ -404,6 +439,7 @@ export class BackendPublicAccounts {
                 }
                 this.db.run("DELETE FROM email_links WHERE userId=? AND purpose='reset'", [link.userId]);
                 this.db.run('DELETE FROM account_links WHERE userId=?', [link.userId]);
+                if (locale) this.db.run('UPDATE users SET preferred_locale=? WHERE id=?', [locale, link.userId]);
                 this.auth.revokeAll(link.userId);
                 this.auth.store.audit(this.actor(link.userId), 'account.password-reset', null, link.userId);
             })
@@ -426,7 +462,13 @@ export class BackendPublicAccounts {
      * A signed-in account asks for a (new) address with its current password, so a borrowed session cannot move the
      * account to another mailbox. The address counts only once confirmed from that mailbox by the same account.
      */
-    async requestEmail(origin: string, userId: string, email: unknown, password: unknown): Promise<{ ok: true }> {
+    async requestEmail(
+        origin: string,
+        userId: string,
+        email: unknown,
+        password: unknown,
+        locale: MailLocale = 'en'
+    ): Promise<{ ok: true }> {
         const mailer = this.require(origin, 'mail');
         const address = this.address(email);
         if (typeof password !== 'string' || password.length > 256) return invalid();
@@ -434,7 +476,7 @@ export class BackendPublicAccounts {
             password: string;
         } | null;
         if (!row || !(await Bun.password.verify(password, row.password)))
-            throw new BackendError('forbidden', 'The password is incorrect');
+            throw new BackendError('forbidden', 'The password is incorrect', { key: 'daemon_4fe4e97f0f01' });
         const message = this.db
             .transaction((): BackendMailMessage | undefined => {
                 if (!this.auth.store.isActiveUser(userId)) throw new BackendError('unauthorized');
@@ -447,12 +489,13 @@ export class BackendPublicAccounts {
                     address,
                     `Open this link while signed in to your Clowdy account to use this address for it:\n\n${url}\n\nThe link works once and expires in 24 hours. If you didn't ask for this, you can ignore this email.\n`,
                     {
-                        subject: 'Confirm your email for Clowdy',
-                        headline: 'Confirm your new email',
-                        lead: 'Open this link while signed in to your Clowdy account to use this address for it.',
-                        action: { title: 'Confirm email', url },
-                        note: "The link works once and expires in 24 hours. If you didn't ask for this, you can ignore this email.",
-                    }
+                        subject: messages.emails_f957e8a8ae60({}, { locale }),
+                        headline: messages.emails_c5660ab13a99({}, { locale }),
+                        lead: messages.emails_9efe530d011c({}, { locale }),
+                        action: { title: messages.emails_6e5cad2c2c11({}, { locale }), url },
+                        note: messages.emails_5e288ac02f4a({}, { locale }),
+                    },
+                    locale
                 );
             })
             .immediate();
@@ -463,7 +506,7 @@ export class BackendPublicAccounts {
      * Only the account that asked confirms, from a browser signed in to it: a link opened by anyone else attaches nothing.
      * The previous address hears about the change.
      */
-    confirmEmail(origin: string, userId: string, token: unknown): { ok: true } {
+    confirmEmail(origin: string, userId: string, token: unknown, locale: MailLocale = 'en'): { ok: true } {
         const mailer = this.require(origin, 'mail');
         const notice = this.db
             .transaction((): BackendMailMessage | undefined => {
@@ -490,11 +533,12 @@ export class BackendPublicAccounts {
                     previous.email,
                     `The email for your Clowdy account was changed to ${link.email}. This address no longer signs in or recovers the account.\n\nIf you didn't make this change, contact the administrator of your Clowdy server.\n`,
                     {
-                        subject: 'Your Clowdy email was changed',
-                        headline: 'Your email was changed',
-                        lead: `The email for your Clowdy account was changed to ${link.email}. This address no longer signs in or recovers the account.`,
-                        note: "If you didn't make this change, contact the administrator of your Clowdy server.",
-                    }
+                        subject: messages.emails_72e4381f5024({}, { locale }),
+                        headline: messages.emails_5d92476278b0({}, { locale }),
+                        lead: messages.emails_changed_lead({ email: link.email }, { locale }),
+                        note: messages.emails_8a65ec4364dc({}, { locale }),
+                    },
+                    locale
                 );
             })
             .immediate();
@@ -509,12 +553,16 @@ export class BackendPublicAccounts {
             .transaction(() => {
                 if (!this.auth.store.isActiveUser(userId)) throw new BackendError('unauthorized');
                 if (!this.db.query('SELECT 1 FROM account_emails WHERE userId=?').get(userId))
-                    throw new BackendError('forbidden', 'Verify your email to create an organization');
+                    throw new BackendError('forbidden', 'Verify your email to create an organization', {
+                        key: 'daemon_d4eea2f86f57',
+                    });
                 const created = this.db
                     .query('SELECT count(*) AS n FROM organization_creators WHERE userId=?')
                     .get(userId) as { n: number };
                 if (created.n >= OWN_ORGANIZATION_LIMIT)
-                    throw new BackendError('conflict', "You've reached the limit of organizations you can create");
+                    throw new BackendError('conflict', "You've reached the limit of organizations you can create", {
+                        key: 'daemon_0a1dcc128ffb',
+                    });
                 const team = { id: crypto.randomUUID(), name: display };
                 this.db.run('INSERT INTO teams VALUES (?,?)', [team.id, team.name]);
                 allocateOrganizationRoute(this.db, team.id);

@@ -22,6 +22,7 @@ import type {
     WorkflowRunId,
     WorktreeStart,
 } from './domain';
+import type { MessageDescriptor } from './messages';
 
 /**
  * The daemon's change feed. Every event has a strictly increasing `cursor`; a client that stores the cursor of
@@ -99,7 +100,7 @@ export type EventData =
     | { type: 'github.changed' }
     /** What Settings > Source control > GitLab shows changed (`glab` installed, a sign-in that printed its code or ended, a host added). Clients refetch `GET /v1/gitlab`. */
     | { type: 'gitlab.changed' }
-    | { type: 'notice'; level: 'info' | 'warn' | 'error'; text: string };
+    | { type: 'notice'; level: 'info' | 'warn' | 'error'; text: string; textMessage?: MessageDescriptor };
 
 export type EventType = EventData['type'];
 

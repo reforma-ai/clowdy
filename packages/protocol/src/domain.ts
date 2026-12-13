@@ -1,3 +1,5 @@
+import type { MessageDescriptor } from './messages';
+
 /**
  * The domain model, as clients see it. The daemon owns the truth; these are snapshots of it.
  * Ids are opaque strings. Times are epoch milliseconds.
@@ -418,6 +420,7 @@ export type ThreadOutcome = 'finished' | 'failed' | 'interrupted' | 'moved';
 
 /** What a parent is told of one thread that stopped. Notices of the same thread that the parent has not read yet are merged: the latest wins. */
 export interface ThreadNotice {
+    textMessage?: MessageDescriptor;
     chatId: ChatId;
     /** The thread's title when it stopped. */
     title: string;
@@ -606,6 +609,7 @@ export interface Task {
     key: string;
     title: string;
     description: string;
+    descriptionMessage?: MessageDescriptor;
     statusId: string;
     /** Tasks that must be closed (done or canceled) before this one can start. */
     dependsOn: TaskId[];
@@ -772,6 +776,7 @@ export interface Run {
     status: RunStatus;
     /** Why it waits: a question, a dependency, a limit, background work. */
     statusReason?: string;
+    statusReasonMessage?: MessageDescriptor;
     /** Epoch milliseconds when a usage-limit pause ends, including scheduler jitter. */
     usageLimitUntil?: number;
     engine: EngineId;
@@ -786,6 +791,7 @@ export interface Run {
     /** Final report on success, error message on failure. */
     result?: string;
     error?: string;
+    errorMessage?: MessageDescriptor;
     /**
      * Why the last turn of a `failed` run failed, when the agent said, as a stable identifier: `context_too_long` (the conversation no longer fits the
      * model's window, so the chat offers Compact), `not_logged_in`, `usage_limit` and the other codes of the daemon's failure classes. Gone once it works again.
@@ -940,6 +946,7 @@ export type StreamItemBody =
           state: ToolState;
           output?: unknown;
           error?: string;
+          errorMessage?: MessageDescriptor;
           images?: ToolImageRef[];
           imageError?: string;
       }
@@ -984,7 +991,7 @@ export type StreamItemBody =
           state: ApprovalState;
           decision?: ApprovalDecision;
       }
-    | { kind: 'error'; text: string };
+    | { kind: 'error'; text: string; textMessage?: MessageDescriptor };
 
 /** What an agent asks to do: a command, a change to files, or any other tool. The daemon classifies the request, so a client draws it with no knowledge of the agent. */
 export type ApprovalSubject =
@@ -1002,12 +1009,15 @@ export type ToolState = 'running' | 'done' | 'error';
 
 /** The `error` of a call that was still running when the person stopped the run, or the daemon stopped: the app reads it as stopped, not failed. */
 export const STOPPED_TOOL = 'Stopped before it finished';
+export const STOPPED_TOOL_MESSAGE: MessageDescriptor = { key: 'daemon_stopped_tool' };
 
 export interface QuestionOption {
     id: string;
     label: string;
+    labelMessage?: MessageDescriptor;
     /** Short description under the label (what this choice means or costs). */
     description?: string;
+    descriptionMessage?: MessageDescriptor;
     /** Legacy alias for `description` on older stored items. */
     consequence?: string;
     /** True when the agent recommends this option (supports multiple on multi-select). */
@@ -1018,6 +1028,7 @@ export interface QuestionEntry {
     id: string;
     prompt: string;
     description?: string;
+    descriptionMessage?: MessageDescriptor;
     options: QuestionOption[];
     multiSelect?: boolean;
 }
@@ -1045,6 +1056,7 @@ export type WorkflowNotice = 'pending' | 'delivered' | 'abandoned';
 export interface WorkflowPhase {
     title: string;
     detail?: string;
+    detailMessage?: MessageDescriptor;
 }
 
 /** The limits one run started with, copied from the daemon's configuration when the run was made. */
@@ -1068,6 +1080,7 @@ export interface WorkflowRun {
     /** From the script's `meta`. */
     name: string;
     description: string;
+    descriptionMessage?: MessageDescriptor;
     /** The phases the script declared, in order; empty when it declared none. */
     phases: WorkflowPhase[];
     /** The SHA-256 of the script's source, in hex. */
@@ -1081,6 +1094,7 @@ export interface WorkflowRun {
     result?: unknown;
     /** Why the run failed, or was cut off; absent otherwise. */
     error?: string;
+    errorMessage?: MessageDescriptor;
     limits: WorkflowLimits;
     /** The folder the run was started in (an absolute path): where its workers work, and what a resume has to match. */
     folder: string;
@@ -1101,6 +1115,7 @@ export interface WorkflowRun {
 /** What a call was asked for and what the daemon made of it: the options of `agent()` after the aliases are folded, and the agent they resolved to. */
 export interface WorkflowCallOptions {
     label?: string;
+    labelMessage?: MessageDescriptor;
     phase?: string;
     /** The JSON Schema of the result the call asked for. */
     schema?: unknown;
@@ -1135,6 +1150,7 @@ export interface WorkflowCall {
     key: string;
     /** The call's display name; absent when the script gave none. */
     label?: string;
+    labelMessage?: MessageDescriptor;
     phase?: string;
     prompt: string;
     options: WorkflowCallOptions;
@@ -1146,6 +1162,7 @@ export interface WorkflowCall {
     /** What the call returned once it succeeded (a string, or the value of a structured call); present then even when it is `null`. */
     result?: unknown;
     error?: string;
+    errorMessage?: MessageDescriptor;
     /** Set on a call that was not run but copied: the call of an earlier run whose recorded answer it returns. It may name a run that is gone. */
     replayedFrom?: { runId: WorkflowRunId; index: number };
     createdAt: number;
@@ -1197,6 +1214,7 @@ export interface DocsSource {
     /** The registry's id for the root. */
     id: string;
     label: string;
+    labelMessage?: MessageDescriptor;
     /** The root, relative to the project folder, with `/` separators. */
     root: string;
     nodes: DocNode[];

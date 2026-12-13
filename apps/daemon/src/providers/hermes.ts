@@ -1,20 +1,25 @@
 import { commitMessageSetting } from '../engine/acp/catalog';
 import { runProgram } from '../process/run';
-import { failedRead, modelsOf, openedOptions, openedSession, optionOf } from './acp-options';
+import { failedRead, failedReadMessage, modelsOf, openedOptions, openedSession, optionOf } from './acp-options';
 import { RpcError, RpcTimeout } from './appserver';
 import { hermesCommitRecipe, hermesTitleRecipe } from './hermes-text';
 import { pullRequestFrom } from './pullRequestRecipe';
 
-import type { AgentModels, AgentUsage, AgentUsageWindow } from '@clowdy/protocol';
+import type { AgentModels, AgentUsage, AgentUsageWindow, MessageDescriptor } from '@clowdy/protocol';
 import type { ProbeContext, Provider, ProviderRead, UpdateCheck } from './types';
 
 /** `hermes acp` starts in about two seconds; a read that took longer than this is a Hermes that is stuck. */
 const OPEN_TIMEOUT_MS = 30_000;
 
-const unavailable = (detail = 'Hermes reports no plan usage for this provider'): AgentUsage => ({
+const unavailable = (
+    detail = 'Hermes reports no plan usage for this provider',
+    _details?: unknown,
+    detailMessage: MessageDescriptor = { key: 'daemon_hermes_no_usage' }
+): AgentUsage => ({
     state: 'unavailable',
     windows: [],
     detail,
+    detailMessage,
 });
 
 /**
@@ -41,9 +46,17 @@ export function readHermesUsage(output: string): AgentUsageWindow[] {
         const key = name!.trim().toLowerCase();
         const known =
             key === 'session'
-                ? { id: 'session', label: 'Session' }
+                ? {
+                      id: 'session',
+                      label: 'Session',
+                      labelMessage: { key: 'daemon_6959b4159575', labelMessage: { key: 'daemon_1be68b5ad765' } },
+                  }
                 : key === 'week'
-                  ? { id: 'weekly', label: 'Week' }
+                  ? {
+                        id: 'weekly',
+                        label: 'Week',
+                        labelMessage: { key: 'daemon_e78041ab51a8', labelMessage: { key: 'daemon_fecdea6f1323' } },
+                    }
                   : undefined;
 
         windows.push({
@@ -117,6 +130,7 @@ export async function hermesModels(context: ProbeContext, timeoutMs = OPEN_TIMEO
                   state: 'error',
                   models: [],
                   detail: 'Hermes has no provider yet: run hermes model in a terminal and pick one',
+                  detailMessage: { key: 'daemon_fffaeec33445' },
               };
     } catch (error) {
         return {
@@ -126,6 +140,10 @@ export async function hermesModels(context: ProbeContext, timeoutMs = OPEN_TIMEO
                 error instanceof RpcError || error instanceof RpcTimeout
                     ? failedRead(error, 'Hermes')
                     : 'Hermes did not list its models',
+            detailMessage:
+                error instanceof RpcError || error instanceof RpcTimeout
+                    ? failedReadMessage(error, 'Hermes')
+                    : { key: 'daemon_hermes_no_models' },
         };
     }
 }
@@ -144,6 +162,10 @@ async function readUsage(context: ProbeContext): Promise<AgentUsage> {
             state: 'error',
             windows: [],
             detail: run.timedOut ? 'Hermes did not answer in time' : 'Could not start Hermes',
+            detailMessage: {
+                key: run.timedOut ? 'daemon_provider_timeout' : 'daemon_provider_start',
+                values: { name: 'Hermes' },
+            },
         };
     }
 
@@ -211,15 +233,29 @@ export const hermes: Provider = {
                 signIn: model
                     ? {
                           status: 'signed-in',
-                          ...(providers.length > 0 && { detail: `Provider: ${providers.join(', ')}` }),
+                          ...(providers.length > 0 && {
+                              detail: `Provider: ${providers.join(', ')}`,
+                              detailMessage: { key: 'daemon_4736cae0473a', values: { value0: providers.join(', ') } },
+                          }),
                       }
                     : { status: 'signed-out' },
-                usage: model ? usage : unavailable('Sign in to see the limits'),
+                usage: model
+                    ? usage
+                    : unavailable('Sign in to see the limits', undefined, { key: 'daemon_ec09d0236b67' }),
             };
         } catch (error) {
             return {
-                signIn: { status: 'unknown', detail: failedRead(error, 'Hermes') },
-                usage: { state: 'error', windows: [], detail: failedRead(error, 'Hermes') },
+                signIn: {
+                    status: 'unknown',
+                    detail: failedRead(error, 'Hermes'),
+                    detailMessage: failedReadMessage(error, 'Hermes'),
+                },
+                usage: {
+                    state: 'error',
+                    windows: [],
+                    detail: failedRead(error, 'Hermes'),
+                    detailMessage: failedReadMessage(error, 'Hermes'),
+                },
             };
         }
     },
@@ -258,13 +294,19 @@ export const hermes: Provider = {
             {
                 id: 'ask',
                 description: 'Asks before the agent edits a file; commands follow the approval setting of Hermes',
+                descriptionMessage: { key: 'daemon_94aa6e4132c9' },
             },
             {
                 id: 'accept-edits',
                 description:
                     'Edits files in the workspace on its own and asks about sensitive paths such as .env and .git',
+                descriptionMessage: { key: 'daemon_0c44e6cb28c3' },
             },
-            { id: 'full', description: 'Clowdy allows everything the agent asks permission for' },
+            {
+                id: 'full',
+                description: 'Clowdy allows everything the agent asks permission for',
+                descriptionMessage: { key: 'daemon_abef6f6de195' },
+            },
         ],
         apply: preset => ({
             ...(preset === 'ask' ? { mode: 'ask' } : preset === 'accept-edits' ? { mode: 'workspace_session' } : {}),

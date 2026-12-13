@@ -2,11 +2,11 @@ import { existsSync } from 'node:fs';
 
 import { commitMessageSetting } from '../engine/acp/catalog';
 import { runProgram } from '../process/run';
-import { failedRead, modelsOf, openedSession } from './acp-options';
+import { failedRead, failedReadMessage, modelsOf, openedSession } from './acp-options';
 import { antigravityCommitMessage, antigravityPullRequest } from './antigravity-text';
 import { RpcError } from './appserver';
 
-import type { AgentModels, AgentUsage, AgentUsageWindow } from '@clowdy/protocol';
+import type { AgentModels, AgentUsage, AgentUsageWindow, MessageDescriptor } from '@clowdy/protocol';
 import type { ProbeContext, Provider, ProviderRead } from './types';
 
 const SIGN_IN_PROMPT = /sign in/i;
@@ -211,7 +211,12 @@ export function readAntigravityUsage(output: string): AgentUsageWindow[] {
  * Signed out it printed `Error: Please sign in to view ...` and exited 1; signed in it returned the quota groups and exited 0.
  */
 async function readAntigravity(context: ProbeContext): Promise<ProviderRead> {
-    const unavailable = (detail: string): AgentUsage => ({ state: 'unavailable', windows: [], detail });
+    const unavailable = (detail: string, _details?: unknown, detailMessage?: MessageDescriptor): AgentUsage => ({
+        state: 'unavailable',
+        windows: [],
+        detail,
+        detailMessage,
+    });
     let run = await runProgram(context.program, ['usage', '--json'], {
         env: context.env,
         cwd: context.cwd,
@@ -242,15 +247,22 @@ async function readAntigravity(context: ProbeContext): Promise<ProviderRead> {
             usage:
                 windows.length > 0
                     ? { state: 'ok', windows, fetchedAt: context.now() }
-                    : unavailable('Antigravity did not report its quota'),
+                    : unavailable('Antigravity did not report its quota', undefined, { key: 'daemon_2194189f5443' }),
         };
     }
 
     return SIGN_IN_PROMPT.test(`${run.stdout}\n${run.stderr}`)
-        ? { signIn: { status: 'signed-out' }, usage: unavailable('Sign in to see the quota') }
+        ? {
+              signIn: { status: 'signed-out' },
+              usage: unavailable('Sign in to see the quota', undefined, { key: 'daemon_79d63fd4d0b1' }),
+          }
         : {
-              signIn: { status: 'unknown', detail: 'Antigravity could not read its quota' },
-              usage: unavailable('Antigravity could not read its quota'),
+              signIn: {
+                  status: 'unknown',
+                  detail: 'Antigravity could not read its quota',
+                  detailMessage: { key: 'daemon_0416bc73b707' },
+              },
+              usage: unavailable('Antigravity could not read its quota', undefined, { key: 'daemon_0416bc73b707' }),
           };
 }
 
@@ -281,7 +293,12 @@ async function antigravityModels(context: ProbeContext): Promise<AgentModels> {
 
         return models
             ? { state: 'ok', models, fetchedAt: context.now(), ...(capabilities && { capabilities }) }
-            : { state: 'error', models: [], detail: 'Antigravity listed no models' };
+            : {
+                  state: 'error',
+                  models: [],
+                  detail: 'Antigravity listed no models',
+                  detailMessage: { key: 'daemon_9898de52ccca' },
+              };
     } catch (error) {
         return {
             state: 'error',
@@ -290,6 +307,10 @@ async function antigravityModels(context: ProbeContext): Promise<AgentModels> {
                 error instanceof RpcError && error.code === AUTHENTICATION_REQUIRED
                     ? 'Antigravity is not signed in: run agy acp --login in a terminal'
                     : failedRead(error, 'Antigravity'),
+            detailMessage:
+                error instanceof RpcError && error.code === AUTHENTICATION_REQUIRED
+                    ? { key: 'daemon_antigravity_signin' }
+                    : failedReadMessage(error, 'Antigravity'),
         };
     }
 }
@@ -397,16 +418,23 @@ export const antigravity: Provider = {
                 id: 'ask',
                 description:
                     'Asks before running commands and editing files; Antigravity rules may allow some without asking',
+                descriptionMessage: { key: 'daemon_756eaf7087c2' },
             },
             {
                 id: 'accept-edits',
                 description: 'Edits files in the workspace on its own and asks before running commands',
+                descriptionMessage: { key: 'daemon_d1ad1b98d980' },
             },
             {
                 id: 'auto',
                 description: 'Antigravity approves edits and commands it judges safe, and asks about irreversible ones',
+                descriptionMessage: { key: 'daemon_471b6e1c2fdf' },
             },
-            { id: 'full', description: 'Clowdy allows everything the agent asks permission for' },
+            {
+                id: 'full',
+                description: 'Clowdy allows everything the agent asks permission for',
+                descriptionMessage: { key: 'daemon_abef6f6de195' },
+            },
         ],
         apply: preset => ({
             ...(preset !== 'full' && { mode: preset === 'ask' ? 'default' : preset, strictMode: true }),

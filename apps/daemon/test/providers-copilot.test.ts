@@ -549,6 +549,7 @@ describe('Copilot model discovery', () => {
             state: 'unavailable',
             models: [],
             detail: 'Copilot did not offer the model it starts on',
+            detailMessage: { key: 'daemon_copilot_no_default' },
         });
     });
 
@@ -585,7 +586,12 @@ describe('Copilot model discovery', () => {
     test('says that Copilot is not signed in, and what the program said otherwise', async () => {
         expect(
             await copilot.models!(modelProbe({}, { error: { code: -32000, message: 'Authentication required' } }))
-        ).toEqual({ state: 'error', models: [], detail: 'Copilot is not signed in: run copilot login' });
+        ).toEqual({
+            state: 'error',
+            models: [],
+            detail: 'Copilot is not signed in: run copilot login',
+            detailMessage: { key: 'daemon_copilot_signin' },
+        });
         expect(await copilot.models!(modelProbe({}, { error: { code: -32603, message: 'Internal error' } }))).toEqual({
             state: 'error',
             models: [],

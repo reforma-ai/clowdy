@@ -7,8 +7,10 @@
  *   bun scripts/bundle.ts <outdir> [version]
  */
 import path from 'node:path';
+import { $ } from 'bun';
 
 export async function bundleDaemon(outdir: string, version: string): Promise<void> {
+    await $`bun run --cwd ${path.resolve(import.meta.dir, '../../../packages/i18n')} build`;
     const src = path.resolve(import.meta.dir, '../src');
     const result = await Bun.build({
         entrypoints: [

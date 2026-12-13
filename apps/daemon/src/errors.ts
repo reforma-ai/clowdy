@@ -1,22 +1,31 @@
-import type { ErrorCode } from '@clowdy/protocol';
+import type { ErrorCode, MessageDescriptor } from '@clowdy/protocol';
 
 /** A failure the caller caused or can act on. It carries the protocol's error code; anything else is an internal error. */
 export class CommandError extends Error {
     constructor(
         readonly code: ErrorCode,
         message: string,
-        readonly details?: unknown
+        readonly details?: unknown,
+        readonly messageDescriptor?: MessageDescriptor
     ) {
         super(message);
         this.name = 'CommandError';
     }
 }
 
-export const invalid = (message: string, details?: unknown) => new CommandError('invalid', message, details);
-export const unauthorized = (message: string) => new CommandError('unauthorized', message);
-export const notFound = (what: string, id: string) => new CommandError('not_found', `${what} ${id} does not exist`);
-export const conflict = (message: string, details?: unknown) => new CommandError('conflict', message, details);
-export const unavailable = (message: string) => new CommandError('unavailable', message);
+export const invalid = (message: string, details?: unknown, descriptor?: MessageDescriptor) =>
+    new CommandError('invalid', message, details, descriptor);
+export const unauthorized = (message: string, details?: unknown, descriptor?: MessageDescriptor) =>
+    new CommandError('unauthorized', message, details, descriptor);
+export const notFound = (what: string, id: string) =>
+    new CommandError('not_found', `${what} ${id} does not exist`, undefined, {
+        key: 'daemon_not_found',
+        values: { what, id },
+    });
+export const conflict = (message: string, details?: unknown, descriptor?: MessageDescriptor) =>
+    new CommandError('conflict', message, details, descriptor);
+export const unavailable = (message: string, details?: unknown, descriptor?: MessageDescriptor) =>
+    new CommandError('unavailable', message, details, descriptor);
 
 /** An upload over its size limit: `invalid` to a client, answered with HTTP 413 rather than 400. */
 export class TooLargeError extends CommandError {
