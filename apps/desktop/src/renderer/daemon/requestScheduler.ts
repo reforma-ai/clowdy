@@ -1,3 +1,5 @@
+export type FetchRequest = (...args: Parameters<typeof fetch>) => ReturnType<typeof fetch>;
+
 export type RequestClass = 'foreground' | 'control' | 'event' | 'metadata' | 'bulk';
 
 /** Match protocol routes, never names embedded in ids or file query strings. */
@@ -60,12 +62,12 @@ function pump(target: Target): void {
  * wrapper belongs to one authenticated transport; origins within it have independent FIFO lanes.
  */
 export function scheduleMetadataReads(
-    fetchImpl: typeof fetch,
+    fetchImpl: FetchRequest,
     timeoutMs = 30_000,
     consume: (response: Response) => Response = response => response,
     maxWaiting = 64,
     bulkTimeoutMs = 300_000
-): typeof fetch {
+): FetchRequest {
     const targets = new Map<string, Target>();
     return async (input, init) => {
         const url = new URL(String(input));

@@ -9,7 +9,7 @@ import {
 import { HttpFileSystem } from './httpFileSystem';
 import { interactiveLane, isGitPlaceRead } from './interactiveRoutes';
 import { type InteractiveAnswer, InteractiveSocket, type OpenSocket } from './interactiveSocket';
-import { scheduleMetadataReads } from './requestScheduler';
+import { type FetchRequest, scheduleMetadataReads } from './requestScheduler';
 import { readSse } from './sse';
 import { TerminalSocket } from './terminalStream';
 import {
@@ -141,7 +141,7 @@ export interface HttpTransportOptions {
     /** Whether this daemon runs on this computer (false for SSH/enrolled remote daemons); defaults to true. */
     isLocal?: boolean;
     /** For tests. */
-    fetch?: typeof fetch;
+    fetch?: FetchRequest;
     /** For tests: how long a retry waits. */
     sleep?: (ms: number) => Promise<void>;
     /** For tests: opens the interactive sockets. */
@@ -295,7 +295,7 @@ export class HttpTransport implements Transport {
     #token: string;
     #headers: Record<string, string>;
     #isLocal: boolean;
-    readonly #fetch: typeof fetch;
+    readonly #fetch: FetchRequest;
     readonly #sleep: (ms: number) => Promise<void>;
     readonly #bodyTrackers = new WeakMap<
         Response,
@@ -355,7 +355,7 @@ export class HttpTransport implements Transport {
         });
         // A daemon can redirect to another loopback listener. Never forward its bearer there,
         // including for uploads, event streams and the file system transport.
-        const http: typeof fetch = (input, init) => fetchImpl(input, { ...init, redirect: 'error' });
+        const http: FetchRequest = (input, init) => fetchImpl(input, { ...init, redirect: 'error' });
         const tracked =
             (
                 send: (
@@ -364,7 +364,7 @@ export class HttpTransport implements Transport {
                     onState?: (state: 'sent' | 'queued' | 'started' | 'http') => void
                 ) => Promise<Response>,
                 native = false
-            ): typeof fetch =>
+            ): FetchRequest =>
             (input, init) => {
                 const url = new URL(String(input));
                 const method = init?.method ?? 'GET';
@@ -443,7 +443,7 @@ export class HttpTransport implements Transport {
     async #overSocket(
         input: RequestInfo | URL,
         init: RequestInit | undefined,
-        http: typeof fetch,
+        http: FetchRequest,
         onState?: (state: 'sent' | 'queued' | 'started' | 'http') => void
     ): Promise<Response> {
         const url = new URL(String(input));

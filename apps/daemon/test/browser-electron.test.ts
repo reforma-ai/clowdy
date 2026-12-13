@@ -39,7 +39,7 @@ test.skipIf(process.platform !== 'darwin' || !existsSync(electron))(
                     }
                 ),
         });
-        let child: ReturnType<typeof Bun.spawn> | undefined;
+        let child: Bun.Subprocess<'pipe', 'pipe', 'pipe'> | undefined;
         try {
             const build = await Bun.build({
                 entrypoints: [join(desktop, 'scripts/check-browser-agent-socket.ts')],
@@ -143,7 +143,9 @@ test.skipIf(process.platform !== 'darwin' || !existsSync(electron))(
             );
             expect(recovered.text).toContain('Before');
             const reloadOutput = await child.stdout.getReader().read();
-            expect(new TextDecoder().decode(reloadOutput.value).trim()).toBe(navigated.navigation?.tabId);
+            const tabId = navigated.navigation?.tabId;
+            if (!tabId) throw new Error('The browser did not report a tab ID');
+            expect(new TextDecoder().decode(reloadOutput.value).trim()).toBe(tabId);
             const freshRef = recovered.text.match(/(\d+) button "Ref action"/);
             expect(freshRef).not.toBeNull();
             const refClicked = await repl.execute(
