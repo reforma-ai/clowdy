@@ -352,7 +352,7 @@ export function CreatePullRequest({ facts }: { facts: PlaceFacts }) {
             : phase === 'push'
               ? m.desktop_workspace_pushing_origin()
               : generating
-                ? `Creating ${words.short}`
+                ? m.desktop_git_request_creating({ request: words.short })
                 : `Opening ${words.site}`
         : m.desktop_git_request_generate({ request: words.short });
     const content = (
