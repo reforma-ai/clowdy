@@ -385,11 +385,9 @@ const NativeCommitBox = observer(function NativeCommitBox({ model, place, refres
     const hasFiles = commitFiles.length > 0;
     const ticked = mergeFiles ? commitFiles.length : draft.ticked.length;
     const noStagedFiles = mergeStatus !== undefined && !hasFiles && !mergeStatus.truncated;
-    const heading = mergeFiles
-        ? noStagedFiles
-            ? m.desktop_workspace_no_staged_files()
-            : m.desktop_workspace_files_to_commit()
-        : hasFiles
+    const heading = noStagedFiles
+        ? m.desktop_workspace_no_staged_files()
+        : mergeFiles || hasFiles
           ? m.desktop_conversation_changed_files()
           : m.desktop_workspace_no_changed_files();
     const count = hasFiles
