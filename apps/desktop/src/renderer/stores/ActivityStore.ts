@@ -551,7 +551,6 @@ export class ActivityStore {
                     !draft.annotationEdit &&
                     !draft.annotationCaptures?.length &&
                     !draft.deleting &&
-                    !draft.boundChatId &&
                     !draft.reply &&
                     !draft.firstMessage &&
                     !draft.operation &&
