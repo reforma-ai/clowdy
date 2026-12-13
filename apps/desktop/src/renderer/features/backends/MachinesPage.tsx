@@ -517,17 +517,20 @@ export const MachinesPage = observer(function MachinesPage() {
                                         fullWidth
                                         aria-label="Pairing code"
                                         className={styles.connectOptionCard}
+                                        contentClassName={styles.connectOptionContent}
                                         onPress={connectOtherMachine}
                                     >
                                         <span className={styles.connectOptionIcon} aria-hidden>
-                                            <LinkChain size={14} />
+                                            <LinkChain size={16} />
                                         </span>
-                                        <Text variant="sm" weight="medium">
-                                            Pairing code
-                                        </Text>
-                                        <Text variant="xs" color="secondary">
-                                            Connect to another Clowdy installation
-                                        </Text>
+                                        <span className={styles.connectOptionBody}>
+                                            <Text variant="sm" weight="medium">
+                                                Pairing code
+                                            </Text>
+                                            <Text variant="xs" color="secondary">
+                                                Connect to another Clowdy installation
+                                            </Text>
+                                        </span>
                                     </Button>
                                 )}
                                 {hasSsh && (
@@ -538,17 +541,20 @@ export const MachinesPage = observer(function MachinesPage() {
                                         fullWidth
                                         aria-label="SSH"
                                         className={styles.connectOptionCard}
+                                        contentClassName={styles.connectOptionContent}
                                         onPress={connectSshMachine}
                                     >
                                         <span className={styles.connectOptionIcon} aria-hidden>
-                                            <TerminalSquare size={14} />
+                                            <TerminalSquare size={16} />
                                         </span>
-                                        <Text variant="sm" weight="medium">
-                                            SSH
-                                        </Text>
-                                        <Text variant="xs" color="secondary">
-                                            Connect directly to a remote server
-                                        </Text>
+                                        <span className={styles.connectOptionBody}>
+                                            <Text variant="sm" weight="medium">
+                                                SSH
+                                            </Text>
+                                            <Text variant="xs" color="secondary">
+                                                Connect directly to a remote server
+                                            </Text>
+                                        </span>
                                     </Button>
                                 )}
                             </div>
