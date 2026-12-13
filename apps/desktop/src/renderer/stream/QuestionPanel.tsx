@@ -31,6 +31,7 @@ import {
     normalizeQuestions,
     preferredSelection,
     type QuestionBody,
+    questionBadgeLabel,
     type ResolvedQuestionAnswer,
     resolveQuestionAnswer,
 } from './questionModel';
@@ -64,7 +65,7 @@ export function QuestionProse({
     itemId,
     answered = false,
     active = false,
-    number,
+    label,
 }: {
     title: string;
     description?: string;
@@ -72,16 +73,16 @@ export function QuestionProse({
     itemId?: string;
     answered?: boolean;
     active?: boolean;
-    number?: number;
+    label?: string;
 }) {
     const heading = `${answered ? '######' : '####'} ${title.replace(/^#+\s*/, '')}`;
     const body = description ? `${heading}\n\n${description}` : heading;
 
     return (
         <div className={styles.prose} data-message="" data-message-id={itemId} data-scroll-anchor={itemId}>
-            {number !== undefined && (
+            {label !== undefined && (
                 <Chip size="xs" className={styles.proseNumber} data-active={active || undefined}>
-                    {`Q${number}`}
+                    {label}
                 </Chip>
             )}
             <Markdown text={body} />
@@ -667,7 +668,7 @@ export function QuestionPanel({
                                 note={copy.note}
                                 itemId={index === 0 ? itemId : undefined}
                                 active={!isAnswered}
-                                number={questions.length > 1 ? index + 1 : undefined}
+                                label={questionBadgeLabel(q, index, questions.length)}
                             />
                             <QuestionOptionsCard
                                 question={q}
@@ -786,7 +787,7 @@ export function AnsweredQuestion({ question, itemId }: { question: QuestionBody;
                                 description={q.description}
                                 itemId={index === 0 ? itemId : undefined}
                                 answered
-                                number={questions.length > 1 ? index + 1 : undefined}
+                                label={questionBadgeLabel(q, index, questions.length)}
                             />
                             <QuestionOptionsCard
                                 question={q}
@@ -821,7 +822,7 @@ export function CancelledQuestionOptions({ question, itemId }: { question: Quest
                                 title={copy.title}
                                 description={q.description}
                                 itemId={index === 0 ? itemId : undefined}
-                                number={questions.length > 1 ? index + 1 : undefined}
+                                label={questionBadgeLabel(q, index, questions.length)}
                             />
                             {index === 0 && (
                                 <Text variant="sm" color="secondary" className={styles.prose}>

@@ -14,6 +14,7 @@ export interface NormalizedOption {
 
 export interface NormalizedQuestion {
     id: string;
+    label?: string;
     prompt: string;
     description?: string;
     options: NormalizedOption[];
@@ -58,24 +59,38 @@ export function askFieldPlaceholder(question: Pick<NormalizedQuestion, 'otherHin
     return question.otherHint ? `e.g. ${question.otherHint}` : 'Write it here';
 }
 
+/** Badge shown above a question: the model's explicit `label`, else `Q1`, `Q2`, ... when a card has several questions. */
+export function questionBadgeLabel(
+    question: Pick<NormalizedQuestion, 'label'>,
+    index: number,
+    total: number
+): string | undefined {
+    if (question.label) return question.label;
+    return total > 1 ? `Q${index + 1}` : undefined;
+}
+
 /** Normalizes both multi-question and legacy single-question stream items into a uniform list. */
 export function normalizeQuestions(question: QuestionBody): NormalizedQuestion[] {
     if (question.questions?.length) {
-        return question.questions.map(entry => ({
-            id: entry.id,
-            prompt: entry.prompt,
-            ...(entry.description && { description: entry.description }),
-            multiSelect: entry.multiSelect === true,
-            otherHint: otherHintFor(entry.prompt),
-            options: entry.options.map(option => ({
-                id: option.id,
-                label: option.label,
-                ...((option.description ?? option.consequence) && {
-                    description: option.description ?? option.consequence,
-                }),
-                recommended: option.recommended === true || question.recommended === option.id,
-            })),
-        }));
+        return question.questions.map(entry => {
+            const label = entry.label?.trim();
+            return {
+                id: entry.id,
+                ...(label && { label }),
+                prompt: entry.prompt,
+                ...(entry.description && { description: entry.description }),
+                multiSelect: entry.multiSelect === true,
+                otherHint: otherHintFor(entry.prompt),
+                options: entry.options.map(option => ({
+                    id: option.id,
+                    label: option.label,
+                    ...((option.description ?? option.consequence) && {
+                        description: option.description ?? option.consequence,
+                    }),
+                    recommended: option.recommended === true || question.recommended === option.id,
+                })),
+            };
+        });
     }
 
     return [
