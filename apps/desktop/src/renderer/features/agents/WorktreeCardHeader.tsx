@@ -198,7 +198,7 @@ export function WorktreeCardHeader({
                         </PopoverTrigger>
                         <RowActionButton
                             icon={<NewChat />}
-                            label={`New chat in ${title}`}
+                            label={m.desktop_chat_new_in_worktree({ title })}
                             isDisabled={
                                 card.missing ||
                                 card.pending ||

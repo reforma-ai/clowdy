@@ -110,7 +110,11 @@ export function SideChatsView({
                                             }}
                                         >
                                             {store.tabs.length > 0 && (
-                                                <MenuItem id="new" text="New chat" icon={<Plus />} />
+                                                <MenuItem
+                                                    id="new"
+                                                    text={m.desktop_conversation_new_chat()}
+                                                    icon={<Plus />}
+                                                />
                                             )}
                                             {closed.map(item => (
                                                 <MenuItem

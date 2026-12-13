@@ -242,18 +242,19 @@ function ConflictActions({ writing, remote }: { writing: boolean; remote: Remote
                 variant="ghost"
                 color="primary"
                 size="xs"
-                fullWidth
+                truncate
                 aria-label={m.desktop_workspace_ask_agent_to_resolve_conflicts()}
                 onPress={ask}
             >
                 <AiStar aria-hidden="true" />
-                {m.desktop_git_ask_agent()}
+                <span className={styles.conflictActionLabel}>{m.desktop_git_ask_agent()}</span>
             </Button>
             <Button
                 variant="bordered"
                 color="secondary"
                 size="xs"
-                fullWidth
+                truncate
+                tooltip={m.desktop_workspace_abort_merge()}
                 isDisabled={writing || remote.busy}
                 isPending={remote.running === 'abort'}
                 onPress={() =>
@@ -262,7 +263,7 @@ function ConflictActions({ writing, remote }: { writing: boolean; remote: Remote
                     })
                 }
             >
-                {m.desktop_workspace_abort_merge()}
+                <span className={styles.conflictActionLabel}>{m.desktop_git_conflict_cancel()}</span>
             </Button>
         </div>
     );
@@ -389,7 +390,7 @@ const NativeCommitBox = observer(function NativeCommitBox({ model, place, refres
             ? m.desktop_workspace_no_staged_files()
             : m.desktop_workspace_files_to_commit()
         : hasFiles
-          ? m.desktop_workspace_commit()
+          ? m.desktop_conversation_changed_files()
           : m.desktop_workspace_no_changed_files();
     const count = hasFiles ? (mergeFiles ? commitFiles.length : `${ticked} of ${commitFiles.length}`) : undefined;
     const showConflicts = mergeFiles !== undefined && conflicts > 0;

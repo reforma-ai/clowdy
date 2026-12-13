@@ -1047,7 +1047,7 @@ export function AgentList({
                 }
             >
                 <span className={styles.title}>
-                    {label ? `New chat — ${label}` : m.desktop_conversation_new_chat()}
+                    {label ? m.desktop_chat_new_with_context({ label }) : m.desktop_conversation_new_chat()}
                 </span>
             </GridListItem>
         );
@@ -1383,7 +1383,7 @@ export function AgentList({
                         )
                     }
                 >
-                    <Plus aria-hidden="true" /> New chat
+                    <Plus aria-hidden="true" /> {m.desktop_conversation_new_chat()}
                 </Button>
                 <div
                     ref={list}

@@ -1,5 +1,7 @@
 import { execFile } from 'node:child_process';
 
+import { TUNNEL_HOLD_COMMAND } from './ssh';
+
 export interface ProcessEntry {
     pid: number;
     command: string;
@@ -19,7 +21,7 @@ export function leftoverTunnels(
         ({ command }) =>
             (/^(\S*[\\/])?ssh(\.exe)?\s/.test(command) &&
                 command.includes(knownHosts) &&
-                / -N /.test(command) &&
+                (/ -N /.test(command) || command.includes(TUNNEL_HOLD_COMMAND)) &&
                 / -L 127\.0\.0\.1:\d+:127\.0\.0\.1:\d+ /.test(command)) ||
             (Boolean(controlDir) &&
                 command.startsWith('ssh: ') &&

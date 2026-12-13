@@ -615,7 +615,11 @@ describe('the commit box', () => {
             expect(conflictRow.getAttribute('aria-label')).not.toMatch(/\d+ (added|removed)/);
             expect(headings()).toEqual(['Conflicts1', 'Files to commit1']);
             expect(box()?.querySelector('details')).toBeNull();
-            expect(buttonOf('Abort merge')).toBeDefined();
+            await press(buttonOf('Abort merge')!);
+            await vi.waitFor(() =>
+                expect(document.querySelector('[data-modal-window]')?.textContent).toContain('Abort merge?')
+            );
+            await act(async () => Modal.opened.at(-1)?.close(false));
             const appendText = vi.fn(() => true);
             const unregister = registerComposer(vi.fn(), undefined, appendText);
             try {

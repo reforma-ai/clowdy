@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
 import { emptyComposerDoc } from '@clowdy/components/RichInput';
+import { getLocale, setLocale } from '@clowdy/i18n';
 import { ACTIVE_RUN_STATUSES, TERMINAL_RUN_STATUSES } from '@clowdy/protocol';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
@@ -232,6 +233,23 @@ describe('the ring', () => {
 });
 
 describe('its tooltip', () => {
+    it('shows the Russian usage label and compaction action', async () => {
+        const previous = getLocale();
+        try {
+            setLocale('ru');
+            await mount({ chat: chatOn(), run: runOf() });
+            const target = container.querySelector<HTMLButtonElement>('[data-context-ring]')!;
+            await act(async () => target.focus());
+            await settle();
+
+            const readout = document.querySelector('[role="dialog"]');
+            expect(readout?.textContent).toContain('Заполнено на 21%');
+            expect(readout?.querySelector('button')?.textContent).toBe('Сжать');
+        } finally {
+            act(() => setLocale(previous));
+        }
+    });
+
     it('shows one bar, the percentage and the token counts on hover', async () => {
         await mount({ chat: chatOn(), run: runOf() });
 

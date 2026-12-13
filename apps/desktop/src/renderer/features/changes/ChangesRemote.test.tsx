@@ -2,6 +2,7 @@
 import { Modal } from '@clowdy/components/Modal';
 import { plainTextToDoc } from '@clowdy/components/RichInput';
 import { toast } from '@clowdy/components/Toast';
+import { getLocale, setLocale } from '@clowdy/i18n';
 import { runInAction } from 'mobx';
 import { observer } from 'mobx-react-lite';
 import { act } from 'react';
@@ -872,6 +873,22 @@ describe('the sync button in the sidebar', () => {
 });
 
 describe('merging branches from the sync menu', () => {
+    it('names both merge directions in Russian without changing their order', async () => {
+        const previous = getLocale();
+        try {
+            setLocale('ru');
+            await start();
+            await openMenu();
+            expect(
+                items()
+                    .map(candidate => candidate.textContent)
+                    .filter(label => label?.startsWith('Влить изменения'))
+            ).toEqual(['Влить изменения из ветки…', 'Влить изменения в ветку…']);
+        } finally {
+            act(() => setLocale(previous));
+        }
+    });
+
     const dialog = () => document.querySelector<HTMLElement>('[data-modal-window][role="dialog"]')!;
     const heading = () => dialog().querySelector('h2')?.textContent;
     const modeTrigger = () => dialog().querySelector<HTMLButtonElement>('button[aria-label="Choose merge mode"]')!;

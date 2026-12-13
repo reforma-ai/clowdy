@@ -1,4 +1,3 @@
-import * as m from '@clowdy/i18n/messages';
 import { MergeInto, Message } from '@clowdy/icons/14';
 import { Settings } from '@clowdy/icons/16';
 import { useRef } from 'react';
@@ -22,12 +21,6 @@ import { useChangesSummary } from './useChangesSummary';
 import { useSidePanel } from './useSidePanel';
 
 import type { SidePanelTab } from '../../stores';
-
-const SHORT_TAB_LABELS: Partial<Record<SidePanelTab, () => string>> = {
-    docs: m.desktop_workspace_rail_docs,
-    browser: m.desktop_workspace_rail_browser,
-    terminal: m.desktop_workspace_rail_terminal,
-};
 
 /** The panel tabs and Settings, with space above them for the title band. */
 export function SidePanelRail() {
@@ -53,7 +46,7 @@ export function SidePanelRail() {
         <div className={styles.rail} data-mascot-chrome="" data-side-rail-compact={!railLabels.shown || undefined}>
             <CornerMascot />
             {available && (
-                <nav ref={tabs} className={styles.tabs} aria-label={m.desktop_workspace_panel_tabs()}>
+                <nav ref={tabs} className={styles.tabs} aria-label="Panel tabs">
                     {panelOrder.order.map(tab => {
                         if (tab === 'info' && alwaysShowInfo.enabled) return null;
                         const label = SIDE_PANEL_TAB_LABELS[tab];
@@ -67,7 +60,6 @@ export function SidePanelRail() {
                             <RailItem
                                 key={tab}
                                 label={label}
-                                shortLabel={SHORT_TAB_LABELS[tab]?.()}
                                 dragHoverKey={tab}
                                 icon={
                                     tab === 'changes' && changes?.pullRequest
@@ -105,14 +97,14 @@ export function SidePanelRail() {
                 <RailItem
                     className={styles.bottom}
                     id="side-chats-toggle"
-                    label={m.desktop_workspace_ask()}
-                    shortLabel={m.desktop_workspace_rail_ask()}
+                    label={SIDE_PANEL_TAB_LABELS.sideChats}
+                    ariaLabel={SIDE_PANEL_TAB_LABELS.sideChats}
                     icon={Message}
                     size={14}
                     showLabel={railLabels.shown}
                     current={sideChats.docked ? open && shown === 'sideChats' : sideChats.visible}
                     accent
-                    tooltip={commandTooltip(m.desktop_workspace_ask(), SIDE_CHATS_COMMAND)}
+                    tooltip={commandTooltip(SIDE_PANEL_TAB_LABELS.sideChats, SIDE_CHATS_COMMAND)}
                     tooltipPlacement="left"
                     onPress={() => {
                         if (sideChats.docked) {
@@ -127,14 +119,14 @@ export function SidePanelRail() {
             )}
             <RailItem
                 className={!available ? styles.bottom : undefined}
-                label={m.desktop_workspace_settings()}
-                shortLabel={m.desktop_workspace_rail_settings()}
+                label="Settings"
+                ariaLabel="Settings"
                 icon={Settings}
                 size={16}
                 showLabel={railLabels.shown}
                 current={root.ui.settingsOpen}
                 accent
-                tooltip={commandTooltip(m.desktop_workspace_settings(), SETTINGS_COMMAND)}
+                tooltip={commandTooltip('Settings', SETTINGS_COMMAND)}
                 tooltipPlacement="left"
                 onPress={() => root.ui.openSettings()}
             />

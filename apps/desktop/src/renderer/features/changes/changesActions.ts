@@ -1,4 +1,4 @@
-import { formatRelativeTime } from '@clowdy/i18n';
+import { formatRelativeTime, getLocale } from '@clowdy/i18n';
 import * as m from '@clowdy/i18n/messages';
 
 import { baseDisplayName } from './baseName';
@@ -122,8 +122,9 @@ export function lastFetchedWords(at: number | undefined, now: number): string {
     if (at === undefined) return m.desktop_workspace_never_fetched_text();
 
     const minutes = Math.floor(Math.max(0, now - at) / 60_000);
+    const style = getLocale() === 'ru' ? 'short' : 'long';
     const ago = (count: number, unit: Intl.RelativeTimeFormatUnit) =>
-        m.desktop_settings_git_fetched_time({ when: formatRelativeTime(-count, unit) });
+        m.desktop_settings_git_fetched_time({ when: formatRelativeTime(-count, unit, { style }) });
 
     if (minutes < 1) return m.desktop_workspace_last_fetched_just_now_text();
 
@@ -575,7 +576,7 @@ export function commitTarget(status: GitStatus | undefined): CommitTarget | unde
 }
 
 export function commitLabel(files: number): string {
-    return `Commit ${files} ${files === 1 ? 'file' : 'files'}`;
+    return m.desktop_git_commit_files({ count: files });
 }
 
 /** Why a commit is not taken, as GitHub Desktop's tooltips say it: no summary first, then no file ticked. Nothing when it can be made. */
