@@ -186,6 +186,7 @@ describe('Machines page', () => {
         await settle();
 
         expect(text(container)).toContain('This Mac');
+        expect(text(container)).toContain('This device');
         expect(text(container)).toContain('Your current device');
         expect(text(container)).toContain('macOS');
         expect(container.querySelectorAll('section[aria-label]')).toHaveLength(1);
@@ -207,8 +208,10 @@ describe('Machines page', () => {
         await draw([LOCAL, CLOUD_IN]);
 
         expect(text(container)).toContain('MacBook Pro');
+        expect(text(container)).toContain('This device');
         expect(text(container)).toContain('16-inch, 32 GB, M2 Max, macOS 27.3');
         expect(text(container)).toContain('Remote access');
+        expect(text(container)).not.toContain('Let another computer or phone connect');
         expect(text(container)).not.toContain('Keep this Mac awake');
         expect(text(container)).not.toContain('Pair a device');
         expect(text(container)).not.toContain('Paired devices');
