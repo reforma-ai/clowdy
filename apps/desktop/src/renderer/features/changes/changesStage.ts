@@ -20,6 +20,8 @@ export interface ChangesSummary {
      * none while the button counts nothing (level with its upstream and its base, not published, blocked, no origin).
      */
     syncLine?: string;
+    /** The kind of sync action represented by `syncLine`. */
+    syncKind?: 'update' | 'pull' | 'push' | 'sync';
     /** `4 uncommitted files`, with a `+` when git listed fewer than there are; none while the tree is clean. */
     uncommittedLine?: string;
 }
@@ -76,7 +78,11 @@ export function changesSummary(
     // the button (the status does not say), and `now` only feeds its `Last fetched` line, which the rail does not use.
     const view = syncButton(status, undefined, 0);
 
-    if (view?.title && (view.ahead || view.behind)) summary.syncLine = view.title;
+    if (view?.title && (view.ahead || view.behind)) {
+        summary.syncLine = view.title;
+        if (view.kind === 'update' || view.kind === 'pull' || view.kind === 'push' || view.kind === 'sync')
+            summary.syncKind = view.kind;
+    }
 
     if (uncommitted > 0)
         summary.uncommittedLine = `${uncommitted}${cut ? '+' : ''} uncommitted ${uncommitted === 1 ? 'file' : 'files'}`;

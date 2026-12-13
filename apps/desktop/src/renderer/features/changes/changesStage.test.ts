@@ -208,10 +208,14 @@ describe('changesSummary, the words of the sync button', () => {
         expect(line(status(upstream(3, 0)))).toBe('3 commits to push');
         expect(line(status(upstream(0, 2)))).toBe('2 commits to pull');
         expect(line(status(upstream(1, 2)))).toBe('2 commits to pull and 1 commit to push');
+        expect(changesSummary(status(upstream(3, 0)), undefined)?.syncKind).toBe('push');
+        expect(changesSummary(status(upstream(0, 2)), undefined)?.syncKind).toBe('pull');
+        expect(changesSummary(status(upstream(1, 2)), undefined)?.syncKind).toBe('sync');
     });
 
     it('says the commits to merge from the base when the branch has nothing to push or pull, as Update from the base does', () => {
         expect(line(baseBehind(17, upstream(0, 0)))).toBe('17 commits to merge from main');
+        expect(changesSummary(baseBehind(17, upstream(0, 0)), undefined)?.syncKind).toBe('update');
         // A branch that tracks something that is not on origin is moved by nothing else.
         expect(line(baseBehind(4, { upstream: { name: 'fork/feature', ahead: 1, behind: 0 } }))).toBe(
             '4 commits to merge from main'
