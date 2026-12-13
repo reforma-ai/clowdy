@@ -64,8 +64,8 @@ function Section({ title, aside, action, description, gap, children }: SettingsS
 }
 
 export interface SettingsCardProps extends HTMLAttributes<HTMLElement> {
-    /** `ul` for a card of `li` rows, `section` for a card that is a landmark of its own. */
-    as?: 'div' | 'ul' | 'section';
+    /** `ul` for a card of `li` rows, `li` for a card item inside a list, `section` for a card that is a landmark of its own. */
+    as?: 'div' | 'li' | 'ul' | 'section';
     /** A hairline between the card's blocks (default true). Set false for a card that draws its own dividers. */
     divided?: boolean;
 }
