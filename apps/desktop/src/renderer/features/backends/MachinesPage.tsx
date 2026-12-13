@@ -682,11 +682,6 @@ export const MachinesPage = observer(function MachinesPage() {
                                         isInstalling={sshState?.installingId === environment.id}
                                         isUpdating={sshState?.updatingId === environment.id}
                                         isUninstalling={sshState?.uninstallingId === environment.id}
-                                        updateResult={
-                                            sshState?.updateResult?.id === environment.id
-                                                ? sshState.updateResult
-                                                : undefined
-                                        }
                                         isInstallationRunning={
                                             sshState?.installingId !== undefined ||
                                             sshState?.updatingId !== undefined ||

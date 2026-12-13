@@ -27,7 +27,13 @@ import type { BackendMachineView, SleepMode, WorkerBackendMembership } from '@cl
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 const confirm = vi.hoisted(() => vi.fn());
-const toasts = vi.hoisted(() => ({ info: vi.fn(), error: vi.fn(), success: vi.fn() }));
+const progressClose = vi.hoisted(() => vi.fn());
+const toasts = vi.hoisted(() => ({
+    info: vi.fn(),
+    error: vi.fn(),
+    success: vi.fn(),
+    progress: vi.fn(() => ({ update: vi.fn(), close: progressClose })),
+}));
 const shared = vi.hoisted(() => ({ store: undefined as unknown }));
 
 vi.mock('@clowdy/components/modals', async importOriginal => ({
@@ -154,7 +160,11 @@ beforeEach(() => {
     document.body.append(container);
     root = createRoot(container);
     confirm.mockReset();
+    toasts.info.mockReset();
     toasts.error.mockReset();
+    toasts.success.mockReset();
+    toasts.progress.mockClear();
+    progressClose.mockReset();
     const create = Modal.create.bind(Modal);
     vi.spyOn(Modal, 'create').mockImplementation(options => create({ ...options, animate: false }));
 });
@@ -668,6 +678,33 @@ describe('Machines page', () => {
         await press(buttonNamed(sshRow, 'Update server'));
         await settle();
         expect(ssh.update).toHaveBeenCalledExactlyOnceWith(BUILD.id);
+        expect(toasts.progress).toHaveBeenCalledWith(
+            expect.objectContaining({ title: 'Updating server…', initialValue: null })
+        );
+        expect(progressClose).toHaveBeenCalled();
+        expect(toasts.success).toHaveBeenCalledWith({ message: 'Server updated' });
+
+        ssh.send({
+            environments: [BUILD],
+            statuses: { [BUILD.id]: { state: 'connected', serverVersion: '1.0.0', protocol: 1 } },
+            updateResult: { id: BUILD.id, message: 'Server updated', failed: false },
+        });
+        await settle();
+        expect(text(sshRow)).not.toContain('Server updated');
+
+        await press(buttonNamed(sshRow, 'Build server actions'));
+        await settle();
+        const checkItem = Array.from(document.body.querySelectorAll('[role="menuitem"]')).find(node =>
+            node.textContent?.includes('Check for server updates')
+        );
+        ssh.checkUpdate.mockResolvedValueOnce({ version: 42, available: false });
+        await press(checkItem);
+        await settle();
+        expect(toasts.progress).toHaveBeenCalledWith(
+            expect.objectContaining({ title: 'Check for server updates', initialValue: null })
+        );
+        expect(toasts.success).toHaveBeenCalledWith({ message: 'Server 42 is up to date' });
+        expect(text(sshRow)).not.toContain('Server 42 is up to date');
 
         await press(buttonNamed(sshRow, 'Build server actions'));
         await settle();
