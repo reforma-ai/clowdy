@@ -3,7 +3,7 @@ import { ListBoxItem } from '@clowdy/components/List';
 import { Select } from '@clowdy/components/Select';
 import { SettingsLayout } from '@clowdy/components/SettingsLayout';
 import { Spinner } from '@clowdy/components/Spinner';
-import { Text } from '@clowdy/components/Text';
+import { inlineLink, Text } from '@clowdy/components/Text';
 import { toast } from '@clowdy/components/Toast';
 import * as m from '@clowdy/i18n/messages';
 import { Globe } from '@clowdy/icons/14';
@@ -228,16 +228,16 @@ const BrowserOptions = observer(function BrowserOptions() {
                 {window.desktop?.platform === 'darwin' && (
                     <Text variant="sm" color="secondary">
                         {m.desktop_connections_if_you_have_trouble_importing_try_granting_full_disk_access_in()}{' '}
-                        <a
-                            className={styles.link}
+                        <Button
+                            variant="inline"
+                            size="sm"
+                            className={inlineLink}
                             href="#system-access"
-                            onClick={event => {
-                                event.preventDefault();
-                                ui.showSettingsPage('system-access');
-                            }}
+                            onPress={() => ui.showSettingsPage('system-access')}
+                            onClick={event => event.preventDefault()}
                         >
                             {m.desktop_system_access()}
-                        </a>
+                        </Button>
                     </Text>
                 )}
             </SettingsLayout.Section>
