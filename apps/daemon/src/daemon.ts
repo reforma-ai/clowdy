@@ -245,7 +245,7 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
         // After the queue, whose status hook it extends, and before the recovery, whose interrupted threads it tells their parents of.
         const notices = new ThreadNotices({ store, config, runs, driver, queue, attachments, agents });
         // After the notices, whose status hook it extends: it nudges an Autopilot orchestrator that stopped with its tasks still open.
-        const autopilot = new Autopilot({ store, runs, driver, queue, attachments, agents });
+        const autopilot = new Autopilot({ store, runs, driver, queue, attachments, agents, dataDir: config.dataDir });
         const completions = new ChatCompletions(store, queue);
         const threads = new ThreadService({
             store,

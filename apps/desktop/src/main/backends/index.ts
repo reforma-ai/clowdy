@@ -14,6 +14,7 @@ import {
     ensureLocalWorkerPairing,
     type LocalBackendResult,
 } from './localBackend';
+import { migrateUnlinkedLocalSpaces } from './localMigration';
 import { BackendSecrets } from './secrets';
 import { BackendService } from './service';
 import { BackendTunnels } from './ssh';
@@ -85,6 +86,7 @@ export async function createBackendService({
         if (result.kind === 'running') {
             log(`The local backend ${result.launched ? 'started' : 'is running'} at ${result.endpoint.url}`);
             pairing = pairing.then(() => pairThisComputer(result)).catch(() => undefined);
+            await pairing;
         } else {
             log(`No local backend: ${result.detail}`);
         }
@@ -100,10 +102,13 @@ export async function createBackendService({
             return;
         }
 
+        const backendCall = (call: Parameters<typeof callBackend>[1]) =>
+            callBackend({ url: result.endpoint.url, token: result.credentials.token }, call);
+        const daemonApi = daemonCaller(running.info);
         const outcome = await ensureLocalWorkerPairing({
             endpoint: result.endpoint,
-            backend: call => callBackend({ url: result.endpoint.url, token: result.credentials.token }, call),
-            daemon: daemonCaller(running.info),
+            backend: backendCall,
+            daemon: daemonApi,
             name: hostname(),
         });
 
@@ -112,6 +117,18 @@ export async function createBackendService({
                 ? `Pairing this computer failed: ${outcome.detail}`
                 : `This computer's pairing: ${outcome.kind}`
         );
+
+        if (outcome.kind !== 'failed' && outcome.machineId) {
+            await migrateUnlinkedLocalSpaces({
+                endpoint: result.endpoint,
+                machineId: outcome.machineId,
+                daemonInfo: running.info,
+                backend: backendCall,
+                daemon: daemonApi,
+                pendingFile: path.join(dir, 'pending-migrations.json'),
+                log,
+            });
+        }
     };
 
     // This computer's own daemon, for leaving a backend (its worker memberships).

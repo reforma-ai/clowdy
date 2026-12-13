@@ -60,7 +60,7 @@
 
 **Done when:** Backend tasks support uploading, listing, reading, and deleting attachments across Desktop UI and daemon agent tools, `ensure` provisions only requested `folderIds` when specified, and backend tests pass.
 **Verify:** `bun test apps/daemon/src/backend --timeout 20000` and `bun run --cwd apps/desktop test -- src/renderer/features/backends/taskSource.test.ts`
-**Commits:** None yet.
+**Commits:** `623a93091` `feat(backend): add task attachments, import, and selective folder ensure` — checked: `bun test --cwd apps/daemon test/backend-tasks.test.ts test/backend-folders.test.ts test/backend-upgrade.test.ts test/backend-daemon-tunnel.test.ts test/task-attachments.test.ts --timeout 20000` (70/70), `bun run --cwd apps/desktop test -- src/renderer/features/backends/taskSource.test.ts src/renderer/features/tasks/DetailPanel.test.tsx src/main/backends/service.test.ts src/main/backends/client.test.ts` (162/162), `bun run --cwd apps/daemon typecheck`, `bun run --cwd packages/protocol typecheck`, `bunx biome check`.
 
 ## Stage 2 — Auto-Migrate Unlinked Local Spaces & Move Autopilot to Backend Tasks
 
@@ -69,10 +69,10 @@
 
 **This stage:** Make `runs/autopilot.ts` read linked backend tasks via `BackendTaskClient`, and run an idempotent startup migration once the local backend and worker pairing are ready so all unlinked projects in `clowdy.db` (including `Personal`, all 951 tasks, comments, labels, statuses, locations, chat links, AI members, and 4 attachments) are converted into local-backend Spaces with `project_links` populated and `project.delete` cleans up `project_links`.
 
-- [ ] Complete
-  - [ ] Update `apps/daemon/src/runs/autopilot.ts` to evaluate `local_task_chats` / `BackendTaskClient` when a project has a backend link instead of calling local `getTask`/`listLabels`
-  - [ ] Implement idempotent startup conversion (from Electron main after `pairThisComputer` / local backend startup, plus `worker` support) that reads unlinked `clowdy.db` projects, migrates their task graph + attachment files into the local backend, syncs their git folder remotes to `space_folders`, grants access to local + paired machines on the local backend, and writes `project_links`
-  - [ ] Clean up `project_links` when `deleteProject` runs in `apps/daemon/src/domain/projects.ts`
+- [x] Complete
+  - [x] Update `apps/daemon/src/runs/autopilot.ts` to evaluate `local_task_chats` / `BackendTaskClient` when a project has a backend link instead of calling local `getTask`/`listLabels`
+  - [x] Implement idempotent startup conversion (from Electron main after `pairThisComputer` / local backend startup, plus `worker` support) that reads unlinked `clowdy.db` projects, migrates their task graph + attachment files into the local backend, syncs their git folder remotes to `space_folders`, grants access to local + paired machines on the local backend, and writes `project_links`
+  - [x] Clean up `project_links` when `deleteProject` runs in `apps/daemon/src/domain/projects.ts`
 
 **Read**
 

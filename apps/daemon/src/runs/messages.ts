@@ -29,6 +29,7 @@ export interface MessageDeps {
     attachments: AttachmentsService;
     agents: AgentRegistry;
     queue: ChatQueue;
+    dataDir?: string;
     /** Told when the person writes, so the nudges Autopilot counts start over. */
     autopilot?: Pick<Autopilot, 'personWrote'>;
 }

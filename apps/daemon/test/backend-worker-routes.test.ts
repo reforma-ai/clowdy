@@ -178,3 +178,38 @@ test('a worker database drops legacy chat link and outbox tables at startup', ()
     expect(worker.db.query("SELECT 1 FROM sqlite_master WHERE type='table' AND name='chat_links'").get()).toBeNull();
     worker.close();
 });
+
+test('exports unlinked spaces, maps folders, and cleans up project_links on project.delete', async () => {
+    const { store, url, code, call, harness } = await setup();
+    const project = harness.openRepo();
+    const createdTask = harness.ok('task.create', { projectId: project.id, title: 'Legacy task' }).task as {
+        id: string;
+        key: string;
+    };
+    const exportedRes = await call('GET', '/unlinked-spaces');
+    expect(exportedRes.status).toBe(200);
+    const exported = (await exportedRes.json()) as {
+        project: { id: string; name: string };
+        tasks: { id: string; number: number; title: string }[];
+    }[];
+    const entry = exported.find(item => item.project.id === project.id);
+    expect(entry).toBeDefined();
+    expect(entry!.tasks.map(t => t.id)).toEqual([createdTask.id]);
+
+    await call('POST', '/pair', { url, code: await code() });
+    await call('PUT', `/links/${project.id}`, { backendId: store.backendId, spaceId: 'spc_export' });
+    const afterLink = (await (await call('GET', '/unlinked-spaces')).json()) as { project: { id: string } }[];
+    expect(afterLink.some(item => item.project.id === project.id)).toBe(false);
+
+    const mapped = await call('POST', '/map-folder', {
+        backendId: store.backendId,
+        spaceId: 'spc_export',
+        folderId: 'fld_1',
+        rootPath: project.path,
+    });
+    expect(mapped.status).toBe(200);
+    expect(workerStoreFor(harness.config.dataDir).folderLinks(store.backendId, 'spc_export')).toHaveLength(1);
+
+    harness.ok('project.delete', { projectId: project.id });
+    expect(workerStoreFor(harness.config.dataDir).linkOf(project.id)).toBeUndefined();
+});
