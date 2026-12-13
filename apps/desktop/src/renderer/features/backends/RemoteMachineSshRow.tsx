@@ -2,9 +2,10 @@ import { Button } from '@clowdy/components/Button';
 import { Menu, MenuItem, MenuSeparator, MenuTrigger } from '@clowdy/components/List';
 import { openConfirmModal } from '@clowdy/components/modals';
 import { Popover } from '@clowdy/components/Popover';
+import { SettingsLayout } from '@clowdy/components/SettingsLayout';
 import { Text } from '@clowdy/components/Text';
 import { toast } from '@clowdy/components/Toast';
-import { EditPen, More, Server, Trash } from '@clowdy/icons/14';
+import { EditPen, LinkBroken, More, Plug, Refresh, Server, Trash } from '@clowdy/icons/14';
 import { useEffect, useRef, useState } from 'react';
 
 import { openEnvironmentDialog } from '../remote/EnvironmentDialog';
@@ -148,7 +149,7 @@ export function RemoteMachineSshRow({
     const showDetails = showUpdateStatus || showInstallError || showInstallingNote || showNotice;
 
     return (
-        <li className={styles.sshItem} aria-label={environment.name}>
+        <SettingsLayout.Card as="li" divided className={styles.sshItem} aria-label={environment.name}>
             <div className={styles.pairedRow}>
                 <div className={styles.pairedDevice}>
                     <div className={styles.pairedBadge} aria-hidden>
@@ -241,16 +242,23 @@ export function RemoteMachineSshRow({
                                     <MenuItem
                                         id="connect"
                                         text={canRetry ? 'Try again' : 'Connect'}
+                                        icon={<Plug />}
                                         isDisabled={isInstallationRunning || running === 'connect'}
                                     />
                                 )}
                                 {live && !waiting && (
-                                    <MenuItem id="disconnect" text="Disconnect" isDisabled={running === 'disconnect'} />
+                                    <MenuItem
+                                        id="disconnect"
+                                        text="Disconnect"
+                                        icon={<LinkBroken />}
+                                        isDisabled={running === 'disconnect'}
+                                    />
                                 )}
                                 {environment.transport !== 'direct' && status.state === 'connected' && !isUpdating && (
                                     <MenuItem
                                         id="update"
                                         text={updateCheck?.available ? 'Update server' : 'Check for server updates'}
+                                        icon={<Refresh />}
                                         isDisabled={isInstallationRunning || checkingUpdate || running === 'update'}
                                     />
                                 )}
@@ -309,6 +317,6 @@ export function RemoteMachineSshRow({
                     )}
                 </div>
             )}
-        </li>
+        </SettingsLayout.Card>
     );
 }

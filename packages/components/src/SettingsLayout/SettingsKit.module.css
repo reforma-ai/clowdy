@@ -43,9 +43,11 @@
         margin: 0;
     }
 
-    /* The one surface of Settings. Its blocks and rows are padded by `--settings-inset`, the same on all four sides. */
+    /* The one surface of Settings. Its blocks and rows are padded by `--settings-inset` (`12px` top/bottom, `16px` left/right). */
     .card {
-        --settings-inset: var(--spacing-xl);
+        --settings-inset-block: var(--spacing-lg);
+        --settings-inset-inline: var(--spacing-xl);
+        --settings-inset: var(--settings-inset-block) var(--settings-inset-inline);
 
         min-width: 0;
         margin: 0;
@@ -92,7 +94,7 @@
     }
 
     .block {
-        padding: var(--settings-inset, var(--spacing-xl));
+        padding: var(--settings-inset, var(--spacing-lg) var(--spacing-xl));
     }
 
     .row {

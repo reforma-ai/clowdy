@@ -385,7 +385,9 @@ describe('Machines page', () => {
             ]
         );
 
-        const section = container.querySelector('section[aria-label="Remote machines"]')!;
+        const section = [...container.querySelectorAll('section')].find(
+            el => el.querySelector('h2')?.textContent === 'Remote machines'
+        )!;
         const sshRow = section.querySelector('li[aria-label="Build server"]')!;
         expect(text(sshRow)).toContain('deploy@build.example.com:22, SSH');
         expect(text(sshRow)).toContain('Online');
