@@ -416,10 +416,15 @@ describe('Machines page', () => {
         expect(text(document.body)).toContain('Remote access');
         expect(text(document.body)).toContain('Get pairing code');
 
-        await press(buttonNamed(document.body, 'Linux'));
+        await press(buttonNamed(document.body, 'Linux server'));
         await settle();
         expect(text(document.body)).toContain('curl -fsSL https://reforma-ai.github.io/clowdy/install.sh | bash');
         expect(text(document.body)).toContain(`~/.local/bin/clowdy-server machine pair ${CLOUD_IN.url} K7QX-92MD`);
+        expect(text(document.body)).toContain('Waiting for your server to connect…');
+
+        await press(buttonNamed(document.body, 'Use a pairing code instead'));
+        await settle();
+        expect(document.body.querySelectorAll('[data-box]')).toHaveLength(8);
     });
 
     it('lists SSH and paired devices together and lets you connect either from the menu', async () => {
