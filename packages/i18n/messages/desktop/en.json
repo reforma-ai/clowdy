@@ -496,6 +496,7 @@
     "desktop_conversation_the_quoted_message_is_no_longer_available": "The quoted message is no longer available",
     "desktop_conversation_summary_queued": "Summary queued",
     "desktop_conversation_summarize": "Summarize",
+    "desktop_conversation_compaction_unavailable": "This agent can't summarize the context",
     "desktop_conversation_retry_or_remove_the_file_that_did_not_upload": "Retry or remove the file that did not upload",
     "desktop_conversation_queued_message": "Queued message",
     "desktop_conversation_send_it_once_the_agent_finishes": "Send it once the agent finishes",

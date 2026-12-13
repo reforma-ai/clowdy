@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
 
+import { getLocale, setLocale } from '@clowdy/i18n';
 import { CommitPull, CommitPush } from '@clowdy/icons/14';
 import { commitScope } from '@clowdy/protocol';
 import { observer } from 'mobx-react-lite';
@@ -1646,6 +1647,26 @@ describe('the context row', () => {
 
         for (const agent of data.agents) agent.canCompact = available;
     };
+
+    it('uses the Russian context usage and compaction wording in the summary', async () => {
+        await start({ tweak: compacts(true) });
+        await store.refreshAgents();
+        await draw(FIXTURE_WORKSPACE_CHAT_ID);
+        await open();
+
+        const previous = getLocale();
+        try {
+            act(() => setLocale('ru'));
+            const context = container.querySelector('[role="group"][aria-label="Контекст"]');
+            expect(context?.querySelector('[role="meter"]')?.getAttribute('aria-valuetext')).toBe('Использовано 46%');
+
+            const action = context!.querySelector<HTMLButtonElement>('button[aria-label="Сжать контекст"]')!;
+            await act(async () => action.focus());
+            await vi.waitFor(() => expect(document.querySelector('[role="tooltip"]')?.textContent).toBe('Сжать'));
+        } finally {
+            act(() => setLocale(previous));
+        }
+    });
 
     it('compacts the context as the ring does and says so while it waits, with a bar of the same reading', async () => {
         await start({ tweak: compacts(true) });

@@ -61,7 +61,10 @@ export function SummaryContext({ chat, run }: { chat: Chat; run: Run | undefined
             <SummaryRow
                 detail={
                     cache ? (
-                        <Tooltip content={`Cache hit rate: ${cache.label}`} nonInteractiveTrigger>
+                        <Tooltip
+                            content={`${m.desktop_conversation_cache_hit_rate()}: ${cache.label}`}
+                            nonInteractiveTrigger
+                        >
                             {/* biome-ignore lint/a11y/noNoninteractiveTabindex: The count has a keyboard-accessible tooltip. */}
                             <span tabIndex={0}>{tokens}</span>
                         </Tooltip>

@@ -278,7 +278,7 @@
     "desktop_conversation_compaction_stopped": "Сжатие остановлено",
     "desktop_conversation_configure_commands_and_links": "Настроить команды и ссылки",
     "desktop_conversation_context_usage": "Контекст",
-    "desktop_conversation_context_used": "Заполненность контекста",
+    "desktop_conversation_context_used": "Использование контекста",
     "desktop_conversation_conversation_path": "Ход беседы",
     "desktop_conversation_copy_code": "Скопировать код",
     "desktop_conversation_copy_message": "Скопировать сообщение",
@@ -499,6 +499,7 @@
     "desktop_conversation_the_quoted_message_is_no_longer_available": "Цитируемое сообщение больше недоступно",
     "desktop_conversation_summary_queued": "Сжатие в очереди",
     "desktop_conversation_summarize": "Сжать",
+    "desktop_conversation_compaction_unavailable": "Этот агент не умеет сжимать контекст",
     "desktop_conversation_retry_or_remove_the_file_that_did_not_upload": "Повторите загрузку или уберите файл, который не загрузился",
     "desktop_conversation_queued_message": "Сообщение в очереди",
     "desktop_conversation_send_it_once_the_agent_finishes": "Отправить после завершения работы агента",
@@ -3806,7 +3807,7 @@
     "desktop_chat_new_with_context": "Новый чат — {label}",
     "desktop_git_merge_from_branch": "Влить изменения из ветки…",
     "desktop_git_merge_into_branch": "Влить изменения в ветку…",
-    "desktop_context_fill_percent": "Заполнено на {percent}%",
+    "desktop_context_fill_percent": "Использовано {percent}%",
     "desktop_git_commit_files": [
         {
             "declarations": ["input count", "local category = count: plural"],

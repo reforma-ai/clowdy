@@ -496,6 +496,7 @@
     "desktop_conversation_the_quoted_message_is_no_longer_available": "El mensaje citado ya no está disponible",
     "desktop_conversation_summary_queued": "Compactación en cola",
     "desktop_conversation_summarize": "Compactar",
+    "desktop_conversation_compaction_unavailable": "Este agente no puede compactar el contexto",
     "desktop_conversation_retry_or_remove_the_file_that_did_not_upload": "Reintenta la subida o quita el archivo que falló",
     "desktop_conversation_queued_message": "Mensaje en cola",
     "desktop_conversation_send_it_once_the_agent_finishes": "Enviar cuando termine el agente",

@@ -243,7 +243,7 @@ describe('its tooltip', () => {
             await settle();
 
             const readout = document.querySelector('[role="dialog"]');
-            expect(readout?.textContent).toContain('Заполнено на 21%');
+            expect(readout?.textContent).toContain('Использовано 21%');
             expect(readout?.querySelector('button')?.textContent).toBe('Сжать');
         } finally {
             act(() => setLocale(previous));
