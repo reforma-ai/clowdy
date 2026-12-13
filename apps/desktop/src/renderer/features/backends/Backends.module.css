@@ -360,5 +360,11 @@
     flex-wrap: wrap;
     align-items: center;
     justify-content: space-between;
-    gap: var(--spacing-md);
+    gap: var(--spacing-md) var(--spacing-lg);
+}
+
+.sshDetailText {
+    flex: 1 1 16rem;
+    min-width: 0;
+    overflow-wrap: anywhere;
 }

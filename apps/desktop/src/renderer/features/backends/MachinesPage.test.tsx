@@ -490,4 +490,22 @@ describe('Machines page', () => {
         expect(text(document.body)).toContain('Reconnect');
         expect(text(document.body)).not.toContain('Try again');
     });
+
+    it('shows one error row with Reconnect for SSH connection failures', async () => {
+        const ssh = mockBridge({
+            environments: [BUILD],
+            statuses: { [BUILD.id]: { state: 'failed', failure: 'auth', message: 'Permission denied (publickey)' } },
+        });
+        const startedRemote = remoteEnvironments.start(ssh);
+        stopRemote = startedRemote.stop;
+        await startedRemote.loaded;
+        await draw([LOCAL, CLOUD_IN], [MINE]);
+
+        const sshRow = container.querySelector('li[aria-label="Build server"]')!;
+        expect(text(sshRow)).toContain('Key refused');
+        expect(sshRow.querySelectorAll('[role="alert"]')).toHaveLength(1);
+        expect(sshRow.querySelector('[role="alert"]')?.textContent).toBe('Permission denied (publickey)');
+        await press(buttonNamed(sshRow, 'Reconnect'));
+        expect(ssh.connect).toHaveBeenCalledWith(BUILD.id);
+    });
 });
