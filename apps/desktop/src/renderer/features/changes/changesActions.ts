@@ -122,7 +122,7 @@ export function lastFetchedWords(at: number | undefined, now: number): string {
     if (at === undefined) return m.desktop_workspace_never_fetched_text();
 
     const minutes = Math.floor(Math.max(0, now - at) / 60_000);
-    const style = getLocale() === 'ru' ? 'short' : 'long';
+    const style = getLocale() === 'en' ? 'long' : 'short';
     const ago = (count: number, unit: Intl.RelativeTimeFormatUnit) =>
         m.desktop_settings_git_fetched_time({ when: formatRelativeTime(-count, unit, { style }) });
 

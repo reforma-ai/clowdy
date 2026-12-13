@@ -2255,8 +2255,8 @@
     "desktop_workspace_fetch_origin_text": "Fetch origin",
     "desktop_workspace_pull_origin_text": "Pull origin",
     "desktop_workspace_push_origin_text": "Push origin",
-    "desktop_workspace_never_fetched_text": "Nunca se ha obtenido",
-    "desktop_workspace_last_fetched_just_now_text": "Última obtención ahora mismo",
+    "desktop_workspace_never_fetched_text": "Sin fetch",
+    "desktop_workspace_last_fetched_just_now_text": "Fetch recién hecho",
     "desktop_workspace_no_origin_text": "Sin origin",
     "desktop_workspace_head_is_detached_text": "HEAD separado",
     "desktop_workspace_no_commits_yet_text": "Aún no hay commits",
@@ -2450,7 +2450,7 @@
             }
         }
     ],
-    "desktop_settings_git_fetched_time": "Última descarga {when}",
+    "desktop_settings_git_fetched_time": "Fetch {when}",
     "desktop_settings_chat_delete_consequences": "Esta acción no se puede deshacer. Las tareas se conservan en Space.",
     "desktop_settings_chat_delete_threads": [
         {
@@ -2589,7 +2589,7 @@
     "desktop_git_remote_delete_desc": "La rama de origin se elimina para todas las personas que usan el repositorio",
     "desktop_git_remote_delete": "Eliminar en origin",
     "desktop_git_change_base": "Rama base",
-    "desktop_git_merge_main_worktree": "Fusionar con el worktree principal…",
+    "desktop_git_merge_main_worktree": "Fusionar en el principal…",
     "desktop_git_branches_empty": "No hay ramas para mostrar",
     "desktop_git_show_unavailable_branches": "Mostrar ramas no disponibles",
     "desktop_git_new_branch": "Nueva rama…",
@@ -2881,7 +2881,7 @@
     "desktop_git_leave_changes": "Dejar mis cambios en {name}",
     "desktop_git_bring_changes": "Llevar mis cambios a {name}",
     "desktop_git_changes_choice": "Elige qué hacer con tus cambios",
-    "desktop_git_update_from": "Actualizar desde {name}",
+    "desktop_git_update_from": "Traer de {name}",
     "desktop_git_open_repository_provider": "Abrir el repositorio en {provider}",
     "desktop_git_open_on_provider": "Abrir en {provider}",
     "desktop_git_deleted_branch": "Se eliminó {name}",
@@ -3682,8 +3682,8 @@
     "desktop_ssh_uninstalling_server": "Desinstalando el servidor…",
     "desktop_chat_new_in_worktree": "Nuevo chat en {title}",
     "desktop_chat_new_with_context": "Nuevo chat — {label}",
-    "desktop_git_merge_from_branch": "Fusionar cambios desde una rama…",
-    "desktop_git_merge_into_branch": "Fusionar cambios en una rama…",
+    "desktop_git_merge_from_branch": "Fusionar desde…",
+    "desktop_git_merge_into_branch": "Fusionar en…",
     "desktop_context_fill_percent": "{percent}% ocupado",
     "desktop_git_commit_files": [
         {

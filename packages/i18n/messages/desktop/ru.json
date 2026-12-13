@@ -1102,7 +1102,7 @@
     "desktop_connections_handed_off_to_you": "Управление передано вам",
     "desktop_connections_retry_dismissal": "Попробовать закрыть снова",
     "desktop_connections_resume": "Продолжить",
-    "desktop_connections_ask_once_per_site": "Спрашивать один раз для каждого сайта",
+    "desktop_connections_ask_once_per_site": "Спрашивать один раз на сайт",
     "desktop_connections_allow_all_sites": "Разрешить все сайты",
     "desktop_connections_agent_access": "Доступ агентов",
     "desktop_connections_site_access": "Доступ к сайтам",
