@@ -1067,44 +1067,6 @@ describe('the rows of the environment', () => {
         expect(text('Workspace')).toContain('~/car-rental');
     });
 
-    it('opens the menu of a worktree on a press on the branch: a new chat in it, the branch to copy or to open on GitHub, and Switch branch…', async () => {
-        const writeText = vi.fn(async () => undefined);
-
-        Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
-        await start();
-        await open();
-        await press(rowIn('Workspace', 'Branch'));
-        await settle();
-
-        expect(menuLabels()).toEqual([
-            'New chat in this worktree',
-            'Switch branch…',
-            'Copy branch name',
-            'Open branch on GitHub',
-        ]);
-
-        await press(item('Copy branch name'));
-        expect(writeText).toHaveBeenCalledWith('clowdy/ab12cd34');
-        expect(infoPanel()).not.toBeNull();
-
-        await open();
-        await press(rowIn('Workspace', 'Branch'));
-        await settle();
-        await press(item('Open branch on GitHub'));
-        expect(opened).toEqual(['https://github.com/acme/car-rental/tree/clowdy/ab12cd34']);
-        expect(infoPanel()).not.toBeNull();
-
-        const ui = store.ui.forProject(FIXTURE_PROJECT_ID);
-
-        await open();
-        await press(rowIn('Workspace', 'Branch'));
-        await settle();
-        await press(item('New chat in this worktree'));
-        expect(ui.draft).toBe(true);
-        expect(ui.draftWorkspace).toEqual({ mode: 'existing', path: FIXTURE_WORKTREE_PATH });
-        expect(infoPanel()).not.toBeNull();
-    });
-
     it('changes the comparison base of the chat worktree without switching its branch', async () => {
         await start();
         const switchBranch = vi.spyOn(store.transport, 'switchGitBranch');
@@ -1196,7 +1158,6 @@ describe('the rows of the environment', () => {
         const switchBranch = vi.spyOn(store.transport, 'switchGitBranch');
         await open();
         await press(rowIn('Workspace', 'Branch'));
-        await press(item('Switch branch…'));
         await settle();
         await press(document.querySelector('[role="option"][data-key="dev"]')!);
         await settle();
@@ -1208,6 +1169,7 @@ describe('the rows of the environment', () => {
                 workspaceId: 'wks_ab12cd34',
             },
             'dev',
+            undefined,
             undefined
         );
         const worktree = await store.transport.getGitStatus(FIXTURE_PROJECT_ID, {
@@ -1222,10 +1184,11 @@ describe('the rows of the environment', () => {
 
     it('keeps the picker open when the worktree switch is refused', async () => {
         await start();
-        const switchBranch = vi.spyOn(store.transport, 'switchGitBranch');
+        const switchBranch = vi
+            .spyOn(store.transport, 'switchGitBranch')
+            .mockRejectedValue(new TransportError('Stop the working chat before switching branches', 409));
         await open();
         await press(rowIn('Workspace', 'Branch'));
-        await press(item('Switch branch…'));
         await settle();
         await press(document.querySelector('[role="option"][data-key="dev"]')!);
         await settle();
@@ -1237,9 +1200,12 @@ describe('the rows of the environment', () => {
                 workspaceId: 'wks_ab12cd34',
             },
             'dev',
+            undefined,
             undefined
         );
-        expect(document.querySelector('[role="alert"]')?.textContent).toBeTruthy();
+        expect(document.querySelector('[role="alert"]')?.textContent).toBe(
+            'Stop the working chat before switching branches'
+        );
         expect(document.querySelector('input[placeholder="Filter branches"]')).not.toBeNull();
     });
 
@@ -1247,7 +1213,6 @@ describe('the rows of the environment', () => {
         await start({ switchableWorktree: true });
         await open();
         await press(rowIn('Workspace', 'Branch'));
-        await press(item('Switch branch…'));
         await settle();
         expect(document.querySelector('input[placeholder="Filter branches"]')).not.toBeNull();
         await draw(CHECKOUT_CHAT_ID);
@@ -1255,40 +1220,14 @@ describe('the rows of the environment', () => {
         expect(document.querySelector('input[placeholder="Filter branches"]')).toBeNull();
     });
 
-    it('keeps the GitHub branch action on reopening while its new read is pending', async () => {
-        Object.defineProperty(navigator, 'clipboard', { value: { writeText: vi.fn() }, configurable: true });
-        await start();
-        await open();
-        await press(rowIn('Workspace', 'Branch'));
-        await settle();
-        await press(item('Copy branch name'));
-        vi.spyOn(store.transport, 'getProjectsInfo').mockReturnValue(new Promise(() => undefined));
-
-        await open();
-        await press(rowIn('Workspace', 'Branch'));
-        expect(menuLabels()).toContain('Open branch on GitHub');
-        await press(item('Open branch on GitHub'));
-        expect(opened).toEqual(['https://github.com/acme/car-rental/tree/clowdy/ab12cd34']);
-    });
-
-    it('offers Switch branch… in the menu of the folder own checkout, and no worktree item', async () => {
+    it('opens the main checkout branch picker directly and keeps Info open', async () => {
         await start({ chat: CHECKOUT_CHAT_ID });
         await open();
         await press(rowIn('Workspace', 'Branch'));
-        await settle();
-
-        expect(menuLabels()).toEqual(['Switch branch…', 'Copy branch name', 'Open branch on GitHub']);
-    });
-
-    it('opens the branch picker from Switch branch… and keeps the summary open', async () => {
-        await start({ chat: CHECKOUT_CHAT_ID });
-        await open();
-        await press(rowIn('Workspace', 'Branch'));
-        await settle();
-        await press(item('Switch branch…'));
         await settle();
 
         expect(dialog()).not.toBeNull();
+        expect(document.querySelector('input[placeholder="Filter branches"]')).not.toBeNull();
         expect(document.body.textContent).toContain('New branch…');
         expect(menuLabels()).toEqual([]);
     });
@@ -1296,17 +1235,17 @@ describe('the rows of the environment', () => {
     it('opens one menu only: a right click inside an open menu does not open another', async () => {
         await start();
         await open();
-        await press(rowIn('Workspace', 'Branch'));
+        await press(rowIn('Workspace', 'Folder'));
         await settle();
         expect(document.body.querySelectorAll('[role="menu"]')).toHaveLength(1);
 
-        await rightClick(item('Copy branch name'));
+        await rightClick(item('Copy path'));
         await settle();
 
         expect(document.body.querySelectorAll('[role="menu"]')).toHaveLength(1);
     });
 
-    it('has no branch menu for the unborn HEAD of a folder own checkout, which has nothing to offer', async () => {
+    it('does not open the branch picker for an unborn checkout', async () => {
         await start({
             chat: CHECKOUT_CHAT_ID,
             wrap: base =>
@@ -1322,10 +1261,10 @@ describe('the rows of the environment', () => {
 
         expect(text('Workspace')).toContain('main, no commits yet');
         await press(rowIn('Workspace', 'Branch'));
-        expect(menuLabels()).toEqual([]);
+        expect(document.querySelector('input[placeholder="Filter branches"]')).toBeNull();
     });
 
-    it('transfers the only open menu during rapid pointer travel, including a pinned menu', async () => {
+    it('closes the pinned folder menu on hovering Branch and waits for a press to open the picker', async () => {
         await start();
         await open();
         const folder = rowIn('Workspace', 'Folder');
@@ -1336,27 +1275,9 @@ describe('the rows of the environment', () => {
             branch.dispatchEvent(new PointerEvent('pointerover', { bubbles: true, pointerType: 'mouse' }));
         });
         expect(folder.getAttribute('aria-expanded')).toBe('false');
-        expect(branch.getAttribute('aria-expanded')).toBe('true');
-        await new Promise(resolve => setTimeout(resolve, 300));
-        expect(branch.getAttribute('aria-expanded')).toBe('true');
-        expect(menuLabels()).toContain('Copy branch name');
-    });
-
-    it('keeps the next hover menu open after the previous row close timer expires', async () => {
-        await start();
-        await open();
-        const folder = rowIn('Workspace', 'Folder');
-        const branch = rowIn('Workspace', 'Branch');
-        await act(async () => {
-            folder.dispatchEvent(new PointerEvent('pointerover', { bubbles: true, pointerType: 'mouse' }));
-        });
-        await act(async () => {
-            folder.dispatchEvent(new PointerEvent('pointerout', { bubbles: true, pointerType: 'mouse' }));
-            branch.dispatchEvent(new PointerEvent('pointerover', { bubbles: true, pointerType: 'mouse' }));
-        });
-        await new Promise(resolve => setTimeout(resolve, 300));
-        expect(folder.getAttribute('aria-expanded')).toBe('false');
-        expect(branch.getAttribute('aria-expanded')).toBe('true');
+        await rightClick(branch);
+        expect(menuLabels()).toEqual([]);
+        expect(document.querySelector('input[placeholder="Filter branches"]')).toBeNull();
     });
 
     it('opens the uncommitted scope directly with the keyboard', async () => {
@@ -1372,32 +1293,18 @@ describe('the rows of the environment', () => {
         expect(infoPanel()).toBeNull();
     });
 
-    it('opens the branch menu with the keyboard context-menu shortcut', async () => {
+    it('opens the branch picker with Enter and returns focus on Escape', async () => {
         await start();
         await open();
         const row = rowIn('Workspace', 'Branch');
-        expect(row.getAttribute('aria-haspopup')).toBe('menu');
-        expect(row.getAttribute('aria-expanded')).toBe('false');
-        await act(async () => {
-            row.focus();
-            row.dispatchEvent(new KeyboardEvent('keydown', { key: 'F10', shiftKey: true, bubbles: true }));
-        });
+        await act(async () => row.focus());
+        await key(row, 'Enter');
         await settle();
-        expect(menuLabels()).toContain('Copy branch name');
-        expect(row.getAttribute('aria-expanded')).toBe('true');
-        await vi.waitFor(() => expect(document.activeElement?.getAttribute('role')).toBe('menuitem'));
-        await key(document.activeElement!, 'Escape');
+        const search = document.querySelector<HTMLInputElement>('input[placeholder="Filter branches"]')!;
+        await vi.waitFor(() => expect(document.activeElement).toBe(search));
+        await key(search, 'Escape');
         await vi.waitFor(() => expect(document.activeElement).toBe(row));
-        expect(row.getAttribute('aria-expanded')).toBe('false');
-    });
-
-    it('opens the same menu on a right click on the branch', async () => {
-        await start();
-        await open();
-        await rightClick(rowIn('Workspace', 'Branch'));
-        await settle();
-
-        expect(menuLabels()).toContain('New chat in this worktree');
+        expect(infoPanel()).not.toBeNull();
     });
 });
 
