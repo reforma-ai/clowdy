@@ -1,10 +1,15 @@
 import { Box } from '@clowdy/components/Box';
 import { Card } from '@clowdy/components/Card';
+import { ListBoxItem } from '@clowdy/components/List';
+import { Select } from '@clowdy/components/Select';
 import { SettingsLayout } from '@clowdy/components/SettingsLayout';
 import { Text } from '@clowdy/components/Text';
+import * as m from '@clowdy/i18n/messages';
 import { cn } from '@clowdy/lib';
 import { useState } from 'react';
 
+import { isLocaleChoice } from '../../../shared/locale';
+import { getLocaleChoice, setLocaleChoice } from '../../locale';
 import { getTheme, setTheme } from '../../theme';
 import { spaceSwitcher } from '../agents/spaceSwitcherPreference';
 import { colors, setMascotAppearance, shapes, useMascotAppearance } from '../sidePanel/mascotAppearance';
@@ -45,6 +50,31 @@ export function AppearancePage() {
 
     return (
         <SettingsLayout.Page description="How Clowdy looks on this computer">
+            <SettingsLayout.Section title={m.desktop_language()}>
+                <SettingsLayout.Card>
+                    <SettingsLayout.Row title={m.desktop_language()} description={m.desktop_language_description()}>
+                        <Select
+                            aria-label={m.desktop_language()}
+                            selectedKey={getLocaleChoice()}
+                            onSelectionChange={(key: unknown) => {
+                                if (isLocaleChoice(key)) setLocaleChoice(key);
+                            }}
+                            items={[
+                                { id: 'system', label: m.desktop_language_system() },
+                                { id: 'en', label: 'English' },
+                                { id: 'es', label: 'Español' },
+                                { id: 'ru', label: 'Русский' },
+                            ]}
+                        >
+                            {item => (
+                                <ListBoxItem id={item.id} textValue={item.label}>
+                                    {item.label}
+                                </ListBoxItem>
+                            )}
+                        </Select>
+                    </SettingsLayout.Row>
+                </SettingsLayout.Card>
+            </SettingsLayout.Section>
             <SettingsLayout.Section title="Theme">
                 <SettingsLayout.Card divided>
                     <SettingsLayout.Row title="Color theme" description="Choose your preferred color theme">

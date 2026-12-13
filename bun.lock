@@ -65,6 +65,7 @@
         "@clowdy/components": "workspace:*",
         "@clowdy/constants": "workspace:*",
         "@clowdy/file-manager": "workspace:*",
+        "@clowdy/i18n": "workspace:*",
         "@clowdy/icons": "workspace:*",
         "@clowdy/lib": "workspace:*",
         "@clowdy/protocol": "workspace:*",
@@ -90,6 +91,7 @@
       },
       "devDependencies": {
         "@clowdy/config-typescript": "workspace:*",
+        "@react-aria/optimize-locales-plugin": "^2.1.1",
         "@types/snappyjs": "0.7.1",
         "@types/ws": "8.18.2",
         "electron": "45.2.1",
@@ -798,6 +800,8 @@
     "@preact/signals-core": ["@preact/signals-core@1.14.5", "", {}, "sha512-vcRv7Ityz5JVmeiVqIluLFzT/PDS/AlhHUpw3/aUWqcVUs6bDGIPXE/6RSC4evBNWYvnniozg5Syfj33al3gkg=="],
 
     "@quansync/fs": ["@quansync/fs@1.1.0", "", { "dependencies": { "quansync": "^1.0.0" } }, "sha512-qAPG/t3HqML1TlN7sY/pTbEjzFVAKsMjNNMGheyDosro+kT4iw2KCUoHcVdmliwWjorm4elZbgNQyU2eD97eDg=="],
+
+    "@react-aria/optimize-locales-plugin": ["@react-aria/optimize-locales-plugin@2.1.1", "", { "dependencies": { "unplugin": "^2.3.11" } }, "sha512-n0gIuzSju+u5JoJlWaChwvEdN2NDyBLZqbAIj41zSkGKGnEZ0nVA3+nrNWUyge+oz8J1fJW9d2QY+zfubGmJOg=="],
 
     "@react-dnd/asap": ["@react-dnd/asap@4.0.1", "", {}, "sha512-kLy0PJDDwvwwTXxqTFNAAllPHD73AycE9ypWeln/IguoGBEbvFcPDbCV03G52bEcC5E+YgupBE0VzHGdC8SIXg=="],
 

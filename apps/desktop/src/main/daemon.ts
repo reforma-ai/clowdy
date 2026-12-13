@@ -1,5 +1,6 @@
 import { homedir } from 'node:os';
 import path from 'node:path';
+import * as m from '@clowdy/i18n/messages';
 import { type DaemonInfo, daemonDataDir, type Health, PROTOCOL_VERSION } from '@clowdy/protocol';
 
 import { type DaemonExit, type DaemonHost, nodeHost } from './daemonHost';
@@ -83,8 +84,8 @@ export async function findRunning({ host, dataDir }: DaemonContext): Promise<Run
 function acceptable({ info, health }: RunningDaemon): DaemonInfo {
     if (health.protocol !== PROTOCOL_VERSION) {
         throw new DaemonError(
-            `The running daemon (pid ${info.pid}) speaks protocol ${health.protocol}, but this app needs ${PROTOCOL_VERSION}.`,
-            'Use the copy of Clowdy that started it, or stop that daemon and start Clowdy again.'
+            m.main_daemon_protocol({ pid: info.pid, actual: health.protocol, expected: PROTOCOL_VERSION }),
+            m.main_daemon_protocol_hint()
         );
     }
 
@@ -146,7 +147,7 @@ export function daemonEnvironment(
 }
 
 function exitReason({ code, error }: DaemonExit): string {
-    return error ? `The daemon could not be started: ${error}` : `The daemon exited with code ${code}.`;
+    return error ? m.main_daemon_start_error({ error }) : m.main_daemon_exit({ code: String(code) });
 }
 
 /**
@@ -175,17 +176,14 @@ export async function stopDaemon({ host }: DaemonContext, { info }: RunningDaemo
         await host.sleep(POLL_INTERVAL_MS);
     }
 
-    throw new DaemonError(`The daemon (pid ${info.pid}) did not stop within ${STOP_TIMEOUT_MS / 1000} seconds.`);
+    throw new DaemonError(m.main_daemon_stop_timeout({ pid: info.pid, seconds: STOP_TIMEOUT_MS / 1000 }));
 }
 
 async function startDaemon(context: DaemonContext): Promise<DaemonInfo> {
     const { host, platform, env, dataDir, runtime } = context;
 
     if (!runtime) {
-        throw new DaemonError(
-            'Daemon is not bundled in this build.',
-            "Set CLOWDY_BUN (the bun executable) and CLOWDY_DAEMON_ENTRY (the daemon's main.ts) to run one from a checkout; `./clowdy dev` does."
-        );
+        throw new DaemonError(m.main_daemon_missing(), m.main_daemon_missing_hint());
     }
 
     const { bun, entry, skillsDir, rg } = runtime;
@@ -195,7 +193,7 @@ async function startDaemon(context: DaemonContext): Promise<DaemonInfo> {
     const failure = async (message: string) => {
         const tail = tailLines(await host.readLogTail(logPath));
 
-        return new DaemonError(message, tail && `Last lines of daemon.log:\n\n${tail}`);
+        return new DaemonError(message, tail && m.main_daemon_log({ tail }));
     };
     let exited: Promise<DaemonExit>;
 
@@ -210,7 +208,7 @@ async function startDaemon(context: DaemonContext): Promise<DaemonInfo> {
         });
     } catch (error) {
         throw await failure(
-            `The daemon could not be started: ${error instanceof Error ? error.message : String(error)}`
+            m.main_daemon_start_error({ error: error instanceof Error ? error.message : String(error) })
         );
     }
 
@@ -231,7 +229,5 @@ async function startDaemon(context: DaemonContext): Promise<DaemonInfo> {
         await host.sleep(POLL_INTERVAL_MS);
     }
 
-    throw await failure(
-        exit ? exitReason(exit) : `The daemon did not answer within ${START_TIMEOUT_MS / 1000} seconds.`
-    );
+    throw await failure(exit ? exitReason(exit) : m.main_daemon_timeout({ seconds: START_TIMEOUT_MS / 1000 }));
 }

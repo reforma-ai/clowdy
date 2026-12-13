@@ -1,3 +1,4 @@
+import * as m from '@clowdy/i18n/messages';
 import { app, BrowserWindow, dialog, shell, autoUpdater as squirrel } from 'electron';
 import { autoUpdater } from 'electron-updater';
 
@@ -26,7 +27,7 @@ async function showSheet(options: MessageBoxOptions): Promise<number> {
 
 /**
  * Updates: shell releases from the GitHub releases a release build names (`releaseConfig.ts`), and OTA bundles from its
- * `ota` release (or a development run's test feed), both checked at launch and hourly, and from "Check for Updates…".
+ * `ota` release (or a development run's test feed), both checked at launch and hourly, and from m.main_check_for_updates().
  * A development run and a local build have neither, unless a development run names a test feed.
  */
 export function startUpdates(
@@ -80,8 +81,8 @@ export function startUpdates(
                 await updates?.checkNow(
                     version =>
                         void tell(
-                            `Downloading Clowdy ${version}…`,
-                            'Clowdy asks you to restart once the download is done'
+                            m.main_downloading({ version }),
+                            m.main_clowdy_asks_you_to_restart_once_the_download_is_done()
                         )
                 )
             )
@@ -93,7 +94,7 @@ export function startUpdates(
         try {
             await ota.check();
         } catch (error) {
-            await tell("Couldn't update Clowdy", shellProblem ?? reason(error));
+            await tell(m.main_couldn_t_update_clowdy(), shellProblem ?? reason(error));
 
             return;
         }
@@ -105,19 +106,19 @@ export function startUpdates(
 
             const restart = await showSheet({
                 type: 'question',
-                message: 'Clowdy is ready to update',
-                detail: 'Restart to use the new version',
-                buttons: ['Restart', 'Later'],
+                message: m.main_clowdy_is_ready_to_update(),
+                detail: m.main_restart_to_use_the_new_version(),
+                buttons: [m.main_restart(), m.main_later()],
                 defaultId: 0,
                 cancelId: 1,
             });
 
             if (restart === 0) ota.restart();
-        } else if (shellProblem) await tell("Couldn't update Clowdy", shellProblem);
+        } else if (shellProblem) await tell(m.main_couldn_t_update_clowdy(), shellProblem);
         else
             await tell(
-                'Clowdy is up to date',
-                `Version ${app.getVersion()}${bundle.version ? ` (bundle ${bundle.version})` : ''}`
+                m.main_clowdy_is_up_to_date(),
+                m.main_version({ version: `${app.getVersion()}${bundle.version ? ` (bundle ${bundle.version})` : ''}` })
             );
     }
 

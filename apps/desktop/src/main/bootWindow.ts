@@ -1,3 +1,5 @@
+import { getLocale } from '@clowdy/i18n';
+import * as m from '@clowdy/i18n/messages';
 import { BrowserWindow, nativeTheme } from 'electron';
 
 /**
@@ -6,7 +8,7 @@ import { BrowserWindow, nativeTheme } from 'electron';
  */
 export function bootPage(): string {
     return `<!doctype html>
-<html lang="en">
+<html lang="${getLocale()}">
 <head>
 <meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'">
@@ -33,8 +35,8 @@ export function bootPage(): string {
 </style>
 </head>
 <body>
-<h1>Updating Clowdy…</h1>
-<div id="bar" role="progressbar" aria-label="Updating Clowdy" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><div id="fill"></div></div>
+<h1>${escapeHtml(m.main_updating_clowdy())}</h1>
+<div id="bar" role="progressbar" aria-label="${escapeHtml(m.main_updating_clowdy())}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><div id="fill"></div></div>
 <p id="percent">0%</p>
 </body>
 </html>`;
@@ -101,4 +103,8 @@ export function showBootWindow(): BootWindow {
             if (!window.isDestroyed()) window.close();
         },
     };
+}
+
+function escapeHtml(value: string): string {
+    return value.replace(/[&<>"']/g, char => `&#${char.charCodeAt(0)};`);
 }

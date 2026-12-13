@@ -1,1 +1,5 @@
-{}
+{
+    "desktop_language": "Язык",
+    "desktop_language_description": "Выберите язык на этом компьютере",
+    "desktop_language_system": "Системный"
+}

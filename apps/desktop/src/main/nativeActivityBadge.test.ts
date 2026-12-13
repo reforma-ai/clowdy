@@ -1,4 +1,5 @@
 import { inflateSync } from 'node:zlib';
+import * as m from '@clowdy/i18n/messages';
 import { describe, expect, it } from 'vitest';
 
 import {
@@ -120,9 +121,13 @@ describe('native activity badge', () => {
 
     it('says the counts in words for the tooltip', () => {
         expect(nativeActivityLabel({ working: 2, unread: 0, attention: 1, drafts: 1 })).toBe(
-            '2 working, 1 waiting for you, 1 draft'
+            [
+                m.main_count_working({ count: 2 }),
+                m.main_count_attention({ count: 1 }),
+                m.main_count_drafts({ count: 1 }),
+            ].join(', ')
         );
-        expect(nativeActivityLabel(none)).toBe('No activity');
+        expect(nativeActivityLabel(none)).toBe(m.main_no_activity());
     });
 
     it('picks one row dot in the header order', () => {

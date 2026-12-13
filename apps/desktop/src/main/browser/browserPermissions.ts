@@ -1,3 +1,4 @@
+import * as m from '@clowdy/i18n/messages';
 import { desktopCapturer, dialog, webContents } from 'electron';
 
 import { pickDisplaySource } from './browserCapture';
@@ -51,7 +52,7 @@ export function installBrowserPermissions(
             callback(false);
             return;
         }
-        let message = `Allow ${permission}?`;
+        let message = m.main_permission({ permission });
         let detail = origin;
         let keys = [key(origin, permission)];
         if (permission === 'media') {
@@ -60,8 +61,7 @@ export function installBrowserPermissions(
                     ? (details.mediaTypes?.filter(type => type === 'audio' || type === 'video') ?? [])
                     : [];
             keys = types.map(type => key(origin, permission, type));
-            const labels = types.map(type => (type === 'audio' ? 'microphone' : 'camera'));
-            message = `Allow access to ${labels.length ? labels.join(' and ') : 'camera or microphone'}?`;
+            message = m.main_media();
         } else if (permission === 'fileSystem') {
             const path = 'filePath' in details ? details.filePath : undefined;
             const access = 'fileAccessType' in details ? details.fileAccessType : undefined;
@@ -72,8 +72,8 @@ export function installBrowserPermissions(
             keys = [key(origin, permission, `${access}\0${path}`)];
             message =
                 access === 'writable'
-                    ? 'Allow this site to change a file or folder?'
-                    : 'Allow this site to read a file or folder?';
+                    ? m.main_allow_this_site_to_change_a_file_or_folder()
+                    : m.main_allow_this_site_to_read_a_file_or_folder();
             detail = `${origin}\n${path}`;
         } else if (permission === 'openExternal') {
             const target = 'externalURL' in details ? details.externalURL : undefined;
@@ -83,11 +83,11 @@ export function installBrowserPermissions(
                 return;
             }
             keys = [];
-            message = 'Allow this site to open another app?';
+            message = m.main_allow_this_site_to_open_another_app();
             detail = `${origin}\n${target}`;
         } else if (permission === 'display-capture') {
             keys = [];
-            message = 'Allow this site to capture your screen?';
+            message = m.main_allow_this_site_to_capture_your_screen();
         }
         if (keys.length > 0 && keys.every(value => granted.has(value))) {
             callback(true);
@@ -96,7 +96,7 @@ export function installBrowserPermissions(
         void dialog
             .showMessageBox(window, {
                 type: 'question',
-                buttons: ['Deny', 'Allow'],
+                buttons: [m.main_deny(), m.main_allow()],
                 defaultId: 0,
                 cancelId: 0,
                 message,

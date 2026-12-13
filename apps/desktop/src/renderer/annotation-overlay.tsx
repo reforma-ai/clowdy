@@ -1,4 +1,5 @@
 import './styles';
+import { LocaleProvider } from '@clowdy/i18n/react';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 
@@ -7,6 +8,7 @@ import {
     AnnotationFooterCard,
     AnnotationPreviewCard,
 } from './features/browser/AnnotationComposerCard';
+import { initLocale } from './locale';
 import { startComposerRing } from './stream/composerRing';
 
 import type { AnnotationSurfaceChildBridge, AnnotationSurfaceModel } from '../shared/annotationSurface';
@@ -70,4 +72,10 @@ function App() {
 }
 startComposerRing();
 document.documentElement.style.background = 'transparent';
-createRoot(document.getElementById('root')!).render(<App />);
+void initLocale().then(() =>
+    createRoot(document.getElementById('root')!).render(
+        <LocaleProvider>
+            <App />
+        </LocaleProvider>
+    )
+);
