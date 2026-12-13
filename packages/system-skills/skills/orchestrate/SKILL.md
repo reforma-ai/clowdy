@@ -144,4 +144,4 @@ A worked run, from the request to the report: [example](references/example.md).
 
 ## Independent task starts
 
-When the user authorizes starting an existing task in a separate root chat (`clowdy task start`), follow [task-starts](references/task-starts.md).
+When the user authorizes starting an existing task in a separate root chat, see `clowdy task start --help` and pass a self-contained brief.
