@@ -4,6 +4,8 @@ import { Modal } from '@clowdy/components/Modal';
 import { openConfirmModal } from '@clowdy/components/modals';
 import { docMentions, emptyComposerDoc, plainTextToDoc } from '@clowdy/components/RichInput';
 import { toast } from '@clowdy/components/Toast';
+import { getLocale, setLocale } from '@clowdy/i18n';
+import * as m from '@clowdy/i18n/messages';
 import { Message } from '@clowdy/icons/14';
 import { runInAction } from 'mobx';
 import { observer } from 'mobx-react-lite';
@@ -416,6 +418,25 @@ describe('the list', () => {
         expect(menuItem('Rename')).toBeDefined();
         expect(menuItem('Archive')).toBeDefined();
         expect(menuItem('Delete')).toBeDefined();
+    });
+
+    it.each([
+        ['es', 'Nuevo chat', 'Archivar'],
+        ['ru', 'Новый чат', 'Архивировать'],
+    ] as const)('renders the visible new-chat and archive controls in %s', async (locale, newChat, archive) => {
+        const previous = getLocale();
+        try {
+            await draw(() => setLocale(locale));
+            expect(buttonNamed(newChat)?.textContent?.trim()).toBe(newChat);
+            await press(
+                rowOf('c-5').querySelector<HTMLElement>(
+                    `button[aria-label="${m.desktop_conversation_chat_actions()}"]`
+                )!
+            );
+            expect(menuItem(archive)?.textContent?.trim()).toBe(archive);
+        } finally {
+            act(() => setLocale(previous));
+        }
     });
 
     it('restores an archived chat with the undo shortcut', async () => {

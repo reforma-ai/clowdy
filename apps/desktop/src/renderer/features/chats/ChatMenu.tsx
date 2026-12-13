@@ -72,8 +72,13 @@ export function ChatMenu({
                         {m.desktop_chat_move_root()}
                     </MenuItem>
                 )}
-                <MenuItem id="archive" icon={<Archive />} textValue="Archive" isDisabled={busy !== undefined}>
-                    Archive
+                <MenuItem
+                    id="archive"
+                    icon={<Archive />}
+                    textValue={m.desktop_conversation_archive()}
+                    isDisabled={busy !== undefined}
+                >
+                    {m.desktop_conversation_archive()}
                 </MenuItem>
                 <MenuSeparator />
                 <MenuItem

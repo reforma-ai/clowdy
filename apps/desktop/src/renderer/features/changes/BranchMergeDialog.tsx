@@ -39,8 +39,6 @@ import type {
 } from '@clowdy/protocol';
 import type { RemoteActions } from './RemoteActions';
 
-export const MERGE_LABELS = { from: 'Merge from branch…', into: 'Merge into branch…' } as const;
-
 type MergeDirection = GitBranchMergeSelection['direction'];
 type DialogStrategy = Exclude<GitBranchMergeStrategy, 'fast-forward-only'>;
 type MergeOutcome =

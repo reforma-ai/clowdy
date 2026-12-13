@@ -575,7 +575,7 @@ export function commitTarget(status: GitStatus | undefined): CommitTarget | unde
 }
 
 export function commitLabel(files: number): string {
-    return `Commit ${files} ${files === 1 ? 'file' : 'files'}`;
+    return m.desktop_git_commit_files({ count: files });
 }
 
 /** Why a commit is not taken, as GitHub Desktop's tooltips say it: no summary first, then no file ticked. Nothing when it can be made. */

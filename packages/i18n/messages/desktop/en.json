@@ -734,7 +734,6 @@
     "desktop_workspace_resize_the_side_panel": "Resize the side panel",
     "desktop_workspace_the_worktree_is_not_made_yet": "The worktree is not made yet",
     "desktop_workspace_its_files_changes_documents_and_terminals_show_here_once_the_chat_s_first_message_has_made_it": "Its files, changes, documents and terminals show here once the chat's first message has made it",
-    "desktop_workspace_panel_tabs": "Panel tabs",
     "desktop_workspace_ask": "Ask",
     "desktop_workspace_settings": "Settings",
     "desktop_workspace_terminals": "Terminals",
@@ -2408,13 +2407,6 @@
     "desktop_settings_usage_open_providers": "Open Providers",
     "desktop_settings_folder_browse_empty": "No subfolders here",
     "desktop_settings_clone_submit": "Clone",
-    "desktop_workspace_tab_info": "Info",
-    "desktop_workspace_tab_terminal": "Terminal",
-    "desktop_workspace_tab_changes": "Changes",
-    "desktop_workspace_rail_docs": "Docs",
-    "desktop_workspace_rail_browser": "Browser",
-    "desktop_workspace_rail_ask": "Ask",
-    "desktop_workspace_rail_settings": "Settings",
     "desktop_conversation_enjoying_clowdy": "Having a good time with Clowdy?",
     "desktop_conversation_github_star_help": "A star on GitHub helps us grow",
     "desktop_settings_archived_chat_count": [
@@ -2779,7 +2771,6 @@
     "desktop_settings_clone_pending": "Cloning repository",
     "desktop_settings_clone_succeeded": "Repository cloned",
     "desktop_settings_clone_started": "Starting the clone",
-    "desktop_workspace_rail_terminal": "Terminal",
     "desktop_update_view_changelog": "View changelog",
     "desktop_update_restart_description": "Restart Clowdy to use the new version",
     "desktop_update_applied": "Clowdy updated",
@@ -3687,5 +3678,20 @@
     "desktop_ssh_uninstall_keep_description": "Keeps existing chats and credentials on the host; check above to reinstall automatically later",
     "desktop_ssh_uninstall_server": "Uninstall server",
     "desktop_ssh_uninstall_server_menu": "Uninstall server…",
-    "desktop_ssh_uninstalling_server": "Uninstalling server…"
+    "desktop_ssh_uninstalling_server": "Uninstalling server…",
+    "desktop_chat_new_in_worktree": "New chat in {title}",
+    "desktop_chat_new_with_context": "New chat — {label}",
+    "desktop_git_merge_from_branch": "Merge from branch…",
+    "desktop_git_merge_into_branch": "Merge into branch…",
+    "desktop_context_fill_percent": "{percent}% full",
+    "desktop_git_commit_files": [
+        {
+            "declarations": ["input count", "local category = count: plural"],
+            "selectors": ["category"],
+            "match": {
+                "category=one": "Commit {count} file",
+                "category=*": "Commit {count} files"
+            }
+        }
+    ]
 }

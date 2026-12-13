@@ -1,3 +1,4 @@
+import * as m from '@clowdy/i18n/messages';
 import { Archive } from '@clowdy/icons/14';
 import { type DragEvent, useState } from 'react';
 
@@ -48,7 +49,7 @@ export function ArchiveDropTarget({ onDropTask }: ArchiveDropTargetProps) {
             }}
         >
             <Archive aria-hidden />
-            Archive
+            {m.desktop_workspace_archive_action()}
         </div>
     );
 }

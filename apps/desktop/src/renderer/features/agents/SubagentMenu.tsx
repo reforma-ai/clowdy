@@ -22,8 +22,8 @@ export function SubagentMenu({ onClose, onArchive }: SubagentMenuProps) {
                     if (key === 'archive') onArchive();
                 }}
             >
-                <MenuItem id="archive" icon={<Archive />} textValue="Archive">
-                    Archive
+                <MenuItem id="archive" icon={<Archive />} textValue={m.desktop_conversation_archive()}>
+                    {m.desktop_conversation_archive()}
                 </MenuItem>
             </Menu>
         </PopoverScroll>

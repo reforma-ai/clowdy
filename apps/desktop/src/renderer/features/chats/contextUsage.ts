@@ -1,3 +1,5 @@
+import * as m from '@clowdy/i18n/messages';
+
 import { formatTokens, tokensOf } from '../../shared/tokens';
 import { type UsageTone, usageTone } from '../settings/providers/providerView';
 
@@ -28,7 +30,7 @@ export function contextFill(context: RunContext): ContextFill {
         tone: usageTone(percent),
         used: `~${formatTokens(used)}`,
         size: formatTokens(size),
-        label: `${percent}% full`,
+        label: m.desktop_context_fill_percent({ percent }),
     };
 }
 

@@ -1,3 +1,4 @@
+import { getLocale, setLocale } from '@clowdy/i18n';
 import { describe, expect, it } from 'vitest';
 
 import {
@@ -356,6 +357,26 @@ describe('the commit button', () => {
         expect(commitLabel(3)).toBe('Commit 3 files');
         expect(commitLabel(1)).toBe('Commit 1 file');
         expect(commitLabel(0)).toBe('Commit 0 files');
+    });
+
+    it('uses Russian file plurals while keeping Git network actions in English', () => {
+        const previous = getLocale();
+        try {
+            setLocale('ru');
+            expect([commitLabel(0), commitLabel(1), commitLabel(3), commitLabel(11)]).toEqual([
+                'Закоммитить 0 файлов',
+                'Закоммитить 1 файл',
+                'Закоммитить 3 файла',
+                'Закоммитить 11 файлов',
+            ]);
+            expect(remoteActions(status(), false).map(action => action.label)).toEqual([
+                'Fetch origin',
+                'Pull origin',
+                'Push origin',
+            ]);
+        } finally {
+            setLocale(previous);
+        }
     });
 
     it("says why it cannot be pressed in GitHub Desktop's tooltips: the summary first, then the files", () => {

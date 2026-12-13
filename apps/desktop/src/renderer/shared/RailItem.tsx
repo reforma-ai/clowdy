@@ -7,8 +7,6 @@ import type { ComponentProps, ComponentType, ReactNode, SVGProps } from 'react';
 
 interface RailItemCommonProps {
     label: string;
-    /** An optional shorter caption for a narrow rail. */
-    shortLabel?: string;
     ariaLabel?: string;
     /** The item is the page the rail shows now (`aria-current`). */
     current: boolean;
@@ -38,7 +36,6 @@ export type RailItemProps = RailItemCommonProps &
 /** An item of a rail, the column of a glyph tile and a label under it: the window's left rail and the side panel's right one are made of these. */
 export function RailItem({
     label,
-    shortLabel,
     icon: Icon,
     glyph,
     size,
@@ -57,7 +54,7 @@ export function RailItem({
 }: RailItemProps) {
     return (
         <Tooltip
-            content={tooltip === null ? undefined : (tooltip ?? (showLabel && !shortLabel ? undefined : label))}
+            content={tooltip === null ? undefined : (tooltip ?? (showLabel ? undefined : label))}
             placement={tooltipPlacement}
         >
             <button
@@ -66,9 +63,7 @@ export function RailItem({
                 className={cn(styles.item, accent && styles.accent, className)}
                 disabled={disabled}
                 // The dot is a picture of this, so the name says it after the label (a dot read from the content would come first: `3 uncommitted files Changes`). Without the label under the glyph the button has no text, so its name is said here.
-                aria-label={
-                    ariaLabel ?? (dot ? `${label}, ${dot.label}` : showLabel && !shortLabel ? undefined : label)
-                }
+                aria-label={ariaLabel ?? (dot ? `${label}, ${dot.label}` : showLabel ? undefined : label)}
                 aria-current={current ? 'page' : undefined}
                 data-drag-hover-key={dragHoverKey}
                 onClick={onPress}
@@ -77,7 +72,7 @@ export function RailItem({
                     {Icon ? <Icon width={size} height={size} aria-hidden /> : glyph}
                     {dot && <span className={styles.dot} data-tone={dot.tone} />}
                 </span>
-                {showLabel && <span className={styles.label}>{shortLabel ?? label}</span>}
+                {showLabel && <span className={styles.label}>{label}</span>}
             </button>
         </Tooltip>
     );

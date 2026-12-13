@@ -18,7 +18,7 @@ import { useEffect, useId, useRef, useState } from 'react';
 import { usePlaceTransport } from '../../daemon/usePlaceTransport';
 import { useNow } from '../../shared/useNow';
 import { useRootStore } from '../../stores';
-import { MERGE_LABELS, openBranchMergeDialog } from './BranchMergeDialog';
+import { openBranchMergeDialog } from './BranchMergeDialog';
 import { baseDisplayName } from './baseName';
 import { CommitCountBadge } from './CommitCountBadge';
 import { ComparisonBasePicker } from './ComparisonBasePicker';
@@ -390,13 +390,13 @@ export function RemoteMenu({
                         <MenuItem
                             id="merge-from"
                             icon={<ArrowDownRight />}
-                            text={MERGE_LABELS.from}
+                            text={m.desktop_git_merge_from_branch()}
                             isDisabled={current === undefined || facts.switching || creating}
                         />
                         <MenuItem
                             id="merge-into"
                             icon={<ArrowUpRight />}
-                            text={MERGE_LABELS.into}
+                            text={m.desktop_git_merge_into_branch()}
                             isDisabled={current === undefined || facts.switching || creating}
                         />
                         {update && (
