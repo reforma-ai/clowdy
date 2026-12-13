@@ -38,6 +38,8 @@ export type OpenConfirmModalOptions = {
     errorIn?: 'toast' | 'dialog';
     /** Keeps Confirm off (a choice in the message is still missing); Enter does not confirm either. */
     isConfirmDisabled?: boolean;
+    /** Tooltip shown on the Confirm button while `isConfirmDisabled` blocks it. */
+    confirmDisabledReason?: ReactNode;
     onConfirm: () => void | Promise<void>;
     /**
      * A third way out, drawn at the start of the row, apart from Cancel and Confirm at its end: Discard beside Save. Pressing it runs `onPress` and closes the dialog.
@@ -121,6 +123,7 @@ export const ConfirmModalContent = observer(function ConfirmModalContent({
     initialFocus = 'confirm',
     errorIn = 'toast',
     isConfirmDisabled = false,
+    confirmDisabledReason,
     onConfirm,
     secondaryAction,
 }: OpenConfirmModalOptions) {
@@ -175,6 +178,7 @@ export const ConfirmModalContent = observer(function ConfirmModalContent({
                 color={destructive ? 'danger' : confirmColor}
                 isPending={isPending}
                 isDisabled={isPending || isConfirmDisabled}
+                disabledReason={isConfirmDisabled && !isPending ? confirmDisabledReason : undefined}
                 onPress={() => void handleConfirm()}
             >
                 {confirmLabel}

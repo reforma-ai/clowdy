@@ -528,6 +528,11 @@
         max-width: 100%;
     }
 
+    .unavailable > .button {
+        flex: 1;
+        min-width: 0;
+    }
+
     .unavailable[data-full-width] {
         width: 100%;
     }

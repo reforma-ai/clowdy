@@ -229,6 +229,8 @@ describe('Machines page', () => {
         const thisMacCard = container.querySelector('section[aria-label="Studio Mac"]');
         expect(text(thisMacCard)).not.toContain('Local only');
         expect(text(thisMacCard)).not.toContain('Studio Mac');
+        expect(container.querySelector('section[aria-label="Clowdy Cloud"]')).not.toBeNull();
+        expect(text(container)).toContain('Connect to a self-hosted server');
     });
 
     it('guides through Clowdy Cloud sign-in straight to pairing code generation when signed out', async () => {
@@ -374,7 +376,7 @@ describe('Machines page', () => {
 
         await press(buttonNamed(document.body, 'Sign in with browser'));
         await settle();
-        expect(text(document.body)).toContain('Connect to another device');
+        expect(text(document.body)).toContain('Control another device');
         expect(document.body.querySelectorAll('[data-box]')).toHaveLength(8);
         expect(document.body.querySelectorAll('[data-separator]')).toHaveLength(1);
 
@@ -396,7 +398,7 @@ describe('Machines page', () => {
         expect(text(remoteRow)).toContain('Paired');
     });
 
-    it('shows macOS / Windows and Linux pairing instructions plus direct Linux pairing command inside Connect dialog', async () => {
+    it('shows Desktop and Linux pairing instructions with ready-to-run Linux commands inside Connect dialog', async () => {
         const ssh = mockBridge({ environments: [], statuses: {} });
         const startedRemote = remoteEnvironments.start(ssh);
         stopRemote = startedRemote.stop;
@@ -412,18 +414,22 @@ describe('Machines page', () => {
 
         await press(buttonNamed(container, 'Pairing code'));
         await settle();
-        expect(text(document.body)).toContain('Settings > Connections');
+        expect(text(document.body)).toContain('Settings > Cloud & Devices');
         expect(text(document.body)).toContain('Remote access');
         expect(text(document.body)).toContain('Get pairing code');
 
-        await press(buttonNamed(document.body, 'Linux'));
+        await press(buttonNamed(document.body, 'Linux server'));
         await settle();
-        expect(text(document.body)).toContain('releases/download/ota/manifest.json');
-        expect(text(document.body)).toContain('~/.local/bin/clowdy-server remote');
-
-        await press(buttonNamed(document.body, 'Or connect directly without a code'));
-        await settle();
+        expect(text(document.body)).toContain('curl -fsSL https://reforma-ai.github.io/clowdy/install.sh | bash');
         expect(text(document.body)).toContain(`~/.local/bin/clowdy-server machine pair ${CLOUD_IN.url} K7QX-92MD`);
+        expect(text(document.body)).toContain('Waiting for connection…');
+
+        await press(buttonNamed(document.body, 'Use a pairing code instead'));
+        await settle();
+        expect(text(document.body)).toContain('1. Install Clowdy server');
+        expect(text(document.body)).toContain('~/.local/bin/clowdy-server remote');
+        expect(text(document.body)).toContain('3. Enter the 8-character code below');
+        expect(document.body.querySelectorAll('[data-box]')).toHaveLength(8);
     });
 
     it('lists SSH and paired devices together and lets you connect either from the menu', async () => {
@@ -462,15 +468,23 @@ describe('Machines page', () => {
         expect(text(remoteRow)).toContain('Pairing code required');
         await press(buttonNamed(remoteRow, 'Enter code'));
         await settle();
-        expect(text(document.body)).toContain('Connect to another device');
+        expect(text(document.body)).toContain('Control another device');
         expect(document.body.querySelectorAll('[data-box]')).toHaveLength(8);
         await press(buttonNamed(document.body, 'Cancel'));
         await settle();
 
         await press(buttonNamed(section, 'Connect device'));
         await settle();
-        expect(text(document.body)).toContain('Pairing code');
-        expect(text(document.body)).toContain('SSH connection');
+        expect(document.body.querySelectorAll('[role="menuitem"]')).toHaveLength(0);
+        expect(buttonNamed(document.body, 'Desktop')).not.toBeNull();
+        expect(buttonNamed(document.body, 'Linux server')).not.toBeNull();
+        expect(buttonNamed(document.body, 'SSH')).not.toBeNull();
+
+        await press(buttonNamed(document.body, 'SSH'));
+        await settle();
+        expect(text(document.body)).toContain('Connect directly over SSH');
+        expect(document.body.querySelector('input[aria-label="Host"]')).not.toBeNull();
+        expect(document.body.querySelector('input[aria-label="Identity file"]')).not.toBeNull();
     });
 
     it('shows Keep this Mac awake when remote access is enabled and updates sleepMode', async () => {
@@ -675,7 +689,30 @@ describe('Machines page', () => {
         expect(ssh.checkUpdate).toHaveBeenCalledTimes(1);
         expect(text(sshRow)).toContain('A new server version is available');
 
+        let finishUpdate!: () => void;
+        ssh.update.mockImplementationOnce(
+            () =>
+                new Promise<void>(resolve => {
+                    finishUpdate = resolve;
+                })
+        );
         await press(buttonNamed(sshRow, 'Update server'));
+        ssh.send({
+            environments: [BUILD],
+            statuses: { [BUILD.id]: { state: 'connected', serverVersion: '1.0.0', protocol: 1 } },
+            updatingId: BUILD.id,
+        });
+        await settle();
+        expect(text(sshRow)).toContain('Online');
+        expect(text(sshRow)).toContain('A new server version is available');
+        expect(buttonNamed(sshRow, 'Updating').hasAttribute('data-pending')).toBe(true);
+
+        finishUpdate();
+        ssh.send({
+            environments: [BUILD],
+            statuses: { [BUILD.id]: { state: 'connected', serverVersion: '1.0.0', protocol: 1 } },
+            updateResult: { id: BUILD.id, message: 'Server updated', failed: false },
+        });
         await settle();
         expect(ssh.update).toHaveBeenCalledExactlyOnceWith(BUILD.id);
         expect(toasts.progress).toHaveBeenCalledWith(
@@ -683,13 +720,6 @@ describe('Machines page', () => {
         );
         expect(progressClose).toHaveBeenCalled();
         expect(toasts.success).toHaveBeenCalledWith({ message: 'Server updated' });
-
-        ssh.send({
-            environments: [BUILD],
-            statuses: { [BUILD.id]: { state: 'connected', serverVersion: '1.0.0', protocol: 1 } },
-            updateResult: { id: BUILD.id, message: 'Server updated', failed: false },
-        });
-        await settle();
         expect(text(sshRow)).not.toContain('Server updated');
 
         await press(buttonNamed(sshRow, 'Build server actions'));

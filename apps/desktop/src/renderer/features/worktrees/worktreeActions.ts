@@ -113,6 +113,15 @@ export function linkedChatIds(
     return linked;
 }
 
+function compactChatTitle(title: string): string {
+    const stripped = title
+        .replace(/`?chat:[A-Za-z0-9_-]+`?/g, '')
+        .replace(/\s+/g, ' ')
+        .trim();
+    const clean = stripped || title.replace(/\s+/g, ' ').trim();
+    return clean.length > 48 ? `${clean.slice(0, 47).trimEnd()}…` : clean;
+}
+
 /** The linked roots and the full cascade, including threads that work in a different place. */
 export function affectedChats(
     worktree: Pick<WorktreeInfo, 'path' | 'workspaceId' | 'chats'>,
@@ -141,7 +150,7 @@ export function affectedChats(
         ids,
         outside: affected.filter(chat => !linked.has(chat.id)).length,
         outsideUnarchived: affected.filter(chat => !linked.has(chat.id) && chat.archivedAt === undefined).length,
-        blocker: busyChat && m.desktop_worktree_chat_running({ title: busyChat.title }),
+        blocker: busyChat && m.desktop_worktree_chat_running({ title: compactChatTitle(busyChat.title) }),
     };
 }
 

@@ -2,7 +2,6 @@ import { SettingsLayout, type SettingsNavItem } from '@clowdy/components/Setting
 import * as m from '@clowdy/i18n/messages';
 import {
     Book,
-    Cloud,
     Devices,
     Folder,
     Globe,
@@ -21,7 +20,7 @@ import { observer } from 'mobx-react-lite';
 import { useState } from 'react';
 
 import { type SettingsPage, useRootStore } from '../../stores';
-import { BackendsPage, MachinesPage } from '../backends';
+import { MachinesPage } from '../backends';
 import { BrowserSettings } from '../browser/BrowserSettings';
 import { AboutPage } from './AboutPage';
 import { AppearancePage } from './AppearancePage';
@@ -153,15 +152,6 @@ const PAGES: readonly PageView[] = [
         },
         icon: <WorktreeFolder />,
         render: slots => <WorktreesPage {...slots} />,
-    },
-    {
-        id: 'backends',
-        label: 'Clowdy Cloud',
-        get group() {
-            return m.desktop_workspace();
-        },
-        icon: <Cloud />,
-        render: () => <BackendsPage />,
     },
     {
         id: 'machines',

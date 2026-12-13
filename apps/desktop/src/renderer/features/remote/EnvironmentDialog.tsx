@@ -91,8 +91,11 @@ function Field({
     );
 }
 
-function EnvironmentForm({ bridge, environment }: EnvironmentDialogProps) {
-    const { modal } = useModalContext();
+export function useEnvironmentForm({
+    bridge,
+    environment,
+    onDone,
+}: Omit<EnvironmentDialogProps, 'bridge'> & { bridge?: RemoteBridge; onDone: () => void }) {
     const [fields, setFields] = useState<EnvironmentFields>(() => fieldsOf(environment));
     // A field shows its error once the person has left it, and every field does after a first try to save.
     const [touched, setTouched] = useState<ReadonlySet<keyof EnvironmentFields>>(new Set());
@@ -114,14 +117,14 @@ function EnvironmentForm({ bridge, environment }: EnvironmentDialogProps) {
     });
 
     const submit = async () => {
-        if (isPending) return;
+        if (!bridge || isPending) return;
 
         setSubmitted(true);
 
         if (Object.keys(errors).length > 0) return;
         // Nothing changed: there is nothing to save, so the form just closes.
         if (environment && !isChanged(fields, environment)) {
-            modal.cancel();
+            onDone();
             return;
         }
 
@@ -138,7 +141,7 @@ function EnvironmentForm({ bridge, environment }: EnvironmentDialogProps) {
             setIsPending(false);
             return;
         }
-        modal.cancel();
+        onDone();
         if (!environment) {
             try {
                 await bridge.connect(saved.id);
@@ -148,21 +151,14 @@ function EnvironmentForm({ bridge, environment }: EnvironmentDialogProps) {
         }
     };
 
+    return { fields, setFields, leave, field, failure, isPending, submit };
+}
+
+export function EnvironmentFormFields({ form }: { form: ReturnType<typeof useEnvironmentForm> }) {
+    const { setFields, leave, field, failure } = form;
+
     return (
-        <DialogLayout
-            className={styles.layout}
-            title={environment ? m.desktop_connections_edit_machine() : m.desktop_connections_add_machine()}
-            onSubmit={() => void submit()}
-            actions={
-                <Button type="submit" color="contrast" fullWidth isPending={isPending}>
-                    {environment ? m.common_save() : m.desktop_connections_connect()}
-                </Button>
-            }
-        >
-            <Text variant="sm" color="secondary">
-                {m.desktop_connections_install_clowdy_on_a_linux_machine_over_ssh_and_connect_through_an_ssh_tunnel()}{' '}
-                <SetupGuide />
-            </Text>
+        <>
             <Field
                 label={m.desktop_settings_copy_name()}
                 description={m.desktop_connections_optional_defaults_to_the_host()}
@@ -195,11 +191,35 @@ function EnvironmentForm({ bridge, environment }: EnvironmentDialogProps) {
                     {failure ? reasonOf(failure) : ''}
                 </Text>
             )}
+        </>
+    );
+}
+
+function EnvironmentForm({ bridge, environment }: EnvironmentDialogProps) {
+    const { modal } = useModalContext();
+    const form = useEnvironmentForm({ bridge, environment, onDone: () => modal.cancel() });
+
+    return (
+        <DialogLayout
+            className={styles.layout}
+            title={environment ? m.desktop_connections_edit_machine() : m.desktop_connections_add_machine()}
+            onSubmit={() => void form.submit()}
+            actions={
+                <Button type="submit" color="contrast" fullWidth isPending={form.isPending}>
+                    {environment ? m.common_save() : m.desktop_connections_connect()}
+                </Button>
+            }
+        >
+            <Text variant="sm" color="secondary">
+                {m.desktop_connections_install_clowdy_on_a_linux_machine_over_ssh_and_connect_through_an_ssh_tunnel()}{' '}
+                <SetupGuide />
+            </Text>
+            <EnvironmentFormFields form={form} />
         </DialogLayout>
     );
 }
 
-function SetupGuide() {
+export function SetupGuide() {
     return (
         <Button
             variant="inline"

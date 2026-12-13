@@ -1,15 +1,15 @@
 import { Alert, AlertDescription, AlertIcon } from '@clowdy/components/Alert';
 import { Box } from '@clowdy/components/Box';
-import { For } from '@clowdy/components/For';
 import { ConfirmModalContent, openFormDialog } from '@clowdy/components/modals';
 import { Show } from '@clowdy/components/Show';
 import { Switch } from '@clowdy/components/Switch';
-import { Text } from '@clowdy/components/Text';
 import { toast } from '@clowdy/components/Toast';
 import * as m from '@clowdy/i18n/messages';
 import { AttentionCircle } from '@clowdy/icons/14';
 import { errorMessage } from '@clowdy/lib';
-import { useEffect, useId, useState } from 'react';
+import { type Chat, isTerminalRunStatus } from '@clowdy/protocol';
+import { observer } from 'mobx-react-lite';
+import { type ReactNode, useEffect, useId, useRef, useState } from 'react';
 
 import { PathText } from '../../shared/PathText';
 import { worktreeLabel } from '../agents/workspaceChoice';
@@ -25,8 +25,6 @@ import {
 } from './worktreeActions';
 import { branchWarning, deleteBranchByDefault, reconcileChoice, removalPlan, strandedWarning } from './worktreeView';
 
-import type { Chat } from '@clowdy/protocol';
-import type { ReactNode } from 'react';
 import type { OriginRemoval, RemovalRead, WorktreeTarget } from './worktreeActions';
 import type { RemovalPlan, RemoveChoice } from './worktreeView';
 
@@ -43,27 +41,6 @@ const READING_PLAN: RemovalPlan = {
     stranded: false,
 };
 
-function Risk({ children, id }: { children: ReactNode; id?: string }) {
-    return (
-        <Alert color="warning" role="status">
-            <AlertIcon>
-                <AttentionCircle />
-            </AlertIcon>
-            <AlertDescription id={id}>{children}</AlertDescription>
-        </Alert>
-    );
-}
-
-function removeTitle(worktree: ShownWorktree, plan: RemovalPlan, forgotten: boolean): string {
-    const name = worktree.branch || worktree.head ? worktreeLabel(worktree) : '';
-
-    if (forgotten)
-        return name ? m.desktop_worktree_finish_removal_named({ name }) : m.desktop_worktree_finish_removal();
-    if (plan.kind === 'record')
-        return name ? m.desktop_worktree_remove_record_named({ name }) : m.desktop_workspace_remove_record_text();
-    return name ? m.desktop_worktree_remove_named({ name }) : m.desktop_workspace_remove_worktree_text();
-}
-
 interface RemoveMessageProps {
     worktree: ShownWorktree;
     plan: RemovalPlan;
@@ -73,12 +50,14 @@ interface RemoveMessageProps {
     affected: readonly Chat[];
     outsideUnarchived: number;
     locked: boolean;
-    readFailure?: string;
+    origin?: OriginRemoval;
+    deleteOrigin: boolean;
+    onDeleteOrigin: (selected: boolean) => void;
 }
 
 /**
- * The worktree's path and removal consequences. Deleting chats or the branch is an explicit choice; a detached HEAD has no branch to offer, and when its commits are not in
- * the base the dialog warns that commits may be lost.
+ * The worktree's path, deletion switches, and one summary alert of what will happen.
+ * A detached HEAD has no branch to offer, and when its commits are not in the base the summary warns that commits may be lost.
  */
 export function RemoveMessage({
     worktree,
@@ -89,40 +68,31 @@ export function RemoveMessage({
     affected,
     outsideUnarchived,
     locked,
-    readFailure,
+    origin,
+    deleteOrigin,
+    onDeleteOrigin,
 }: RemoveMessageProps) {
     const { deleteBranch, disposition } = choice;
     const warning = deleteBranch && plan.branch ? branchWarning(plan.branch) : undefined;
     const warningId = useId();
     const summary = removalConsequence(affected, disposition, outsideUnarchived);
 
+    const consequences: { key: string; id?: string; text: string; warn?: boolean }[] = [];
+    if (plan.kind === 'discard' || plan.kind === 'record') {
+        for (const note of plan.notes) consequences.push({ key: note, text: note, warn: plan.kind === 'discard' });
+    }
+    if (summary) consequences.push({ key: 'chats', text: summary, warn: disposition === 'delete' });
+    if (warning) consequences.push({ key: 'branch', id: warningId, text: warning, warn: true });
+    if (plan.stranded) consequences.push({ key: 'stranded', text: strandedWarning(), warn: true });
+
+    const hasWarning = consequences.some(item => item.warn);
+
     return (
-        <Box gap="xl">
+        <Box gap="md">
             <PathText path={worktree.path} variant="sm" color="secondary" />
 
-            {plan.kind !== 'plain' && (
-                <Box gap="xs">
-                    <For each={plan.notes}>
-                        {note =>
-                            plan.kind === 'discard' ? (
-                                <Risk key={note}>{note}</Risk>
-                            ) : plan.kind === 'record' ? (
-                                <Text key={note} variant="md" color="secondary">
-                                    {note}
-                                </Text>
-                            ) : null
-                        }
-                    </For>
-                </Box>
-            )}
-            {summary && (
-                <Text variant="sm" color={disposition === 'delete' ? 'warning' : 'secondary'}>
-                    {summary}
-                </Text>
-            )}
-
             {(count > 0 || plan.branch) && (
-                <Box gap="md">
+                <Box gap="sm">
                     {count > 0 && (
                         <Switch
                             size="sm"
@@ -141,7 +111,7 @@ export function RemoveMessage({
                     )}
                     <Show when={plan.branch}>
                         {branch => (
-                            <Box gap="xl">
+                            <>
                                 <Switch
                                     size="sm"
                                     isDisabled={locked}
@@ -154,25 +124,39 @@ export function RemoveMessage({
                                 >
                                     {m.desktop_worktree_delete_branch()}
                                 </Switch>
-                                <Show when={warning}>{text => <Risk id={warningId}>{text}</Risk>}</Show>
-                            </Box>
+                                {deleteBranch && origin && (
+                                    <Switch
+                                        size="sm"
+                                        isDisabled={locked}
+                                        isSelected={deleteOrigin}
+                                        onChange={onDeleteOrigin}
+                                    >
+                                        {m.desktop_settings_worktree_origin_branch_remove({
+                                            branch: origin.expectedOrigin.branch,
+                                        })}
+                                    </Switch>
+                                )}
+                            </>
                         )}
                     </Show>
                 </Box>
             )}
 
-            <Show when={plan.stranded}>
-                <Risk>{strandedWarning()}</Risk>
-            </Show>
-            <Show when={readFailure}>
-                {text => (
-                    <Alert color="danger" role="alert">
-                        <AlertIcon>
-                            <AttentionCircle />
-                        </AlertIcon>
-                        <AlertDescription>{m.desktop_worktree_reopen_after_failure({ error: text })}</AlertDescription>
-                    </Alert>
-                )}
+            <Show when={consequences.length > 0}>
+                <Alert color={hasWarning ? 'warning' : undefined} role="status">
+                    <AlertIcon>
+                        <AttentionCircle />
+                    </AlertIcon>
+                    <AlertDescription>
+                        <Box gap="xs">
+                            {consequences.map(item => (
+                                <div key={item.key} id={item.id}>
+                                    {item.text}
+                                </div>
+                            ))}
+                        </Box>
+                    </AlertDescription>
+                </Alert>
             </Show>
         </Box>
     );
@@ -193,10 +177,26 @@ function previewChatsOf(target: WorktreeTarget) {
     }
 }
 
+function removeTitle(worktree: ShownWorktree, plan: RemovalPlan, forgotten: boolean): string {
+    const name = worktree.branch || worktree.head ? worktreeLabel(worktree) : '';
+
+    if (forgotten)
+        return name ? m.desktop_worktree_finish_removal_named({ name }) : m.desktop_worktree_finish_removal();
+    if (plan.kind === 'record')
+        return name ? m.desktop_worktree_remove_record_named({ name }) : m.desktop_workspace_remove_record_text();
+    return name ? m.desktop_worktree_remove_named({ name }) : m.desktop_workspace_remove_worktree_text();
+}
+
 /**
  * Opens on the list's preview and reads Git and the chats again; Remove stays off until that read is in. A refused removal requires a fresh confirmation.
  */
-function ReadRemoval({ target, targetKey }: { target: WorktreeTarget; targetKey: string }) {
+const ReadRemoval = observer(function ReadRemoval({
+    target,
+    targetKey,
+}: {
+    target: WorktreeTarget;
+    targetKey: string;
+}) {
     const [previewChats] = useState(() => previewChatsOf(target));
     const [choice, setChoice] = useState<RemoveChoice>(() => ({
         deleteBranch: !!target.preview && deleteBranchByDefault(target.preview),
@@ -206,12 +206,30 @@ function ReadRemoval({ target, targetKey }: { target: WorktreeTarget; targetKey:
     const [readFailure, setReadFailure] = useState<string>();
     const [origin, setOrigin] = useState<OriginRemoval>();
     const [deleteOrigin, setDeleteOrigin] = useState(false);
+    const [attempt, setAttempt] = useState(0);
+
+    const projectState = target.root.projectState(target.projectId);
+    const activeRunCount =
+        projectState && projectState.status === 'ready'
+            ? [...projectState.runs.values()].filter(run => !isTerminalRunStatus(run.status)).length
+            : 0;
+    const prevActiveRef = useRef(activeRunCount);
+
+    useEffect(() => {
+        const prev = prevActiveRef.current;
+        prevActiveRef.current = activeRunCount;
+        if (readFailure && activeRunCount < prev) {
+            setReadFailure(undefined);
+            setAttempt(n => n + 1);
+        }
+    }, [activeRunCount, readFailure]);
 
     useEffect(() => {
         let active = true;
         readRemoval(target, { worktree: target.preview, label: target.previewLabel, chats: previewChats }).then(
             next => {
                 if (!active) return;
+                setReadFailure(undefined);
                 setChoice(current =>
                     next.forgotten
                         ? { ...current, deleteBranch: false, disposition: 'archive' }
@@ -228,7 +246,7 @@ function ReadRemoval({ target, targetKey }: { target: WorktreeTarget; targetKey:
         return () => {
             active = false;
         };
-    }, [target, previewChats]);
+    }, [target, previewChats, attempt]);
 
     useEffect(() => {
         if (!read || read.forgotten || !choice.deleteBranch) return;
@@ -256,30 +274,25 @@ function ReadRemoval({ target, targetKey }: { target: WorktreeTarget; targetKey:
         <ConfirmModalContent
             title={removeTitle(worktree, plan, read?.forgotten ?? false)}
             message={
-                <Box gap="md">
-                    <RemoveMessage
-                        worktree={worktree}
-                        plan={plan}
-                        choice={choice}
-                        onChoice={next => {
-                            if (!next.deleteBranch) {
-                                setDeleteOrigin(false);
-                                setOrigin(undefined);
-                            }
-                            setChoice(next);
-                        }}
-                        count={chats?.ids.size ?? 0}
-                        affected={chats?.affected ?? []}
-                        outsideUnarchived={chats?.outsideUnarchived ?? 0}
-                        locked={false}
-                        readFailure={readFailure}
-                    />
-                    {choice.deleteBranch && origin && (
-                        <Switch size="sm" isSelected={deleteOrigin} onChange={setDeleteOrigin}>
-                            {m.desktop_settings_worktree_origin_branch_remove({ branch: origin.expectedOrigin.branch })}
-                        </Switch>
-                    )}
-                </Box>
+                <RemoveMessage
+                    worktree={worktree}
+                    plan={plan}
+                    choice={choice}
+                    onChoice={next => {
+                        if (!next.deleteBranch) {
+                            setDeleteOrigin(false);
+                            setOrigin(undefined);
+                        }
+                        setChoice(next);
+                    }}
+                    count={chats?.ids.size ?? 0}
+                    affected={chats?.affected ?? []}
+                    outsideUnarchived={chats?.outsideUnarchived ?? 0}
+                    locked={Boolean(readFailure)}
+                    origin={origin}
+                    deleteOrigin={deleteOrigin}
+                    onDeleteOrigin={setDeleteOrigin}
+                />
             }
             confirmLabel={!read && !readFailure ? m.desktop_workspace_checking_worktree_text() : plan.confirmLabel}
             destructive
@@ -287,6 +300,7 @@ function ReadRemoval({ target, targetKey }: { target: WorktreeTarget; targetKey:
             initialFocus="cancel"
             errorIn="dialog"
             isConfirmDisabled={!read}
+            confirmDisabledReason={readFailure}
             onConfirm={() => {
                 if (!read) return;
                 runningTargets.add(targetKey);
@@ -328,7 +342,7 @@ function ReadRemoval({ target, targetKey }: { target: WorktreeTarget; targetKey:
             }}
         />
     );
-}
+});
 
 const openTargets = new Set<string>();
 const runningTargets = new Set<string>();
