@@ -1,3 +1,4 @@
+import { isIP } from 'node:net';
 import { networkInterfaces } from 'node:os';
 import {
     BACKEND_PROTOCOL_VERSION,
@@ -18,6 +19,7 @@ import { BackendGitHub } from './github';
 import { EphemeralGitChannel, validRemoteBranchName } from './githubChannel';
 import { createTeamPullRequest } from './githubOperations';
 import { BackendMachines } from './machines';
+import { BackendProfiles } from './profiles';
 import { BackendPublicAccounts } from './publicAccounts';
 import { BackendSettingsService } from './settings';
 import { BackendSocialAuth, SOCIAL_START_PEER_LIMIT } from './social';
@@ -63,6 +65,7 @@ async function readText(request: Request, limit: number): Promise<string> {
 }
 type Route = (context: {
     actor: BackendPrincipal;
+    credentialId: string | null;
     params: string[];
     body: Body;
     query: URLSearchParams;
@@ -95,6 +98,8 @@ export interface BackendServeOptions {
     tls?: { cert: string; key: string };
     /** Host names (no port) that requests may be addressed to besides loopback names; the hostname is one of them. */
     allowedHosts?: string[];
+    /** Trust `X-Forwarded-Proto` and `X-Forwarded-For` from loopback reverse proxies; requires a loopback `hostname`. */
+    trustProxy?: boolean;
     /** An opt-in TLS listener for the local backend, sharing the same authorization and worker connections. */
     network?: BackendNetworkListener;
     /** The web pages to serve (`web.ts`); none without it. */
@@ -213,14 +218,34 @@ class WorkerHub {
     }
 }
 
+export function isLoopbackAddress(address: string | undefined): boolean {
+    if (!address) return false;
+    const peer = address.replace(/%.*$/, '').toLowerCase();
+    return peer === '::1' || /^(?:::ffff:)?127(?:\.\d{1,3}){3}$/.test(peer);
+}
+
+const FORWARDED_HEADERS = ['forwarded', 'x-forwarded-for', 'x-forwarded-proto', 'x-forwarded-host', 'x-real-ip'];
+const hasForwardedHeaders = (request: Request) => FORWARDED_HEADERS.some(name => request.headers.has(name));
+
+function forwardedClientIp(request: Request): string | undefined {
+    const header = request.headers.get('x-forwarded-for');
+    if (!header) return undefined;
+    const parts = header.split(',');
+    for (let i = parts.length - 1; i >= 0; i--) {
+        const candidate = parts[i]!.trim();
+        if (isIP(candidate)) return candidate;
+    }
+    return undefined;
+}
+
 /**
  * A socket peer on this host: loopback, or one of the host's own addresses. The admin CLI reaches a TLS backend by the public name in
  * `endpoint.json`, which the host connects to from its own address, not from 127.0.0.1; a remote peer cannot present either.
  */
 export function isLocalPeer(address: string | undefined, interfaces = networkInterfaces()): boolean {
     if (!address) return false;
+    if (isLoopbackAddress(address)) return true;
     const peer = address.replace(/%.*$/, '').toLowerCase();
-    if (peer === '::1' || /^(?:::ffff:)?127(?:\.\d{1,3}){3}$/.test(peer)) return true;
     const bare = peer.replace(/^::ffff:/, '');
     return Object.values(interfaces).some(list =>
         list?.some(entry => entry.address.toLowerCase() === peer || entry.address.toLowerCase() === bare)
@@ -237,12 +262,14 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
         hostname = '127.0.0.1',
         tls,
         allowedHosts = [],
+        trustProxy = false,
         githubIssuer,
         web,
         network,
         publicAuth,
     } = typeof options === 'number' ? { port: options } : options;
     if (!LOOPBACK.has(hostname) && !tls) throw new Error('A backend beyond loopback needs a TLS certificate and key');
+    if (trustProxy && !LOOPBACK.has(hostname)) throw new Error('Trusted proxy mode requires a loopback listener');
     if ((hostname === '0.0.0.0' || hostname === '::') && !allowedHosts.length)
         throw new Error('A backend on every address needs the host names it is reached by');
     const auth = new BackendAuth(store);
@@ -396,7 +423,16 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
         [
             'GET',
             /^\/v1\/identity$/,
-            ({ actor }) => ({ backendId: store.backendId, protocol: BACKEND_PROTOCOL_VERSION, principal: actor }),
+            ({ actor }) => {
+                const user =
+                    actor.kind === 'client' ? new BackendProfiles(store).identityUser(actor.userId) : undefined;
+                return {
+                    backendId: store.backendId,
+                    protocol: BACKEND_PROTOCOL_VERSION,
+                    principal: actor,
+                    ...(user && { user }),
+                };
+            },
         ],
         ['GET', /^\/v1\/users$/, ({ actor, query }) => store.users(actor, query.get('teamId') ?? undefined)],
         ['POST', /^\/v1\/users$/, ({ actor, body }) => store.createUser(actor, body.name as string)],
@@ -467,17 +503,36 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
                 }),
         ],
         ['POST', /^\/v1\/pairings$/, ({ actor, body }) => machines.createPairing(actor, body.ownerUserId)],
-        ['GET', /^\/v1\/machines$/, ({ actor }) => machines.list(actor, hub.online)],
+        [
+            'POST',
+            /^\/v1\/machines\/([^/]+)\/controller-pairings$/,
+            ({ actor, params: [machine] }) => machines.createControllerPairing(actor, machine),
+        ],
+        [
+            'POST',
+            /^\/v1\/controller-pairings\/redeem$/,
+            ({ actor, credentialId, body }) => machines.redeemControllerPairing(actor, credentialId, body, hub.online),
+        ],
+        [
+            'DELETE',
+            /^\/v1\/machines\/([^/]+)\/controllers\/([^/]+)$/,
+            ({ actor, params: [machine, controller] }) => {
+                machines.revokeController(actor, machine, controller);
+                return { ok: true };
+            },
+        ],
+        ['GET', /^\/v1\/machines$/, ({ actor, credentialId }) => machines.list(actor, hub.online, credentialId)],
         [
             'GET',
             /^\/v1\/machines\/([^/]+)$/,
-            ({ actor, params: [machine] }) => machines.get(actor, machine, hub.online(machine)),
+            ({ actor, credentialId, params: [machine] }) =>
+                machines.get(actor, machine, hub.online(machine), credentialId),
         ],
         [
             'PATCH',
             /^\/v1\/machines\/([^/]+)$/,
-            ({ actor, params: [machine], body }) => {
-                const view = machines.update(actor, machine, body, hub.online(machine));
+            ({ actor, credentialId, params: [machine], body }) => {
+                const view = machines.update(actor, machine, body, hub.online(machine), credentialId);
                 // Requests of users who lost the machine fail now rather than at the next delivery.
                 hub.flush(machine);
                 return view;
@@ -693,14 +748,21 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
         return body as Body;
     };
 
-    const dispatch = async (request: Request, actor: BackendPrincipal): Promise<Response> => {
+    const dispatch = async (
+        request: Request,
+        actor: BackendPrincipal,
+        credentialId: string | null = null
+    ): Promise<Response> => {
         const url = new URL(request.url);
         for (const [method, pattern, route] of routes) {
             const match = pattern.exec(url.pathname);
             if (!match || method !== request.method) continue;
             const body = method === 'POST' || method === 'PATCH' || method === 'PUT' ? await readBody(request) : {};
             const bearer = request.headers.get('authorization')?.match(/^Bearer (.+)$/i)?.[1];
-            if (bearer) actor = store.authenticate(bearer);
+            if (bearer) {
+                actor = store.authenticate(bearer);
+                credentialId = store.credentialId(bearer);
+            }
             let params: string[];
             try {
                 params = match.slice(1).map(decodeURIComponent);
@@ -712,7 +774,9 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
                 runId: header(request, 'x-clowdy-run'),
                 ownerUserId: header(request, 'x-clowdy-chat-owner'),
             };
-            return Response.json(await route({ actor, params, body, query: url.searchParams, execution }));
+            return Response.json(
+                await route({ actor, credentialId, params, body, query: url.searchParams, execution })
+            );
         }
         return Response.json({ error: 'not_found' }, { status: 404 });
     };
@@ -734,6 +798,13 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
             if (!host) return false;
             const name = host.startsWith('[') ? host.slice(1, host.indexOf(']')) : host.replace(/:\d+$/, '');
             return hosts.has(name.toLowerCase());
+        };
+        const peerAddress = (request: Request, srv: Server<WorkerSocketData>) => {
+            const socketIp = srv.requestIP(request)?.address;
+            if (trustProxy && isLoopbackAddress(socketIp)) {
+                return forwardedClientIp(request) ?? socketIp ?? 'unknown';
+            }
+            return socketIp ?? 'unknown';
         };
         return Bun.serve<WorkerSocketData>({
             hostname,
@@ -795,18 +866,16 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
                             (ratePath.startsWith('/auth/') ||
                                 ratePath === '/v1/pair' ||
                                 ratePath === '/v1/pairings' ||
+                                ratePath === '/v1/controller-pairings/redeem' ||
                                 /^\/v1\/users(?:\/[^/]+\/(?:credentials|setup))?$/.test(ratePath))) ||
                         // A provider callback spends a one-time state and calls the provider: counted per peer as well.
                         /^\/auth\/social\/[^/]+\/callback$/.test(ratePath);
                     if (credentialRoute)
-                        browserAuth.limiter.consume(
-                            `peer:${server.requestIP(request)?.address ?? 'unknown'}`,
-                            AUTH_RATE_PEER_LIMIT
-                        );
+                        browserAuth.limiter.consume(`peer:${peerAddress(request, server)}`, AUTH_RATE_PEER_LIMIT);
                     // A start needs no session and keeps a row for ten minutes: far fewer per peer than other routes.
                     if (request.method === 'POST' && ratePath === '/auth/social/start')
                         browserAuth.limiter.consume(
-                            `social-start:${server.requestIP(request)?.address ?? 'unknown'}`,
+                            `social-start:${peerAddress(request, server)}`,
                             SOCIAL_START_PEER_LIMIT
                         );
                     // The static pages answer before the API's guards: no credential, no protocol header, and module scripts carry an
@@ -817,7 +886,8 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
                     }
                     if (web && new URL(request.url).pathname.startsWith('/auth/')) {
                         if (!hostAllowed(request.headers.get('host'))) throw new BackendError('forbidden');
-                        const response = await browserAuth.respond(request);
+                        const trustedProxy = trustProxy && isLoopbackAddress(server.requestIP(request)?.address);
+                        const response = await browserAuth.respond(request, trustedProxy);
                         if (request.method !== 'GET') tunnel.sweep();
                         return response;
                     }
@@ -1185,7 +1255,7 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
                         )
                             throw new BackendError('invalid');
                         if (interactiveCount >= 64) return Response.json({ error: 'busy' }, { status: 503 });
-                        const peer = server.requestIP(request)?.address ?? 'unknown';
+                        const peer = peerAddress(request, server);
                         const data: WorkerSocketData = { machineId: '', ready: false };
                         // Bound to the upgraded socket below; no client headers or worker execution identity are accepted.
                         let native: ServerWebSocket<WorkerSocketData>;
@@ -1217,6 +1287,7 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
                                         if (
                                             req.method === 'POST' &&
                                             (path === '/v1/pairings' ||
+                                                path === '/v1/controller-pairings/redeem' ||
                                                 /^\/v1\/users(?:\/[^/]+\/credentials)?$/.test(path))
                                         ) {
                                             browserAuth.limiter.consume(`peer:${peer}`, AUTH_RATE_PEER_LIMIT);
@@ -1225,7 +1296,11 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
                                                 AUTH_RATE_ACCOUNT_LIMIT
                                             );
                                         }
-                                        return await dispatch(req, store.authenticate(token));
+                                        return await dispatch(
+                                            req,
+                                            store.authenticate(token),
+                                            store.credentialId(token)
+                                        );
                                     } catch (error) {
                                         return Response.json(
                                             { error: error instanceof BackendError ? error.code : 'internal' },
@@ -1251,8 +1326,9 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
                         throw new BackendError('invalid');
                     }
                     if (actor.kind === 'admin') {
-                        // Socket identity only: Host and forwarded headers cannot establish local authority.
-                        if (!isLocalPeer(server.requestIP(request)?.address)) throw new BackendError('unauthorized');
+                        // Socket identity only: Host and forwarded headers cannot establish local authority, and proxied requests are never local admin.
+                        if (!isLocalPeer(server.requestIP(request)?.address) || hasForwardedHeaders(request))
+                            throw new BackendError('unauthorized');
                     }
                     if (credentialRoute)
                         browserAuth.limiter.consume(
@@ -1272,7 +1348,7 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
                         if (server.upgrade(request, { data: { machineId: actor.machineId, ready: false } })) return;
                         throw new BackendError('invalid', 'Expected a WebSocket upgrade');
                     }
-                    const answer = await dispatch(request, actor);
+                    const answer = await dispatch(request, actor, store.credentialId(token));
                     // A grant, credential, account or enrollment change closes affected tunnel streams now, not at the next sweep.
                     if (request.method !== 'GET') tunnel.sweep();
                     return answer;

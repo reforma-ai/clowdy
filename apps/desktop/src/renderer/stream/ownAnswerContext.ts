@@ -7,6 +7,9 @@ import type { OwnAnswer } from './ownAnswer';
 export interface QuestionOwnAnswer {
     questionId: string;
     own: OwnAnswer;
+    /** Per-sub-question own answer box for multi-question cards. */
+    forQuestion?: (subQuestionId: string) => OwnAnswer;
+    uploading?: boolean;
     cancel?: () => Promise<void>;
     cancelBlocked?: boolean;
 }

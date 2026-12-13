@@ -157,7 +157,9 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
         const store = new Store(openDatabase(join(config.dataDir, 'clowdy.db')));
         // Before the engines: runs read `config.systemSkillsDir` when they start.
         const skills = new SkillsService(store, config);
-        const agents = options.agents ?? new AgentRegistry({ dataDir: config.dataDir });
+        const agents =
+            options.agents ??
+            new AgentRegistry({ dataDir: config.dataDir, configDir: config.configDir ?? config.dataDir });
         const mcp = new McpService(store, config, agents);
         // Before the engines: the agents of sessions with shell commands get the `clowdy` command on their `PATH`.
         const shim = installShimOrWarn(config.dataDir);
@@ -167,6 +169,7 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
         undo = () => {
             created?.stop();
             skills.stop();
+            mcp.stop();
             store.db.close();
             releaseLock();
         };
@@ -468,6 +471,7 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
                 services.models.stop();
                 services.fs.stop();
                 skills.stop();
+                mcp.stop();
                 backendChatActivity?.stop();
                 spaceSettingsPolicies?.stop();
                 backendWorker?.stop();
@@ -484,6 +488,7 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
         // Before the watchers, so the personal space is watched like any project.
         ensurePersonalProject(store, config);
         skills.watchFolders(listProjects(store.db));
+        mcp.watchFolders(listProjects(store.db));
         // Between `runs.recover()` and `driver.resumeWaiting()`, and before the queues resume: see `recoverWorkflows` for why that order.
         recoverWorkflows({ store, runs, queue, workflows });
         driver.resumeWaiting();

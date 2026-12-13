@@ -44,6 +44,13 @@ const flush = () =>
         await new Promise(resolve => setTimeout(resolve, 0));
     });
 
+function setInput(element: HTMLInputElement | HTMLTextAreaElement, value: string) {
+    const prototype =
+        element instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+    Object.getOwnPropertyDescriptor(prototype, 'value')!.set!.call(element, value);
+    element.dispatchEvent(new Event('input', { bubbles: true }));
+}
+
 const select = async (id: string) => {
     const element = container.querySelector('select')!;
     await act(async () => {
@@ -185,14 +192,6 @@ describe('McpSection', () => {
 
         expect(submit.disabled).toBe(true);
 
-        const setInput = (el: HTMLInputElement | HTMLTextAreaElement, value: string) => {
-            const proto =
-                el instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
-            const setter = Object.getOwnPropertyDescriptor(proto, 'value')?.set;
-            setter?.call(el, value);
-            el.dispatchEvent(new Event('input', { bubbles: true }));
-        };
-
         await act(async () => {
             setInput(nameInput, 'github');
             setInput(commandInput, 'npx');
@@ -211,6 +210,81 @@ describe('McpSection', () => {
         expect(container.textContent).toContain('github');
         expect(container.textContent).toContain('npx -y @modelcontextprotocol/server-github');
         expect(container.textContent).toContain('1 env variable');
+    });
+
+    it('edits and clears an existing bearer token while retaining other headers', async () => {
+        const data = createFixtureData();
+        data.mcpServers = [
+            {
+                id: 'remote',
+                name: 'remote',
+                scope: 'global',
+                transport: 'http',
+                enabled: true,
+                url: 'https://mcp.example.com',
+                headers: { authorization: 'bearer old-token', 'X-Client-Name': 'clowdy' },
+            },
+        ];
+        const base = new FixtureTransport({ data });
+        await open({}, base);
+        await flush();
+        expect(container.textContent).toContain('http + auth');
+        expect(container.textContent).not.toContain('2 headers');
+
+        const edit = async () => {
+            await act(async () =>
+                container.querySelector<HTMLButtonElement>('button[aria-label="Edit remote"]')!.click()
+            );
+            await flush();
+        };
+        const save = async () => {
+            await act(async () => {
+                document.body
+                    .querySelector('form')!
+                    .dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+            });
+            await flush();
+        };
+        const tokenInput = () => document.body.querySelector<HTMLInputElement>('input[aria-label="Bearer token"]')!;
+        const disclosure = () =>
+            [...document.body.querySelectorAll('button')].find(
+                button => button.textContent === 'Edit headers or authorization'
+            )!;
+        const toggleAuthorization = async () => act(async () => disclosure().click());
+
+        await edit();
+        expect(disclosure().getAttribute('aria-expanded')).toBe('true');
+        expect(tokenInput()).not.toBeNull();
+        const headers = document.body.querySelector<HTMLTextAreaElement>('textarea[aria-label="Headers"]')!;
+        const submit = document.body.querySelector<HTMLButtonElement>('button[type="submit"]')!;
+        expect(tokenInput().type).toBe('password');
+        expect(tokenInput().value).toBe('old-token');
+        expect(headers.value).toBe('X-Client-Name: clowdy');
+
+        await act(async () => setInput(headers, 'aUtHoRiZaTiOn: Basic example\nX-Client-Name: clowdy'));
+        expect(submit.disabled).toBe(true);
+        expect(document.body.textContent).toContain('Use either the Bearer token field or an Authorization header');
+
+        await act(async () => {
+            setInput(headers, 'X-Client-Name: clowdy');
+            setInput(tokenInput(), 'new-token');
+        });
+        expect(submit.disabled).toBe(false);
+        await toggleAuthorization();
+        expect(tokenInput()).toBeNull();
+        await save();
+        expect((await base.getMcp()).servers[0]?.headers).toEqual({
+            Authorization: 'Bearer new-token',
+            'X-Client-Name': 'clowdy',
+        });
+
+        await edit();
+        await act(async () => setInput(tokenInput(), ''));
+        await save();
+        expect((await base.getMcp()).servers[0]?.headers).toEqual({ 'X-Client-Name': 'clowdy' });
+        expect(container.textContent).toContain('http');
+        expect(container.textContent).not.toContain('http + auth');
+        expect(container.textContent).not.toContain('1 header');
     });
 
     it('groups provider config files into separate cards by folder for multi-folder spaces', async () => {
@@ -271,5 +345,116 @@ describe('McpSection', () => {
         expect(reformaCard.textContent).not.toContain('Project MCP servers');
         expect(reformaCard.textContent).not.toContain('Folder:');
         expect(pluginsCard.textContent).toContain('Claude Code');
+    });
+
+    it('lets the user open ~/.clowdy/.mcp.json and shows repo .clowdy/.mcp.json servers cleanly', async () => {
+        const openPath = vi.fn(async () => undefined);
+        (window as { desktop?: unknown }).desktop = {
+            getOpenApps: async () => ({
+                editors: [{ id: 'cursor', name: 'Cursor' }],
+                terminals: [],
+                fileManagers: [{ id: 'system', name: 'Finder' }],
+            }),
+            openPath,
+        };
+
+        await open({
+            getMcp: async projectId => {
+                if (projectId === FIXTURE_PROJECT_ID) {
+                    return {
+                        servers: [
+                            {
+                                id: 'mcp_file_repo',
+                                name: 'repo-mcp',
+                                transport: 'stdio',
+                                enabled: true,
+                                command: 'npx',
+                                args: ['repo-mcp'],
+                                scope: 'project',
+                                projectId: FIXTURE_PROJECT_ID,
+                                sourceFile: '/Users/dev/car-rental/.clowdy/.mcp.json',
+                                folderName: 'car-rental',
+                            },
+                        ],
+                        inheritedCount: 0,
+                        providerConfigs: [
+                            {
+                                providerId: 'claude',
+                                providerName: 'Claude Code',
+                                installed: true,
+                                path: '/Users/dev/car-rental/.mcp.json',
+                                exists: true,
+                                folderId: 'fld_car_rental',
+                                folderPath: '/Users/dev/car-rental',
+                                servers: [
+                                    { name: 'playwright', transport: 'stdio', detail: 'npx -y @playwright/mcp' },
+                                    { name: 'supabase', transport: 'http', detail: 'https://mcp.supabase.com' },
+                                ],
+                            },
+                        ],
+                        warnings: [],
+                        configPath: '/Users/dev/.clowdy/.mcp.json',
+                    };
+                }
+                return new FixtureTransport().getMcp(projectId);
+            },
+        });
+        await flush();
+
+        expect(container.textContent).not.toContain('Available to all agent sessions');
+        const openGlobalLink = container.querySelector<HTMLButtonElement>('button[aria-label="Open .mcp.json"]')!;
+        expect(openGlobalLink).not.toBeNull();
+        await act(async () => {
+            openGlobalLink.click();
+        });
+        await flush();
+        expect(openPath).toHaveBeenCalledWith('/Users/dev/.clowdy/.mcp.json', { kind: 'editor', id: 'cursor' });
+
+        await select(FIXTURE_PROJECT_ID);
+        await flush();
+        // The .mcp.json link stays available on Space tabs too without the redundant availability sentence.
+        expect(container.textContent).not.toContain('Available to sessions in');
+        expect(container.querySelector<HTMLButtonElement>('button[aria-label="Open .mcp.json"]')).not.toBeNull();
+        expect(container.textContent).toContain('repo-mcp');
+        expect(container.textContent).toContain('car-rental/.clowdy/.mcp.json');
+        expect(container.textContent).toContain('playwright');
+        expect(container.textContent).toContain('npx');
+        expect(container.textContent).toContain('supabase');
+        expect(container.textContent).toContain('http');
+        const openRepoBtn = container.querySelector<HTMLButtonElement>(
+            'button[aria-label="Open car-rental/.clowdy/.mcp.json"]'
+        )!;
+        await act(async () => {
+            openRepoBtn.click();
+        });
+        expect(openPath).toHaveBeenCalledWith('/Users/dev/car-rental/.clowdy/.mcp.json', {
+            kind: 'editor',
+            id: 'cursor',
+        });
+    });
+
+    it('confirms removal in a modal dialog before deleting an MCP server', async () => {
+        await open();
+        await flush();
+        expect(container.textContent).toContain('filesystem');
+
+        const removeBtn = container.querySelector<HTMLButtonElement>('button[aria-label="Remove filesystem"]')!;
+        await act(async () => {
+            removeBtn.click();
+        });
+        await flush();
+
+        const dialog = document.body.querySelector<HTMLElement>('[role="alertdialog"]')!;
+        expect(dialog).not.toBeNull();
+        expect(dialog.textContent).toContain('Remove "filesystem"?');
+        expect(container.textContent).toContain('filesystem');
+
+        const confirmBtn = [...dialog.querySelectorAll('button')].find(btn => btn.textContent?.trim() === 'Remove')!;
+        await act(async () => {
+            confirmBtn.click();
+        });
+        await flush();
+
+        expect(container.textContent).not.toContain('filesystem');
     });
 });

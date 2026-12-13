@@ -455,24 +455,26 @@ export const DelegationPage = observer(function DelegationPage() {
                                 <Text variant="xs" color="secondary" className={styles.roleSummary} wrap="anywhere">
                                     {roleModelSummary(profile, models.providers)}
                                 </Text>
-                                <Button
-                                    size="sm"
-                                    variant="ghost"
-                                    aria-label={`Configure ${profile.label}`}
-                                    isDisabled={!settings}
-                                    onPress={() => {
-                                        setModelsChanged(false);
-                                        setEditing(profile);
-                                    }}
-                                >
-                                    <Sliders aria-hidden="true" />
-                                    Configure
-                                </Button>
+                                <SettingsLayout.RowActions>
+                                    <Button
+                                        size="sm"
+                                        variant="ghost"
+                                        aria-label={`Configure ${profile.label}`}
+                                        isDisabled={!settings}
+                                        onPress={() => {
+                                            setModelsChanged(false);
+                                            setEditing(profile);
+                                        }}
+                                    >
+                                        <Sliders aria-hidden="true" />
+                                        Configure
+                                    </Button>
+                                </SettingsLayout.RowActions>
                             </SettingsLayout.Row>
                         );
                     })}
                 </SettingsLayout.Card>
-                <Box direction="row" align="center" gap="sm">
+                <SettingsLayout.ListActions>
                     <Button
                         size="sm"
                         isDisabled={!settings}
@@ -493,7 +495,7 @@ export const DelegationPage = observer(function DelegationPage() {
                             Restore default roles
                         </Button>
                     )}
-                </Box>
+                </SettingsLayout.ListActions>
             </SettingsLayout.Section>
             <SettingsLayout.Section title="Delegation limits">
                 <SettingsLayout.Card divided>
@@ -502,12 +504,12 @@ export const DelegationPage = observer(function DelegationPage() {
                             key={key}
                             title={title}
                             description={description}
+                            controlWidth
                             footer={savingLimits.has(key) ? 'Saving…' : undefined}
                         >
                             <Input
                                 type="number"
                                 size="sm"
-                                className={styles.limitInput}
                                 minValue={1}
                                 maxValue={Number.MAX_SAFE_INTEGER}
                                 aria-label={title}
@@ -520,12 +522,12 @@ export const DelegationPage = observer(function DelegationPage() {
                     <SettingsLayout.Row
                         title="Concurrent workers"
                         description="Workers each new workflow can run at once"
+                        controlWidth
                         footer={savingWorkflowLimit ? 'Saving…' : undefined}
                     >
                         <Input
                             type="number"
                             size="sm"
-                            className={styles.limitInput}
                             minValue={1}
                             maxValue={64}
                             aria-label="Concurrent workers"
@@ -551,13 +553,13 @@ export const DelegationPage = observer(function DelegationPage() {
                         />
                     </SettingsLayout.Row>
                     <SettingsLayout.Row
+                        controlWidth
                         title="Reduce usage at"
                         description="Choose models less often as their provider quota fills up"
                     >
                         <Input
                             type="number"
                             size="sm"
-                            className={styles.limitInput}
                             minValue={0}
                             maxValue={(settings?.stopUsageAt ?? 100) - 1}
                             suffix="%"
@@ -575,13 +577,13 @@ export const DelegationPage = observer(function DelegationPage() {
                         />
                     </SettingsLayout.Row>
                     <SettingsLayout.Row
+                        controlWidth
                         title="Stop usage at"
                         description="Do not choose a model whose provider quota reaches this level"
                     >
                         <Input
                             type="number"
                             size="sm"
-                            className={styles.limitInput}
                             minValue={(settings?.reduceUsageAt ?? 80) + 1}
                             maxValue={100}
                             suffix="%"
@@ -662,11 +664,8 @@ export const DelegationPage = observer(function DelegationPage() {
                                             Remove
                                         </ConfirmButton>
                                     )}
-                                <Button variant="bordered" onPress={() => setEditing(undefined)}>
-                                    Cancel
-                                </Button>
                                 <Button
-                                    color="primary"
+                                    color="contrast"
                                     isDisabled={!editing.label.trim()}
                                     onPress={() => {
                                         const legacy = isLegacyDelegationRole(editing.id) ? editing.id : undefined;

@@ -105,14 +105,14 @@ function SpaceBackendForm({ store, projectId }: SpaceBackendDialogProps) {
             description="Existing tasks stay on their current backend"
             onSubmit={() => void submit()}
             actions={
-                <Button type="submit" color="primary" fullWidth isPending={isPending} isDisabled={!connection}>
+                <Button type="submit" color="contrast" fullWidth isPending={isPending} isDisabled={!connection}>
                     Use this backend
                 </Button>
             }
         >
             {connections.length === 0 ? (
                 <Text variant="sm" color="secondary">
-                    Connect a backend in Settings &gt; Backends first
+                    Sign in or connect in Settings &gt; Clowdy Cloud first
                 </Text>
             ) : (
                 <>

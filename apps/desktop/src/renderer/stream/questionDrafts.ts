@@ -1,9 +1,9 @@
 /** What was picked and typed in the form of a question and not sent. */
 export interface QuestionDraft {
-    /** The id of the option picked, or the row of the person's own words. */
-    selected: string;
-    /** The person's own words, as typed. */
-    custom: string;
+    /** Selected option ids (or `~custom`) per sub-question id. */
+    selectedByQuestion: Record<string, string[]>;
+    /** The person's own words per sub-question id, as typed in plain-textarea mode. */
+    customByQuestion: Record<string, string>;
 }
 
 /**

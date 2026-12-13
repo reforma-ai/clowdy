@@ -11,18 +11,17 @@ const ENVIRONMENT = {
 };
 
 describe('parseRemoteState', () => {
-    test('keeps an installation in progress when a window reloads', () => {
+    test('keeps an installation in progress across state updates', () => {
         const state = {
             environments: [ENVIRONMENT],
-            activeId: ENVIRONMENT.id,
-            status: { state: 'failed', failure: 'no-daemon', message: '' },
+            statuses: { [ENVIRONMENT.id]: { state: 'failed', failure: 'no-daemon', message: '' } },
             installingId: ENVIRONMENT.id,
         };
         expect(parseRemoteState(state)).toEqual(state);
         expect(parseRemoteState({ ...state, installingId: 5 })).toBeUndefined();
     });
     test('keeps installation outcomes and rejects an unknown outcome', () => {
-        const state = { environments: [], activeId: null, status: { state: 'idle' }, installations: { op: 'failed' } };
+        const state = { environments: [], statuses: {}, installations: { op: 'failed' } };
         expect(parseRemoteState(state)).toEqual(state);
         expect(parseRemoteState({ ...state, installations: { op: 'other' } })).toBeUndefined();
     });
@@ -35,7 +34,7 @@ describe('parseRemoteState', () => {
         { state: 'reconnecting', since: 1, reason: 'Dropped' },
         { state: 'failed', failure: 'auth', message: 'Refused' },
     ])('takes the status %j as it is', status => {
-        const state = { environments: [ENVIRONMENT], activeId: ENVIRONMENT.id, status };
+        const state = { environments: [ENVIRONMENT], statuses: { [ENVIRONMENT.id]: status } };
 
         expect(parseRemoteState(state)).toEqual(state);
     });
@@ -43,13 +42,12 @@ describe('parseRemoteState', () => {
     test('leaves out fields the contract does not have, so nothing extra reaches the page', () => {
         const parsed = parseRemoteState({
             environments: [{ ...ENVIRONMENT, token: 'secret' }],
-            activeId: null,
-            status: { state: 'idle', extra: true },
+            statuses: { [ENVIRONMENT.id]: { state: 'idle', extra: true } },
             token: 'secret',
         });
 
         expect(JSON.stringify(parsed)).not.toContain('secret');
-        expect(parsed?.status).toEqual({ state: 'idle' });
+        expect(parsed?.statuses[ENVIRONMENT.id]).toEqual({ state: 'idle' });
     });
 
     test('preserves direct connection type while withholding the credential', () => {
@@ -62,8 +60,7 @@ describe('parseRemoteState', () => {
         };
         const state = {
             environments: [{ ...environment, token: 'secret' }],
-            activeId: null,
-            status: { state: 'idle' },
+            statuses: {},
         };
 
         expect(parseRemoteState(state)).toEqual({ ...state, environments: [environment] });
@@ -73,12 +70,12 @@ describe('parseRemoteState', () => {
         null,
         'x',
         {},
-        { environments: [], activeId: null },
-        { environments: [], activeId: null, status: { state: 'nope' } },
-        { environments: [], activeId: null, status: { state: 'failed', failure: 'made-up', message: 'x' } },
-        { environments: [], activeId: null, status: { state: 'connected', serverVersion: 1, protocol: 1 } },
-        { environments: [{ id: 5 }], activeId: null, status: { state: 'idle' } },
-        { environments: [ENVIRONMENT], activeId: 7, status: { state: 'idle' } },
+        { environments: [] },
+        { environments: [], statuses: { env_a: { state: 'nope' } } },
+        { environments: [], statuses: { env_a: { state: 'failed', failure: 'made-up', message: 'x' } } },
+        { environments: [], statuses: { env_a: { state: 'connected', serverVersion: 1, protocol: 1 } } },
+        { environments: [{ id: 5 }], statuses: {} },
+        { environments: [ENVIRONMENT], statuses: 'bad' },
     ])('refuses %j', value => {
         expect(parseRemoteState(value)).toBeUndefined();
     });

@@ -1,5 +1,4 @@
 import { Button } from '@clowdy/components/Button';
-import { PanelEmptyState } from '@clowdy/components/Panel';
 import { SettingsLayout } from '@clowdy/components/SettingsLayout';
 import { SortableList } from '@clowdy/components/SortableList';
 import { Text } from '@clowdy/components/Text';
@@ -29,12 +28,11 @@ import { useProjectsInfo } from './useProjectsInfo';
 export function ProjectsPage() {
     const root = useRootStore();
     const { info, failed } = useProjectsInfo();
-    const selected = root.ui.settingsProjectId
-        ? root.projects.find(project => project.id === root.ui.settingsProjectId)
-        : undefined;
+    const selected = root.ui.settingsProjectId ? root.projectById(root.ui.settingsProjectId) : undefined;
     const shared = root.sharedSpaces.find(choice => keyOf(choice) === root.ui.settingsProjectId);
     const personal = root.projects.find(project => project.personal);
     const own = useMemo(() => root.projects.filter(project => !project.personal), [root.projects]);
+    const extraEnrolled = root.extraEnrolledProjects ?? [];
 
     const note = selected && projectNote(selected, info.get(selected.id));
 
@@ -68,11 +66,9 @@ export function ProjectsPage() {
                     )}
 
                     {own.length === 0 ? (
+                        !personal &&
                         root.sharedSpaces.length === 0 && (
-                            <PanelEmptyState
-                                fill={false}
-                                label="No spaces yet. Add the folders you work in, or start one in a new folder."
-                            />
+                            <SettingsLayout.EmptyCard label="No spaces yet" action={<AddProjectButton />} />
                         )
                     ) : (
                         <SortableList
@@ -95,6 +91,17 @@ export function ProjectsPage() {
                             )}
                         </SortableList>
                     )}
+                    {extraEnrolled.map(project => (
+                        <ProjectRow
+                            key={project.id}
+                            project={project}
+                            info={info.get(project.id)}
+                            slot={slotOfProject(root.navigationProjects, project)}
+                            onManage={() => root.ui.openProjectSettings(project.id)}
+                            onOpen={() => openProject(root, project)}
+                            onRemove={() => removeProject(root, project, info.get(project.id))}
+                        />
+                    ))}
                     {root.sharedSpaces.map(choice => (
                         <CardRow
                             key={keyOf(choice)}

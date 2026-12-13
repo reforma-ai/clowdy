@@ -15,15 +15,8 @@ import { FixtureTransport } from '../../daemon/fixtureTransport';
 import { overrideTransport } from '../../daemon/testing';
 import { RootStore, RootStoreProvider } from '../../stores';
 import { openInFiles } from '../files/openInFiles';
-import { remoteEnvironments } from '../remote/remoteStore';
 import { SERVER_CAPTIONS, SERVER_CHANGED_NOTE, SERVER_CONTROL_GLYPH } from '../servers/serverRows';
-import {
-    SERVERS_EXTERNAL_NOTE,
-    SERVERS_POLL_MS,
-    SERVERS_REMOTE_NOTE,
-    SERVERS_STALE_NOTE,
-    serversOf,
-} from '../servers/serversStore';
+import { SERVERS_EXTERNAL_NOTE, SERVERS_POLL_MS, SERVERS_STALE_NOTE, serversOf } from '../servers/serversStore';
 import { chatPlace } from '../sidePanel/currentPlace';
 import { SummaryServers } from './SummaryServers';
 import { ComposerBannerVariantContext } from './summaryContext';
@@ -121,7 +114,6 @@ afterEach(() => {
     container.remove();
     serversOf(transport).dispose();
     root.dispose();
-    remoteEnvironments.state = undefined;
     window.desktop = undefined;
     vi.useRealTimers();
     vi.restoreAllMocks();
@@ -165,22 +157,6 @@ describe('what the group draws', () => {
         await draw();
 
         expect(group()).toBeNull();
-    });
-
-    it('says in one phrase that commands and links are not available on a remote host, with no row, no control and no read', async () => {
-        await setup();
-        remoteEnvironments.state = { activeId: 'server', environments: [], status: { state: 'idle' } };
-        const read = vi.spyOn(transport, 'listServers');
-
-        await draw();
-        await advance(SERVERS_POLL_MS * 3);
-
-        expect({
-            text: group()?.textContent,
-            rows: rows().length,
-            buttons: container.querySelectorAll('button').length,
-            read: read.mock.calls.length,
-        }).toEqual({ text: `Commands and links${SERVERS_REMOTE_NOTE}`, rows: 0, buttons: 0, read: 0 });
     });
 
     it('offers Stop, and no Play, for a server that is starting', async () => {

@@ -4,30 +4,29 @@ import { Menu } from '@clowdy/components/List';
 import { Modal } from '@clowdy/components/Modal';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { FixtureTransport } from '../../daemon/fixtureTransport';
+import { PlaceTransportProvider } from '../../daemon/usePlaceTransport';
 import { openAddFolderDialog } from '../../shell/AddFolderDialog';
 import { openCloneRepository } from '../../shell/CloneRepositoryForm';
 import { FolderList } from '../../shell/FolderList';
-import { Unreachable } from '../../shell/Unreachable';
-import { RootStore, RootStoreProvider } from '../../stores';
 import { pasteFiles } from '../chats/pastedFiles';
 import { clipboardOf } from '../files/systemClipboard';
 import { LocalProgramsItem, OpenInSubmenu, useOpenApps } from '../openWith';
-import { FilesPage } from '../settings/FilesPage';
 import { locateFolderByDialog } from '../settings/projects/projectActions';
-import { remoteEnvironments } from './remoteStore';
 import { localOnlyHint } from './remoteView';
-import { buttonNamed, mockBridge, press, settle, stateOf, type, watching } from './testing';
+import { buttonNamed, press, settle, type, watching } from './testing';
 import { nativeFolderDialog, remoteMode, useRemoteMode } from './useRemoteMode';
 
 import type { Project, ProjectFolder } from '@clowdy/protocol';
 import type { DesktopBridge, OpenApps } from '../../../shared/bridge';
+import type { RootStore } from '../../stores';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
-const connected = stateOf('env_build', { state: 'connected', serverVersion: '0.1.0', protocol: 4 });
+const remoteTransport = Object.assign(new FixtureTransport(), { isLocal: false });
+const localTransport = new FixtureTransport();
 
 const APPS: OpenApps = {
     editors: [{ id: 'cursor', name: 'Cursor' }],
@@ -35,7 +34,6 @@ const APPS: OpenApps = {
     fileManagers: [{ id: 'finder', name: 'Finder' }],
 };
 
-/** The window of the desktop app on this Mac: every call that touches this computer is a spy. */
 function desktop(overrides: Partial<DesktopBridge> = {}) {
     const bridge = {
         platform: 'darwin',
@@ -53,13 +51,6 @@ function desktop(overrides: Partial<DesktopBridge> = {}) {
     return bridge;
 }
 
-const onRemote = () => act(() => remoteEnvironments.apply(connected));
-const onThisComputer = () => act(() => remoteEnvironments.apply(stateOf(null)));
-
-beforeEach(() => {
-    onThisComputer();
-});
-
 afterEach(async () => {
     for (const modal of [...Modal.opened].reverse()) await act(async () => modal.close(false));
     vi.restoreAllMocks();
@@ -68,23 +59,23 @@ afterEach(async () => {
 });
 
 describe('useRemoteMode', () => {
-    it('says where the daemon is, and names the environment', () => {
-        expect(remoteMode()).toEqual({ remote: false, environmentName: undefined });
-
-        onRemote();
-
-        expect(remoteMode()).toEqual({ remote: true, environmentName: 'Build server' });
+    it('reads locality strictly from the given transport', () => {
+        expect(remoteMode()).toEqual({ remote: false });
+        expect(remoteMode(localTransport)).toEqual({ remote: false });
+        expect(remoteMode(remoteTransport)).toEqual({ remote: true });
     });
 
-    it('draws a component again when the environment changes', async () => {
-        const Probe = watching(() => <span>{useRemoteMode().remote ? 'remote' : 'local'}</span>);
+    it('reflects the bound place transport', () => {
+        const Probe = watching(({ transport }: { transport?: typeof remoteTransport }) => (
+            <span>{useRemoteMode(transport).remote ? 'remote' : 'local'}</span>
+        ));
         const container = document.body.appendChild(document.createElement('div'));
         const root = createRoot(container);
 
-        act(() => root.render(<Probe />));
+        act(() => root.render(<Probe transport={localTransport} />));
         expect(container.textContent).toBe('local');
 
-        onRemote();
+        act(() => root.render(<Probe transport={remoteTransport} />));
         expect(container.textContent).toBe('remote');
 
         act(() => root.unmount());
@@ -92,25 +83,21 @@ describe('useRemoteMode', () => {
 });
 
 describe('the system folder dialog', () => {
-    it('is the bridge dialog on this computer, and none on a remote environment or outside the desktop app', () => {
+    it('is the bridge dialog on this computer, and none on a remote transport or outside the desktop app', () => {
         expect(nativeFolderDialog()).toBeUndefined();
 
         const bridge = desktop();
 
-        expect(nativeFolderDialog()).toBe(bridge.chooseDirectories);
-
-        onRemote();
-
-        expect(nativeFolderDialog()).toBeUndefined();
+        expect(nativeFolderDialog(localTransport)).toBe(bridge.chooseDirectories);
+        expect(nativeFolderDialog(remoteTransport)).toBeUndefined();
     });
 
-    it('is not asked to locate a folder of the server', async () => {
+    it('is not asked to locate a folder of a remote project', async () => {
         const bridge = desktop();
-
-        onRemote();
+        const root = { transportFor: () => remoteTransport } as unknown as RootStore;
 
         const done = await locateFolderByDialog(
-            {} as RootStore,
+            root,
             { id: 'p1' } as Project,
             { id: 'f1', path: '/srv/app' } as ProjectFolder
         );
@@ -120,28 +107,24 @@ describe('the system folder dialog', () => {
     });
 });
 
-describe('Add to space on a remote environment', () => {
-    const open = async (onAdd = vi.fn()) => {
+describe('Add to space on a remote transport', () => {
+    const open = async (transport = localTransport, onAdd = vi.fn()) => {
         const create = Modal.create.bind(Modal);
 
         vi.spyOn(Modal, 'create').mockImplementation(options => create({ ...options, animate: false }));
-        act(() => openAddFolderDialog(new FixtureTransport(), onAdd));
+        act(() => openAddFolderDialog(transport, onAdd));
         await settle();
 
         return onAdd;
     };
 
-    it('starts with the path of a folder on the server, and never opens the system dialog', async () => {
+    it('starts with the path of a folder on the remote host, and never opens the system dialog', async () => {
         const bridge = desktop();
-
-        onRemote();
-
-        const onAdd = await open();
-        const field = document.body.querySelector<HTMLInputElement>('input[aria-label="Folder path on Build server"]')!;
+        const onAdd = await open(remoteTransport);
+        const field = document.body.querySelector<HTMLInputElement>('input[aria-label="Remote folder path"]')!;
 
         expect(field).not.toBeNull();
         expect(buttonNamed(document.body, 'Add folders…')).toBeUndefined();
-        // The other way of making a project there stays.
         expect(buttonNamed(document.body, 'Clone repository…')).toBeDefined();
 
         await type(field, '/home/deploy/app/');
@@ -154,35 +137,34 @@ describe('Add to space on a remote environment', () => {
 
     it('keeps the system dialog on this computer', async () => {
         desktop();
-        await open();
+        await open(localTransport);
 
         expect(buttonNamed(document.body, 'Add folders…')).toBeDefined();
         expect(document.body.querySelector('input[aria-label^="Folder path"]')).toBeNull();
     });
 });
 
-describe('the folder list on a remote environment', () => {
-    const list = () => (
+describe('the folder list on a remote transport', () => {
+    const list = (transport = localTransport) => (
         <FolderList
             items={[]}
             getKey={item => String(item)}
             getPath={item => String(item)}
             getName={item => String(item)}
             onAdd={() => undefined}
-            transport={new FixtureTransport()}
+            transport={transport}
         />
     );
 
-    it('asks for a typed path and clones, with no Add folders button that would pick a folder of this computer', async () => {
+    it('asks for a typed path and clones, with no Add folders button that would pick a folder of this computer', () => {
         desktop();
-        onRemote();
 
         const container = document.body.appendChild(document.createElement('div'));
         const root = createRoot(container);
 
-        act(() => root.render(list()));
+        act(() => root.render(list(remoteTransport)));
 
-        expect(container.querySelector('input[aria-label="Folder path on Build server"]')).not.toBeNull();
+        expect(container.querySelector('input[aria-label="Remote folder path"]')).not.toBeNull();
         expect(container.textContent).not.toContain('Add folders…');
         expect(container.textContent).toContain('Clone repository…');
 
@@ -195,7 +177,7 @@ describe('the folder list on a remote environment', () => {
         const container = document.body.appendChild(document.createElement('div'));
         const root = createRoot(container);
 
-        act(() => root.render(list()));
+        act(() => root.render(list(localTransport)));
 
         expect(container.textContent).toContain('Add folders…');
 
@@ -203,22 +185,20 @@ describe('the folder list on a remote environment', () => {
     });
 });
 
-describe('Clone repository on a remote environment', () => {
+describe('Clone repository on a remote transport', () => {
     it('has no Choose folder button, so the folder is typed and stays on the server', async () => {
         const create = Modal.create.bind(Modal);
 
         vi.spyOn(Modal, 'create').mockImplementation(options => create({ ...options, animate: false }));
         desktop();
 
-        onThisComputer();
-        act(() => openCloneRepository({ transport: new FixtureTransport(), onClone: vi.fn() }));
+        act(() => openCloneRepository({ transport: localTransport, onClone: vi.fn() }));
         await settle();
         expect(buttonNamed(document.body, 'Choose folder…')).toBeDefined();
 
         for (const modal of [...Modal.opened]) await act(async () => modal.close(false));
 
-        onRemote();
-        act(() => openCloneRepository({ transport: new FixtureTransport(), onClone: vi.fn() }));
+        act(() => openCloneRepository({ transport: remoteTransport, onClone: vi.fn() }));
         await settle();
 
         expect(buttonNamed(document.body, 'Choose folder…')).toBeUndefined();
@@ -233,40 +213,37 @@ describe('the programs that open a folder', () => {
         return <span>{[...apps.editors, ...apps.terminals, ...apps.fileManagers].map(app => app.name).join(',')}</span>;
     }
 
-    it('are the ones this computer has, and none (not even asked for) on a remote environment', async () => {
+    it('are read on local transports and omitted on remote transports', async () => {
         const bridge = desktop();
         const container = document.body.appendChild(document.createElement('div'));
         const root = createRoot(container);
         const Watched = watching(Programs);
 
-        act(() => root.render(<Watched />));
+        act(() =>
+            root.render(
+                <PlaceTransportProvider value={localTransport}>
+                    <Watched />
+                </PlaceTransportProvider>
+            )
+        );
         await settle();
         expect(container.textContent).toBe('Cursor,Ghostty,Finder');
 
         bridge.getOpenApps.mockClear();
-        onRemote();
+        const remoteRoot = createRoot(container);
+        act(() =>
+            remoteRoot.render(
+                <PlaceTransportProvider value={remoteTransport}>
+                    <Watched />
+                </PlaceTransportProvider>
+            )
+        );
         await settle();
 
         expect(container.textContent).toBe('');
-
-        act(() => root.unmount());
-    });
-
-    it('are not asked for at all when the window starts on a remote environment', async () => {
-        const bridge = desktop();
-
-        onRemote();
-
-        const container = document.body.appendChild(document.createElement('div'));
-        const root = createRoot(container);
-        const Watched = watching(Programs);
-
-        act(() => root.render(<Watched />));
-        await settle();
-
         expect(bridge.getOpenApps).not.toHaveBeenCalled();
 
-        act(() => root.unmount());
+        act(() => remoteRoot.unmount());
     });
 
     it('are replaced in the menus by one item that is off and says why', async () => {
@@ -278,16 +255,26 @@ describe('the programs that open a folder', () => {
         const container = document.body.appendChild(document.createElement('div'));
         const root = createRoot(container);
 
-        act(() => root.render(<Submenu />));
+        act(() =>
+            root.render(
+                <PlaceTransportProvider value={localTransport}>
+                    <Submenu />
+                </PlaceTransportProvider>
+            )
+        );
         await settle();
         expect(container.querySelector('[role="menuitem"]')).toBeNull();
 
         act(() => root.unmount());
-        onRemote();
 
         const remote = createRoot(container);
-
-        act(() => remote.render(<Submenu />));
+        act(() =>
+            remote.render(
+                <PlaceTransportProvider value={remoteTransport}>
+                    <Submenu />
+                </PlaceTransportProvider>
+            )
+        );
         await settle();
 
         const item = container.querySelector('[role="menuitem"]') as HTMLElement;
@@ -311,18 +298,15 @@ describe('the hint of an action that is for this computer', () => {
     });
 });
 
-describe('the file clipboard on a remote environment', () => {
-    it('is the system one on this computer and none on a remote environment, where the tree copies through the daemon', () => {
+describe('the file clipboard on a remote transport', () => {
+    it('is the system one on this computer and none on a remote transport', () => {
         desktop();
 
-        expect(clipboardOf('/Users/dev/web')).toBeDefined();
-
-        onRemote();
-
-        expect(clipboardOf('/srv/web')).toBeUndefined();
+        expect(clipboardOf('/Users/dev/web', localTransport)).toBeDefined();
+        expect(clipboardOf('/srv/web', remoteTransport)).toBeUndefined();
     });
 
-    it('is not read when files are pasted into the message: every file is attached', async () => {
+    it('is not read when files are pasted into the message on a remote transport', async () => {
         const inside = new File(['x'], 'a.ts');
         const bridge = desktop({
             readClipboardFiles: vi.fn(async () => [{ path: '/srv/web/a.ts', name: 'a.ts', kind: 'file' as const }]),
@@ -331,89 +315,15 @@ describe('the file clipboard on a remote environment', () => {
         const attach = vi.fn();
         const folders = [{ id: 'f1', path: '/srv/web' }] as ProjectFolder[];
 
-        onRemote();
-        await pasteFiles([inside], { folders, mention, attach });
+        await pasteFiles([inside], { folders, transport: remoteTransport, mention, attach });
 
         expect(bridge.readClipboardFiles).not.toHaveBeenCalled();
         expect(mention).not.toHaveBeenCalled();
         expect(attach).toHaveBeenCalledExactlyOnceWith([inside]);
 
-        onThisComputer();
-        await pasteFiles([inside], { folders, mention, attach });
+        await pasteFiles([inside], { folders, transport: localTransport, mention, attach });
 
         expect(bridge.readClipboardFiles).toHaveBeenCalledOnce();
         expect(mention).toHaveBeenCalledOnce();
-    });
-});
-
-describe('Settings > Files on a remote environment', () => {
-    it('says the programs are off while the window works on the server', async () => {
-        desktop();
-        onRemote();
-
-        const container = document.body.appendChild(document.createElement('div'));
-        const root = createRoot(container);
-        const Page = watching(FilesPage);
-
-        act(() => root.render(<Page />));
-        await settle();
-
-        expect(container.textContent).toContain('Off while you work on Build server');
-        expect(container.textContent).toContain('Not available');
-        expect(container.textContent).not.toContain('None found');
-
-        act(() => root.unmount());
-    });
-});
-
-describe('the page that cannot reach the daemon', () => {
-    const draw = async () => {
-        const store = new RootStore(new FixtureTransport(), { storage: undefined });
-        const container = document.body.appendChild(document.createElement('div'));
-        const root = createRoot(container);
-        const Page = watching(Unreachable);
-
-        act(() =>
-            root.render(
-                <RootStoreProvider value={store}>
-                    <Page message="connect ECONNREFUSED" onRetry={() => undefined} />
-                </RootStoreProvider>
-            )
-        );
-        await settle();
-
-        return { container, store, root };
-    };
-
-    it('is the local one on this computer', async () => {
-        const { container, root } = await draw();
-
-        expect(container.textContent).toContain('Cannot reach the daemon');
-        expect(buttonNamed(container, 'Use This Mac')).toBeUndefined();
-
-        act(() => root.unmount());
-    });
-
-    it('names the server on a remote environment and offers the way back to this computer', async () => {
-        const bridge = mockBridge(connected);
-
-        remoteEnvironments.start(bridge);
-        await settle();
-
-        const { container, store, root } = await draw();
-
-        expect(container.textContent).toContain('Cannot reach Build server');
-        expect(container.textContent).toContain('go back to this Mac');
-
-        await press(buttonNamed(container, 'Use This Mac'));
-
-        expect(bridge.disconnect).toHaveBeenCalledOnce();
-
-        await press(buttonNamed(container, 'Open environments'));
-
-        expect(store.ui.settingsPage).toBe('machines');
-
-        act(() => root.unmount());
-        remoteEnvironments.start(undefined);
     });
 });

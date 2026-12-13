@@ -1,23 +1,18 @@
-import { remoteEnvironments } from './remoteStore';
-
 import type { Transport } from '../../daemon/transport';
 
 export interface RemoteMode {
-    /** The active daemon works on another machine: its paths and host programs are not this computer's. */
+    /** The bound daemon runs on another machine: its paths and host programs are not this computer's. */
     remote: boolean;
-    /** The remote environment's name when connected through an SSH environment. */
-    environmentName: string | undefined;
 }
 
 /** Whether a transport points to another machine rather than this computer's local daemon. */
 export function isRemoteDaemon(transport?: Pick<Transport, 'isLocal'>): boolean {
-    return transport?.isLocal === false || remoteEnvironments.remote;
+    return transport?.isLocal === false;
 }
 
-/** Where the active or given transport runs, combining per-transport locality with any active window SSH mode. */
+/** Where the given transport runs based on its locality. */
 export function remoteMode(transport?: Pick<Transport, 'isLocal'>): RemoteMode {
-    const remote = isRemoteDaemon(transport);
-    return { remote, environmentName: transport?.isLocal === false ? undefined : remoteEnvironments.environmentName };
+    return { remote: isRemoteDaemon(transport) };
 }
 
 /**

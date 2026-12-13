@@ -3,29 +3,42 @@ import { Checkbox } from '@clowdy/components/Checkbox';
 import { For } from '@clowdy/components/For';
 import { Menu, MenuItem, MenuTrigger } from '@clowdy/components/List';
 import { Popover, PopoverScroll, useContextMenu } from '@clowdy/components/Popover';
+import { SettingsLayout } from '@clowdy/components/SettingsLayout';
 import { Show } from '@clowdy/components/Show';
 import { Badge } from '@clowdy/components/Tag';
 import { Text } from '@clowdy/components/Text';
 import { Tooltip } from '@clowdy/components/Tooltip';
-import { Folder, Merge, MergeCancel, More, NewChat, Plus, Version } from '@clowdy/icons/14';
-import { useId, useState } from 'react';
+import { Merge, MergeCancel, More, Plus, Settings, Split, Version } from '@clowdy/icons/14';
+import { observer } from 'mobx-react-lite';
+import { useCallback, useId, useRef, useState } from 'react';
 
 import { useOptionalPlaceTransport } from '../../daemon/usePlaceTransport';
 import { tildePath } from '../../shared/displayPath';
 import { homeFolder } from '../../shared/homeFolder';
+import { ProjectProvider, ProjectUiProvider, useRootStore } from '../../stores';
+import { ArchiveList } from '../agents/ArchiveButton';
 import { worktreeLabel } from '../agents/workspaceChoice';
 import { canRemove } from './confirmTidyWorktrees';
 import styles from './ManageWorktrees.module.css';
 import { WorktreeMenu } from './WorktreeMenu';
 import { changesLabel, worktreeMark } from './worktreeView';
 
-import type { FolderWorktrees, ProjectFolder, ProjectId, WorktreeChat, WorktreeInfo } from '@clowdy/protocol';
+import type {
+    Chat,
+    ChatId,
+    FolderWorktrees,
+    ProjectFolder,
+    ProjectId,
+    WorktreeChat,
+    WorktreeInfo,
+} from '@clowdy/protocol';
+import type { ReactNode } from 'react';
 
 /** What a row asks its dialog to do: the dialog closes itself for the ones that leave it. */
 export interface WorktreeRowActions {
     /** A new-chat draft in the worktree, or in the folder's own checkout for the first row of a group. */
     onNewChat: (folder: ProjectFolder, worktree: WorktreeInfo) => void;
-    onOpenChat: (chat: WorktreeChat) => void;
+    onOpenChat: (chatId: ChatId) => void;
     /** Remove: asks first, and what it asks follows the worktree. Never called for the folder's own checkout, or while the daemon gives a reason against it (`blocked`). */
     onRemove: (group: FolderWorktrees, worktree: WorktreeInfo) => void;
 }
@@ -37,44 +50,30 @@ interface WorktreeSelection {
 
 interface WorktreeRowProps extends WorktreeRowActions {
     selection?: WorktreeSelection;
+    setupAction?: ReactNode;
     projectId: ProjectId;
     group: FolderWorktrees;
     folder: ProjectFolder;
     worktree: WorktreeInfo;
 }
 
-function chatCount(chats: WorktreeChat[]): string {
-    const archived = chats.filter(chat => chat.archived).length;
-    const active = chats.length - archived;
-    return [
-        active && `${active} ${active === 1 ? 'chat' : 'chats'}`,
-        archived && `${archived} archived ${archived === 1 ? 'chat' : 'chats'}`,
-    ]
-        .filter(Boolean)
-        .join(' + ');
-}
-
-function WorktreeChats({ chats, onOpenChat }: { chats: WorktreeChat[]; onOpenChat: (chat: WorktreeChat) => void }) {
+function WorktreeChats({ chats, onOpenChat }: { chats: WorktreeChat[]; onOpenChat: (chatId: ChatId) => void }) {
     return (
         <MenuTrigger>
             <Button variant="inline" className={styles.chatCount}>
-                {chatCount(chats)}
+                {chats.length} {chats.length === 1 ? 'chat' : 'chats'}
             </Button>
             <Popover placement="bottom start" spacing="xs" width={280}>
                 <PopoverScroll maxHeight={280}>
-                    <Menu aria-label="Chats in this worktree" size="sm">
+                    <Menu aria-label="Active chats in this worktree" size="sm">
                         <For each={chats}>
                             {chat => (
                                 <MenuItem
                                     key={chat.id}
                                     id={chat.id}
-                                    textValue={chat.title}
-                                    description={chat.archived ? 'Archived' : undefined}
-                                    stacked={chat.archived}
-                                    onAction={() => onOpenChat(chat)}
-                                >
-                                    {chat.title}
-                                </MenuItem>
+                                    text={chat.title}
+                                    onAction={() => onOpenChat(chat.id)}
+                                />
                             )}
                         </For>
                     </Menu>
@@ -84,17 +83,66 @@ function WorktreeChats({ chats, onOpenChat }: { chats: WorktreeChat[]; onOpenCha
     );
 }
 
+const WorktreeArchive = observer(function WorktreeArchive({
+    projectId,
+    chats,
+    onClose,
+    onOpenChat,
+}: {
+    projectId: ProjectId;
+    chats: WorktreeChat[];
+    onClose: () => void;
+    onOpenChat: (chatId: ChatId) => void;
+}) {
+    const root = useRootStore();
+    const project = root.projectState(projectId);
+    if (!project || project.status === 'failed') {
+        return (
+            <div className={styles.archiveNotice}>
+                <Text variant="sm" color="secondary" role="status">
+                    Couldn't load archived chats
+                </Text>
+                {project && (
+                    <Button variant="inline" size="xs" onPress={() => void project.load()}>
+                        Try again
+                    </Button>
+                )}
+            </div>
+        );
+    }
+    if (project.status === 'loading') {
+        return (
+            <Text variant="sm" color="secondary" className={styles.archiveNotice} role="status">
+                Loading archived chats…
+            </Text>
+        );
+    }
+    const ids = new Set(chats.map(chat => chat.id));
+    const archived = project.chatList.filter(
+        (chat): chat is Chat & { archivedAt: number } => ids.has(chat.id) && chat.archivedAt !== undefined
+    );
+    return (
+        <ProjectProvider value={project}>
+            <ProjectUiProvider value={root.projectUi(projectId)}>
+                <ArchiveList chats={archived} onClose={onClose} onOpenChat={onOpenChat} showContext />
+            </ProjectUiProvider>
+        </ProjectProvider>
+    );
+});
+
 /** Branch and facts shared by both modes. */
 function WorktreeRowSummary({
     worktree,
     onOpenChat,
 }: {
     worktree: WorktreeInfo;
-    onOpenChat: (chat: WorktreeChat) => void;
+    onOpenChat: (chatId: ChatId) => void;
 }) {
     const transport = useOptionalPlaceTransport();
     const label = worktreeLabel(worktree);
     const path = tildePath(worktree.path, homeFolder.forTransport(transport));
+    const activeChats = worktree.chats.filter(chat => !chat.archived);
+    const archivedCount = worktree.chats.length - activeChats.length;
     return (
         <span className={styles.text}>
             <span className={styles.title}>
@@ -103,6 +151,7 @@ function WorktreeRowSummary({
                         {label}
                     </Text>
                 </Tooltip>
+                {worktree.main && <WorktreeStatus worktree={worktree} />}
             </span>
             {(worktree.changes > 0 || worktree.chats.length > 0) && (
                 <span className={styles.facts}>
@@ -111,9 +160,14 @@ function WorktreeRowSummary({
                             {changesLabel(worktree.changes)}
                         </Text>
                     )}
-                    {worktree.chats.length > 0 && (
+                    {activeChats.length > 0 && (
                         <Text as="span" variant="sm" color="secondary" className={styles.chatFact}>
-                            <WorktreeChats chats={worktree.chats} onOpenChat={onOpenChat} />
+                            <WorktreeChats chats={activeChats} onOpenChat={onOpenChat} />
+                        </Text>
+                    )}
+                    {archivedCount > 0 && (
+                        <Text variant="sm" color="secondary">
+                            {archivedCount} archived {archivedCount === 1 ? 'chat' : 'chats'}
                         </Text>
                     )}
                 </span>
@@ -153,11 +207,19 @@ export function WorktreeRow({
     onOpenChat,
     onRemove,
     selection,
+    setupAction,
 }: WorktreeRowProps) {
     const label = worktreeLabel(worktree);
-    const newChat = worktree.main ? 'New chat in this folder' : 'New chat in this worktree';
     const contextMenu = useContextMenu();
-    const [isMenuOpen, setIsMenuOpen] = useState(false);
+    const root = useRootStore();
+    const actionsRef = useRef<HTMLButtonElement>(null);
+    const [menuOpen, setMenuOpen] = useState(false);
+    const [archiveOpen, setArchiveOpen] = useState(false);
+    const openArchive = () => {
+        root.prepareProject(root.uiProjectIdFor(projectId));
+        setMenuOpen(false);
+        setArchiveOpen(true);
+    };
 
     return (
         <>
@@ -166,7 +228,6 @@ export function WorktreeRow({
                 data-worktree-path={worktree.path}
                 data-main={worktree.main || undefined}
                 data-missing={worktree.missing || undefined}
-                data-open={isMenuOpen || contextMenu.isOpen || undefined}
                 data-tidy={selection ? true : undefined}
                 {...contextMenu.areaProps}
             >
@@ -180,53 +241,53 @@ export function WorktreeRow({
                             onChange={checked => selection.onChange(worktree, checked)}
                         />
                     ) : worktree.main ? (
-                        <Folder aria-hidden="true" />
-                    ) : (
                         <Version aria-hidden="true" />
+                    ) : (
+                        <Split aria-hidden="true" />
                     )}
                 </span>
                 <WorktreeRowSummary worktree={worktree} onOpenChat={onOpenChat} />
                 <span className={styles.trailing}>
-                    <span className={styles.mark}>
-                        <WorktreeStatus worktree={worktree} />
-                    </span>
-                    <span className={styles.actions}>
+                    {!worktree.main && <WorktreeStatus worktree={worktree} />}
+                    {setupAction}
+                    <Popover
+                        triggerRef={actionsRef}
+                        isOpen={archiveOpen}
+                        onOpenChange={setArchiveOpen}
+                        placement="bottom end"
+                        spacing="xs"
+                        width={280}
+                    >
+                        <WorktreeArchive
+                            projectId={projectId}
+                            chats={worktree.chats}
+                            onClose={() => setArchiveOpen(false)}
+                            onOpenChat={onOpenChat}
+                        />
+                    </Popover>
+                    <MenuTrigger isOpen={menuOpen} onOpenChange={setMenuOpen}>
                         <Button
+                            ref={actionsRef}
                             variant="filling"
-                            color="secondary"
-                            size="sm"
+                            size="xs"
                             iconOnly
-                            aria-label={`${newChat}: ${label}`}
-                            tooltip={worktree.missing ? undefined : newChat}
-                            isDisabled={worktree.missing}
-                            disabledReason={worktree.missing ? 'Its folder is gone from the disk' : undefined}
-                            onPress={() => onNewChat(folder, worktree)}
+                            aria-label={`More for ${label}`}
+                            tooltip="More"
                         >
-                            <NewChat />
+                            <More />
                         </Button>
-                        <MenuTrigger isOpen={isMenuOpen} onOpenChange={setIsMenuOpen}>
-                            <Button
-                                variant="filling"
-                                color="secondary"
-                                size="sm"
-                                iconOnly
-                                aria-label={`More for ${label}`}
-                                tooltip="More"
-                            >
-                                <More />
-                            </Button>
-                            <Popover placement="bottom end" spacing="xs" width={260}>
-                                <WorktreeMenu
-                                    projectId={projectId}
-                                    group={group}
-                                    folder={folder}
-                                    worktree={worktree}
-                                    onNewChat={onNewChat}
-                                    onRemove={onRemove}
-                                />
-                            </Popover>
-                        </MenuTrigger>
-                    </span>
+                        <Popover placement="bottom end" spacing="xs" width={260}>
+                            <WorktreeMenu
+                                projectId={projectId}
+                                group={group}
+                                folder={folder}
+                                worktree={worktree}
+                                onNewChat={onNewChat}
+                                onRemove={onRemove}
+                                onOpenArchive={openArchive}
+                            />
+                        </Popover>
+                    </MenuTrigger>
                 </span>
             </li>
             <Show when={contextMenu.isOpen}>
@@ -238,6 +299,7 @@ export function WorktreeRow({
                         worktree={worktree}
                         onNewChat={onNewChat}
                         onRemove={onRemove}
+                        onOpenArchive={openArchive}
                         onClose={contextMenu.close}
                     />
                 </Popover>
@@ -252,42 +314,71 @@ export function WorktreeGroup({
     group,
     folder,
     onCreate,
+    onSetup,
+    scrollToFolder,
     selection,
     ...actions
-}: Omit<WorktreeRowProps, 'worktree'> & { onCreate: () => void }) {
+}: Omit<WorktreeRowProps, 'worktree' | 'setupAction'> & {
+    onCreate: () => void;
+    onSetup?: () => void;
+    scrollToFolder: boolean;
+}) {
     const headingId = useId();
+    const scrollToHeading = useCallback(
+        (heading: HTMLHeadingElement | null) => {
+            if (scrollToFolder) heading?.scrollIntoView({ block: 'nearest' });
+        },
+        [scrollToFolder]
+    );
+    const setupAction = onSetup && (
+        <Button variant="filling" size="xs" aria-label={`Worktree settings for ${group.name}`} onPress={onSetup}>
+            <Settings aria-hidden="true" />
+            Worktree settings…
+        </Button>
+    );
 
     return (
         <section className={styles.group} aria-labelledby={headingId} data-folder-id={group.folderId}>
-            <Text as="h3" id={headingId} variant="heading-5" truncate title={group.name}>
+            <Text
+                as="h3"
+                ref={scrollToHeading}
+                id={headingId}
+                variant="heading-5"
+                className={styles.groupTitle}
+                truncate
+                title={group.name}
+            >
                 {group.name}
             </Text>
             {!group.isRepository ? (
-                <Text variant="sm" color="secondary">
-                    This folder is not a git repository
-                </Text>
+                <SettingsLayout.Card>
+                    <SettingsLayout.Row title="This folder is not a git repository">{setupAction}</SettingsLayout.Row>
+                </SettingsLayout.Card>
             ) : (
-                <ul className={styles.card}>
-                    <For each={group.worktrees}>
-                        {worktree => (
-                            <WorktreeRow
-                                key={worktree.path}
-                                projectId={projectId}
-                                group={group}
-                                folder={folder}
-                                worktree={worktree}
-                                selection={selection}
-                                {...actions}
-                            />
-                        )}
-                    </For>
-                    <li>
-                        <button type="button" className={styles.add} onClick={onCreate}>
+                <>
+                    <ul className={styles.card}>
+                        <For each={group.worktrees}>
+                            {worktree => (
+                                <WorktreeRow
+                                    key={worktree.path}
+                                    projectId={projectId}
+                                    group={group}
+                                    folder={folder}
+                                    worktree={worktree}
+                                    selection={selection}
+                                    setupAction={worktree.main ? setupAction : undefined}
+                                    {...actions}
+                                />
+                            )}
+                        </For>
+                    </ul>
+                    <SettingsLayout.ListActions>
+                        <Button color="contrast" size="sm" onPress={onCreate}>
                             <Plus aria-hidden="true" />
                             New worktree
-                        </button>
-                    </li>
-                </ul>
+                        </Button>
+                    </SettingsLayout.ListActions>
+                </>
             )}
         </section>
     );

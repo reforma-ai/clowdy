@@ -138,6 +138,7 @@ export function DatabaseMaintenanceRow() {
             title: 'Compact the database?',
             message: `Clowdy rewrites its database to give the unused space back. It stops responding while this runs, for about ${pauseSeconds(fresh)} seconds with a database of this size, and longer on a slow disk. Agents must be idle, and none can start until it is over. Your chats stay as they are.`,
             confirmLabel: 'Compact database',
+            confirmColor: 'contrast',
             onConfirm: () => void compact(),
         });
     }

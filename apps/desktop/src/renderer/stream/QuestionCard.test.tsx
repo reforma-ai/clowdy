@@ -62,9 +62,9 @@ describe('QuestionCard', () => {
         expect(container.querySelector('form')).not.toBeNull();
         // The words come before the form, as the turns of a conversation do.
         const words = container.querySelector('[data-message]') as HTMLElement;
-        const form = container.querySelector('form') as HTMLElement;
+        const card = container.querySelector('[role="group"]') as HTMLElement;
 
-        expect(words.compareDocumentPosition(form) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+        expect(words.compareDocumentPosition(card) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     });
 
     it('renders complex description independently of the title', async () => {
@@ -85,12 +85,96 @@ describe('QuestionCard', () => {
         expect(container.querySelector<HTMLButtonElement>('button[aria-label="Next"]')?.disabled).toBe(true);
     });
 
-    it('shows the answer under the question as the message of the person, and the form goes', async () => {
+    it('keeps the question card inline with the picked option visible and toggles not accepted options', async () => {
         await draw({ answer: 'Admins only' });
 
         expect(container.querySelector('form')).toBeNull();
-        expect(container.textContent).toContain('Who can export orders?');
-        expect(container.textContent).toContain('Admins only');
+        expect(container.querySelector('h6')?.textContent).toBe('Who can export orders?');
+
+        const rows = () => [...container.querySelectorAll<HTMLElement>('[role="row"]')];
+        expect(rows().map(r => r.textContent)).toHaveLength(1);
+        expect(rows()[0]?.textContent).toContain('Admins only');
+        expect(rows()[0]?.getAttribute('aria-selected')).toBe('true');
+        expect(rows()[0]?.hasAttribute('data-answered')).toBe(true);
+        expect(container.querySelector('[data-own-answer]')).toBeNull();
+
+        const toggle = () => container.querySelector<HTMLButtonElement>('button[aria-expanded]');
+        expect(toggle()?.textContent).toContain('Show not accepted options');
+        expect(toggle()?.getAttribute('aria-expanded')).toBe('false');
+
+        await act(async () => toggle()?.click());
+
+        expect(toggle()?.textContent).toContain('Hide not accepted options');
+        expect(toggle()?.getAttribute('aria-expanded')).toBe('true');
+        expect(rows()).toHaveLength(2);
+        expect(
+            rows()
+                .find(r => r.textContent?.includes('Everyone'))
+                ?.getAttribute('aria-selected')
+        ).toBe('false');
+        expect(rows().every(r => r.hasAttribute('data-answered'))).toBe(true);
+        expect(container.querySelector('[data-own-answer]')).toBeNull();
+
+        await act(async () => toggle()?.click());
+
+        expect(toggle()?.textContent).toContain('Show not accepted options');
+        expect(rows()).toHaveLength(1);
+    });
+
+    it('renders multiple answered questions inline with multi-select selections and attachments', async () => {
+        const attachments = [{ id: 'a1', name: 'plan.pdf', mediaType: 'application/pdf', size: 2048 }];
+        await draw({
+            questions: [
+                {
+                    id: 'auth',
+                    prompt: 'Which auth methods?',
+                    multiSelect: true,
+                    options: [
+                        { id: 'oauth', label: 'OAuth' },
+                        { id: 'smtp', label: 'SMTP' },
+                    ],
+                },
+                {
+                    id: 'notes',
+                    prompt: 'Anything else?',
+                    options: [{ id: 'none', label: 'No' }],
+                },
+            ],
+            answer: 'Which auth methods?: OAuth, SMTP',
+            answers: {
+                auth: { answer: 'OAuth, SMTP' },
+                notes: { answer: 'See attached', attachments },
+            },
+        });
+
+        expect(container.querySelectorAll('h6')).toHaveLength(2);
+        expect(container.textContent).toContain('Q1');
+        expect(container.textContent).toContain('Q2');
+        expect(container.querySelector('[class*="proseNumber"][data-active]')).toBeNull();
+        const rows = () => [...container.querySelectorAll<HTMLElement>('[role="row"]')];
+        expect(
+            rows()
+                .find(r => r.textContent?.includes('OAuth'))
+                ?.getAttribute('aria-selected')
+        ).toBe('true');
+        expect(
+            rows()
+                .find(r => r.textContent?.includes('SMTP'))
+                ?.getAttribute('aria-selected')
+        ).toBe('true');
+        expect(rows().find(r => r.textContent?.includes('No'))).toBeUndefined();
+        expect(container.textContent).toContain('See attached');
+        expect(container.querySelector('[data-slot="attachment"][aria-label="plan.pdf"]')).not.toBeNull();
+
+        const toggles = [...container.querySelectorAll<HTMLButtonElement>('button[aria-expanded]')];
+        expect(toggles).toHaveLength(1);
+        await act(async () => toggles[0]?.click());
+
+        expect(
+            rows()
+                .find(r => r.textContent?.includes('No'))
+                ?.getAttribute('aria-selected')
+        ).toBe('false');
     });
 
     it('shows an answer the person wrote as a message does: Markdown, in the person’s way, with its lines kept', async () => {

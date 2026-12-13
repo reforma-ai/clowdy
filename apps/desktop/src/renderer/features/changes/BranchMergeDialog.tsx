@@ -21,6 +21,7 @@ import styles from './BranchMergeDialog.module.css';
 import { cachedBranchListing, readBranchListing } from './branchListings';
 import { SYNC_WORDS } from './changesActions';
 import { confirmAbortMerge } from './confirmAbortMerge';
+import { forgeWords } from './forgeWords';
 import { showGitFailure } from './GitFailureDialog';
 import { type GitPlaceKey, gitFactsOf, placeRef } from './gitFacts';
 import { sourceControlPreferences } from './sourceControlPreferences';
@@ -108,12 +109,17 @@ const STRATEGIES: Record<DialogStrategy, { label: string; description: string }>
 
 function mergeBlock(
     { source, target, targetPath, mode, fastForwardOnly, conflictCheck }: GitBranchMergePreview,
-    direction: MergeDirection
+    direction: MergeDirection,
+    request: string | undefined
 ): Failure | undefined {
     if (mode === 'up-to-date') return undefined;
     if (fastForwardOnly && mode === 'merge-commit')
         return { message: `Can't merge into ${target} because Git is configured to require a fast-forward` };
-    if (direction === 'into' && !targetPath) return { message: `Check out ${target} before merging into it` };
+    if (direction === 'into' && !targetPath)
+        return {
+            message: `Check out ${target} in the main worktree or another worktree, then reopen this dialog`,
+            ...(request && { hint: `If ${target} is on your remote, you can create a ${request} targeting it instead` }),
+        };
 
     if (conflictCheck === 'conflicts')
         return {
@@ -443,7 +449,9 @@ function BranchMergeDialog({
         }
     };
 
-    const blocked = preview ? mergeBlock(preview, direction) : undefined;
+    const blocked = preview
+        ? mergeBlock(preview, direction, hasOrigin ? forgeWords(remote.facts.provider).request : undefined)
+        : undefined;
     const upToDate = preview?.mode === 'up-to-date';
     const canMerge =
         selection !== undefined && preview !== undefined && preview.commitList !== undefined && !upToDate && !blocked;

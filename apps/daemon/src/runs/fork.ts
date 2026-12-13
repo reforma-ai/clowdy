@@ -173,11 +173,20 @@ export async function prepareFork(services: Services, chatId: string, itemId: st
         const annotationFiles = attachments.sentIn(source.id, annotationIds).map(toAttachment);
         if (annotationFiles.length !== new Set(annotationIds).size)
             throw unavailable('A browser comment image is unavailable');
+        const questionAttachments = stored.flatMap(({ item }) => {
+            if (item.body.kind !== 'question') return [];
+            const fromAnswers = Object.values(item.body.answers ?? {}).flatMap(entry => entry.attachments ?? []);
+            const seen = new Set<string>();
+            return [...(item.body.attachments ?? []), ...fromAnswers].filter(file => {
+                if (seen.has(file.id)) return false;
+                seen.add(file.id);
+                return true;
+            });
+        });
         const files = attachments.copyInto(
             [
-                ...stored.flatMap(({ item }) =>
-                    item.body.kind === 'user' || item.body.kind === 'question' ? (item.body.attachments ?? []) : []
-                ),
+                ...stored.flatMap(({ item }) => (item.body.kind === 'user' ? (item.body.attachments ?? []) : [])),
+                ...questionAttachments,
                 ...annotationFiles,
             ],
             { projectId: source.projectId, chatId, runId }
@@ -211,7 +220,31 @@ function inherited(body: StreamItemBody, copies: ReadonlyMap<string, Attachment>
             })),
         };
     }
-    if ((body.kind === 'user' || body.kind === 'question') && body.attachments?.length) {
+    if (body.kind === 'question') {
+        const mappedAnswers = body.answers
+            ? Object.fromEntries(
+                  Object.entries(body.answers).map(([id, entry]) => [
+                      id,
+                      {
+                          ...entry,
+                          ...(entry.attachments?.length && {
+                              attachments: entry.attachments.map(file => copies.get(file.id) ?? file),
+                          }),
+                      },
+                  ])
+              )
+            : undefined;
+        if (body.attachments?.length || mappedAnswers) {
+            return {
+                ...body,
+                ...(body.attachments?.length && {
+                    attachments: body.attachments.map(file => copies.get(file.id) ?? file),
+                }),
+                ...(mappedAnswers && { answers: mappedAnswers }),
+            };
+        }
+    }
+    if (body.kind === 'user' && body.attachments?.length) {
         return { ...body, attachments: body.attachments.map(file => copies.get(file.id) ?? file) };
     }
 

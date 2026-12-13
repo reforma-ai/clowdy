@@ -37,10 +37,6 @@
     pointer-events: none;
 }
 
-.card[data-skeleton] .row:hover {
-    background: none;
-}
-
 .card[data-skeleton] .title {
     min-height: var(--leading-md);
 }
@@ -58,6 +54,11 @@
     flex-direction: column;
     gap: var(--spacing-md);
     min-width: 0;
+}
+
+.groupTitle {
+    min-width: 0;
+    margin: 0;
 }
 
 /* One surface for the folder's worktrees, as Settings' folder card is: the rows bring no border of their own, hairlines join them. */
@@ -79,32 +80,6 @@
     border-top: 1px solid var(--color-secondary-muted-border);
 }
 
-.add {
-    @ruleset typography-text-md;
-    display: flex;
-    align-items: center;
-    gap: var(--spacing-md);
-    width: 100%;
-    min-height: calc(var(--leading-md) + var(--spacing-lg) * 2);
-    padding: 0 var(--spacing-xl);
-    border: 0;
-    background: none;
-    color: var(--color-text);
-    font-weight: 500;
-    text-align: start;
-    cursor: pointer;
-}
-
-.add:hover {
-    background: var(--color-secondary-muted);
-}
-
-/* Drawn inside the row: the card clips what overflows it. */
-.add:focus-visible {
-    @ruleset focus-ring;
-    outline-offset: calc(var(--spacing-4) * -1);
-}
-
 .row {
     display: flex;
     align-items: center;
@@ -112,19 +87,8 @@
     min-width: 0;
     box-sizing: border-box;
     padding: var(--spacing-lg) var(--spacing-xl);
-    /* The buttons at the end stand as far from the right edge as they do from the top of the row. */
+    /* The menu sits as far from the right edge as it does from the top of the row. */
     padding-inline-end: var(--spacing-lg);
-}
-
-.row:hover {
-    background: var(--color-secondary-muted);
-}
-
-.row:hover .actions,
-.row:has(.actions :focus) .actions,
-.row[data-open] .actions {
-    opacity: 1;
-    pointer-events: auto;
 }
 
 /* A worktree whose folder is gone is dimmed: there is little to do with it. The actions keep their own look (Remove record is the point of the row). */
@@ -184,78 +148,26 @@
     text-align: start;
 }
 
-/* Shown on hover, on focus inside the row and while a menu of the row is open, as the lists' row actions are; always where nothing hovers (a touch screen). */
-.actions {
-    opacity: 0;
-    pointer-events: none;
-    transition: opacity var(--transition-duration-fast) ease;
+.archiveNotice {
     display: flex;
-    flex-shrink: 0;
-    align-items: center;
-    gap: var(--spacing-xs);
-    align-self: center;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: var(--spacing-sm);
+    padding: var(--spacing-md);
 }
 
-/* The status and actions share a fixed slot even while they swap. */
 .trailing {
-    position: relative;
-    display: grid;
-    min-width: calc(var(--spacing-30) * 2 + var(--spacing-xs));
+    display: flex;
     flex-shrink: 0;
     align-items: center;
-    justify-items: end;
-}
-
-.trailing > * {
-    grid-area: 1 / 1;
-}
-
-.trailing > .actions {
-    position: absolute;
-    inset-inline-end: 0;
-    top: 50%;
-    transform: translateY(-50%);
-}
-
-.mark {
-    display: flex;
-}
-
-.row:hover .mark,
-.row:has(.actions :focus) .mark,
-.row[data-open] .mark {
-    visibility: hidden;
-}
-
-@media (hover: none) {
-    .row .actions {
-        opacity: 1;
-        pointer-events: auto;
-    }
-
-    .row .mark {
-        visibility: hidden;
-    }
-}
-
-/* Keep the mode action visible while long worktree lists scroll. */
-.worktreeRows {
-    max-height: min(60vh, 540px);
-    overflow-y: auto;
+    gap: var(--spacing-sm);
 }
 
 .footer {
-    display: flex;
-    align-items: center;
-    gap: var(--spacing-sm);
+    padding: var(--spacing-md) var(--spacing-40) var(--spacing-xl);
 }
 
 .markIcon {
     width: var(--spacing-12);
     height: var(--spacing-12);
-}
-
-.add:disabled {
-    opacity: var(--opacity-disabled);
-    cursor: default;
 }

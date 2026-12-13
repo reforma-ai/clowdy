@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { Modal } from '@clowdy/components/Modal';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -75,14 +76,18 @@ async function start(gitLab?: Exclude<FixtureGitLabScript, 'ready'>, script: Fix
 }
 
 const glabCard = () => container.querySelector<HTMLElement>('section[aria-label="GitLab CLI"]')!;
-const hosts = () => container.querySelector<HTMLElement>('section[aria-label="GitLab hosts"]')!;
-const row = (name: string) => hosts().querySelector<HTMLElement>(`[aria-label="${name}"]`);
+const row = (name: string) => glabCard().querySelector<HTMLElement>(`[aria-label="${name}"]`);
 const button = (within: ParentNode, label: string) =>
     [...within.querySelectorAll<HTMLElement>('button, a')].find(
         element => element.textContent?.trim() === label || element.getAttribute('aria-label') === label
     );
 const press = (element: HTMLElement | undefined) => act(async () => element!.click());
-const field = () => hosts().querySelector<HTMLInputElement>('input[aria-label="GitLab hostname"]')!;
+const addHost = () => document.querySelector<HTMLElement>('[role="dialog"]')!;
+async function openAddHost() {
+    await press(button(container, 'Add host'));
+    await until(() => expect(addHost()?.textContent).toContain('Add GitLab host'));
+}
+const field = () => addHost().querySelector<HTMLInputElement>('input[aria-label="GitLab hostname"]')!;
 
 async function type(text: string) {
     const input = field();
@@ -102,7 +107,8 @@ beforeEach(() => {
     reactRoot = createRoot(container);
 });
 
-afterEach(() => {
+afterEach(async () => {
+    for (const modal of Modal.opened) await modal.close(false);
     act(() => reactRoot.unmount());
     container.remove();
     store.dispose();
@@ -113,7 +119,7 @@ describe('a machine that is set up', () => {
         await start();
 
         expect(glabCard().textContent).toContain('GitLab CLI');
-        expect(glabCard().textContent).toContain(`Signed in to GitLab.com, ${FIXTURE_GITLAB_SELF_HOST}`);
+        expect(glabCard().textContent).toContain('Installed');
         expect(row('GitLab.com')!.textContent).toContain('Signed in as @dev');
         expect(row(FIXTURE_GITLAB_SELF_HOST)!.textContent).toContain('Signed in as @dana');
         expect(button(row('GitLab.com')!, 'Sign in again')).toBeDefined();
@@ -182,23 +188,25 @@ describe('signing in', () => {
 describe('adding a host', () => {
     it('adds the hostname of a pasted address as a host to sign in on', async () => {
         await start();
+        await openAddHost();
 
         await type('https://git.example.com:8443/group/project');
-        await press(button(hosts(), 'Add host'));
+        await press(button(addHost(), 'Add host'));
         await until(() => expect(row('git.example.com')).not.toBeNull());
 
         expect(row('git.example.com')!.textContent).toContain('Not signed in');
-        expect(field().value).toBe('');
+        await until(() => expect(addHost()).toBeNull());
     });
 
     it('says what is wrong with text that is no hostname, without asking the daemon', async () => {
         await start();
+        await openAddHost();
         const add = vi.spyOn(store.transport, 'addGitLabHost');
 
         await type('not a host');
-        await press(button(hosts(), 'Add host'));
+        await press(button(addHost(), 'Add host'));
 
-        expect(hosts().querySelector('[role="alert"]')?.textContent).toBe(
+        expect(addHost().querySelector('[role="alert"]')?.textContent).toBe(
             'Enter a hostname such as gitlab.example.com'
         );
         expect(add).not.toHaveBeenCalled();
@@ -206,9 +214,10 @@ describe('adding a host', () => {
 
     it("shows the daemon's refusal under the field", async () => {
         await start();
+        await openAddHost();
 
         await type('github.com');
-        await press(button(hosts(), 'Add host'));
-        await until(() => expect(hosts().querySelector('[role="alert"]')?.textContent).toBe('This is a GitHub host'));
+        await press(button(addHost(), 'Add host'));
+        await until(() => expect(addHost().querySelector('[role="alert"]')?.textContent).toBe('This is a GitHub host'));
     });
 });

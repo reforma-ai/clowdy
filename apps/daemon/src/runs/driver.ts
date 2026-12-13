@@ -69,7 +69,6 @@ import type {
     ContextRecord,
     EngineId,
     Project,
-    QuestionOption,
     Run,
     RunContext,
 } from '@clowdy/protocol';
@@ -90,6 +89,7 @@ import type { Store } from '../store';
 import type { LimitSignal } from './limits';
 import type { PromptChat, PromptWorkspace } from './prompts';
 import type { RunService } from './service';
+import type { AskQuestionPayload, ToolDeps } from './tool-kit';
 
 /** A run that fails this many times in a row on passing engine errors (overload, rate limit) is failed for good. */
 const MAX_TRANSIENT_FAILURES = 4;
@@ -457,6 +457,8 @@ export class RunDriver {
         }
 
         if (accepted) {
+            live.prompt = text;
+            live.promptAttachments = attachmentIds.length > 0 ? [...attachmentIds] : undefined;
             this.deps.store.tx(() => {
                 writer.end();
                 taken();
@@ -502,10 +504,7 @@ export class RunDriver {
     }
 
     /** Stops an ACP turn before making a durable question available to the person. */
-    pauseQuestion(
-        runId: string,
-        question: { title: string; description?: string; options: QuestionOption[]; recommended?: string }
-    ): void {
+    pauseQuestion(runId: string, question: AskQuestionPayload): void {
         const live = this.live.get(runId);
         if (!live?.session || !live.turn || live.ended?.aborted || this.deps.runs.statusOf(runId) !== 'running') {
             throw new Error('The agent cannot be paused for a question');
@@ -797,7 +796,12 @@ export class RunDriver {
         const nativeDenied = run.engine === 'claude' ? deniedClaudeTools(snapshot?.deny) : [];
         const roleContext = roleContextFor(run.engine, snapshot?.context, snapshot?.contextPolicy);
         const omitOptionalMcp = snapshot?.contextPolicy?.mcpServers === false;
-        const mcpServers = !omitOptionalMcp ? this.deps.mcp?.serversForProject(project.id) : undefined;
+        const mcpServers = !omitOptionalMcp
+            ? this.deps.mcp?.serversForProject(
+                  project,
+                  workspace ? { folderId: ownChat?.workspace?.folderId, path: workspace.path } : undefined
+              )
+            : undefined;
         const roles = readRoleCatalog(this.deps.store.db);
         return {
             cwd,
@@ -985,6 +989,14 @@ export class RunDriver {
         const prompt = [
             // The answer is read as it would be had the agent waited for it: the words, then the list of the files that came with them (`messageWithFiles`).
             ...pendingAnswers.map(question => {
+                if (question.questions && question.questions.length > 1 && question.answers) {
+                    const blocks = question.questions.map(q => {
+                        const entry = question.answers?.[q.id];
+                        const qFiles = (entry?.attachments ?? []).map(file => this.deps.attachments.agentFile(file));
+                        return `Question: ${[q.prompt, q.description].filter(Boolean).join('\n\n')}\nAnswer: ${messageWithFiles(entry?.answer ?? '', qFiles)}`;
+                    });
+                    return `The previous turn was stopped to ask questions.\n\n${blocks.join('\n\n')}\n\nUse these answers in the current work.`;
+                }
                 const files = (question.attachments ?? []).map(file => this.deps.attachments.agentFile(file));
 
                 return `The previous turn was stopped to ask a question. The question was: ${[question.title, question.description].filter(Boolean).join('\n\n')}\n\nThe user's answer: ${messageWithFiles(question.answer ?? '', files)}\n\nUse this answer in the current work.`;

@@ -31,6 +31,7 @@ export type BackendWorkspaceOperation =
     | 'fs-move'
     | 'fs-copy'
     | 'fs-delete'
+    | 'fs-directories'
     | 'path-resolve'
     | 'project-snapshot'
     | 'project-worktrees'
@@ -139,6 +140,7 @@ export const BACKEND_WORKSPACE_LIVE_OPERATIONS = [
     'fs-move',
     'fs-copy',
     'fs-delete',
+    'fs-directories',
     'path-resolve',
     'project-snapshot',
     'project-worktrees',
@@ -536,6 +538,7 @@ const SHAPES: Shape[] = [
     shape('git-message', 'POST', `${P}/git/message`, {}, [], 'http', true),
     shape('git-clone-target', 'GET', '/v1/git/clone-target', { url: text(2048), folder: text(255) }, [], 'http', true),
     shape('git-clone', 'POST', '/v1/git/clone', {}, [], 'sse', true),
+    shape('fs-directories', 'GET', '/v1/fs/directories', { path: text(2048) }, [], 'http', true),
 
     // Servers (per-actor isolated natively in daemon).
     shape('server-list', 'GET', '/v1/servers', { projectId: id, ...at }, ['projectId', 'folderId']),

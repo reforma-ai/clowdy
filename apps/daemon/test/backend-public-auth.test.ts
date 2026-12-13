@@ -734,3 +734,122 @@ test('Personal provisioning failure rolls back verified code signup and allows r
     expect((await b.call('/auth/register/verify', { code })).status).toBe(200);
     expect(b.store.db.query('SELECT count(*) AS n FROM personal_organizations').get()).toEqual({ n: 1 });
 });
+
+test('trusted proxy mode honors X-Forwarded-Proto and isolates admin and peer rate limits', async () => {
+    const store = new BackendStore(temporary('backend-proxy-'));
+    cleanup.push(() => store.close());
+    const local = store.bootstrap()!;
+    const auth = new BackendAuth(store);
+    const user = store.createUser(local.admin.principal, 'Proxied');
+    await auth.setup(auth.setupLink(local.admin.principal, user.user.id), 'proxied', PASSWORD);
+
+    expect(() => startBackend(store, { hostname: '0.0.0.0', tls: { cert: 'a', key: 'b' }, trustProxy: true })).toThrow(
+        /loopback/
+    );
+
+    const directServer = startBackend(store, {
+        allowedHosts: ['clowdy.example.test'],
+        web: { respond: () => undefined },
+        publicAuth: { config: { mode: 'closed', registration: false, publicOrigin: 'https://clowdy.example.test' } },
+    });
+    cleanup.push(() => directServer.stop(true));
+    const ignored = await fetch(`http://127.0.0.1:${directServer.port}/auth/login`, {
+        method: 'POST',
+        headers: {
+            host: 'clowdy.example.test',
+            origin: 'https://clowdy.example.test',
+            'x-forwarded-proto': 'https',
+            'content-type': 'application/json',
+        },
+        body: JSON.stringify({ login: 'proxied', password: PASSWORD }),
+    });
+    expect(ignored.status).toBe(403);
+
+    const server = startBackend(store, {
+        allowedHosts: ['clowdy.example.test'],
+        trustProxy: true,
+        web: { respond: () => undefined },
+        publicAuth: {
+            config: {
+                mode: 'public',
+                registration: true,
+                publicOrigin: 'https://clowdy.example.test',
+                social: { github: { clientId: 'gh-client', clientSecret: 'gh-secret' } },
+            },
+        },
+    });
+    cleanup.push(() => server.stop(true));
+
+    const login = await fetch(`http://127.0.0.1:${server.port}/auth/login`, {
+        method: 'POST',
+        headers: {
+            host: 'clowdy.example.test',
+            origin: 'https://clowdy.example.test',
+            'x-forwarded-proto': 'https',
+            'x-forwarded-for': '203.0.113.10',
+            'content-type': 'application/json',
+        },
+        body: JSON.stringify({ login: 'proxied', password: PASSWORD }),
+    });
+    expect(login.status).toBe(200);
+    expect(login.headers.get('set-cookie')).toContain('; Secure');
+
+    const adminDirect = await fetch(`http://127.0.0.1:${server.port}/v1/users`, {
+        headers: {
+            authorization: `Bearer ${local.admin.token}`,
+            'x-clowdy-backend-protocol': '1',
+        },
+    });
+    expect(adminDirect.status).toBe(200);
+
+    const adminProxied = await fetch(`http://127.0.0.1:${server.port}/v1/users`, {
+        headers: {
+            host: 'clowdy.example.test',
+            authorization: `Bearer ${local.admin.token}`,
+            'x-clowdy-backend-protocol': '1',
+            'x-forwarded-for': '203.0.113.10',
+            'x-forwarded-proto': 'https',
+        },
+    });
+    expect(adminProxied.status).toBe(401);
+
+    for (let i = 0; i < 30; i++) {
+        const res = await fetch(`http://127.0.0.1:${server.port}/auth/social/start`, {
+            method: 'POST',
+            headers: {
+                host: 'clowdy.example.test',
+                origin: 'https://clowdy.example.test',
+                'x-forwarded-proto': 'https',
+                'x-forwarded-for': `198.51.100.${i}, 198.51.100.200`,
+                'content-type': 'application/json',
+            },
+            body: JSON.stringify({ provider: 'github', intent: 'sign-in' }),
+        });
+        expect(res.status).toBe(200);
+    }
+    const limited = await fetch(`http://127.0.0.1:${server.port}/auth/social/start`, {
+        method: 'POST',
+        headers: {
+            host: 'clowdy.example.test',
+            origin: 'https://clowdy.example.test',
+            'x-forwarded-proto': 'https',
+            'x-forwarded-for': '198.51.100.99, 198.51.100.200',
+            'content-type': 'application/json',
+        },
+        body: JSON.stringify({ provider: 'github', intent: 'sign-in' }),
+    });
+    expect(limited.status).toBe(429);
+
+    const otherClient = await fetch(`http://127.0.0.1:${server.port}/auth/social/start`, {
+        method: 'POST',
+        headers: {
+            host: 'clowdy.example.test',
+            origin: 'https://clowdy.example.test',
+            'x-forwarded-proto': 'https',
+            'x-forwarded-for': '198.51.100.201',
+            'content-type': 'application/json',
+        },
+        body: JSON.stringify({ provider: 'github', intent: 'sign-in' }),
+    });
+    expect(otherClient.status).toBe(200);
+});

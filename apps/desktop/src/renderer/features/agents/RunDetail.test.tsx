@@ -477,6 +477,11 @@ describe('RunDetail, questions', () => {
 
         const command = vi.spyOn(store, 'command');
 
+        await act(async () =>
+            [...form.querySelectorAll<HTMLElement>('[role="row"]')]
+                .find(r => r.textContent?.includes('useBookingPrice'))!
+                .click()
+        );
         await act(async () => form.querySelector<HTMLButtonElement>('button[aria-label="Next"]')!.click());
 
         expect(command).toHaveBeenCalledWith({

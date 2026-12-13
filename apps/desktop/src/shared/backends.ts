@@ -37,9 +37,11 @@ export interface BackendSsh {
 }
 
 export interface BackendConnection {
-    /** Desktop-local id of the connection (`local` for the local one). Never a backend's own id. */
+    /** Desktop-local id of the connection (`local` for the local one, `cloud` for Clowdy Cloud). Never a backend's own id. */
     id: string;
     kind: BackendConnectionKind;
+    /** Built-in connections (`This computer`, `Clowdy Cloud`) are always listed, cannot be removed or renamed, and hide their address. */
+    builtin?: boolean;
     ssh?: BackendSsh;
     /** What the person called it; `This computer` for the local one. */
     name: string;
@@ -100,6 +102,8 @@ export interface BackendSignInPending {
     url: string;
     /** `XXXX-XXXX`. */
     verificationCode: string;
+    /** True when the desktop is listening on a local loopback port, so the user does not need to copy the code. */
+    loopback?: boolean;
     /** When the desktop stops waiting, by this computer's clock. */
     expiresAt: number;
 }
@@ -217,3 +221,13 @@ export const BACKEND_CHANNELS = {
 
 /** The local connection's fixed id. */
 export const LOCAL_BACKEND_CONNECTION_ID = 'local';
+
+/** The built-in Clowdy Cloud connection's fixed id. */
+export const CLOUD_BACKEND_CONNECTION_ID = 'cloud';
+
+/** Display name for the built-in Clowdy Cloud connection. */
+export const CLOUD_BACKEND_NAME = 'Clowdy Cloud';
+
+/** Built-in connections (`This computer` and `Clowdy Cloud`) cannot be removed or renamed and hide their address in the UI. */
+export const isBuiltinConnection = (connection: Pick<BackendConnection, 'id' | 'kind' | 'builtin'>): boolean =>
+    Boolean(connection.builtin) || connection.kind === 'local' || connection.id === CLOUD_BACKEND_CONNECTION_ID;

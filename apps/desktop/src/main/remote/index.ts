@@ -11,18 +11,14 @@ import { KnownHosts } from './trust';
 import type { DaemonAddress } from './connection';
 
 export { RemoteService } from './service';
-export { daemonSource } from './source';
 export { KnownHosts } from './trust';
 
 export type { DaemonAddress } from './connection';
 export type { RemoteActions } from './service';
-export type { DaemonSource } from './source';
 
 export interface RemoteOptions {
     /** `<userData>/remote`: the environments, and the known hosts that decide which host keys are trusted. */
     dir: string;
-    reloadWindows: () => void;
-    daemonChanged: (address: DaemonAddress) => void;
     log?: (message: string) => void;
     platform?: NodeJS.Platform;
     /** Shared known_hosts store; defaults to `<dir>/known_hosts`. */
@@ -37,8 +33,6 @@ export interface RemoteOptions {
  */
 export async function createRemoteService({
     dir,
-    reloadWindows,
-    daemonChanged,
     log = () => undefined,
     platform = process.platform,
     known: sharedKnown,
@@ -62,8 +56,6 @@ export async function createRemoteService({
         hold: holdLoopbackPort,
         now: () => Date.now(),
         log,
-        reloadWindows,
-        daemonChanged,
         ...overrides,
     });
 }

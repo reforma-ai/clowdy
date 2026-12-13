@@ -208,7 +208,7 @@ describe('the store', () => {
         expect(await readdir(dir)).toEqual(['environments.json']);
     });
 
-    test('keeps what was saved across a restart, with the active one', async () => {
+    test('keeps what was saved across a restart', async () => {
         const dir = newFolder();
         const first = new EnvironmentStore(dir);
 
@@ -216,14 +216,11 @@ describe('the store', () => {
 
         const saved = await first.save(GOOD);
 
-        await first.setActive(saved.id);
-
         const second = new EnvironmentStore(dir);
 
         await second.load();
 
         expect(second.list()).toEqual([saved]);
-        expect(second.activeId).toBe(saved.id);
     });
 
     test('replaces the environment with the same id, and refuses an id that names none', async () => {
@@ -240,19 +237,16 @@ describe('the store', () => {
         await expect(store.save({ ...GOOD, id: 'env_aaaaaaaaaaaaaaaa' })).rejects.toThrow(RemoteInputError);
     });
 
-    test('removing the active environment clears the active id', async () => {
+    test('removes a saved environment', async () => {
         const store = new EnvironmentStore(newFolder());
 
         await store.load();
 
         const saved = await store.save(GOOD);
 
-        await store.setActive(saved.id);
         await store.remove(saved.id);
 
         expect(store.list()).toEqual([]);
-        expect(store.activeId).toBeNull();
-        await expect(store.setActive(saved.id)).rejects.toThrow(RemoteInputError);
     });
 
     test('never writes a secret: a token handed in with the environment is not in the file', async () => {
@@ -303,10 +297,9 @@ describe('the store', () => {
         await store.load();
 
         expect(store.list().map(environment => environment.id)).toEqual(['env_aaaaaaaaaaaaaaaa']);
-        expect(store.activeId).toBeNull();
     });
 
-    test('retiring enrolled window selection preserves saved SSH environments', async () => {
+    test('ignores legacy activeId and enrolled window selection when loading saved SSH environments', async () => {
         const dir = newFolder();
         const before = new EnvironmentStore(dir);
         const saved = await before.save(GOOD);
@@ -315,13 +308,13 @@ describe('the store', () => {
             before.file,
             JSON.stringify({
                 ...existing,
+                activeId: saved.id,
                 enrolled: { connectionId: 'local', backendId: 'backend', userId: 'user', machineId: 'machine' },
             })
         );
 
         const store = new EnvironmentStore(dir);
         await store.load();
-        expect(store.activeId).toBeNull();
         expect(store.list()).toEqual([saved]);
     });
 

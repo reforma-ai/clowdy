@@ -403,7 +403,7 @@ export function updateProject(
     store: Store,
     projectId: string,
     patch: ProjectPatch,
-    { skills }: ProjectWatchers
+    { skills, mcp }: ProjectWatchers
 ): Project {
     return store.tx(() => {
         const current = requireProject(store, projectId);
@@ -475,7 +475,10 @@ export function updateProject(
             store.emit(projectId, { type: 'skills.changed' });
             store.emit(projectId, { type: 'mcp.changed' });
             // The skills watchers hold the old folders; the next request for skills watches the new ones.
-            store.afterCommit(() => skills.forgetProject(current));
+            store.afterCommit(() => {
+                skills.forgetProject(current);
+                mcp?.forgetFolderWatchers(current);
+            });
         }
 
         return next;

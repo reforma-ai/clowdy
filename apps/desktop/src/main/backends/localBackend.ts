@@ -418,7 +418,9 @@ export interface LocalPairingDeps {
     name: string;
 }
 
-export type LocalPairingResult = { kind: 'current' | 'paired' } | { kind: 'failed'; detail: string };
+export type LocalPairingResult =
+    | { kind: 'current' | 'paired'; machineId?: string }
+    | { kind: 'failed'; detail: string };
 
 /**
  * Makes this computer's worker a machine of the local backend: the daemon holds a membership of that backend whose URL is the
@@ -433,15 +435,20 @@ export async function ensureLocalWorkerPairing({
 }: LocalPairingDeps): Promise<LocalPairingResult> {
     try {
         const state = await daemon('GET', '/v1/backend-worker');
-        const memberships = (state.body as { memberships?: { backendId?: string; url?: string }[] } | null)
-            ?.memberships;
+        const memberships = (
+            state.body as { memberships?: { backendId?: string; url?: string; machineId?: string }[] } | null
+        )?.memberships;
 
         if (state.status !== 200 || !Array.isArray(memberships)) {
             return { kind: 'failed', detail: 'The daemon cannot tell its backends yet' };
         }
 
-        if (memberships.some(m => m.backendId === endpoint.backendId && m.url === endpoint.url)) {
-            return { kind: 'current' };
+        const existing = memberships.find(m => m.backendId === endpoint.backendId && m.url === endpoint.url);
+        if (existing) {
+            return {
+                kind: 'current',
+                ...(typeof existing.machineId === 'string' && { machineId: existing.machineId }),
+            };
         }
 
         const made = await backend({ method: 'POST', path: '/v1/pairings', body: {} });
@@ -450,9 +457,10 @@ export async function ensureLocalWorkerPairing({
         if (typeof code !== 'string') return { kind: 'failed', detail: 'The backend gave no pairing code' };
 
         const paired = await daemon('POST', '/v1/backend-worker/pair', { url: endpoint.url, code, name });
+        const machineId = (paired.body as { machine?: { id?: unknown } } | null)?.machine?.id;
 
         return paired.status === 200
-            ? { kind: 'paired' }
+            ? { kind: 'paired', ...(typeof machineId === 'string' && { machineId }) }
             : { kind: 'failed', detail: `The daemon refused the pairing (${paired.status})` };
     } catch (error) {
         return { kind: 'failed', detail: error instanceof Error ? error.message : String(error) };

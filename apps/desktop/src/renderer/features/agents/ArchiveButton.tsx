@@ -13,10 +13,17 @@ import {
     RowControls,
 } from '@clowdy/components/List';
 import { Popover, PopoverScroll, PopoverTrigger } from '@clowdy/components/Popover';
+import {
+    elementScrollAxisSource,
+    ScrollChromeBars,
+    ScrollChromeRoot,
+    useScrollChrome,
+} from '@clowdy/components/Scrollable';
 import { Separator } from '@clowdy/components/Separator';
 import { Text } from '@clowdy/components/Text';
 import { Archive, ArrowDown, ArrowUp, More, Search, Trash } from '@clowdy/icons/14';
-import { useLayoutEffect, useRef, useState } from 'react';
+import { useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { Collection } from 'react-aria-components';
 
 import { formatElapsed } from '../../shared';
 import { useProjectState, useProjectUi, useRootStore } from '../../stores';
@@ -31,7 +38,7 @@ import { ChatIcon } from './ChatIcon';
 import { RowFold } from './RowFold';
 
 import type { Chat, ChatId } from '@clowdy/protocol';
-import type { CSSProperties } from 'react';
+import type { CSSProperties, ReactNode } from 'react';
 
 /** The width of the list: the project menu's, wider than the column, where titles were cut short. */
 const LIST_WIDTH = 280;
@@ -73,11 +80,13 @@ export function WorktreeArchiveButton({
 export function ArchiveList({
     chats,
     onClose,
+    onOpenChat,
     showContext = false,
     autoFocus = false,
 }: {
     chats: (Chat & { archivedAt: number })[];
     onClose: () => void;
+    onOpenChat?: (chatId: ChatId) => void;
     showContext?: boolean;
     autoFocus?: boolean;
 }) {
@@ -88,41 +97,22 @@ export function ArchiveList({
     const [query, setQuery] = useState('');
     const now = Date.now();
     const filter = query.trim().toLocaleLowerCase();
-    const [folded, setFolded] = useState<Set<ChatId>>(() => new Set());
-    const matches = chats.filter(chat => {
-        const lineage = [chat, ...ancestorChats(project.chats, chat.id)];
-        return (
-            !lineage.some(isSideChat) && lineage.some(candidate => candidate.title.toLocaleLowerCase().includes(filter))
-        );
-    });
-    // Include ancestors as context, even when they are active or belong to another scoped archive.
-    const included = new Map<ChatId, Chat>();
-    const latest = new Map<ChatId, number>();
-    for (const chat of matches) {
-        for (const candidate of [chat, ...ancestorChats(project.chats, chat.id)]) {
-            included.set(candidate.id, candidate);
-            latest.set(candidate.id, Math.max(latest.get(candidate.id) ?? 0, chat.archivedAt));
-        }
-    }
-    const children = new Map<ChatId, Chat[]>();
-    const roots: (Chat & { archivedAt: number })[] = [];
-    for (const chat of included.values()) {
-        if (chat.parentChatId && included.has(chat.parentChatId)) {
-            const siblings = children.get(chat.parentChatId) ?? [];
-            siblings.push(chat);
-            children.set(chat.parentChatId, siblings);
-        } else {
-            roots.push({ ...chat, archivedAt: latest.get(chat.id)! });
-        }
-    }
-    roots.sort((a, b) => b.archivedAt - a.archivedAt);
-    for (const siblings of children.values()) siblings.sort((a, b) => latest.get(b.id)! - latest.get(a.id)!);
-    const groups = archiveGroups(roots, now);
-    const scoped = new Set(chats.map(chat => chat.id));
-    const rows = (chat: Chat, depth: number): { chat: Chat; depth: number }[] => [
-        { chat, depth },
-        ...(folded.has(chat.id) ? [] : (children.get(chat.id) ?? []).flatMap(child => rows(child, depth + 1))),
-    ];
+    const [toggled, setToggled] = useState<Set<ChatId>>(() => new Set());
+    const [viewport, setViewport] = useState<HTMLDivElement | null>(null);
+    const { groups, children, included, scoped } = archiveTree(chats, project.chats, filter, now);
+    // Search opens matching paths. A manual toggle applies only to the current query.
+    const isExpanded = (id: ChatId) => toggled.has(id) !== Boolean(filter);
+    const rowsFor = (roots: readonly Chat[]) => {
+        const rows: ArchiveRow[] = [];
+        const append = (chat: Chat, depth: number) => {
+            rows.push({ id: chat.id, chat, depth });
+            if (isExpanded(chat.id)) {
+                for (const child of children.get(chat.id) ?? []) append(child, depth + 1);
+            }
+        };
+        for (const rootChat of roots) append(included.get(rootChat.id)!, 0);
+        return rows;
+    };
 
     return (
         <>
@@ -137,7 +127,8 @@ export function ArchiveList({
                 value={query}
                 onChange={value => {
                     setQuery(value);
-                    setFolded(new Set());
+                    setToggled(new Set());
+                    if (viewport) viewport.scrollTop = 0;
                 }}
             >
                 <Search slot="prefix" aria-hidden size={14} />
@@ -147,45 +138,36 @@ export function ArchiveList({
                 <Text variant="sm" color="secondary" className={styles.empty}>
                     No archived chats
                 </Text>
-            ) : matches.length === 0 ? (
+            ) : groups.length === 0 ? (
                 <Text variant="sm" color="secondary" className={styles.empty}>
                     No matching chats
                 </Text>
             ) : (
-                <PopoverScroll maxHeight={360}>
+                <ArchiveScroll viewport={viewport}>
                     <GridList
+                        ref={setViewport}
+                        virtualized
                         aria-label="Archived chats"
                         size="sm"
                         className={styles.list}
                         onAction={key => {
                             onClose();
-                            void openChat(root, project, ui, String(key));
+                            if (onOpenChat) onOpenChat(String(key));
+                            else void openChat(root, project, ui, String(key));
                         }}
                     >
                         {groups.map(group => (
-                            <GridListSection key={group.id} aria-label={group.title}>
+                            <GridListSection key={group.id} id={`archive-${group.id}`} aria-label={group.title}>
                                 <GridListHeader>{group.title}</GridListHeader>
-                                {group.chats
-                                    .flatMap(rootChat => rows(included.get(rootChat.id)!, 0))
-                                    .map(({ chat, depth }) => {
-                                        const run = orchestratorOf(chat, project.runs);
+                                <Collection items={rowsFor(group.chats)}>
+                                    {({ chat, depth }) => {
                                         const hasChildren = (children.get(chat.id)?.length ?? 0) > 0;
-                                        const icon = (
-                                            <ChatIcon
-                                                chat={chat}
-                                                run={run}
-                                                unread={ui.hasUnreadChatCompletion(
-                                                    chat,
-                                                    run,
-                                                    root.activity.chatCompletions
-                                                )}
-                                            />
-                                        );
-                                        const archived = scoped.has(chat.id) && chat.archivedAt !== undefined;
+                                        const icon = <ArchiveChatIcon chat={chat} />;
+                                        const archivedAt = scoped.get(chat.id);
+                                        const expanded = isExpanded(chat.id);
 
                                         return (
                                             <GridListItem
-                                                key={chat.id}
                                                 id={chat.id}
                                                 text={chat.title}
                                                 data-open={menuOpenId === chat.id || undefined}
@@ -194,13 +176,13 @@ export function ArchiveList({
                                                 icon={
                                                     hasChildren ? (
                                                         <RowFold
-                                                            label={`${folded.has(chat.id) ? 'Expand' : 'Collapse'} ${chat.title}`}
-                                                            isExpanded={!folded.has(chat.id)}
+                                                            label={`${expanded ? 'Collapse' : 'Expand'} ${chat.title}`}
+                                                            isExpanded={expanded}
                                                             icon={icon}
                                                             revealOnFocus
                                                             tabIndex={0}
                                                             onToggle={() =>
-                                                                setFolded(previous => {
+                                                                setToggled(previous => {
                                                                     const next = new Set(previous);
                                                                     if (next.has(chat.id)) next.delete(chat.id);
                                                                     else next.add(chat.id);
@@ -213,12 +195,12 @@ export function ArchiveList({
                                                     )
                                                 }
                                                 endAffix={
-                                                    archived ? (
+                                                    archivedAt !== undefined ? (
                                                         <ArchivedEnd
                                                             chat={chat}
                                                             isOpen={menuOpenId === chat.id}
                                                             onOpenChange={open => setMenuOpenId(open ? chat.id : null)}
-                                                            ago={formatElapsed(now - chat.archivedAt!)}
+                                                            ago={formatElapsed(now - archivedAt)}
                                                             onDownload={() =>
                                                                 void downloadChat(
                                                                     root.transportFor({
@@ -247,7 +229,7 @@ export function ArchiveList({
                                                                 deleteChat(
                                                                     root,
                                                                     chat,
-                                                                    run !== undefined,
+                                                                    orchestratorOf(chat, project.runs) !== undefined,
                                                                     project.threadsBelow(chat.id).length
                                                                 );
                                                             }}
@@ -259,13 +241,83 @@ export function ArchiveList({
                                                 <ArchivedChatTitle title={chat.title} />
                                             </GridListItem>
                                         );
-                                    })}
+                                    }}
+                                </Collection>
                             </GridListSection>
                         ))}
                     </GridList>
-                </PopoverScroll>
+                </ArchiveScroll>
             )}
         </>
+    );
+}
+
+interface ArchiveRow {
+    id: ChatId;
+    chat: Chat;
+    depth: number;
+}
+
+function archiveTree(
+    chats: readonly (Chat & { archivedAt: number })[],
+    allChats: ReadonlyMap<ChatId, Chat>,
+    filter: string,
+    now: number
+) {
+    const scoped = new Map(chats.map(chat => [chat.id, chat.archivedAt]));
+    const included = new Map<ChatId, Chat>();
+    const latest = new Map<ChatId, number>();
+
+    // Include ancestors as context, even when they are active or belong to another scoped archive.
+    for (const chat of chats) {
+        const lineage = [chat, ...ancestorChats(allChats, chat.id)];
+        if (lineage.some(isSideChat)) continue;
+        if (filter && !lineage.some(candidate => candidate.title.toLocaleLowerCase().includes(filter))) continue;
+
+        for (const candidate of lineage) {
+            included.set(candidate.id, candidate);
+            latest.set(candidate.id, Math.max(latest.get(candidate.id) ?? 0, chat.archivedAt));
+        }
+    }
+
+    const children = new Map<ChatId, Chat[]>();
+    const roots: (Chat & { archivedAt: number })[] = [];
+    for (const chat of included.values()) {
+        if (chat.parentChatId && included.has(chat.parentChatId)) {
+            const siblings = children.get(chat.parentChatId) ?? [];
+            siblings.push(chat);
+            children.set(chat.parentChatId, siblings);
+        } else {
+            roots.push({ ...chat, archivedAt: latest.get(chat.id)! });
+        }
+    }
+    roots.sort((a, b) => b.archivedAt - a.archivedAt);
+    for (const siblings of children.values()) siblings.sort((a, b) => latest.get(b.id)! - latest.get(a.id)!);
+
+    return { groups: archiveGroups(roots, now), children, included, scoped };
+}
+
+/** The virtualized list owns overflow. Use its viewport for the popover's scrollbar. */
+function ArchiveScroll({ viewport, children }: { viewport: HTMLDivElement | null; children: ReactNode }) {
+    const verticalSource = useMemo(() => elementScrollAxisSource(() => viewport, 'vertical'), [viewport]);
+    const chrome = useScrollChrome({ verticalSource, sourceKey: viewport });
+
+    return (
+        <ScrollChromeRoot rootRef={chrome.rootRef} vertical rootPointerHandlers={chrome.rootPointerHandlers}>
+            {children}
+            <ScrollChromeBars vertical setScrollbarV={chrome.setScrollbarV} onPointerDown={chrome.handlePointerDown} />
+        </ScrollChromeRoot>
+    );
+}
+
+function ArchiveChatIcon({ chat }: { chat: Chat }) {
+    const root = useRootStore();
+    const project = useProjectState();
+    const ui = useProjectUi();
+    const run = orchestratorOf(chat, project.runs);
+
+    return (
+        <ChatIcon chat={chat} run={run} unread={ui.hasUnreadChatCompletion(chat, run, root.activity.chatCompletions)} />
     );
 }
 

@@ -227,7 +227,7 @@ function PreferenceCard({
                 <SettingsLayout.Row
                     title="Branch prefix"
                     description={problem ?? description('branchPrefix', branchPrefixOf(data.values.branchPrefix))}
-                    controlWidth="12rem"
+                    controlWidth
                 >
                     <Input
                         type="text"
@@ -252,7 +252,7 @@ function PreferenceCard({
                 </SettingsLayout.Row>
                 <SettingsLayout.Row
                     title="Clowdy attribution"
-                    controlWidth="12rem"
+                    controlWidth
                     description={description(
                         'pullRequestAttribution',
                         data.values.pullRequestAttribution ? 'On' : 'Off'
@@ -268,7 +268,7 @@ function PreferenceCard({
                 </SettingsLayout.Row>
                 <SettingsLayout.Row
                     title="Delete archived chats"
-                    controlWidth="12rem"
+                    controlWidth
                     description={description('archiveRetention', retention(data.values.archiveRetention))}
                 >
                     <Choice
@@ -305,7 +305,7 @@ function PreferenceCard({
                 </SettingsLayout.Row>
                 <SettingsLayout.Row
                     title="Delegation"
-                    controlWidth="12rem"
+                    controlWidth
                     description={description(
                         'delegation',
                         `Workflows ${effectiveDelegation?.clowdyWorkflows === false ? 'off' : 'on'}, reduce at ${effectiveDelegation?.reduceUsageAt ?? 80}%, stop at ${effectiveDelegation?.stopUsageAt ?? 100}%`
@@ -329,7 +329,7 @@ function PreferenceCard({
                                 onChange={enabled => change('delegation', { ...delegation, clowdyWorkflows: enabled })}
                             />
                         </SettingsLayout.Row>
-                        <SettingsLayout.Row title="Reduce usage at" controlWidth="12rem">
+                        <SettingsLayout.Row title="Reduce usage at" controlWidth>
                             <Input
                                 type="number"
                                 size="sm"
@@ -348,7 +348,7 @@ function PreferenceCard({
                                 }}
                             />
                         </SettingsLayout.Row>
-                        <SettingsLayout.Row title="Stop usage at" controlWidth="12rem">
+                        <SettingsLayout.Row title="Stop usage at" controlWidth>
                             <Input
                                 type="number"
                                 size="sm"

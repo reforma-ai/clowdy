@@ -7,8 +7,7 @@ import { createFixtureData, FIXTURE_PROJECT_ID } from '../../daemon/fixtureData'
 import { FixtureTransport } from '../../daemon/fixtureTransport';
 import { RootStore, RootStoreProvider } from '../../stores';
 import { openInFiles } from '../files/openInFiles';
-import { remoteEnvironments } from '../remote/remoteStore';
-import { SERVERS_POLL_MS, SERVERS_REMOTE_NOTE, serversOf } from '../servers/serversStore';
+import { SERVERS_POLL_MS, serversOf } from '../servers/serversStore';
 import { TerminalCommandsContent } from './TerminalCommands';
 
 import type { FixtureServersOptions } from '../../daemon/fixtureServers';
@@ -67,7 +66,6 @@ afterEach(() => {
     act(() => reactRoot.unmount());
     container.remove();
     serversOf(transport).dispose();
-    remoteEnvironments.state = undefined;
     root.dispose();
     vi.useRealTimers();
     vi.restoreAllMocks();
@@ -121,16 +119,5 @@ describe('the commands of the Terminal tab', () => {
         await press(container.querySelector('[role="row"]'));
 
         expect(vi.mocked(openInFiles).mock.calls.map(call => call[3])).toEqual(['.clowdy/launch.json']);
-    });
-
-    it('says what a remote host cannot do in place of the list', async () => {
-        await setup();
-        remoteEnvironments.state = { activeId: 'server', environments: [], status: { state: 'idle' } };
-        await draw();
-
-        expect([container.textContent, container.querySelector('button, [role="row"]')]).toEqual([
-            SERVERS_REMOTE_NOTE,
-            null,
-        ]);
     });
 });

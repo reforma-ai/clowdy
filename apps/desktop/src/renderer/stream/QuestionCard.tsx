@@ -1,11 +1,10 @@
 import { Text } from '@clowdy/components/Text';
-import { use } from 'react';
+import { use, useMemo } from 'react';
 
-import { AssistantMessage } from './AssistantMessage';
 import { CancelledAnswerContext, OwnAnswerContext } from './ownAnswerContext';
 import styles from './QuestionCard.module.css';
-import { CancelledQuestionOptions, QuestionPanel } from './QuestionPanel';
-import { UserBubble } from './UserBubble';
+import { AnsweredQuestion, CancelledQuestionOptions, QuestionPanel, QuestionProse } from './QuestionPanel';
+import { askQuestionCopy, normalizeQuestions } from './questionModel';
 
 import type { StreamItemBody } from '@clowdy/protocol';
 
@@ -17,33 +16,51 @@ export interface QuestionCardProps {
     itemId?: string;
     /** When the question was asked. */
     at: number;
-    /** Called with the chosen option or the person's own words and files. Without it the question is read-only. */
+    /** Called with the chosen option or the person's own words and files (single question). Without it or `onAnswerQuestions` the question is read-only. */
     onAnswer?: (answer: string, attachmentIds?: string[]) => void | Promise<void>;
+    /** Called with per-question answers keyed by sub-question id (multi-question). */
+    onAnswerQuestions?: (answers: Record<string, { answer: string; attachmentIds?: string[] }>) => void | Promise<void>;
 }
 
 /**
- * A question in the stream (default mode), drawn as what it is in a conversation: the agent's words, which are Markdown like any message of its own, and under
- * them what the person can do with them: pick an option or write their own answer (`QuestionPanel`), with the composer out of the way while the run waits. Once
- * answered the answer stands under the question as the person's message, with its files.
+ * A question in the stream (default mode): one or more question blocks with Markdown context and a bordered card of options each, plus Cancel and Send.
+ * Once answered, the cards stay inline in the stream with the picked rows at full strength and unpicked rows faded.
  */
-export function QuestionCard({ question, itemId, at, onAnswer }: QuestionCardProps) {
-    const { title, description, answer, attachments, state } = question;
+export function QuestionCard({ question, itemId, onAnswer, onAnswerQuestions }: QuestionCardProps) {
+    const { answer, state } = question;
     const given = use(OwnAnswerContext);
     const cancelledAnswer = use(CancelledAnswerContext);
-    // The field of the chat's message box is for the question the chat waits on, not for an old one in the stream.
-    const own = given?.questionId === question.questionId ? given.own : undefined;
+    const questions = useMemo(() => normalizeQuestions(question), [question]);
 
-    return (
-        <div className={styles.question}>
-            <AssistantMessage itemId={itemId} questionTitle={title} text={description ?? ''} at={at} />
-            {answer !== undefined ? (
-                <UserBubble text={answer} attachments={attachments} at={at} />
-            ) : state === 'dismissed' ? (
-                <>
-                    <CancelledQuestionOptions question={question} />
-                    {cancelledAnswer?.(question.questionId)}
-                </>
-            ) : state ? (
+    if (answer !== undefined) {
+        return (
+            <div className={styles.question}>
+                <AnsweredQuestion question={question} itemId={itemId} />
+            </div>
+        );
+    }
+
+    if (state === 'dismissed') {
+        return (
+            <div className={styles.question}>
+                <CancelledQuestionOptions question={question} itemId={itemId} />
+                {cancelledAnswer?.(question.questionId)}
+            </div>
+        );
+    }
+
+    if (state) {
+        return (
+            <div className={styles.question}>
+                {questions.map((q, index) => (
+                    <QuestionProse
+                        key={q.id}
+                        title={askQuestionCopy(q.prompt, false).title}
+                        description={q.description}
+                        itemId={index === 0 ? itemId : undefined}
+                        number={questions.length > 1 ? index + 1 : undefined}
+                    />
+                ))}
                 <Text variant="sm" color="secondary" className={styles.note}>
                     {state === 'preparing'
                         ? 'Stopping the agent…'
@@ -51,15 +68,21 @@ export function QuestionCard({ question, itemId, at, onAnswer }: QuestionCardPro
                           ? 'Question expired'
                           : 'Question withdrawn'}
                 </Text>
-            ) : (
-                <QuestionPanel
-                    question={question}
-                    onAnswer={onAnswer}
-                    own={own}
-                    onCancel={given?.questionId === question.questionId ? given.cancel : undefined}
-                    cancelBlocked={given?.cancelBlocked}
-                />
-            )}
+            </div>
+        );
+    }
+
+    return (
+        <div className={styles.question} data-open-question={question.questionId}>
+            <QuestionPanel
+                question={question}
+                itemId={itemId}
+                onAnswer={onAnswer}
+                onAnswerQuestions={onAnswerQuestions}
+                own={given?.questionId === question.questionId && !given.forQuestion ? given.own : undefined}
+                onCancel={given?.questionId === question.questionId ? given.cancel : undefined}
+                cancelBlocked={given?.questionId === question.questionId ? given.cancelBlocked : undefined}
+            />
         </div>
     );
 }

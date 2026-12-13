@@ -1,8 +1,7 @@
 import { Alert, AlertDescription, AlertIcon } from '@clowdy/components/Alert';
 import { Button } from '@clowdy/components/Button';
 import { ListBoxItem } from '@clowdy/components/List';
-import { openFormDialog } from '@clowdy/components/modals';
-import { PanelEmptyState } from '@clowdy/components/Panel';
+import { openConfirmModal, openFormDialog } from '@clowdy/components/modals';
 import { Select } from '@clowdy/components/Select';
 import { SettingsLayout } from '@clowdy/components/SettingsLayout';
 import { ShimmerBlock } from '@clowdy/components/Shimmer';
@@ -18,6 +17,7 @@ import { ProjectIcon } from '../../../shared/ProjectIcon';
 import { useRootStore } from '../../../stores';
 import { canOpenPaths, chosenPrograms, openEffects, useOpenApps } from '../../openWith/openApps';
 import { ReadFailed } from '../ReadFailed';
+import { ConfigPathLink } from './ConfigPathLink';
 import { McpProviderConfigRow } from './McpProviderConfigRow';
 import styles from './McpSection.module.css';
 import { McpServerForm } from './McpServerDialog';
@@ -67,22 +67,25 @@ export const McpSection = observer(function McpSection() {
         });
     };
 
+    const openPath = (path: string) => {
+        const target = chosen.editor
+            ? { kind: 'editor' as const, app: chosen.editor }
+            : chosen.fileManager
+              ? { kind: 'fileManager' as const, app: chosen.fileManager }
+              : undefined;
+        if (target) {
+            openEffects.openPath(path, target.kind, target.app);
+        } else {
+            openEffects.copy(path);
+        }
+    };
+
     const openProviderConfig = async (config: McpProviderConfig) => {
         const key = `${config.providerId}:${config.folderId ?? 'global'}`;
         if (openingKey === key) return;
         setOpeningKey(key);
         try {
-            const path = await ensureProviderConfig(config, project?.id);
-            const target = chosen.editor
-                ? { kind: 'editor' as const, app: chosen.editor }
-                : chosen.fileManager
-                  ? { kind: 'fileManager' as const, app: chosen.fileManager }
-                  : undefined;
-            if (target) {
-                openEffects.openPath(path, target.kind, target.app);
-            } else {
-                openEffects.copy(path);
-            }
+            openPath(await ensureProviderConfig(config, project?.id));
         } catch (error) {
             toast.error({ message: error instanceof Error ? error.message : 'Could not open provider config' });
         } finally {
@@ -90,18 +93,45 @@ export const McpSection = observer(function McpSection() {
         }
     };
 
+    const openClowdyConfig = async () => {
+        const key = 'clowdy:global';
+        if (openingKey === key) return;
+        setOpeningKey(key);
+        try {
+            const { path } = await root.transport.createMcpProviderConfig({ providerId: 'clowdy' });
+            openPath(path);
+        } catch (error) {
+            toast.error({ message: error instanceof Error ? error.message : 'Could not open .mcp.json' });
+        } finally {
+            setOpeningKey(current => (current === key ? undefined : current));
+        }
+    };
+
     const warnings = active.status === 'ready' ? active.catalog.warnings : [];
-    const inheritedCount = active.status === 'ready' ? active.catalog.inheritedCount : 0;
     const configGroups = active.status === 'ready' ? groupProviderConfigs(active.catalog.providerConfigs, project) : [];
     const groupByFolder = Boolean(project && project.folders.length > 1) || configGroups.length > 1;
-    const serversDescription = project
-        ? inheritedCount > 0
-            ? `Available to sessions in ${project.name} alongside ${inheritedCount} global ${inheritedCount === 1 ? 'server' : 'servers'}`
-            : `Available to sessions in ${project.name}`
-        : 'Available to all agent sessions';
+
+    const confirmRemove = (server: McpServerEntry) => {
+        openConfirmModal({
+            title: `Remove "${server.name}"?`,
+            message: project
+                ? `Sessions in ${project.name} will stop receiving this MCP server`
+                : 'Agent sessions will stop receiving this MCP server',
+            confirmLabel: 'Remove',
+            destructive: true,
+            initialFocus: 'cancel',
+            onConfirm: () => remove(server.id, project?.id),
+        });
+    };
 
     const error = (message: string) => (
         <ReadFailed message={`MCP configuration could not be loaded: ${message}`} onRetry={reload} />
+    );
+
+    const addServer = (
+        <Button color="contrast" size="sm" onPress={() => openServerDialog()}>
+            <Plus aria-hidden="true" /> Add MCP server
+        </Button>
     );
 
     return (
@@ -127,7 +157,6 @@ export const McpSection = observer(function McpSection() {
                     <Select
                         aria-label="MCP scope"
                         size="sm"
-                        className={styles.select}
                         icon={project ? <ProjectIcon project={project} /> : <Globe />}
                         items={options}
                         selectedKey={selectedId || 'global'}
@@ -142,46 +171,48 @@ export const McpSection = observer(function McpSection() {
                         )}
                     </Select>
                 }
-                description={serversDescription}
+                description={
+                    active.status === 'ready' && active.catalog.configPath ? (
+                        <ConfigPathLink
+                            path={active.catalog.configPath}
+                            label={canOpen ? 'Open .mcp.json' : 'Copy .mcp.json path'}
+                            isPending={openingKey === 'clowdy:global'}
+                            onPress={() => void openClowdyConfig()}
+                        />
+                    ) : undefined
+                }
             >
                 {active.status === 'loading' ? (
                     <McpSkeleton />
                 ) : active.status === 'failed' ? (
                     error(active.message)
                 ) : active.catalog.servers.length > 0 ? (
-                    <SettingsLayout.Card as="ul" divided>
-                        {active.catalog.servers.map(server => (
-                            <McpServerRow
-                                key={server.id}
-                                server={server}
-                                isPending={pending.has(server.id)}
-                                onToggle={enabled => void toggle(server.id, project?.id, enabled)}
-                                onEdit={() => openServerDialog(server)}
-                                onRemove={() => void remove(server.id, project?.id)}
-                            />
-                        ))}
-                        <SettingsLayout.Block as="li">
-                            <Button variant="filling" size="md" fullWidth onPress={() => openServerDialog()}>
-                                <Plus aria-hidden="true" /> Add MCP server
-                            </Button>
-                        </SettingsLayout.Block>
-                    </SettingsLayout.Card>
+                    <>
+                        <SettingsLayout.Card as="ul" divided>
+                            {active.catalog.servers.map(server => (
+                                <McpServerRow
+                                    key={server.id}
+                                    server={server}
+                                    isPending={pending.has(server.id)}
+                                    canOpen={canOpen}
+                                    onToggle={enabled => void toggle(server.id, project?.id, enabled)}
+                                    onEdit={() => openServerDialog(server)}
+                                    onRemove={() => confirmRemove(server)}
+                                    onOpenSource={server.sourceFile ? () => openPath(server.sourceFile!) : undefined}
+                                />
+                            ))}
+                        </SettingsLayout.Card>
+                        <SettingsLayout.ListActions>{addServer}</SettingsLayout.ListActions>
+                    </>
                 ) : (
-                    <SettingsLayout.Card>
-                        <PanelEmptyState
-                            fill={false}
-                            label={
-                                project
-                                    ? `No MCP servers configured in ${project.name}`
-                                    : 'No global MCP servers configured'
-                            }
-                            action={
-                                <Button variant="bordered" size="sm" onPress={() => openServerDialog()}>
-                                    <Plus aria-hidden="true" /> Add MCP server
-                                </Button>
-                            }
-                        />
-                    </SettingsLayout.Card>
+                    <SettingsLayout.EmptyCard
+                        label={
+                            project
+                                ? `No MCP servers configured in ${project.name}`
+                                : 'No global MCP servers configured'
+                        }
+                        action={addServer}
+                    />
                 )}
             </SettingsLayout.Section>
 
@@ -200,13 +231,19 @@ export const McpSection = observer(function McpSection() {
                 ) : configGroups.length > 0 ? (
                     groupByFolder ? (
                         configGroups.map(group => (
-                            <SettingsLayout.Card as="ul" divided aria-label={group.name} key={group.key}>
+                            <SettingsLayout.Card
+                                as="ul"
+                                divided
+                                aria-label={group.name}
+                                className={styles.folderCard}
+                                key={group.key}
+                            >
                                 <SettingsLayout.Block as="li" className={styles.folderHeader}>
                                     <span className={styles.folderIcon}>
                                         <Folder aria-hidden="true" />
                                     </span>
                                     <div className={styles.folderText}>
-                                        <Text variant="sm" weight="medium" truncate>
+                                        <Text variant="sm" weight="medium" className={styles.folderName}>
                                             {group.name}
                                         </Text>
                                         {group.path && <PathText path={group.path} variant="xs" color="secondary" />}
@@ -239,16 +276,13 @@ export const McpSection = observer(function McpSection() {
                         </SettingsLayout.Card>
                     )
                 ) : (
-                    <SettingsLayout.Card>
-                        <PanelEmptyState
-                            fill={false}
-                            label={
-                                project
-                                    ? `No provider config files available for ${project.name}`
-                                    : 'No installed providers with known MCP config files'
-                            }
-                        />
-                    </SettingsLayout.Card>
+                    <SettingsLayout.EmptyCard
+                        label={
+                            project
+                                ? `No provider config files available for ${project.name}`
+                                : 'No installed providers with known MCP config files'
+                        }
+                    />
                 )}
             </SettingsLayout.Section>
         </SettingsLayout.Page>

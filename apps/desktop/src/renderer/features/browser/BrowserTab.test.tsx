@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import BrowserTab from './BrowserTab';
 import { siteIcons } from './siteIcons';
 
-import type { BrowserState } from '../../../shared/browser';
+import type { BrowserBounds, BrowserState } from '../../../shared/browser';
 
 const closeSidePanel = vi.hoisted(() => vi.fn());
 const importOffer = vi.hoisted(() => ({ value: false }));
@@ -19,12 +19,14 @@ vi.mock('../../stores', () => {
     return { useRootStore: () => ({ ui: { settingsOpen: false } }), useProjectUi: () => projectUi };
 });
 const watcher = vi.hoisted(() => ({
-    report: (_bounds: { x: number; y: number; width: number; height: number } | null, _covered: boolean) => {},
+    initialBounds: null as BrowserBounds | null,
+    report: (_bounds: BrowserBounds | null, _covered: boolean) => {},
 }));
 
 vi.mock('./browserBounds', () => ({
     watchBrowserBounds: (_host: HTMLElement, send: typeof watcher.report) => {
         watcher.report = send;
+        if (watcher.initialBounds) send(watcher.initialBounds, false);
 
         return () => undefined;
     },
@@ -52,6 +54,7 @@ afterEach(() => {
     setBrowserPage.mockClear();
     cardMounts.mockClear();
     importOffer.value = false;
+    watcher.initialBounds = null;
 });
 
 it('shows agent control in the address bar and restores pause controls when paused', async () => {
@@ -92,7 +95,7 @@ it('shows agent control in the address bar and restores pause controls when paus
         await act(async () => root.render(<BrowserTab />));
         const status = container.querySelector<HTMLElement>('[role="status"]')!;
         const address = container.querySelector('input[aria-label="Address or search"]')!;
-        expect(status.textContent).toBe('Agent controls this tab');
+        expect(status.textContent).toBe('Agent working');
         expect(status.closest('[slot="suffix"]')?.parentElement?.contains(address)).toBe(true);
         expect([...container.querySelectorAll('button')].some(button => button.textContent === 'Stop')).toBe(false);
         expect(status.closest('button')).toBeNull();
@@ -937,6 +940,63 @@ it('keeps the page in view as a picture while a menu covers it, and lets it go w
         await act(async () => watcher.report(bounds, false));
         expect(command).toHaveBeenLastCalledWith({ type: 'bounds', bounds });
         await vi.waitFor(() => expect(container.querySelector('[data-frozen-page]')).toBeNull());
+    } finally {
+        await act(async () => root.unmount());
+        container.remove();
+    }
+});
+
+it.each([false, true])('restores the agent page when selection returns (empty list: %s)', async empty => {
+    const state: BrowserState = {
+        selectedId: 'one',
+        tabs: [
+            {
+                id: 'one',
+                title: 'Example',
+                url: 'https://example.test',
+                loading: false,
+                canGoBack: false,
+                canGoForward: false,
+                error: null,
+                control: { phase: 'active' },
+            },
+        ],
+    };
+    let update: (state: BrowserState) => void = () => {};
+    const command = vi.fn().mockResolvedValue(state);
+    const freeze = vi.fn().mockResolvedValue('data:image/png;base64,AA');
+    Object.defineProperty(window, 'desktop', {
+        configurable: true,
+        value: {
+            browser: {
+                command,
+                freeze,
+                onState: (listener: typeof update) => {
+                    update = listener;
+                    return () => {};
+                },
+                onFocusAddress: () => () => {},
+            },
+        },
+    });
+    const container = document.createElement('div');
+    document.body.append(container);
+    const root = createRoot(container);
+    try {
+        const bounds = { x: 400, y: 100, width: 300, height: 400 };
+        watcher.initialBounds = bounds;
+        await act(async () => root.render(<BrowserTab />));
+        expect(command).toHaveBeenLastCalledWith({ type: 'bounds', bounds });
+        await act(async () => watcher.report(null, true));
+        await vi.waitFor(() => expect(container.querySelector('[data-frozen-page] img')).not.toBeNull());
+
+        await act(async () => update({ selectedId: null, tabs: empty ? [] : state.tabs }));
+        expect(container.querySelector('[data-frozen-page]')).toBeNull();
+        expect(command).toHaveBeenLastCalledWith({ type: 'bounds', bounds: empty ? bounds : null });
+
+        command.mockClear();
+        await act(async () => update(state));
+        expect(command).toHaveBeenLastCalledWith({ type: 'bounds', bounds });
     } finally {
         await act(async () => root.unmount());
         container.remove();

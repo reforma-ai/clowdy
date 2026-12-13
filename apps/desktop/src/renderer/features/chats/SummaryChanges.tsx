@@ -254,7 +254,11 @@ export function SummaryChanges({
                                 Parent
                             </SummaryRow>
                         )}
-                        <FolderRow git={git} pending={state.kind === 'pending'} />
+                        <FolderRow
+                            key={`folder-${chat.id}/${git.place.folder.id}/${git.place.workspace?.id ?? ''}`}
+                            git={git}
+                            pending={state.kind === 'pending'}
+                        />
                         {state.kind === 'repository' && (
                             <BranchRow
                                 key={`${chat.id}/${git.place.folder.id}/${git.place.workspace?.id ?? ''}`}

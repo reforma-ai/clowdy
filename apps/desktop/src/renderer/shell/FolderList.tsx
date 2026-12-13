@@ -1,12 +1,14 @@
 import { Button } from '@clowdy/components/Button';
 import { Input } from '@clowdy/components/Input';
+import { SettingsLayout } from '@clowdy/components/SettingsLayout';
 import { SortableList, type SortableListDropContext } from '@clowdy/components/SortableList';
 import { Text } from '@clowdy/components/Text';
-import { Plus, Version } from '@clowdy/icons/14';
+import { Folder, Plus, Version } from '@clowdy/icons/14';
 import { type ReactNode, useEffect, useRef, useState } from 'react';
 
 import { nativeFolderDialog, useRemoteMode } from '../features/remote/useRemoteMode';
 import { openAddFolderDialog } from './AddFolderDialog';
+import { openBrowseFolderDialog } from './BrowseFolderDialog';
 import { openCloneRepository } from './CloneRepositoryForm';
 import styles from './FolderList.module.css';
 import { FolderRow } from './FolderRow';
@@ -156,8 +158,8 @@ export function FolderList<T>({
                   )}
             {onAdd &&
                 (useAddDialog && transport ? (
-                    <div data-folder-adder>
-                        {separateCards ? (
+                    separateCards ? (
+                        <SettingsLayout.ListActions data-folder-adder>
                             <Button
                                 variant="filled"
                                 color="contrast"
@@ -166,7 +168,9 @@ export function FolderList<T>({
                             >
                                 <Plus /> Add to space…
                             </Button>
-                        ) : (
+                        </SettingsLayout.ListActions>
+                    ) : (
+                        <div data-folder-adder>
                             <button
                                 type="button"
                                 className={styles.add}
@@ -174,8 +178,8 @@ export function FolderList<T>({
                             >
                                 <Plus /> Add to space…
                             </button>
-                        )}
-                    </div>
+                        </div>
+                    )
                 ) : (
                     <FolderAdder onAdd={onAdd} onClone={onClone} transport={transport} />
                 ))}
@@ -206,7 +210,7 @@ function FolderAdder({
 }) {
     const [path, setPath] = useState('');
     // The system's dialog picks a folder of this computer, so for a daemon on a server the path is typed, or the repository is cloned there.
-    const { remote, environmentName } = useRemoteMode(transport);
+    const { remote } = useRemoteMode(transport);
     const choose = nativeFolderDialog(transport);
     const clone = transport && (
         <button
@@ -252,7 +256,7 @@ function FolderAdder({
             <div className={styles.path}>
                 <Input
                     type="text"
-                    aria-label={remote ? `Folder path on ${environmentName}` : 'Folder path'}
+                    aria-label={remote ? 'Remote folder path' : 'Folder path'}
                     value={path}
                     onChange={setPath}
                     placeholder={remote ? '/home/you/code/my-app' : '/Users/you/code/my-app'}
@@ -268,6 +272,12 @@ function FolderAdder({
                     Add folder
                 </Button>
             </div>
+            {remote && transport?.listDirectories && (
+                <button type="button" className={styles.add} onClick={() => openBrowseFolderDialog(transport, onAdd)}>
+                    <Folder />
+                    Browse remote folders…
+                </button>
+            )}
             {clone}
         </div>
     );

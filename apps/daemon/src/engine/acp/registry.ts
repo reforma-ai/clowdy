@@ -106,8 +106,10 @@ interface Stored {
 }
 
 export interface AgentRegistryOptions {
-    /** Where `agents.json` lives. Without it the registry keeps nothing on disk (tests). */
+    /** Daemon runtime data directory (`agents/`, private Node.js). Also used for `agents.json` when `configDir` is omitted. */
     dataDir?: string;
+    /** User-facing config folder holding `agents.json` and `agents.key`. Defaults to `dataDir`. */
+    configDir?: string;
     discovery?: Discovery;
     now?: () => number;
     /** The Bun that runs adapter packages with `bun x`: the daemon's own by default, since the daemon runs on Bun. Tests replace it. */
@@ -171,10 +173,13 @@ export class AgentRegistry {
             options.runtime ??
             (async () => (process.versions.bun ? process.execPath : (await this.discovery.find(['bun']))?.path));
 
+        const configDir = options.configDir ?? options.dataDir;
         if (options.dataDir) {
             this.dataDir = options.dataDir;
-            this.file = join(options.dataDir, 'agents.json');
-            this.box = new SecretBox(join(options.dataDir, 'agents.key'));
+        }
+        if (configDir) {
+            this.file = join(configDir, 'agents.json');
+            this.box = new SecretBox(join(configDir, 'agents.key'));
             this.stored = this.load(this.file);
         }
     }

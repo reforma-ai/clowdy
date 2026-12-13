@@ -22,6 +22,7 @@ import { useOptionalProjectState } from '../stores/hooks';
 import { COMPACT_TOOL } from './compaction';
 import { ForkDivider, type ForkOrigin } from './ForkDivider';
 import { IdleNotice } from './IdleNotice';
+import { openQuestion } from './questionParts';
 import { SelectionReply } from './SelectionReply';
 import { ImageAttachmentsContext, NO_LINKS, type StreamLinks, StreamLinksContext } from './StreamLinks';
 import { StreamRow, type StreamRowContext, WorkedRow } from './StreamRow';
@@ -55,8 +56,8 @@ export interface StreamMessageActions
     /** Fork the chat at an answer (the id of its item): drawn under an answer that the daemon marked `canFork`. */
     onFork?: (itemId: string) => void;
     /**
-     * The agent the chat runs on (its id). Under a final answer the daemon did not mark `canFork` (the agent has no `session/fork`, or the answer holds no rewind point) Fork is a
-     * hand-off of the conversation to this agent (`onHandoff`), which the person sees as the same Fork. Without it such answers have no Fork.
+     * The agent the chat runs on (its id). Under a final answer the daemon did not mark `canFork` (the agent has no `session/fork`, or the answer holds no rewind point), clicking the
+     * action directly opens a hand-off draft to this agent (`onHandoff`) without showing a choice menu. Without it such answers have no branch action.
      */
     ownAgent?: string;
     /** The answer a fork is being made at: its button spins and the others of the stream wait. */
@@ -116,6 +117,11 @@ export interface StreamViewProps {
     waitingUntil?: number;
     /** The person answered a `question` item, with the files that go with the answer when it has any. */
     onAnswer?: (questionId: string, answer: string, attachmentIds?: string[]) => void | Promise<void>;
+    /** The person answered a multi-question `question` item, keyed by sub-question id. */
+    onAnswerQuestions?: (
+        questionId: string,
+        answers: Record<string, { answer: string; attachmentIds?: string[] }>
+    ) => void | Promise<void>;
     /** The person decided an `approval` item that is `open`. A card is read-only without it, and so is one that is not open. */
     onDecide?: (approvalId: string, decision: ApprovalDecision) => void | Promise<void>;
     /** Shown while there are no items. */
@@ -165,6 +171,7 @@ export const StreamView = observer(function StreamView({
     waitingNotice,
     waitingUntil,
     onAnswer,
+    onAnswerQuestions,
     onDecide,
     emptyState,
     links = NO_LINKS,
@@ -211,6 +218,10 @@ export const StreamView = observer(function StreamView({
     const surfaceInsetRef = useRef(surfaceInset);
     surfaceInsetRef.current = surfaceInset;
     const [initialPosition] = useState(() => scrollMemory?.read());
+    const openQuestionId = openQuestion(items)?.questionId;
+    const hasOpenQuestion = Boolean(
+        questionOpen || (openQuestionId !== undefined && (onAnswer !== undefined || onAnswerQuestions !== undefined))
+    );
     useEffect(() => {
         if (!entranceIds?.length) return;
         const visible = entranceIds.filter(id => id !== editing?.itemId && items.some(item => item.id === id));
@@ -221,10 +232,92 @@ export const StreamView = observer(function StreamView({
         contentRef,
         isAtBottom,
         scrollToBottom,
+        stopScroll,
     } = useStickToBottom({
-        initial: initialPosition ? false : 'instant',
+        enabled: !hasOpenQuestion,
+        initial: initialPosition || hasOpenQuestion ? false : 'instant',
         threshold: LATEST_THRESHOLD,
     });
+    const wasFollowingRef = useRef(!initialPosition);
+    const anchoredQuestionRef = useRef<string | undefined>(initialPosition ? openQuestionId : undefined);
+    const prevOpenQuestionRef = useRef(hasOpenQuestion);
+
+    if (!hasOpenQuestion) {
+        wasFollowingRef.current = isAtBottom;
+    }
+
+    useLayoutEffect(() => {
+        const wasOpen = prevOpenQuestionRef.current;
+        prevOpenQuestionRef.current = hasOpenQuestion;
+
+        if (wasOpen && !hasOpenQuestion) {
+            anchoredQuestionRef.current = undefined;
+            scrollToBottom({ animation: 'smooth' });
+            return;
+        }
+
+        if (!hasOpenQuestion || !openQuestionId || anchoredQuestionRef.current === openQuestionId) return;
+        anchoredQuestionRef.current = openQuestionId;
+
+        if (!wasFollowingRef.current) return;
+        stopScroll();
+    }, [hasOpenQuestion, openQuestionId, scrollToBottom, stopScroll]);
+
+    useEffect(() => {
+        if (!hasOpenQuestion || !openQuestionId || !wasFollowingRef.current) return;
+        const scroll = scroller.current;
+        if (!scroll) return;
+
+        let cancelled = false;
+        let frame = 0;
+        let settleTimer = 0;
+        const cancelOnUserGesture = () => {
+            cancelled = true;
+            cancelAnimationFrame(frame);
+            clearTimeout(settleTimer);
+        };
+
+        const alignFirstQuestion = () => {
+            frame = 0;
+            if (cancelled) return;
+            const target = scroll.querySelector<HTMLElement>(`[data-open-question="${CSS.escape(openQuestionId)}"]`);
+            if (!target || !target.getClientRects().length) return;
+            const scrollRect = scroll.getBoundingClientRect();
+            const targetRect = target.getBoundingClientRect();
+            const topClearance = Number.parseFloat(getComputedStyle(scroll).fontSize) * 1.5 || 24;
+            const desiredTop = scroll.scrollTop + targetRect.top - scrollRect.top - topClearance;
+            const maxTop = Math.max(0, scroll.scrollHeight - scroll.clientHeight);
+            scroll.scrollTop = Math.max(0, Math.min(desiredTop, maxTop));
+        };
+
+        const schedule = () => {
+            if (!cancelled) frame ||= requestAnimationFrame(alignFirstQuestion);
+        };
+
+        const observer = new ResizeObserver(schedule);
+        observer.observe(scroll);
+        if (scroll.firstElementChild) observer.observe(scroll.firstElementChild);
+        scroll.addEventListener('wheel', cancelOnUserGesture, { passive: true, once: true });
+        scroll.addEventListener('touchstart', cancelOnUserGesture, { passive: true, once: true });
+        scroll.addEventListener('pointerdown', cancelOnUserGesture, { passive: true, once: true });
+
+        alignFirstQuestion();
+        schedule();
+        // Stop re-aligning once initial layout/editor mount settles so user or field-focus scrolls stay free.
+        settleTimer = window.setTimeout(() => {
+            observer.disconnect();
+        }, 300);
+
+        return () => {
+            cancelled = true;
+            cancelAnimationFrame(frame);
+            clearTimeout(settleTimer);
+            observer.disconnect();
+            scroll.removeEventListener('wheel', cancelOnUserGesture);
+            scroll.removeEventListener('touchstart', cancelOnUserGesture);
+            scroll.removeEventListener('pointerdown', cancelOnUserGesture);
+        };
+    }, [hasOpenQuestion, openQuestionId]);
     useImperativeHandle(ref, () => ({ followLatest: () => scrollToBottom({ animation: 'instant' }) }), [
         scrollToBottom,
     ]);
@@ -344,12 +437,13 @@ export const StreamView = observer(function StreamView({
             messageActions,
             editing,
             onAnswer,
+            onAnswerQuestions,
             onDecide,
             errorAction,
             active,
             childCalls,
         }),
-        [messageActions, editing, onAnswer, onDecide, errorAction, active, childCalls]
+        [messageActions, editing, onAnswer, onAnswerQuestions, onDecide, errorAction, active, childCalls]
     );
 
     const divider = forkedFrom && <ForkDivider title={forkedFrom.title} onOpen={forkedFrom.onOpen} />;
@@ -466,7 +560,7 @@ export const StreamView = observer(function StreamView({
                                 <IdleNotice since={lastItem.at} after={idleNoticeAfter} />
                             )}
                             {waitingNotice && <WaitingNotice message={waitingNotice} until={waitingUntil} />}
-                            {inset > 0 && <div className={styles.clearance} aria-hidden="true" />}
+                            {inset > 0 && !questionOpen && <div className={styles.clearance} aria-hidden="true" />}
                         </ContentColumn>
                     </div>
 
@@ -489,7 +583,7 @@ export const StreamView = observer(function StreamView({
                         iconOnly
                         rounded
                         className={styles.toLatest}
-                        data-hidden={isAtBottom || undefined}
+                        data-hidden={isAtBottom || hasOpenQuestion || undefined}
                         tooltip="Scroll to latest messages"
                         aria-label="Scroll to latest messages"
                         onPress={() => scrollToBottom()}

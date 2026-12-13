@@ -55,7 +55,7 @@ describe('RichInput', () => {
         expect(ref.current?.getPlainText()).toBe(literalLines.join('\n\n'));
         expect(editable.querySelector('[data-code-preview]')).toBeNull();
 
-        const inlineLine = '` ` ` and `inline **literal**` then **bold**';
+        const inlineLine = '` ` ` and `inline **literal**` and `trailing spaces   ` then **bold**';
         act(() => {
             enter(true);
             type(inlineLine);
@@ -88,7 +88,10 @@ describe('RichInput', () => {
             '```**bold** and `literal` characters```'
         );
         expect(editable.querySelectorAll('[data-code-delimiter]')).toHaveLength(2);
-        expect(editable.querySelector('[data-code-preview="inline"]')?.textContent).toBe('inline **literal**');
+        expect([...editable.querySelectorAll('[data-code-preview="inline"]')].map(node => node.textContent)).toEqual([
+            'inline **literal**',
+            'trailing spaces   ',
+        ]);
         expect(editable.querySelector('strong')?.textContent).toBe('bold');
         expect([...editable.querySelectorAll('pre > code')].map(node => node.textContent)).toEqual([
             '  first()\nsecond()',

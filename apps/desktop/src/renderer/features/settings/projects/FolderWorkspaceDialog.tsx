@@ -6,12 +6,14 @@ import { useModalContext } from '@clowdy/components/Modal';
 import { DialogLayout, openFormDialog } from '@clowdy/components/modals';
 import { Text } from '@clowdy/components/Text';
 import { Textarea } from '@clowdy/components/Textarea';
+import { GITHUB_URL } from '@clowdy/constants';
 import { AttentionCircle } from '@clowdy/icons/14';
 import { folderNames } from '@clowdy/protocol';
 import { reaction } from 'mobx';
 import { useEffect, useState, useSyncExternalStore } from 'react';
 
 import { RootStoreProvider } from '../../../stores';
+import { refreshFolderGit } from '../../openWith';
 import styles from './FolderWorkspaceDialog.module.css';
 import { setFolderSettings } from './projectActions';
 import { isWorkspaceSaved, type WorkspaceFields, workspaceFields, workspacePatch } from './projectView';
@@ -19,12 +21,16 @@ import { isWorkspaceSaved, type WorkspaceFields, workspaceFields, workspacePatch
 import type { FolderGit, FolderId, ProjectId } from '@clowdy/protocol';
 import type { RootStore } from '../../../stores';
 
+// The permalink also works from builds made before the guide reaches the release branch.
+const WORKTREE_SETUP_GUIDE = `${GITHUB_URL}/blob/6bab7bc1442506d1c231813858b314465b632eeb/docs/worktree-setup.md`;
+
 export interface FolderWorkspaceDialogProps {
     root: RootStore;
     projectId: ProjectId;
     folderId: FolderId;
     /** The folder's short name among the project's folders, for the heading. */
     name: string;
+    section: 'name' | 'worktree';
 }
 
 interface FolderDraftState {
@@ -54,10 +60,8 @@ function createFolderDraft(initial: FolderDraftState) {
 type FolderDraft = ReturnType<typeof createFolderDraft>;
 
 /** Opens the settings of one folder. */
-export function openFolderWorkspace(props: FolderWorkspaceDialogProps): void {
-    const project =
-        props.root.navigationProjects.find(project => project.id === props.projectId) ??
-        props.root.projectState(props.projectId)?.project;
+export function openFolderSettings(props: FolderWorkspaceDialogProps): void {
+    const project = props.root.projectById(props.projectId);
     const folder = project?.folders.find(folder => folder.id === props.folderId);
     const draft = createFolderDraft({
         folderName: folder?.settings?.name ?? '',
@@ -77,10 +81,10 @@ export function openFolderWorkspace(props: FolderWorkspaceDialogProps): void {
 
 type FolderTabProps = FolderWorkspaceDialogProps & { draft: FolderDraft };
 
-function FolderWorkspaceForm({ root, projectId, folderId, name, draft }: FolderTabProps) {
+function FolderWorkspaceForm({ root, projectId, folderId, name, section, draft }: FolderTabProps) {
     const { modal } = useModalContext();
-    const project =
-        root.navigationProjects.find(candidate => candidate.id === projectId) ?? root.projectState(projectId)?.project;
+    const project = root.projectById(projectId);
+    const naming = section === 'name';
     const folder = project?.folders.find(candidate => candidate.id === folderId);
     const defaultName =
         project &&
@@ -99,9 +103,7 @@ function FolderWorkspaceForm({ root, projectId, folderId, name, draft }: FolderT
     useEffect(
         () =>
             reaction(
-                () =>
-                    root.navigationProjects.some(candidate => candidate.id === projectId) ||
-                    Boolean(root.projectState(projectId)),
+                () => root.projectById(projectId) !== undefined,
                 present => {
                     if (!present) modal.cancel();
                 },
@@ -112,6 +114,7 @@ function FolderWorkspaceForm({ root, projectId, folderId, name, draft }: FolderT
 
     // What the repository has, for the placeholder and the note about a branch it lacks. A folder git cannot be asked about shows neither.
     useEffect(() => {
+        if (naming) return;
         let current = true;
 
         root.transportFor({ projectId })
@@ -126,10 +129,10 @@ function FolderWorkspaceForm({ root, projectId, folderId, name, draft }: FolderT
         return () => {
             current = false;
         };
-    }, [root, projectId, folderId]);
+    }, [root, projectId, folderId, naming]);
 
     const saved = folder?.settings;
-    const pendingChanges = !isWorkspaceSaved(fields, saved) || folderName.trim() !== (saved?.name ?? '');
+    const pendingChanges = naming ? folderName.trim() !== (saved?.name ?? '') : !isWorkspaceSaved(fields, saved);
     const canSubmit = folder !== undefined && !project?.personal && pendingChanges;
     // The daemon answers `defaultBranch` as the folder's base: with a base set that the repository has, it is that base, not the repository's own default.
     const detected = git?.isRepository ? git.defaultBranch : undefined;
@@ -149,26 +152,26 @@ function FolderWorkspaceForm({ root, projectId, folderId, name, draft }: FolderT
             root,
             { id: projectId },
             { id: folderId },
-            {
-                ...workspacePatch(fields),
-                ...(folderName.trim() !== (saved?.name ?? '') && { name: folderName.trim() || null }),
-            }
+            naming ? { name: folderName.trim() || null } : workspacePatch(fields)
         );
 
         draft.update({ saving: false });
 
-        if (done) modal.cancel();
+        if (done) {
+            if (!naming && typed !== (saved?.baseBranch ?? '')) refreshFolderGit(projectId, folderId);
+            modal.cancel();
+        }
     };
 
     return (
         <DialogLayout
-            title={`Settings of ${name}`}
-            description="Name and worktree setup of this folder"
+            title={naming ? `Rename ${name}` : `Worktree setup for ${name}`}
+            description={naming ? undefined : 'Configure new worktrees created from this folder'}
             onSubmit={() => void submit()}
             actions={
                 // No Cancel: the window's close button, Escape and a click outside already close it.
                 !project?.personal && (
-                    <Button type="submit" color="primary" fullWidth isDisabled={!canSubmit} isPending={isPending}>
+                    <Button type="submit" color="contrast" fullWidth isDisabled={!canSubmit} isPending={isPending}>
                         Save
                     </Button>
                 )
@@ -178,78 +181,92 @@ function FolderWorkspaceForm({ root, projectId, folderId, name, draft }: FolderT
                 <Text color="secondary">Folder settings are unavailable in the personal space</Text>
             ) : (
                 <>
-                    <FormField layout="vertical">
-                        <FormField.Label>Folder name</FormField.Label>
-                        <FormField.Description>Optional name shown in this space</FormField.Description>
-                        <Input
-                            type="text"
-                            aria-label="Folder name"
-                            value={folderName}
-                            onChange={folderName => draft.update({ folderName })}
-                            placeholder={defaultName ?? name}
-                            maxLength={100}
-                            autoFocus
-                        />
-                    </FormField>
+                    {naming ? (
+                        <FormField layout="vertical">
+                            <FormField.Label>Folder name</FormField.Label>
+                            <FormField.Description>Optional name shown in this space</FormField.Description>
+                            <Input
+                                type="text"
+                                aria-label="Folder name"
+                                value={folderName}
+                                onChange={folderName => draft.update({ folderName })}
+                                placeholder={defaultName ?? name}
+                                maxLength={100}
+                                autoFocus
+                            />
+                        </FormField>
+                    ) : (
+                        <>
+                            <FormField layout="vertical">
+                                <FormField.Label>Base branch</FormField.Label>
+                                <FormField.Description>
+                                    Empty uses the default branch of the repository
+                                </FormField.Description>
+                                <Input
+                                    type="text"
+                                    aria-label="Base branch"
+                                    value={fields.baseBranch}
+                                    onChange={baseBranch => change({ baseBranch })}
+                                    placeholder={
+                                        detected && detected !== saved?.baseBranch ? detected : 'Default branch'
+                                    }
+                                />
+                            </FormField>
+                            {lacksBranch && (
+                                <Text
+                                    variant="sm"
+                                    color="warning"
+                                    role="status"
+                                >{`The repository has no branch called ${typed}, so the default branch is used`}</Text>
+                            )}
 
-                    <FormField layout="vertical">
-                        <FormField.Label>Base branch</FormField.Label>
-                        <FormField.Description>Empty uses the default branch of the repository</FormField.Description>
-                        <Input
-                            type="text"
-                            aria-label="Base branch"
-                            value={fields.baseBranch}
-                            onChange={baseBranch => change({ baseBranch })}
-                            placeholder={detected && detected !== saved?.baseBranch ? detected : 'Default branch'}
-                        />
-                    </FormField>
-                    {lacksBranch && (
-                        <Text
-                            variant="sm"
-                            color="warning"
-                            role="status"
-                        >{`The repository has no branch called ${typed}, so the default branch is used`}</Text>
-                    )}
+                            <FormField layout="vertical">
+                                <FormField.Label>Files to copy</FormField.Label>
+                                <FormField.Description>One path per line, such as .env or .env*</FormField.Description>
+                                <Textarea
+                                    value={fields.files}
+                                    onChange={files => change({ files })}
+                                    placeholder=".env"
+                                    rows={3}
+                                    autoResize
+                                    isResizable={false}
+                                    textareaClassName={styles.code}
+                                />
+                            </FormField>
 
-                    <FormField layout="vertical">
-                        <FormField.Label>Files to copy</FormField.Label>
-                        <FormField.Description>One path per line, such as .env or .env*</FormField.Description>
-                        <Textarea
-                            value={fields.files}
-                            onChange={files => change({ files })}
-                            placeholder=".env"
-                            rows={3}
-                            autoResize
-                            isResizable={false}
-                            textareaClassName={styles.code}
-                        />
-                    </FormField>
+                            <FormField layout="vertical">
+                                <FormField.Label>Command</FormField.Label>
+                                <FormField.Description>
+                                    Runs in the new worktree once the files are copied
+                                </FormField.Description>
+                                <Textarea
+                                    value={fields.command}
+                                    onChange={command => change({ command })}
+                                    placeholder="bun install"
+                                    rows={3}
+                                    autoResize
+                                    isResizable={false}
+                                    textareaClassName={styles.code}
+                                />
+                                <Text as="p" variant="sm" color="secondary" className={styles.configNote}>
+                                    Share your setup in <code>.clowdy/config.json</code>.{' '}
+                                    <a href={WORKTREE_SETUP_GUIDE} target="_blank" rel="noreferrer">
+                                        Read the guide on GitHub
+                                    </a>
+                                </Text>
+                            </FormField>
 
-                    <FormField layout="vertical">
-                        <FormField.Label>Command</FormField.Label>
-                        <FormField.Description>
-                            Runs in the new worktree once the files are copied
-                        </FormField.Description>
-                        <Textarea
-                            value={fields.command}
-                            onChange={command => change({ command })}
-                            placeholder="bun install"
-                            rows={3}
-                            autoResize
-                            isResizable={false}
-                            textareaClassName={styles.code}
-                        />
-                    </FormField>
-
-                    {git?.isRepository === false && (
-                        <Alert color="warning" role="status">
-                            <AlertIcon>
-                                <AttentionCircle />
-                            </AlertIcon>
-                            <AlertDescription>
-                                Worktrees need a git repository, and this folder is not one
-                            </AlertDescription>
-                        </Alert>
+                            {git?.isRepository === false && (
+                                <Alert color="warning" role="status">
+                                    <AlertIcon>
+                                        <AttentionCircle />
+                                    </AlertIcon>
+                                    <AlertDescription>
+                                        Worktrees need a git repository, and this folder is not one
+                                    </AlertDescription>
+                                </Alert>
+                            )}
+                        </>
                     )}
                     {folder === undefined && (
                         <Alert color="danger">

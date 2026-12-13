@@ -1,0 +1,314 @@
+import { Button } from '@clowdy/components/Button';
+import { Menu, MenuItem, MenuSeparator, MenuTrigger } from '@clowdy/components/List';
+import { openConfirmModal } from '@clowdy/components/modals';
+import { Popover } from '@clowdy/components/Popover';
+import { Text } from '@clowdy/components/Text';
+import { toast } from '@clowdy/components/Toast';
+import { EditPen, More, Server, Trash } from '@clowdy/icons/14';
+import { useEffect, useRef, useState } from 'react';
+
+import { openEnvironmentDialog } from '../remote/EnvironmentDialog';
+import { EnvironmentNotice } from '../remote/EnvironmentNotice';
+import { reasonOf } from '../remote/remoteActions';
+import { addressOf, type StatusView, statusView } from '../remote/remoteView';
+import styles from './Backends.module.css';
+
+import type { RemoteBridge, RemoteEnvironment, RemoteStatus } from '../../../shared/remote';
+
+export interface RemoteMachineSshRowProps {
+    bridge: RemoteBridge;
+    environment: RemoteEnvironment;
+    status: RemoteStatus;
+    isInstalling?: boolean;
+    isUpdating?: boolean;
+    updateResult?: { message: string; failed: boolean };
+    isInstallationRunning?: boolean;
+}
+
+function sshStatusDisplay(
+    status: RemoteStatus,
+    environment: RemoteEnvironment,
+    isInstalling: boolean,
+    isUpdating: boolean
+): StatusView {
+    if (isInstalling) return { label: 'Installing', tone: 'accent' };
+    if (isUpdating) return { label: 'Updating', tone: 'accent' };
+    if (status.state === 'connected') return { label: 'Online', tone: 'success' };
+    if (status.state === 'idle') return { label: 'Offline', tone: 'neutral' };
+    return statusView(status, environment);
+}
+
+function removeSshMachine(bridge: RemoteBridge, environment: RemoteEnvironment): void {
+    openConfirmModal({
+        title: `Remove ${environment.name}?`,
+        message: 'Clowdy forgets this environment and the host key you trusted. Nothing changes on the server.',
+        confirmLabel: 'Remove machine',
+        destructive: true,
+        onConfirm: async () => {
+            await bridge.remove(environment.id);
+        },
+    });
+}
+
+/** One saved SSH server inside the unified Remote machines list. */
+export function RemoteMachineSshRow({
+    bridge,
+    environment,
+    status,
+    isInstalling = false,
+    isUpdating = false,
+    updateResult,
+    isInstallationRunning = false,
+}: RemoteMachineSshRowProps) {
+    const [running, setRunning] = useState<string>();
+    const [updateCheck, setUpdateCheck] = useState<{ version: number; available: boolean }>();
+    const [updateError, setUpdateError] = useState('');
+    const [checkingUpdate, setCheckingUpdate] = useState(false);
+    const [updated, setUpdated] = useState(false);
+    const [installChecked, setInstallChecked] = useState(false);
+    const [checkingInstall, setCheckingInstall] = useState(false);
+    const [checkError, setCheckError] = useState('');
+    const [checkAttempt, setCheckAttempt] = useState(0);
+    const bridgeRef = useRef(bridge);
+    bridgeRef.current = bridge;
+
+    const call = async (name: string, run: () => Promise<unknown>) => {
+        setRunning(name);
+        try {
+            await run();
+        } catch (error) {
+            toast.error({ message: reasonOf(error) });
+        } finally {
+            setRunning(undefined);
+        }
+    };
+
+    const waiting = status.state === 'needs-trust';
+    const live = status.state === 'connected' || status.state === 'connecting' || status.state === 'reconnecting';
+    const needsInstallCheck =
+        environment.transport !== 'direct' && status.state === 'failed' && status.failure === 'no-daemon';
+    const canRetry = status.state === 'failed' && status.failure !== 'host-key-changed';
+
+    useEffect(() => {
+        if (!needsInstallCheck || isInstalling) return;
+        let current = true;
+        setInstallChecked(false);
+        setCheckError('');
+        setCheckingInstall(true);
+        void bridgeRef.current
+            .checkInstall(environment.id)
+            .then(
+                () => {
+                    if (current) setInstallChecked(true);
+                },
+                error => {
+                    if (current) setCheckError(reasonOf(error));
+                }
+            )
+            .finally(() => {
+                if (current) setCheckingInstall(false);
+            });
+        return () => {
+            current = false;
+        };
+    }, [environment.id, needsInstallCheck, isInstalling, checkAttempt]);
+
+    const connect = () => {
+        void call('connect', async () => {
+            setInstallChecked(false);
+            setCheckError('');
+            await bridge.connect(environment.id);
+            setCheckAttempt(attempt => attempt + 1);
+        });
+    };
+
+    const triggerUpdate = () => {
+        if (updateCheck?.available) {
+            setUpdateCheck(undefined);
+            void call('update', async () => {
+                await bridge.update(environment.id);
+                setUpdated(true);
+            });
+            return;
+        }
+        setCheckingUpdate(true);
+        setUpdateError('');
+        setUpdated(false);
+        void bridge
+            .checkUpdate(environment.id)
+            .then(setUpdateCheck, error => setUpdateError(reasonOf(error)))
+            .finally(() => setCheckingUpdate(false));
+    };
+
+    const badge = sshStatusDisplay(status, environment, isInstalling, isUpdating);
+    const showUpdateStatus = Boolean(isUpdating || updateError || updateCheck || updated || updateResult);
+    const showInstallError = Boolean(needsInstallCheck && !isInstalling && checkError);
+    const showInstallingNote = Boolean(isInstalling && status.state !== 'failed');
+    const showNotice = Boolean(!isInstalling && status.state !== 'idle' && status.state !== 'connecting');
+    const showDetails = showUpdateStatus || showInstallError || showInstallingNote || showNotice;
+
+    return (
+        <li className={styles.sshItem} aria-label={environment.name}>
+            <div className={styles.pairedRow}>
+                <div className={styles.pairedDevice}>
+                    <div className={styles.pairedBadge} aria-hidden>
+                        <Server size={16} />
+                    </div>
+                    <div className={styles.pairedIdentity}>
+                        <Text variant="sm" weight="medium" truncate>
+                            {environment.name}
+                        </Text>
+                        <Text variant="xs" color="secondary" truncate>
+                            {`${addressOf(environment)}, SSH`}
+                        </Text>
+                    </div>
+                </div>
+                <div className={styles.pairedMeta}>
+                    <span className={styles.statusIndicator} data-tone={badge.tone}>
+                        <span className={styles.statusDot} aria-hidden />
+                        {badge.label}
+                    </span>
+                    {status.state === 'idle' && (
+                        <Button
+                            variant="bordered"
+                            color="secondary"
+                            size="sm"
+                            isPending={running === 'connect'}
+                            isDisabled={isInstallationRunning}
+                            onPress={() => void call('connect', () => bridge.connect(environment.id))}
+                        >
+                            Connect
+                        </Button>
+                    )}
+                    {canRetry && !needsInstallCheck && (
+                        <Button
+                            variant="bordered"
+                            color="secondary"
+                            size="sm"
+                            isPending={running === 'connect'}
+                            isDisabled={isInstalling}
+                            onPress={connect}
+                        >
+                            Try again
+                        </Button>
+                    )}
+                    {needsInstallCheck && (
+                        <Button
+                            variant="filled"
+                            color="contrast"
+                            size="sm"
+                            isPending={isInstalling || running === 'install' || checkingInstall}
+                            isDisabled={running !== undefined && running !== 'install'}
+                            onPress={() =>
+                                void (installChecked
+                                    ? call('install', () => bridge.install(environment.id))
+                                    : setCheckAttempt(attempt => attempt + 1))
+                            }
+                        >
+                            {isInstalling || running === 'install'
+                                ? 'Installing…'
+                                : checkingInstall
+                                  ? 'Checking…'
+                                  : installChecked
+                                    ? 'Install server'
+                                    : 'Check again'}
+                        </Button>
+                    )}
+                    <MenuTrigger>
+                        <Button
+                            variant="filling"
+                            color="secondary"
+                            size="sm"
+                            iconOnly
+                            aria-label={`${environment.name} actions`}
+                        >
+                            <More size={14} aria-hidden />
+                        </Button>
+                        <Popover placement="bottom end" width={220}>
+                            <Menu
+                                aria-label={`${environment.name} actions`}
+                                size="md"
+                                onAction={key => {
+                                    if (key === 'connect') connect();
+                                    else if (key === 'disconnect') {
+                                        void call('disconnect', () => bridge.disconnect(environment.id));
+                                    } else if (key === 'update') triggerUpdate();
+                                    else if (key === 'edit') openEnvironmentDialog({ bridge, environment });
+                                    else if (key === 'remove') removeSshMachine(bridge, environment);
+                                }}
+                            >
+                                {(status.state === 'idle' || canRetry) && (
+                                    <MenuItem
+                                        id="connect"
+                                        text={canRetry ? 'Try again' : 'Connect'}
+                                        isDisabled={isInstallationRunning || running === 'connect'}
+                                    />
+                                )}
+                                {live && !waiting && (
+                                    <MenuItem id="disconnect" text="Disconnect" isDisabled={running === 'disconnect'} />
+                                )}
+                                {environment.transport !== 'direct' && status.state === 'connected' && !isUpdating && (
+                                    <MenuItem
+                                        id="update"
+                                        text={updateCheck?.available ? 'Update server' : 'Check for server updates'}
+                                        isDisabled={isInstallationRunning || checkingUpdate || running === 'update'}
+                                    />
+                                )}
+                                <MenuItem id="edit" text="Edit" icon={<EditPen />} isDisabled={live || waiting} />
+                                <MenuSeparator />
+                                <MenuItem
+                                    id="remove"
+                                    text="Remove…"
+                                    icon={<Trash />}
+                                    isDanger
+                                    isDisabled={isInstalling || isUpdating}
+                                />
+                            </Menu>
+                        </Popover>
+                    </MenuTrigger>
+                </div>
+            </div>
+            {showDetails && (
+                <div className={styles.sshDetails}>
+                    {showUpdateStatus && (
+                        <Text
+                            variant="sm"
+                            color={updateError || updateResult?.failed ? 'danger' : 'secondary'}
+                            role={updateError || updateResult?.failed ? 'alert' : 'status'}
+                        >
+                            {isUpdating
+                                ? 'Updating server…'
+                                : updateError ||
+                                  (updated
+                                      ? 'Server updated'
+                                      : updateCheck
+                                        ? updateCheck.available
+                                            ? `Server ${updateCheck.version} can be updated`
+                                            : `Server ${updateCheck.version} is up to date`
+                                        : updateResult?.message)}
+                        </Text>
+                    )}
+                    {showInstallError && (
+                        <Text variant="sm" color="danger" role="alert">
+                            {checkError}
+                        </Text>
+                    )}
+                    {showInstallingNote && (
+                        <Text variant="sm" color="secondary" role="status">
+                            Installing server…
+                        </Text>
+                    )}
+                    {showNotice && (
+                        <EnvironmentNotice
+                            environment={environment}
+                            status={status}
+                            isBusy={running === 'trust' || running === 'cancel'}
+                            onTrust={fingerprint => void call('trust', () => bridge.trust(environment.id, fingerprint))}
+                            onCancel={() => void call('cancel', () => bridge.disconnect(environment.id))}
+                        />
+                    )}
+                </div>
+            )}
+        </li>
+    );
+}

@@ -104,8 +104,9 @@ async function bundleRoles(outdir: string): Promise<void> {
     }
 }
 
-/** The backend's web pages, built by `apps/web`'s own Vite config into `outdir`. */
+/** The backend's web pages, built by `apps/web`'s own Vite config into `outdir`, with workspace dependencies built first. */
 async function buildWeb(outdir: string): Promise<void> {
+    await $`bunx turbo run build --filter=${'@clowdy/web^...'}`.cwd(repoRoot).quiet();
     await $`bun run build --outDir ${outdir} --emptyOutDir`.cwd(webRoot).quiet();
 }
 

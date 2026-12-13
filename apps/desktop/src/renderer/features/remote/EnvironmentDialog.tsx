@@ -152,7 +152,7 @@ function EnvironmentForm({ bridge, environment }: EnvironmentDialogProps) {
             title={environment ? 'Edit machine' : 'Add machine'}
             onSubmit={() => void submit()}
             actions={
-                <Button type="submit" color="primary" fullWidth isPending={isPending}>
+                <Button type="submit" color="contrast" fullWidth isPending={isPending}>
                     {environment ? 'Save' : 'Connect'}
                 </Button>
             }
@@ -200,7 +200,7 @@ function SetupGuide() {
     return (
         <Button
             variant="inline"
-            color="primary"
+            color="secondary"
             size="sm"
             href="https://github.com/reforma-ai/clowdy/blob/next/apps/daemon/server/README.md#install"
             target="_blank"

@@ -41,7 +41,7 @@ function useBlocksToShow(chat: Chat, run: Run | undefined, stream: RunStream | u
  * What the summary holds, in the popover while it is open and in the column while it stands, in one format (`SummaryGroup` and `SummaryRow`): the place's environment, everything the place has
  * changed (the last run's among it) and the pull requests of the branch, the tasks and work in progress, and finally the context window (the same work data the plates
  * above the message box have, which the person may switch off there in Settings > Chat, and which the popover holds all the same).
- * The git groups are the only readers of the place's git, so nothing is read while neither the popover nor the column is drawn, and a reopened one draws the last answer the facts kept at once.
+ * The Git reads and lists stay mounted when the selected chat changes within the same checkout.
  * The servers group ends the list, and reads the place's preview servers for as long as it is drawn.
  */
 export function SummaryContent({
@@ -58,6 +58,7 @@ export function SummaryContent({
     const changes = useSummaryChanges(git, 'branch');
     const allChanges = useSummaryChanges(git, 'all');
     const { folder, workspace } = git.place;
+    const checkout = JSON.stringify([folder.id, workspace?.id]);
     const commits = useRef<HTMLDivElement>(null);
 
     return (
@@ -69,10 +70,10 @@ export function SummaryContent({
                 branchChanges={changes}
                 onCommits={() => commits.current?.scrollIntoView({ block: 'start', behavior: 'smooth' })}
             />
-            <SummaryPullRequests key={`${chat.id}/${folder.id}/${workspace?.id ?? ''}/${git.branch ?? ''}`} git={git} />
+            <SummaryPullRequests key={JSON.stringify([checkout, git.branch])} git={git} />
             {blocks.includes('tasks') && progress && <TasksBanner key={chat.id} progress={progress} />}
-            <RunningAgents chat={chat} />
-            <SummaryBranchLists git={git} changes={allChanges} commitsRef={commits} />
+            <RunningAgents key={chat.id} chat={chat} />
+            <SummaryBranchLists key={checkout} git={git} changes={allChanges} commitsRef={commits} />
             <SummaryServers place={git.place} />
         </div>
     );
@@ -89,7 +90,7 @@ function useSummaryChanges(git: SummaryGit, scope: 'branch' | 'all') {
     const head = state.kind === 'repository' ? state.status.head : undefined;
     const headKey = head?.kind === 'detached' ? head.commit : head?.name;
     const key = JSON.stringify([project.id, folder.id, workspace?.id, head?.kind, headKey, base?.state, mergeBase]);
-    const [read, setRead] = useState<{ key: string; changes: GitChanges | null }>();
+    const [read, setRead] = useState<{ transport: typeof transport; key: string; changes: GitChanges | null }>();
     useEffect(() => {
         if (!base || (scope === 'branch' && base.state !== 'ready')) return;
         let active = true;
@@ -97,19 +98,21 @@ function useSummaryChanges(git: SummaryGit, scope: 'branch' | 'all') {
         transport
             .getGitChanges(project.id, place, scope)
             .then(changes => {
-                if (active) setRead({ key, changes });
+                if (active) setRead({ transport, key, changes });
             })
             .catch(() => {
                 if (active)
                     setRead(previous =>
-                        previous?.key === key && previous.changes ? previous : { key, changes: null }
+                        previous?.transport === transport && previous.key === key && previous.changes
+                            ? previous
+                            : { transport, key, changes: null }
                     );
             });
         return () => {
             active = false;
         };
     }, [transport, project.id, folder.id, workspace?.id, key, generation, scope]);
-    const answer = read?.key === key ? read.changes : undefined;
+    const answer = read?.transport === transport && read.key === key ? read.changes : undefined;
     return answer &&
         answer.isRepository &&
         answer.baseState === base?.state &&

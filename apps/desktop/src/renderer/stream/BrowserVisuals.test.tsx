@@ -5,7 +5,6 @@ import { createRoot } from 'react-dom/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { FixtureTransport } from '../daemon/fixtureTransport';
-import { remoteEnvironments } from '../features/remote/remoteStore';
 import { RootStore, RootStoreProvider } from '../stores';
 import { StreamRow, WorkedRow } from './StreamRow';
 import { ToolCard } from './ToolCard';
@@ -34,9 +33,6 @@ const navigate: StreamItem = {
 afterEach(() => {
     vi.restoreAllMocks();
     delete (window as unknown as { desktop?: unknown }).desktop;
-    runInAction(() => {
-        remoteEnvironments.state = undefined;
-    });
 });
 
 describe('browser activity in chat', () => {
@@ -183,10 +179,7 @@ describe('browser activity in chat', () => {
     it('does not open the desktop loopback for a page on a remote server', async () => {
         const command = vi.fn();
         Object.defineProperty(window, 'desktop', { configurable: true, value: { browser: { command } } });
-        runInAction(() => {
-            remoteEnvironments.state = { activeId: 'server', environments: [], status: { state: 'idle' } };
-        });
-        const store = new RootStore(new FixtureTransport());
+        const store = new RootStore(Object.assign(new FixtureTransport(), { isLocal: false }));
         runInAction(() => {
             store.selectedProjectId = 'project-1';
         });

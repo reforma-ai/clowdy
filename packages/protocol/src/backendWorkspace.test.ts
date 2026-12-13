@@ -36,6 +36,13 @@ describe('workspace route boundary', () => {
             )?.operation
         ).toBe('worktree-removal-options');
         expect(classifyBackendWorkspaceRoute('GET', '/v1/skills?projectId=p1', 'http')?.operation).toBe('skills-list');
+        expect(classifyBackendWorkspaceRoute('GET', '/v1/fs/directories?path=%2Fsrv', 'http')).toEqual({
+            operation: 'fs-directories',
+            transport: 'http',
+            method: 'GET',
+            target: '/v1/fs/directories?path=%2Fsrv',
+            ownerOnly: true,
+        });
 
         for (const denied of [
             ['GET', '/v1/power', 'http'],

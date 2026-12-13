@@ -52,6 +52,8 @@ interface Script {
     outcome: 'connected' | 'needs-trust' | 'failed' | 'no-daemon' | 'hang';
     port?: number;
     token?: string;
+    relayPort?: number;
+    reverseLocalPort?: number;
 }
 
 class FakeConnection {
@@ -82,6 +84,10 @@ class FakeConnection {
             this.address = {
                 url: `http://127.0.0.1:${this.script.port ?? 51000}`,
                 token: this.script.token ?? 'token-a',
+                ...(this.script.relayPort !== undefined && {
+                    relayPort: this.script.relayPort,
+                    reverseLocalPort: this.script.reverseLocalPort ?? 5500,
+                }),
             };
             this.#set({ state: 'connected', serverVersion: '1', protocol: 1 });
         }
@@ -113,7 +119,8 @@ const folders: string[] = [];
 async function setup(
     scripts: Record<string, Script> = {},
     sshRunner: SshRunner = runner,
-    health: number | undefined = undefined
+    health: number | undefined = undefined,
+    extra: Partial<RemoteServiceDeps> = {}
 ) {
     const dir = mkdtempSync(path.join(tmpdir(), 'clowdy-remote-service-'));
 
@@ -121,7 +128,6 @@ async function setup(
 
     const store = new EnvironmentStore(dir, { platform: 'linux', home: '/home/test' });
     const known = new KnownHosts(path.join(dir, 'known_hosts'));
-    const reloadWindows = vi.fn();
     const daemonChanged = vi.fn();
     const connections: FakeConnection[] = [];
     const states: RemoteState[] = [];
@@ -151,8 +157,8 @@ async function setup(
         freePort: async () => 51000,
         now: () => Date.now(),
         log: () => undefined,
-        reloadWindows,
         daemonChanged,
+        ...extra,
         createConnection: (environment, _deps: ConnectionDeps, listener) => {
             const connection = new FakeConnection(
                 environment,
@@ -168,7 +174,7 @@ async function setup(
 
     service.onChange(state => states.push(state));
 
-    return { service, store, known, reloadWindows, daemonChanged, connections, states, dir, scripts };
+    return { service, store, known, daemonChanged, connections, states, dir, scripts };
 }
 
 afterEach(() => {
@@ -180,24 +186,23 @@ async function addEnvironment(service: RemoteService, host: string, name = host)
 }
 
 describe('connecting an environment', () => {
-    test('makes it the active one, keeps it so across a restart, and reloads the windows onto its address', async () => {
-        const { service, store, reloadWindows, connections } = await setup();
+    test('connects an environment, exposes its tunnel address, and stores no active selection on disk', async () => {
+        const { service, store, connections } = await setup();
         const { id } = await addEnvironment(service, 'build');
 
-        expect(service.state()).toMatchObject({ activeId: null, status: { state: 'idle' } });
+        expect(service.state().statuses).toEqual({});
 
         await service.connect(id);
 
-        expect(service.state()).toMatchObject({ activeId: id, status: { state: 'connected' } });
-        expect(service.address()).toEqual({ url: 'http://127.0.0.1:51000', token: 'token-a' });
-        expect(reloadWindows).toHaveBeenCalledTimes(1);
+        expect(service.state().statuses[id]).toMatchObject({ state: 'connected' });
+        expect(service.address(id)).toEqual({ url: 'http://127.0.0.1:51000', token: 'token-a' });
         expect(connections).toHaveLength(1);
 
         const again = new EnvironmentStore(store.dir, { platform: 'linux' });
 
         await again.load();
 
-        expect(again.activeId).toBe(id);
+        expect(again.get(id)?.host).toBe('build');
     });
 
     test('pushes every change of state to the listeners, ending with the settled one', async () => {
@@ -206,85 +211,82 @@ describe('connecting an environment', () => {
 
         await service.connect(id);
 
-        expect(states.map(state => state.status.state)).toEqual(['idle', 'connecting', 'connecting', 'connected']);
+        expect(states.map(state => state.statuses[id]?.state)).toEqual([
+            undefined,
+            'connecting',
+            'connecting',
+            'connected',
+        ]);
     });
 
-    test('while it waits for trust the window is given no daemon: it loads again once, and never onto this machine', async () => {
-        const { service, reloadWindows } = await setup({ build: { outcome: 'needs-trust' } });
-        const { id } = await addEnvironment(service, 'build');
-
-        expect(service.source()).toBe('local');
-
-        await service.connect(id);
-
-        expect(service.state()).toMatchObject({ activeId: id, status: { state: 'needs-trust' } });
-        expect(service.address()).toBeUndefined();
-        expect(service.source()).toBe('none');
-        expect(reloadWindows).toHaveBeenCalledTimes(1);
-    });
-
-    test('a failure leaves the environment active with its message and the window with no daemon, not on this machine', async () => {
-        const { service, reloadWindows } = await setup({ build: { outcome: 'failed' } });
+    test('while it waits for trust, leaves no tunnel address', async () => {
+        const { service } = await setup({ build: { outcome: 'needs-trust' } });
         const { id } = await addEnvironment(service, 'build');
 
         await service.connect(id);
 
-        expect(service.state()).toMatchObject({ activeId: id, status: { state: 'failed', failure: 'unreachable' } });
-        expect(service.address()).toBeUndefined();
-        expect(service.source()).toBe('none');
-        expect(reloadWindows).toHaveBeenCalledTimes(1);
-
-        // Trying again that fails again changes nothing for the window.
-        await service.connect(id);
-
-        expect(reloadWindows).toHaveBeenCalledTimes(1);
+        expect(service.state().statuses[id]).toMatchObject({ state: 'needs-trust' });
+        expect(service.address(id)).toBeUndefined();
     });
 
-    test('a connection to another environment that fails takes the window off the tunnel of the first', async () => {
-        const { service, reloadWindows } = await setup({ other: { outcome: 'failed' } });
-        const first = await addEnvironment(service, 'build');
-        const second = await addEnvironment(service, 'other');
+    test('a failure keeps the failed status for that environment and leaves no tunnel address', async () => {
+        const { service } = await setup({ build: { outcome: 'failed' } });
+        const { id } = await addEnvironment(service, 'build');
+
+        await service.connect(id);
+
+        expect(service.state().statuses[id]).toMatchObject({ state: 'failed', failure: 'unreachable' });
+        expect(service.address(id)).toBeUndefined();
+    });
+
+    test('connects multiple SSH environments concurrently, and a failure on one leaves the other connected', async () => {
+        const { service, connections } = await setup({
+            first: { outcome: 'connected', port: 51000, token: 'token-a' },
+            second: { outcome: 'connected', port: 51001, token: 'token-b' },
+            broken: { outcome: 'failed' },
+        });
+        const first = await addEnvironment(service, 'first');
+        const second = await addEnvironment(service, 'second');
+        const broken = await addEnvironment(service, 'broken');
 
         await service.connect(first.id);
-
-        expect(service.source()).toBe('tunnel');
-
         await service.connect(second.id);
+        await service.connect(broken.id);
 
-        expect(service.source()).toBe('none');
-        expect(reloadWindows).toHaveBeenCalledTimes(2);
+        expect(connections[0].disposed).toBe(false);
+        expect(connections[1].disposed).toBe(false);
+        expect(service.address(first.id)).toEqual({ url: 'http://127.0.0.1:51000', token: 'token-a' });
+        expect(service.address(second.id)).toEqual({ url: 'http://127.0.0.1:51001', token: 'token-b' });
+        expect(service.address(broken.id)).toBeUndefined();
+        expect(service.state().statuses[first.id]?.state).toBe('connected');
+        expect(service.state().statuses[second.id]?.state).toBe('connected');
+        expect(service.state().statuses[broken.id]).toMatchObject({ state: 'failed', failure: 'unreachable' });
     });
 
-    test('a tunnel that dropped keeps its address for the window while it is restored, and the window stays on it', async () => {
-        const { service, connections, reloadWindows } = await setup();
+    test('a tunnel that dropped keeps its address while it is restored', async () => {
+        const { service, connections } = await setup();
         const { id } = await addEnvironment(service, 'build');
 
         await service.connect(id);
         connections[0].listener.status({ state: 'reconnecting', since: 1, reason: 'Dropped' });
 
-        expect(service.source()).toBe('tunnel');
-        expect(service.address()).toBeDefined();
-        expect(reloadWindows).toHaveBeenCalledTimes(1);
+        expect(service.state().statuses[id]).toMatchObject({ state: 'reconnecting', reason: 'Dropped' });
+        expect(service.address(id)).toBeDefined();
     });
 
-    test('moving to another environment stops the first and reloads once; connecting the same one again does not reload', async () => {
-        const { service, reloadWindows, connections } = await setup({
-            other: { outcome: 'connected', port: 51001, token: 'token-b' },
-        });
-        const first = await addEnvironment(service, 'build');
-        const second = await addEnvironment(service, 'other');
+    test('reconnecting the same environment disposes its earlier connection', async () => {
+        const scripts: Record<string, Script> = {
+            build: { outcome: 'connected', port: 51000, token: 'token-a' },
+        };
+        const { service, connections } = await setup(scripts);
+        const env = await addEnvironment(service, 'build');
 
-        await service.connect(first.id);
-        await service.connect(second.id);
+        await service.connect(env.id);
+        scripts.build = { outcome: 'connected', port: 51001, token: 'token-b' };
+        await service.connect(env.id);
 
         expect(connections[0].disposed).toBe(true);
-        expect(service.address()).toEqual({ url: 'http://127.0.0.1:51001', token: 'token-b' });
-        expect(reloadWindows).toHaveBeenCalledTimes(2);
-
-        await service.connect(second.id);
-
-        expect(connections).toHaveLength(3);
-        expect(reloadWindows).toHaveBeenCalledTimes(2);
+        expect(service.address(env.id)).toEqual({ url: 'http://127.0.0.1:51001', token: 'token-b' });
     });
 
     test('refuses an id that is not a saved environment, whatever the page sent', async () => {
@@ -307,31 +309,30 @@ describe('connecting an environment', () => {
         expect(connections).toEqual([]);
     });
 
-    test('a connection that is not the current one cannot change the state or move the window', async () => {
+    test('a stale replaced connection cannot overwrite state or emit daemonChanged', async () => {
         const { service, connections, daemonChanged } = await setup();
-        const first = await addEnvironment(service, 'build');
-        const second = await addEnvironment(service, 'other');
+        const { id } = await addEnvironment(service, 'build');
 
-        await service.connect(first.id);
+        await service.connect(id);
 
         const stale = connections[0];
 
-        await service.connect(second.id);
+        await service.connect(id);
         stale.listener.status({ state: 'failed', failure: 'auth', message: 'late' });
         stale.listener.address({ url: 'http://127.0.0.1:1', token: 'late' });
 
-        expect(service.state().status.state).toBe('connected');
+        expect(service.state().statuses[id]?.state).toBe('connected');
         expect(daemonChanged).not.toHaveBeenCalled();
     });
 
-    test('tells the windows when the current connection finds the daemon at another address', async () => {
+    test('notifies daemonChanged with the environment id when a connection finds a new address', async () => {
         const { service, connections, daemonChanged } = await setup();
         const { id } = await addEnvironment(service, 'build');
 
         await service.connect(id);
         connections[0].listener.address({ url: 'http://127.0.0.1:51000', token: 'token-new' });
 
-        expect(daemonChanged).toHaveBeenCalledWith({ url: 'http://127.0.0.1:51000', token: 'token-new' });
+        expect(daemonChanged).toHaveBeenCalledWith(id, { url: 'http://127.0.0.1:51000', token: 'token-new' });
     });
 
     test('the address is the loopback of this computer whatever the host is called', async () => {
@@ -340,14 +341,14 @@ describe('connecting an environment', () => {
 
         await service.connect(id);
 
-        expect(new URL(service.address()!.url).hostname).toBe('127.0.0.1');
+        expect(new URL(service.address(id)!.url).hostname).toBe('127.0.0.1');
     });
 });
 
 describe('trusting a host', () => {
-    test('writes the key the person confirmed, then connects and reloads', async () => {
+    test('writes the key the person confirmed, then connects', async () => {
         const scripts: Record<string, Script> = { build: { outcome: 'needs-trust' } };
-        const { service, known, reloadWindows } = await setup(scripts);
+        const { service, known } = await setup(scripts);
         const { id } = await addEnvironment(service, 'build');
 
         await service.connect(id);
@@ -357,10 +358,8 @@ describe('trusting a host', () => {
         await service.trust(id, shownKey.fingerprint);
 
         expect(await known.has('build')).toBe(true);
-        expect(service.state().status.state).toBe('connected');
-        expect(service.source()).toBe('tunnel');
-        // Once for the first connection that ended without an address, once for the trusted one that has it.
-        expect(reloadWindows).toHaveBeenCalledTimes(2);
+        expect(service.state().statuses[id]?.state).toBe('connected');
+        expect(service.address(id)).toBeDefined();
     });
 
     test('refuses a key that changed between the two looks: nothing is trusted, and the new fingerprint is shown', async () => {
@@ -376,7 +375,7 @@ describe('trusting a host', () => {
         await expect(service.trust(id, confirmed)).rejects.toMatchObject({ failure: 'host-key-changed' });
 
         expect(await known.has('build')).toBe(false);
-        expect(service.state().status).toMatchObject({ state: 'needs-trust', fingerprint: shownKey.fingerprint });
+        expect(service.state().statuses[id]).toMatchObject({ state: 'needs-trust', fingerprint: shownKey.fingerprint });
 
         shownKey = keyOf(1);
     });
@@ -394,25 +393,28 @@ describe('trusting a host', () => {
             await expect(service.trust(id, other.fingerprint)).rejects.toThrow(RemoteInputError);
 
             expect(await known.has('build')).toBe(false);
-            expect(service.state().status).toMatchObject({ state: 'needs-trust', fingerprint: shownKey.fingerprint });
+            expect(service.state().statuses[id]).toMatchObject({
+                state: 'needs-trust',
+                fingerprint: shownKey.fingerprint,
+            });
         } finally {
             otherKeys = [];
         }
     });
 
-    test('has nothing to trust unless that environment is the active one and waits for it', async () => {
+    test('has nothing to trust unless that environment waits for trust', async () => {
         const { service, known } = await setup({ build: { outcome: 'needs-trust' }, other: { outcome: 'connected' } });
         const first = await addEnvironment(service, 'build');
         const second = await addEnvironment(service, 'other');
 
-        // Not active yet.
+        // Not connected yet.
         await expect(service.trust(first.id, shownKey.fingerprint)).rejects.toThrow(RemoteInputError);
 
         await service.connect(second.id);
 
-        // Active, but connected.
+        // Connected without waiting for trust.
         await expect(service.trust(second.id, shownKey.fingerprint)).rejects.toThrow(RemoteInputError);
-        // Waiting, but not the active one.
+        // First still has not connected yet.
         await expect(service.trust(first.id, shownKey.fingerprint)).rejects.toThrow(RemoteInputError);
         expect(await known.has('build')).toBe(false);
     });
@@ -430,42 +432,45 @@ describe('trusting a host', () => {
 });
 
 describe('disconnecting, changing and removing', () => {
-    test('disconnect stops the connection, forgets the active id and moves the windows back to this machine', async () => {
-        const { service, store, connections, reloadWindows } = await setup();
-        const { id } = await addEnvironment(service, 'build');
+    test('disconnect stops only that connection and clears its status and address', async () => {
+        const { service, connections } = await setup({
+            first: { outcome: 'connected', port: 51000, token: 'token-a' },
+            second: { outcome: 'connected', port: 51001, token: 'token-b' },
+        });
+        const first = await addEnvironment(service, 'first');
+        const second = await addEnvironment(service, 'second');
 
-        await service.connect(id);
-        await service.disconnect();
+        await service.connect(first.id);
+        await service.connect(second.id);
+        await service.disconnect(first.id);
 
         expect(connections[0].disposed).toBe(true);
-        expect(service.state()).toMatchObject({ activeId: null, status: { state: 'idle' } });
-        expect(service.address()).toBeUndefined();
-        expect(store.activeId).toBeNull();
-        expect(reloadWindows).toHaveBeenCalledTimes(2);
+        expect(connections[1].disposed).toBe(false);
+        expect(service.state().statuses[first.id]).toBeUndefined();
+        expect(service.state().statuses[second.id]).toMatchObject({ state: 'connected' });
+        expect(service.address(first.id)).toBeUndefined();
+        expect(service.address(second.id)).toEqual({ url: 'http://127.0.0.1:51001', token: 'token-b' });
     });
 
-    test('disconnect from an environment that failed loads the window again, onto this machine', async () => {
-        const { service, reloadWindows } = await setup({ build: { outcome: 'failed' } });
+    test('disconnect from an environment that failed clears its failed status', async () => {
+        const { service } = await setup({ build: { outcome: 'failed' } });
         const { id } = await addEnvironment(service, 'build');
 
         await service.connect(id);
+        expect(service.state().statuses[id]?.state).toBe('failed');
 
-        expect(reloadWindows).toHaveBeenCalledTimes(1);
+        await service.disconnect(id);
 
-        await service.disconnect();
-
-        expect(service.state().activeId).toBeNull();
-        expect(service.source()).toBe('local');
-        expect(reloadWindows).toHaveBeenCalledTimes(2);
+        expect(service.state().statuses[id]).toBeUndefined();
     });
 
-    test('disconnect with this machine already in use reloads nothing', async () => {
-        const { service, reloadWindows } = await setup();
+    test('disconnect on an idle environment is a no-op', async () => {
+        const { service } = await setup();
+        const { id } = await addEnvironment(service, 'build');
 
-        await service.disconnect();
+        await service.disconnect(id);
 
-        expect(service.source()).toBe('local');
-        expect(reloadWindows).not.toHaveBeenCalled();
+        expect(service.state().statuses).toEqual({});
     });
 
     test('disconnect during a connection that has not settled stops it', async () => {
@@ -474,15 +479,15 @@ describe('disconnecting, changing and removing', () => {
         const connecting = service.connect(id);
 
         await new Promise(resolve => setTimeout(resolve, 20));
-        await service.disconnect();
+        await service.disconnect(id);
 
         expect(connections[0].disposed).toBe(true);
-        expect(service.state()).toMatchObject({ activeId: null, status: { state: 'idle' } });
+        expect(service.state().statuses[id]).toBeUndefined();
         connections[0].listener.status({ state: 'failed', failure: 'unknown', message: 'never' });
         void connecting;
     });
 
-    test('removing the active environment disconnects it, forgets it and its trusted host key', async () => {
+    test('removing a connected environment disconnects it, forgets it and its trusted host key', async () => {
         const { service, known, store } = await setup();
         const { id } = await addEnvironment(service, 'build');
 
@@ -491,11 +496,11 @@ describe('disconnecting, changing and removing', () => {
         await service.remove(id);
 
         expect(store.list()).toEqual([]);
-        expect(service.address()).toBeUndefined();
+        expect(service.address(id)).toBeUndefined();
         expect(await known.has('build')).toBe(false);
     });
 
-    test('removing another environment leaves the connection alone', async () => {
+    test('removing another environment leaves existing connections alone', async () => {
         const { service, connections } = await setup();
         const first = await addEnvironment(service, 'build');
         const second = await addEnvironment(service, 'other');
@@ -504,10 +509,10 @@ describe('disconnecting, changing and removing', () => {
         await service.remove(second.id);
 
         expect(connections[0].disposed).toBe(false);
-        expect(service.state()).toMatchObject({ activeId: first.id, status: { state: 'connected' } });
+        expect(service.state().statuses[first.id]).toMatchObject({ state: 'connected' });
     });
 
-    test('renaming the active environment keeps the connection; changing where it connects ends it and its trust', async () => {
+    test('renaming a connected environment keeps the connection; changing where it connects ends it and its trust', async () => {
         const { service, known } = await setup();
         const { id } = await addEnvironment(service, 'build');
 
@@ -515,11 +520,11 @@ describe('disconnecting, changing and removing', () => {
         await service.connect(id);
         await service.save({ id, name: 'Renamed', host: 'build' });
 
-        expect(service.state()).toMatchObject({ activeId: id, status: { state: 'connected' } });
+        expect(service.state().statuses[id]).toMatchObject({ state: 'connected' });
 
         await service.save({ id, name: 'Renamed', host: 'build', port: 2200 });
 
-        expect(service.state()).toMatchObject({ activeId: null, status: { state: 'idle' } });
+        expect(service.state().statuses[id]).toBeUndefined();
         expect(await known.has('build')).toBe(false);
     });
 
@@ -554,65 +559,7 @@ describe('disconnecting, changing and removing', () => {
     });
 });
 
-describe('launching with an environment that was active', () => {
-    test('connects it without reloading anything, and says what became of it', async () => {
-        const first = await setup();
-        const { id } = await addEnvironment(first.service, 'build');
-
-        await first.store.setActive(id);
-
-        const status = await first.service.launch(1000);
-
-        expect(status).toMatchObject({ state: 'connected' });
-        expect(first.reloadWindows).not.toHaveBeenCalled();
-        expect(first.service.address()).toBeDefined();
-    });
-
-    test('with none active it is idle and starts nothing', async () => {
-        const { service, connections } = await setup();
-
-        expect(await service.launch(1000)).toEqual({ state: 'idle' });
-        expect(connections).toEqual([]);
-    });
-
-    test('a failure to start it is a status for the launch dialog, not a rejection that ends the launch', async () => {
-        const { service, store } = await setup();
-        const { id } = await addEnvironment(service, 'build');
-
-        await store.setActive(id);
-        vi.spyOn(store, 'setActive').mockRejectedValue(new Error('No space left on device'));
-
-        expect(await service.launch(1000)).toMatchObject({ state: 'failed', failure: 'unknown' });
-        expect(await service.retry(1000)).toMatchObject({ state: 'failed', failure: 'unknown' });
-    });
-
-    test('stops waiting after the time given, with the connection still being made', async () => {
-        const { service, store } = await setup({ build: { outcome: 'hang' } });
-        const { id } = await addEnvironment(service, 'build');
-
-        await store.setActive(id);
-
-        const started = Date.now();
-        const status = await service.launch(60);
-
-        expect(status.state).toBe('connecting');
-        expect(Date.now() - started).toBeLessThan(1000);
-    });
-
-    test('retry replaces the connection that did not settle', async () => {
-        const scripts: Record<string, Script> = { build: { outcome: 'hang' } };
-        const { service, store, connections } = await setup(scripts);
-        const { id } = await addEnvironment(service, 'build');
-
-        await store.setActive(id);
-        await service.launch(30);
-
-        scripts.build = { outcome: 'connected' };
-
-        expect(await service.retry(1000)).toMatchObject({ state: 'connected' });
-        expect(connections[0].disposed).toBe(true);
-    });
-
+describe('installations, updates, and lifecycle', () => {
     test('dispose also stops a connect that was waiting its turn: no connection is made after the app quit', async () => {
         const scripts: Record<string, Script> = { first: { outcome: 'hang' }, second: { outcome: 'connected' } };
         const { service, connections } = await setup(scripts);
@@ -627,7 +574,8 @@ describe('launching with an environment that was active', () => {
 
         expect(connections).toHaveLength(1);
         expect(connections[0].disposed).toBe(true);
-        expect(service.address()).toBeUndefined();
+        expect(service.address(first.id)).toBeUndefined();
+        expect(service.address(second.id)).toBeUndefined();
     });
 
     test('disconnect cancels an active installation check and an installation waiting behind it', async () => {
@@ -660,11 +608,11 @@ describe('launching with an environment that was active', () => {
         await vi.waitFor(() => expect(probeCount).toBe(1));
         const duplicate = expect(service.checkInstall(id)).rejects.toThrow();
         const installation = expect(service.install(id)).rejects.toThrow('cancelled');
-        const disconnecting = service.disconnect();
+        const disconnecting = service.disconnect(id);
 
         await Promise.all([checking, duplicate, installation, disconnecting]);
         expect(probeCount).toBe(1);
-        expect(service.state()).toMatchObject({ activeId: null, status: { state: 'idle' } });
+        expect(service.state().statuses[id]).toBeUndefined();
     });
 
     test('disconnect cancels an installation queued behind a pending connection', async () => {
@@ -674,10 +622,10 @@ describe('launching with an environment that was active', () => {
         await vi.waitFor(() => expect(connections).toHaveLength(1));
 
         const installation = expect(service.install(id)).rejects.toThrow('cancelled');
-        const disconnecting = service.disconnect();
+        const disconnecting = service.disconnect(id);
         await Promise.all([connecting, installation, disconnecting]);
 
-        expect(service.state()).toMatchObject({ activeId: null, status: { state: 'idle' } });
+        expect(service.state().statuses[id]).toBeUndefined();
     });
 
     test('rejects a connection while an installation is queued', async () => {
@@ -695,15 +643,15 @@ describe('launching with an environment that was active', () => {
         await expect(service.install(other.id, secondId)).rejects.toThrow('already in progress');
         expect(service.state().installations).toMatchObject({ [operationId]: 'pending', [secondId]: 'failed' });
 
-        await expect(service.connect(other.id)).rejects.toThrow('Disconnect to cancel');
-        const disconnecting = service.disconnect();
+        await expect(service.connect(build.id)).rejects.toThrow('Disconnect to cancel');
+        const disconnecting = service.disconnect(build.id);
         await Promise.all([connecting, installation, disconnecting]);
         expect(connections).toHaveLength(1);
         expect(service.state().installations?.[operationId]).toBe('failed');
         expect(service.state().installingId).toBeUndefined();
     });
 
-    test('publishes a successful installation before reloading the window', async () => {
+    test('publishes a successful installation once reconnected', async () => {
         const { privateKey, publicKey } = generateKeyPairSync('ed25519', {
             privateKeyEncoding: { type: 'pkcs8', format: 'pem' },
             publicKeyEncoding: { type: 'spki', format: 'pem' },
@@ -728,7 +676,7 @@ describe('launching with an environment that was active', () => {
             }),
         };
         const scripts: Record<string, Script> = { build: { outcome: 'no-daemon' } };
-        const { service, known, reloadWindows } = await setup(scripts, sshRunner);
+        const { service, known } = await setup(scripts, sshRunner);
         const { id } = await addEnvironment(service, 'build');
         await known.add('build', shownKey, id);
         await service.connect(id);
@@ -742,15 +690,11 @@ describe('launching with an environment that was active', () => {
         });
         scripts.build = { outcome: 'connected' };
         const operationId = '12345678-1234-1234-1234-123456789abc';
-        let outcomeAtReload: string | undefined;
-        reloadWindows.mockImplementation(() => {
-            outcomeAtReload = service.state().installations?.[operationId];
-        });
 
         await service.install(id, operationId);
 
-        expect(outcomeAtReload).toBe('succeeded');
-        expect(service.state().status).toMatchObject({ state: 'connected', serverVersion: '1' });
+        expect(service.state().installations?.[operationId]).toBe('succeeded');
+        expect(service.state().statuses[id]).toMatchObject({ state: 'connected', serverVersion: '1' });
     });
 
     test.each(['complete', 'cancel'] as const)('updates and reconnects: %s', async outcome => {
@@ -794,21 +738,21 @@ describe('launching with an environment that was active', () => {
         const update = service.update(id);
         if (outcome === 'cancel') {
             await vi.waitFor(() => expect(connections).toHaveLength(2));
-            const disconnect = service.disconnect();
+            const disconnect = service.disconnect(id);
             await expect(update).rejects.toThrow();
             await disconnect;
-            expect(service.state()).toMatchObject({ activeId: null, updateResult: { id, failed: true } });
+            expect(service.state().statuses[id]).toBeUndefined();
+            expect(service.state().updateResult).toEqual(expect.objectContaining({ id, failed: true }));
             return;
         }
         await update;
         expect(commands.at(-1)).toContain('--update-only');
         expect(connections).toHaveLength(2);
-        expect(states.some(state => state.updatingId === id && state.status.state === 'connecting')).toBe(true);
+        expect(states.some(state => state.updatingId === id && state.statuses[id]?.state === 'connecting')).toBe(true);
         expect(service.state()).toMatchObject({
-            activeId: id,
-            status: { state: 'connected' },
             updateResult: { id, failed: false },
         });
+        expect(service.state().statuses[id]).toMatchObject({ state: 'connected' });
     });
 
     test('does not download an update when the server is already current', async () => {
@@ -878,22 +822,20 @@ test('accepts SSH identity paths relative to the user home', async () => {
 test('retired Direct records cannot connect, become SSH records or remove credentials', async () => {
     const { service, store, connections, dir } = await setup();
     const env = await store.save({ transport: 'direct', host: '127.0.0.1', port: 4321 });
-    await store.setActive(env.id);
     mkdirSync(path.join(dir, 'secrets'));
     const secretFile = path.join(dir, 'secrets', `${env.id}.secret`);
     writeFileSync(secretFile, 'saved encrypted credential');
     const metadata = readFileSync(store.file, 'utf8');
-    expect(await service.launch(100)).toMatchObject({ state: 'failed', failure: 'auth' });
-    expect(service.source()).toBe('none');
-    expect(store.activeId).toBe(env.id);
-    expect(service.address()).toBeUndefined();
+    await service.connect(env.id);
+    expect(service.state().statuses[env.id]).toMatchObject({ state: 'failed', failure: 'auth' });
+    expect(service.address(env.id)).toBeUndefined();
     expect(connections).toHaveLength(0);
     await expect(service.save({ ...env, transport: undefined })).rejects.toBeInstanceOf(RemoteInputError);
     await expect(service.remove(env.id)).rejects.toBeInstanceOf(RemoteInputError);
-    await service.disconnect();
+    await service.disconnect(env.id);
     const ssh = await service.save({ host: 'ssh-server' });
     await service.connect(ssh.id);
-    expect(service.state().status.state).toBe('connected');
+    expect(service.state().statuses[ssh.id]?.state).toBe('connected');
     expect(store.get(env.id)).toEqual(env);
     expect(readFileSync(secretFile, 'utf8')).toBe('saved encrypted credential');
     const reloaded = new EnvironmentStore(dir);
@@ -909,4 +851,36 @@ test('refuses new Direct connection inputs', async () => {
         service.save({ transport: 'direct', host: '127.0.0.1', port: 4321, token: 'secret' })
     ).rejects.toBeInstanceOf(RemoteInputError);
     expect(store.list()).toEqual([]);
+});
+
+test('pairs connected SSH environments into the local backend and revokes removed ones', async () => {
+    let backendPort: number | undefined = 5500;
+    const pairDaemon = vi.fn(async (env: RemoteEnvironment) => ({ machineId: `m_${env.host}` }));
+    const onMachineRemoved = vi.fn(async () => undefined);
+    const scripts: Record<string, Script> = {
+        build: { outcome: 'connected', port: 51000, relayPort: 45100, reverseLocalPort: 5500 },
+    };
+    const { service, connections } = await setup(scripts, runner, undefined, {
+        reverseTarget: () => backendPort,
+        pairDaemon,
+        onMachineRemoved,
+    });
+    const env = await service.save({ name: 'Build GPU', host: 'build' });
+
+    await service.connect(env.id);
+    await vi.waitFor(() => expect(pairDaemon).toHaveBeenCalledTimes(1));
+    expect(pairDaemon).toHaveBeenCalledWith(
+        expect.objectContaining({ id: env.id, name: 'Build GPU' }),
+        expect.objectContaining({ relayPort: 45100, reverseLocalPort: 5500 })
+    );
+
+    // Local backend restarting on a new port re-wires the SSH tunnel and re-pairs it.
+    backendPort = 5600;
+    scripts.build = { outcome: 'connected', port: 51000, relayPort: 45100, reverseLocalPort: 5600 };
+    service.syncLocalBackend(5600);
+    await vi.waitFor(() => expect(connections).toHaveLength(2));
+    await vi.waitFor(() => expect(pairDaemon).toHaveBeenCalledTimes(2));
+
+    await service.remove(env.id);
+    expect(onMachineRemoved).toHaveBeenCalledWith('m_build');
 });

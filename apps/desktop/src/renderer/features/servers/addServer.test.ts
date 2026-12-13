@@ -12,7 +12,6 @@ import { FixtureTransport } from '../../daemon/fixtureTransport';
 import { RootStore } from '../../stores';
 import { filesManagerOf } from '../files/openInFiles';
 import { filesStoreOf } from '../files/useFilesStore';
-import { remoteEnvironments } from '../remote/remoteStore';
 import { chatPlace, type Place } from '../sidePanel/currentPlace';
 import { addServer } from './addServer';
 
@@ -59,7 +58,6 @@ beforeEach(async () => {
 afterEach(() => {
     filesStoreOf(root).dispose();
     root.dispose();
-    remoteEnvironments.state = undefined;
     vi.restoreAllMocks();
     localStorage.clear();
 });
@@ -161,16 +159,6 @@ describe('Add server', () => {
         vi.restoreAllMocks();
 
         expect(await text(folder, '.clowdy/launch.json')).toBe(own);
-    });
-
-    it('touches no file on a remote host', async () => {
-        await setup({ none: true });
-        remoteEnvironments.state = { activeId: 'server', environments: [], status: { state: 'idle' } };
-
-        const system = vi.spyOn(transport, 'fileSystem');
-
-        expect(await addServer(context(folder))).toMatchObject({ ok: false });
-        expect(system).not.toHaveBeenCalled();
     });
 
     it('touches no file for a worktree that is not made yet', async () => {

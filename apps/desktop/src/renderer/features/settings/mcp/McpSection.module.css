@@ -7,15 +7,16 @@
     list-style: none;
 }
 
-.select {
-    width: 100%;
-    min-width: 0;
+.folderCard {
+    overflow: hidden;
 }
 
 .folderHeader {
     display: flex;
     align-items: center;
     gap: var(--spacing-xl);
+    padding-block: var(--spacing-lg);
+    background-color: var(--color-secondary-muted-light);
 }
 
 .folderIcon {
@@ -24,15 +25,19 @@
     align-items: center;
     justify-content: center;
     width: 18px;
-    color: var(--color-secondary-text);
+    color: var(--color-secondary-muted-text);
 }
 
 .folderText {
     display: flex;
     flex: 1;
-    flex-direction: column;
-    gap: var(--spacing-xxs);
+    align-items: baseline;
+    gap: var(--spacing-sm);
     min-width: 0;
+}
+
+.folderName {
+    flex-shrink: 0;
 }
 
 .skeletonRow {

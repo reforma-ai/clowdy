@@ -1,6 +1,6 @@
 import { z } from 'zod';
 
-import type { QuestionOption } from '@clowdy/protocol';
+import type { QuestionEntry, QuestionOption } from '@clowdy/protocol';
 import type { BrowserBroker } from '../browser/broker';
 import type { Config } from '../config';
 import type { ThreadLimitKey } from '../db/appSettings';
@@ -9,6 +9,14 @@ import type { Store } from '../store';
 import type { WorkflowService } from '../workflows/service';
 import type { RunService } from './service';
 import type { ThreadService } from './threads';
+
+export interface AskQuestionPayload {
+    title: string;
+    description?: string;
+    options: QuestionOption[];
+    recommended?: string;
+    questions?: QuestionEntry[];
+}
 
 export interface ToolDeps {
     browser?: BrowserBroker;
@@ -29,10 +37,7 @@ export interface ToolDeps {
         | 'dataDir'
     >;
     directQuestionDefault?: boolean;
-    pauseQuestion?: (
-        runId: string,
-        question: { title: string; description?: string; options: QuestionOption[]; recommended?: string }
-    ) => void;
+    pauseQuestion?: (runId: string, question: AskQuestionPayload) => void;
 }
 
 /**

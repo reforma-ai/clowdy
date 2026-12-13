@@ -1,1 +1,1 @@
-export { type ManageWorktreesProps, openManageWorktrees } from './ManageWorktrees';
+export { FolderWorktreesList } from './FolderWorktreesList';

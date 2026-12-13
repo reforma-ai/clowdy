@@ -19,14 +19,22 @@ const check = `(async () => {
         })));
         return groups;
     };
-    document.querySelector('button[aria-label="Manage worktrees"]').click();
-    while (!button('Tidy up…') || button('Tidy up…').disabled) await sleep(30);
-    button('Tidy up…').click();
+    window.__clowdy.root.ui.openWorktreeSettings(window.__clowdy.root.selectedProjectId);
+    while (!button('Tidy up') || button('Tidy up').disabled) await sleep(30);
+    const toggle = button('Tidy up');
+    toggle.click();
     await sleep(600);
     const modal = document.querySelector('[data-modal-window]');
-    const scroller = modal.querySelector('[class*=worktreeRows]');
-    const footer = modal.querySelector('[class*=footer]');
     const checkbox = [...modal.querySelectorAll('input[type=checkbox]')].filter(input => !input.disabled).at(-1);
+    const removeButton = () => [...modal.querySelectorAll('button')].find(b => /^Remove [0-9]+ worktrees?…$/.test(b.textContent.trim()));
+    const footer = removeButton().parentElement;
+    let scroller = checkbox.parentElement;
+    while (scroller && getComputedStyle(scroller).overflowY !== 'scroll') scroller = scroller.parentElement;
+    if (!scroller) throw new Error('Settings scroller did not mount');
+    if (button('Exit tidy up') !== toggle || toggle.getBoundingClientRect().bottom > scroller.getBoundingClientRect().top)
+        throw new Error('Expected the cleanup toggle in the Settings header');
+    if (footer.getBoundingClientRect().top < scroller.getBoundingClientRect().bottom)
+        throw new Error('Cleanup controls cover the scrollport');
     scroller.scrollTop = scroller.scrollHeight;
     await sleep(100);
     const before = { footer: footer.getBoundingClientRect().top, scroll: scroller.scrollTop, checked: checkbox.checked };
@@ -38,10 +46,15 @@ const check = `(async () => {
         await sleep(150);
         const after = { footer: footer.getBoundingClientRect().top, scroll: scroller.scrollTop, checked: checkbox.checked };
         if (Math.abs(after.footer - before.footer) > 1 || after.scroll !== before.scroll || after.checked !== (i === 0 ? !before.checked : before.checked))
-            throw new Error('Worktree dialog moved or lost its selection: ' + JSON.stringify({ before, after }));
+            throw new Error('Worktrees settings moved or lost its selection: ' + JSON.stringify({ before, after }));
         checkbox.blur();
     }
-    return { scrollTop: before.scroll, footerTop: before.footer, selectionToggled: true };
+    toggle.focus();
+    toggle.click();
+    await sleep(150);
+    if (button('Tidy up') !== toggle || document.activeElement !== toggle || removeButton())
+        throw new Error('Exit tidy up lost focus or kept the Remove footer');
+    return { scrollTop: before.scroll, footerTop: before.footer, selectionToggled: true, exitedWithFocus: true };
 })()`;
 const child = Bun.spawn(
     [
@@ -58,7 +71,7 @@ const child = Bun.spawn(
         '--theme',
         'light',
         '--wait-for',
-        'button[aria-label="Manage worktrees"]',
+        'button[aria-label="Space menu"]',
         '--eval',
         check,
     ],

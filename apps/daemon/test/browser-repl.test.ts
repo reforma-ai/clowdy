@@ -16,8 +16,13 @@ afterEach(async () => {
 });
 const VIEWPORT_READ = '{"width":393,"height":852,"deviceScaleFactor":3,"mobile":true,"emulated":true}';
 const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/aV8AAAAASUVORK5CYII=';
-function setup(silentActions = false, approved = true, selectedFile = false, includeUiImage = true) {
-    const broker = new BrowserBroker();
+function setup(
+    silentActions = false,
+    approved = true,
+    selectedFile = false,
+    includeUiImage = true,
+    broker = new BrowserBroker()
+) {
     brokers.push(broker);
     const messages: BrowserRequest[] = [];
     let contextLocal = selectedFile;
@@ -27,11 +32,18 @@ function setup(silentActions = false, approved = true, selectedFile = false, inc
     const markers = new Map<string, string>();
     const leases = new Map<string, string>();
     let lastTab = 'tab-1';
+    let selectedTab = lastTab;
     let opened = false;
     let nextTab = 1;
     const connection: BrowserConnection = {
         send(message) {
             messages.push(message);
+            if (message.type === 'native-computer' && message.name === 'list_apps_structured') {
+                queueMicrotask(() =>
+                    broker.nativeReply(connection, message.actionId, '{"content":[{"type":"text","text":"[]"}]}')
+                );
+                return;
+            }
             if (message.type === 'native-computer' && message.name === 'browser_tabs') {
                 const args = JSON.parse(message.arguments);
                 if (args.marker) {
@@ -64,7 +76,7 @@ function setup(silentActions = false, approved = true, selectedFile = false, inc
             }
             if (message.type !== 'action') return;
             if (message.action.type === 'open') {
-                let id = message.action.tabId ?? lastTab;
+                let id = message.action.attachSelected ? selectedTab : (message.action.tabId ?? lastTab);
                 if (message.action.newTab) {
                     id = opened ? `tab-${++nextTab}` : 'tab-1';
                     tabs.set(id, message.action.blank ? 'about:blank' : message.action.url);
@@ -72,6 +84,7 @@ function setup(silentActions = false, approved = true, selectedFile = false, inc
                 if (message.action.navigateSelected) tabs.set(id, message.action.url);
                 leases.set(message.leaseId, id);
                 lastTab = id;
+                selectedTab = id;
                 opened = true;
             }
             if (message.action.type === 'navigate' && message.action.url)
@@ -128,6 +141,10 @@ function setup(silentActions = false, approved = true, selectedFile = false, inc
         connection,
         messages,
         repl: new BrowserRepl(broker, owner, async () => approved),
+        selectTab: (id: string, url: string) => {
+            tabs.set(id, url);
+            selectedTab = id;
+        },
         setContextLocal: (value: boolean) => {
             contextLocal = value;
         },
@@ -159,6 +176,72 @@ test('a retained tab uses the current run to open a page', async () => {
     await later.execute('await page.goto("https://example.test/")', signal(), 'Second', true);
     const request = messages.find(message => message.type === 'action' && message.action.type === 'open');
     expect(request).toMatchObject({ type: 'action', runId: 'run-2', chatId: 'chat-1' });
+});
+
+test('a running agent can resume the same tab on its next browser call after idle release', async () => {
+    const { repl, messages } = setup(false, true, false, true, new BrowserBroker(2_000, undefined, 20));
+    await repl.execute(
+        'let held = await cua.getTab(); await held.goto("https://example.test/")',
+        signal(),
+        'Open',
+        true
+    );
+    await Bun.sleep(60);
+    const ended = messages.find(message => message.type === 'end');
+    expect(ended).toBeDefined();
+
+    const result = await repl.execute('[held.id, await held.getAXState()]', signal(), 'Read again', true);
+    expect(result.text).toContain('tab-1');
+    expect(result.text).toContain('button');
+    const resumed = messages.find(
+        message => message.type === 'action' && message.action.type === 'open' && message.action.resume
+    );
+    expect(resumed).toMatchObject({ runId: owner.runId });
+    expect(resumed).not.toMatchObject({ leaseId: ended?.leaseId });
+});
+
+test('a legacy browser call can attach a different selected tab after idle release', async () => {
+    const { repl, messages, selectTab } = setup(true, true, false, true, new BrowserBroker(2_000, undefined, 20));
+    await repl.execute('await tab.goto("https://example.test/")', signal());
+    await Bun.sleep(60);
+    expect(messages.some(message => message.type === 'end')).toBe(true);
+    await expect(repl.execute('return await tab.getAXState()', signal())).rejects.toThrow(
+        'Open a page or attach the selected page first'
+    );
+
+    selectTab('tab-2', 'https://example.test/other');
+    const newPage = await repl.execute('return await tab.attachSelected()', signal());
+    expect(newPage.text).toContain('https://example.test/other');
+});
+
+test('native-only computer work leaves the browser idle', async () => {
+    const { repl, messages } = setup(false, true, false, false);
+    await repl.execute('await tab.goto("https://example.test/")', signal(), 'Open', true);
+    const mark = messages.length;
+
+    const result = await repl.execute('await cua.listApps()', signal(), 'List apps', true);
+    expect(result.uiImage).toBeUndefined();
+    expect(messages.slice(mark).filter(message => message.type === 'action')).toEqual([]);
+});
+
+test('an explicit navigation still opens its approved URL if control expires during approval', async () => {
+    const { broker, messages } = setup(false, true, false, true, new BrowserBroker(2_000, undefined, 50));
+    let activeAtApproval = false;
+    const repl = new BrowserRepl(broker, owner, async origin => {
+        if (origin === 'https://next.example') {
+            activeAtApproval = !messages.some(message => message.type === 'end');
+            await Bun.sleep(120);
+        }
+        return true;
+    });
+    await repl.execute('await tab.goto("https://example.test/"); await tab.goto("https://next.example/")', signal());
+
+    expect(activeAtApproval).toBe(true);
+    const opens = messages.filter(message => message.type === 'action' && message.action.type === 'open');
+    const ended = messages.find(message => message.type === 'end');
+    expect(ended).toMatchObject({ leaseId: opens[0]?.leaseId });
+    expect(opens[1]).toMatchObject({ action: { type: 'open', url: 'https://next.example/' } });
+    expect(opens[1]?.leaseId).not.toBe(ended?.leaseId);
 });
 
 test('no-argument tab retains legacy observation and click options', async () => {

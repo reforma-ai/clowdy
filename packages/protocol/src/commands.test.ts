@@ -47,9 +47,19 @@ describe('chat.send browserContext', () => {
 describe('run.answer', () => {
     const answer = { ...base, type: 'run.answer', runId: 'r1', questionId: 'q1' };
 
-    test('takes the words, with files as a message does', () => {
+    test('takes the words, with files as a message does, and per-question answers', () => {
         expect(commandSchema.safeParse({ ...answer, answer: 'Admins only' }).success).toBe(true);
         expect(commandSchema.safeParse({ ...answer, answer: '', attachmentIds: ['a1'] }).success).toBe(true);
+        expect(
+            commandSchema.safeParse({
+                ...answer,
+                answers: {
+                    q1: { answer: 'Admins only' },
+                    q2: { answer: '', attachmentIds: ['a2'] },
+                },
+            }).success
+        ).toBe(true);
+        expect(commandSchema.safeParse(answer).success).toBe(false);
     });
 
     test('takes no more files than a message does', () => {

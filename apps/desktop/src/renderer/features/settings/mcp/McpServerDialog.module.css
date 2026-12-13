@@ -1,0 +1,16 @@
+@reference '@clowdy/styles/rulesets';
+
+.authorizationTrigger {
+    @ruleset typography-text-sm;
+}
+
+.authorizationFields {
+    display: flex;
+    flex-direction: column;
+    gap: var(--spacing-xxl);
+    padding-top: var(--spacing-xxl);
+}
+
+.authorizationError {
+    margin-top: var(--spacing-sm);
+}

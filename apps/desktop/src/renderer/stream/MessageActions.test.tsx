@@ -474,4 +474,26 @@ describe('MessageActions', () => {
             expect(editButton()?.disabled).toBe(false);
         });
     });
+
+    describe('Hand off', () => {
+        it('runs handoff directly on click when fork is unavailable', async () => {
+            const onHandoff = vi.fn();
+
+            await act(async () =>
+                root.render(
+                    <MessageActions text="Answer" at={at} align="start" actions={{ show: 'always', onHandoff }} />
+                )
+            );
+
+            const button = container.querySelector<HTMLButtonElement>('button[aria-label="Hand off to a new chat"]');
+
+            expect(button).not.toBeNull();
+            expect(container.querySelector('button[aria-label="Fork"]')).toBeNull();
+
+            await act(async () => button!.click());
+
+            expect(onHandoff).toHaveBeenCalledOnce();
+            expect(document.body.querySelectorAll('[role="menuitem"]')).toHaveLength(0);
+        });
+    });
 });

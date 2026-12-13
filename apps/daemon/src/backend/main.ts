@@ -78,6 +78,14 @@ try {
         .split(',')
         .map(host => host.trim())
         .filter(Boolean);
+    const trustProxyRaw = process.env.CLOWDY_BACKEND_TRUST_PROXY?.trim().toLowerCase();
+    if (trustProxyRaw && !['0', '1', 'false', 'true'].includes(trustProxyRaw)) {
+        throw new Error('CLOWDY_BACKEND_TRUST_PROXY must be 1 or 0');
+    }
+    const trustProxy = !local && (trustProxyRaw === '1' || trustProxyRaw === 'true');
+    if (trustProxy && !['127.0.0.1', 'localhost', '::1'].includes(hostname)) {
+        throw new Error('CLOWDY_BACKEND_TRUST_PROXY requires a loopback CLOWDY_BACKEND_HOST');
+    }
     // The web pages: `CLOWDY_BACKEND_WEB_DIR`, else the server package's `web/` beside `daemon/backend.js`. The desktop app's bundle
     // and a run from the sources have none, so they serve no page. A folder named on purpose must hold a build.
     const webDirectory = process.env.CLOWDY_BACKEND_WEB_DIR?.trim();
@@ -118,6 +126,7 @@ try {
         hostname,
         ...(cert && key && { tls: readBackendTLS(cert, key) }),
         allowedHosts,
+        trustProxy,
         githubIssuer: configuredGitHubIssuer(store),
         web,
         publicAuth: { config: publicAuth, ...(mailer && { mailer }) },

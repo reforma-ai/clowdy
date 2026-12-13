@@ -72,6 +72,14 @@
     }
 }
 
+.item:focus-visible {
+    outline: none;
+}
+
+.item:focus-visible .glyph {
+    @ruleset focus-ring;
+}
+
 .item[aria-current='page'] {
     color: var(--color-text);
 

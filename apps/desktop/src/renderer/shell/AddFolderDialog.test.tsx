@@ -306,5 +306,26 @@ describe('Add to space', () => {
 
             expect(onAdd).toHaveBeenCalledExactlyOnceWith([TARGET]);
         });
+
+        it('browses and selects an existing remote directory on remote transports', async () => {
+            const onAdd = vi.fn();
+            await open(onAdd, { isLocal: false });
+
+            await press('Browse remote folders…');
+            await settle();
+
+            const list = document.body.querySelector('[aria-label="Remote folders"]')!;
+            expect(list.textContent).toContain('code');
+
+            await press('Choose this folder');
+            await settle();
+
+            expect(rows()).toEqual(['/Users/dev']);
+
+            await press('Add to space');
+            await settle();
+
+            expect(onAdd).toHaveBeenCalledExactlyOnceWith(['/Users/dev']);
+        });
     });
 });

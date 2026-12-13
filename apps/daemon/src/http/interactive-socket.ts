@@ -81,6 +81,7 @@ export const INTERACTIVE_ROUTES: readonly Admitted[] = [
     read(`/v1/projects/${ID}/worktrees`),
     read('/v1/git/(?:github|gitlab)/account'),
     read('/v1/git/clone-target'),
+    read('/v1/fs/directories'),
     read('/v1/(?:github|gitlab|github/app)'),
     write('POST', '/v1/(?:github|gitlab)/(?:install|sign-in|sign-in/cancel)'),
     write('POST', '/v1/github/app/(?:authorize|authorize/cancel|disconnect)'),

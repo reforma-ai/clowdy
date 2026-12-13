@@ -108,9 +108,11 @@ export function PanelOrderSettings() {
                     );
                 }}
             </SortableList>
-            <Button variant="ghost" color="secondary" size="sm" onPress={() => panelOrder.reset()}>
-                Reset order
-            </Button>
+            <SettingsLayout.ListActions>
+                <Button variant="ghost" color="secondary" size="sm" onPress={() => panelOrder.reset()}>
+                    Reset order
+                </Button>
+            </SettingsLayout.ListActions>
         </SettingsLayout.Section>
     );
 }

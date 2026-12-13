@@ -64,9 +64,8 @@ export class BackendAuthHttp {
         /** Google and GitHub sign-in; off without configured providers. */
         readonly social?: BackendSocialAuth
     ) {}
-    async respond(request: Request): Promise<Response> {
+    async respond(request: Request, trustedProxy = false): Promise<Response> {
         const url = new URL(request.url);
-        const origin = url.origin;
         if (
             backendAuthMode(this.accounts.config) === 'token' &&
             !(request.method === 'GET' && url.pathname === '/auth/capabilities')
@@ -74,12 +73,17 @@ export class BackendAuthHttp {
             throw new BackendError('not_found');
         const native = /^\/auth\/desktop\/(start|poll|cancel)$/.test(url.pathname);
         if (request.headers.get('host') !== url.host) throw new BackendError('forbidden');
+        const forwardedProto = trustedProxy
+            ? request.headers.get('x-forwarded-proto')?.split(',')[0]?.trim().toLowerCase()
+            : undefined;
+        const protocol = forwardedProto === 'https' ? 'https:' : url.protocol;
+        const origin = `${protocol}//${url.host}`;
         const name = `clowdy_${digest(this.auth.store.backendId + origin).slice(0, 24)}`;
         // Ties a provider round trip to the browser that started it. `Lax`, as the provider sends the browser back with a
         // cross-site navigation; only the `/auth/social/` routes receive it.
         // Over https it is a `__Host-` cookie, which a sibling host cannot set or replace (cookie tossing would otherwise
         // plant an attacker's round trip in this browser); plain http exists only on loopback in development.
-        const secure = url.protocol === 'https:';
+        const secure = protocol === 'https:';
         const binderName = `${secure ? '__Host-' : ''}clowdy_social_${digest(this.auth.store.backendId + origin).slice(0, 24)}`;
         const binderCookie = (value: string, age: number) =>
             `${binderName}=${value}; Path=${secure ? '/' : '/auth/social/'}; HttpOnly; SameSite=Lax; Max-Age=${age}${secure ? '; Secure' : ''}`;
@@ -129,7 +133,7 @@ export class BackendAuthHttp {
         const setCookie = (value: string, age: number) =>
             headers.append(
                 'set-cookie',
-                `${name}=${value}; Path=/auth/; HttpOnly; SameSite=Strict; Max-Age=${age}${url.protocol === 'https:' ? '; Secure' : ''}`
+                `${name}=${value}; Path=/auth/; HttpOnly; SameSite=Strict; Max-Age=${age}${secure ? '; Secure' : ''}`
             );
         const reply = (body: unknown) => Response.json(body, { headers });
         let body: Record<string, unknown> = {};
@@ -188,7 +192,13 @@ export class BackendAuthHttp {
             if (path === '/auth/desktop/start') return reply(this.auth.start(string('state')));
             if (path === '/auth/desktop/poll' || path === '/auth/desktop/cancel')
                 return reply(
-                    this.auth.poll(string('id'), string('pollSecret'), string('state'), path.endsWith('/cancel'))
+                    this.auth.poll(
+                        string('id'),
+                        string('pollSecret'),
+                        string('state'),
+                        path.endsWith('/cancel'),
+                        path.endsWith('/poll') ? body.grant : undefined
+                    )
                 );
             if (path === '/auth/invitations/inspect') return reply(invitations.inspect(string('token')));
             if (path === '/auth/invitations/register')
@@ -450,7 +460,10 @@ export class BackendAuthHttp {
             } else if (path === '/auth/credential-revoke') this.auth.revokeCredential(session.userId, string('id'));
             else if (path === '/auth/desktop/authorize')
                 this.auth.authorize(session.userId, string('id'), string('state'), body.consent === true, body.code);
-            else throw new BackendError('not_found');
+            else if (path === '/auth/desktop/grant') {
+                only('id', 'state');
+                return reply(this.auth.grant(session.userId, string('id'), string('state')));
+            } else throw new BackendError('not_found');
             return reply({ ok: true });
         }
         throw new BackendError('not_found');

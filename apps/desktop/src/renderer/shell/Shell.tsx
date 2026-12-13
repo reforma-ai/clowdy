@@ -10,7 +10,6 @@ import { BrowserDownloads } from '../features/browser/BrowserDownloads';
 import { BrowserLinks } from '../features/browser/BrowserLinks';
 import { BrowserPreview } from '../features/browser/BrowserPreview';
 import { openQuickSearch, quickSearchCommands } from '../features/quickSearch';
-import { RemoteBanner } from '../features/remote';
 import { SettingsDialog } from '../features/settings';
 import { FloatingSideChats } from '../features/sideChats/FloatingSideChats';
 import { SidePanelLayout, SidePanelRail, useSidePanel, useWindowFitsHalf } from '../features/sidePanel';
@@ -61,7 +60,6 @@ export function Shell() {
         <div className={styles.shell} data-side-rail-shown={panel.railShown || undefined}>
             <div className={styles.window}>
                 <TitleBand />
-                <RemoteBanner />
                 <div
                     className={styles.body}
                     data-space-rail={(root.phase === 'ready' && spaceSwitcher.mode === 'rail') || undefined}

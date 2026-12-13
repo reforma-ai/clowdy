@@ -22,10 +22,9 @@ export const LAB: RemoteEnvironment = {
     port: 2222,
 };
 
-export const stateOf = (activeId: string | null, status: RemoteStatus = { state: 'idle' }): RemoteState => ({
+export const stateOf = (id: string | null, status: RemoteStatus = { state: 'idle' }): RemoteState => ({
     environments: [BUILD, LAB],
-    activeId,
-    status,
+    statuses: id && status.state !== 'idle' ? { [id]: status } : {},
 });
 
 export interface MockBridge extends RemoteBridge {

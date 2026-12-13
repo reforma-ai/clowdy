@@ -8,15 +8,8 @@ import { createFixtureData, FIXTURE_PROJECT_ID } from '../../daemon/fixtureData'
 import { FixtureTransport } from '../../daemon/fixtureTransport';
 import { RootStore, RootStoreProvider } from '../../stores';
 import { openInFiles } from '../files/openInFiles';
-import { remoteEnvironments } from '../remote/remoteStore';
 import { SERVER_CAPTIONS, SERVER_CHANGED_NOTE, SERVER_CONTROL_GLYPH } from '../servers/serverRows';
-import {
-    SERVERS_EXTERNAL_NOTE,
-    SERVERS_POLL_MS,
-    SERVERS_REMOTE_NOTE,
-    SERVERS_STALE_NOTE,
-    serversOf,
-} from '../servers/serversStore';
+import { SERVERS_EXTERNAL_NOTE, SERVERS_POLL_MS, SERVERS_STALE_NOTE, serversOf } from '../servers/serversStore';
 import { BrowserServersCard } from './BrowserServers';
 import { browserPreference } from './browserPreference';
 import { siteIcons } from './siteIcons';
@@ -79,7 +72,6 @@ afterEach(() => {
     act(() => reactRoot.unmount());
     container.remove();
     serversOf(transport).dispose();
-    remoteEnvironments.state = undefined;
     root.dispose();
     delete (window as { desktop?: unknown }).desktop;
     vi.useRealTimers();
@@ -433,18 +425,6 @@ describe('the empty tab card', () => {
         await press([...container.querySelectorAll('button')].find(button => button.textContent === 'Open file'));
 
         expect(vi.mocked(openInFiles).mock.calls.map(call => call[3])).toEqual(['.claude/launch.json']);
-    });
-
-    it('says what a remote host cannot do, with no server and no button, and reads nothing', async () => {
-        await setup();
-        const read = vi.spyOn(transport, 'listServers');
-
-        remoteEnvironments.state = { activeId: 'server', environments: [], status: { state: 'idle' } };
-        await render(<Card />);
-        await advance(SERVERS_POLL_MS * 2);
-
-        expect([container.textContent, container.querySelector('button')]).toEqual([SERVERS_REMOTE_NOTE, null]);
-        expect(read).not.toHaveBeenCalled();
     });
 });
 

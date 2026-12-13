@@ -1,5 +1,10 @@
 @reference '@clowdy/styles/rulesets';
 
+.list {
+    max-height: 360px;
+    scrollbar-width: none;
+}
+
 .row {
     padding-inline-start: calc(var(--spacing-8) + var(--depth, 0) * var(--spacing-20));
 }

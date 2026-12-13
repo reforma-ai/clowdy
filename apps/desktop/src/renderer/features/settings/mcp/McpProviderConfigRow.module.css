@@ -27,13 +27,17 @@
     min-width: 0;
 }
 
-.source {
+.servers {
     display: flex;
+    flex: 0 1 50%;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: flex-end;
+    gap: var(--spacing-xs);
     min-width: 0;
 }
 
-.side {
-    display: flex;
-    flex-shrink: 0;
-    align-items: center;
+.serverMeta {
+    color: var(--color-secondary-muted-text);
+    font-weight: 400;
 }

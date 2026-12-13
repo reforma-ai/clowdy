@@ -150,6 +150,13 @@ const openGlobalArchive = async () => {
     await press(menuItem('Archived chats'));
 };
 
+const expandArchiveRow = (id: string) =>
+    press(
+        document.querySelector<HTMLElement>(
+            `[aria-label="Archived chats"] [data-key="${id}"] button[aria-expanded="false"]`
+        )!
+    );
+
 /** Opens a submenu the way a keyboard user does, so both the menu and its controls are available. */
 const openProjectSubmenu = async (name: 'Layout' | 'Display') => {
     await press(buttonNamed('Space menu'));
@@ -1015,11 +1022,11 @@ describe('grouped by folder', () => {
                 'Locate…',
                 'Remove from space',
                 'New chat',
+                'Archived chats',
+                'Copy path',
                 'Open in Files',
                 'Open in Terminal',
-                'Copy path',
                 'Open in…',
-                'Archived chats',
             ]);
             expect(item('Open in Files').getAttribute('aria-disabled')).toBe('true');
             expect(item('Open in Terminal').getAttribute('aria-disabled')).toBe('true');
@@ -1589,6 +1596,17 @@ describe('the heading', () => {
         }
     });
 
+    it('opens Worktrees settings for the current space from the space menu', async () => {
+        await press(buttonNamed('Space menu'));
+        await press(menuItem('Manage worktrees'));
+
+        expect([store.ui.settingsOpen, store.ui.settingsPage, store.ui.settingsWorktreeTarget?.projectId]).toEqual([
+            true,
+            'worktrees',
+            FIXTURE_PROJECT_ID,
+        ]);
+    });
+
     it('opens the global archive from the keyboard and returns focus on Escape', async () => {
         const trigger = buttonNamed('Space menu');
         await press(trigger);
@@ -1772,14 +1790,14 @@ describe('the archive', () => {
     it('keeps archived timestamps in flow and marks overflowing titles for fade', async () => {
         const originalResizeObserver = globalThis.ResizeObserver;
         const originalScrollWidth = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'scrollWidth');
-        let onResize: ResizeObserverCallback | undefined;
+        const callbacks = new Map<Element, ResizeObserverCallback>();
         let width = 120;
 
         globalThis.ResizeObserver = class {
-            constructor(callback: ResizeObserverCallback) {
-                onResize = callback;
+            constructor(private readonly callback: ResizeObserverCallback) {}
+            observe(element: Element) {
+                callbacks.set(element, this.callback);
             }
-            observe() {}
             disconnect() {}
             unobserve() {}
         } as unknown as typeof ResizeObserver;
@@ -1810,7 +1828,7 @@ describe('the archive', () => {
 
             width = 300;
             await act(async () => {
-                onResize?.([], {} as ResizeObserver);
+                callbacks.get(title)?.([], {} as ResizeObserver);
             });
             expect(title.hasAttribute('data-overflow')).toBe(false);
         } finally {
@@ -2316,7 +2334,7 @@ describe('threads', () => {
         expect(menuItem('Archive').getAttribute('aria-disabled')).toBe('true');
     });
 
-    it('lists archived threads even when their parent is archived', async () => {
+    it('starts with archived threads collapsed under active and archived parents', async () => {
         const archiveTitles = () =>
             [...document.body.querySelectorAll<HTMLElement>('[role="row"][data-key]')]
                 .filter(row => !container.contains(row))
@@ -2327,16 +2345,13 @@ describe('threads', () => {
         await draw();
         await openGlobalArchive();
 
-        expect(archiveTitles()).toEqual([
-            expect.stringMatching(/^Ship the checkout/),
-            expect.stringMatching(/^Write the refund tests/),
-        ]);
+        expect(archiveTitles()).toEqual([expect.stringMatching(/^Ship the checkout/)]);
         const list = document.querySelector<HTMLElement>('[aria-label="Archived chats"]')!;
         expect(list.querySelector('[data-key="c-6"] button[aria-label^="Actions of"]')).toBeNull();
+        await expandArchiveRow('c-6');
+        expect(list.querySelector('[data-key="c-6b"]')).not.toBeNull();
         await press(list.querySelector<HTMLElement>('[data-key="c-6"] button[aria-expanded="true"]')!);
         expect(list.querySelector('[data-key="c-6b"]')).toBeNull();
-        await press(list.querySelector<HTMLElement>('[data-key="c-6"] button[aria-expanded="false"]')!);
-        expect(list.querySelector('[data-key="c-6b"]')).not.toBeNull();
 
         await act(async () => {
             document
@@ -2349,12 +2364,10 @@ describe('threads', () => {
         await draw();
         await openGlobalArchive();
 
-        expect(archiveTitles()).toEqual(
-            expect.arrayContaining([
-                expect.stringMatching(/^Ship the checkout/),
-                expect.stringMatching(/^Write the refund tests/),
-            ])
-        );
+        expect(archiveTitles()).toContainEqual(expect.stringMatching(/^Ship the checkout/));
+        expect(archiveTitles()).not.toContainEqual(expect.stringMatching(/^Write the refund tests/));
+        await expandArchiveRow('c-6');
+        expect(archiveTitles()).toContainEqual(expect.stringMatching(/^Write the refund tests/));
         expect(rowKeys().some(key => key?.startsWith('c-6'))).toBe(false);
     });
 
@@ -2365,6 +2378,7 @@ describe('threads', () => {
         await draw();
         await openGlobalArchive();
         const list = document.body.querySelector<HTMLElement>('[aria-label="Archived chats"]')!;
+        await expandArchiveRow('c-6');
         await press(list.querySelector<HTMLElement>('[data-key="c-6b"] button[aria-label^="Actions of"]')!);
         await press(menuItem('Move to root chats'));
         await vi.waitFor(() => expect(project().chats.get('c-6b')?.parentChatId).toBeUndefined());
@@ -3061,7 +3075,7 @@ describe('worktree cards', () => {
         expect(rowOf(FIXTURE_WORKSPACE_CHAT_ID)).toBeNull();
     });
 
-    it('opens the worktree actions on right-clicking its header', async () => {
+    it('groups chat, path and removal actions in the worktree menu on right-click', async () => {
         await restart();
         await draw(() => ui().setGroupByWorktree(true));
         await act(async () => {
@@ -3075,8 +3089,21 @@ describe('worktree cards', () => {
                 })
             );
         });
-        expect(menuItem('Remove worktree…')).toBeDefined();
-        expect(menuItem('Switch branch')).toBeDefined();
+        const menu = document.body.querySelector('[role="menu"][aria-label="Worktree actions"]')!;
+        const items = [...menu.querySelectorAll('[role="menuitem"], [role="separator"]')].map(item =>
+            item.getAttribute('role') === 'separator' ? 'separator' : item.textContent
+        );
+        expect(items).toEqual([
+            'New chat',
+            'Archived chats',
+            'separator',
+            'Copy path',
+            'Open in Files',
+            'Open in Terminal',
+            'Open in…',
+            'separator',
+            'Remove worktree…',
+        ]);
     });
 
     it.each(['folder', 'worktree'] as const)('opens %s group actions on right-clicking its title', async layout => {
@@ -3088,7 +3115,7 @@ describe('worktree cards', () => {
             title.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2 }));
         });
         expect(menuItem('New chat')).toBeDefined();
-        expect(menuItem('Switch branch')).toBeDefined();
+        expect(menuItem('Archived chats')).toBeDefined();
         expect(title.getAttribute('aria-expanded')).toBe('true');
     });
 
@@ -3217,86 +3244,6 @@ describe('worktree cards', () => {
         expect(reads.mock.calls.some(([, , branch]) => branch === 'planned')).toBe(false);
     });
 
-    it.each(['button', 'context menu'])(
-        'opens branch selection for the clicked unused worktree via %s without changing the selected chat',
-        async entry => {
-            await restart();
-            const original = store.transport.command.bind(store.transport);
-            const command = vi.spyOn(store.transport, 'command').mockImplementation(input =>
-                input.type === 'workspace.open'
-                    ? Promise.resolve({
-                          ok: true,
-                          requestId: 'test',
-                          data: {
-                              workspace: {
-                                  id: 'wks_ab12cd34',
-                                  folderId: input.folderId,
-                                  path: input.path,
-                                  ready: true,
-                                  managed: false,
-                              },
-                          },
-                      })
-                    : original(input)
-            );
-            await draw(() => {
-                ui().setGroupByWorktree(true);
-                ui().openChat('c-4');
-                chatListPreferences.setShowUnusedWorktrees(true);
-            });
-            await draw();
-            const card = cardRows().find(key => key?.includes('search-filters'))!;
-            if (entry === 'button')
-                await press(rowOf(card).querySelector<HTMLElement>('button[aria-label^="Worktree actions:"]')!);
-            else
-                await act(async () => {
-                    rowOf(card).dispatchEvent(
-                        new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2 })
-                    );
-                });
-            await press(menuItem('Switch branch'));
-            await vi.waitFor(() =>
-                expect(command).toHaveBeenCalledWith({
-                    type: 'workspace.open',
-                    projectId: FIXTURE_PROJECT_ID,
-                    folderId: 'fld_car_rental',
-                    path: '/Users/dev/worktrees/car-rental/search-filters',
-                })
-            );
-            expect(ui().chatId).toBe('c-4');
-            await vi.waitFor(() =>
-                expect(document.querySelector('input[placeholder="Filter branches"]')).not.toBeNull()
-            );
-        }
-    );
-
-    it('opens folder settings from the folder menu', async () => {
-        await restart();
-        await draw(() => ui().setGroupByWorktree(true));
-        await draw();
-        await press(rowOf(mainKey()).querySelector<HTMLElement>('button[aria-label^="Worktree actions:"]')!);
-        await press(menuItem('Folder settings…'));
-        await vi.waitFor(() => expect(document.querySelector('input[aria-label="Base branch"]')).not.toBeNull());
-        expect(document.body.textContent).toContain('Settings of car-rental');
-        for (const modal of [...Modal.opened].reverse()) await act(async () => modal.close(false));
-    });
-
-    it('opens branch selection for the main checkout without creating a workspace', async () => {
-        await restart();
-        const commands = vi.spyOn(store.transport, 'command');
-        const branches = vi.spyOn(store.transport, 'getGitBranches');
-        await draw(() => ui().setGroupByWorktree(true));
-        await draw();
-        await press(rowOf(mainKey()).querySelector<HTMLElement>('button[aria-label^="Worktree actions:"]')!);
-        await vi.waitFor(() => expect(menuItem('Switch branch')).toBeDefined());
-        await press(menuItem('Switch branch'));
-        await vi.waitFor(() =>
-            expect(branches).toHaveBeenCalledWith(FIXTURE_PROJECT_ID, { folderId: 'fld_car_rental' })
-        );
-        expect(commands.mock.calls.some(([input]) => input.type === 'workspace.open')).toBe(false);
-        expect(document.querySelector('input[placeholder="Filter branches"]')).not.toBeNull();
-    });
-
     it.each(['Open in Files', 'Open in Terminal'] as const)(
         'opens %s in another worktree without changing the active draft',
         async action => {
@@ -3389,6 +3336,8 @@ describe('worktree cards', () => {
         expect(rowKeys()).not.toContain('@archive:@folder:fld_car_rental');
         await draw(() => ui().toggleFolderCollapsed('fld_car_rental'));
         await openGroupArchive('@folder:fld_car_rental');
+        await expandArchiveRow('c-6');
+        await expandArchiveRow('c-6a');
         expect(document.querySelector('[aria-label="Archived chats"] [data-key="c-6a1"]')).not.toBeNull();
         expect(document.querySelector('[aria-label="Archived chats"] [data-key="c-4"]')).toBeNull();
         await draw(() => ui().setChatListLayout('simple'));
@@ -3475,6 +3424,8 @@ describe('worktree cards', () => {
         expect(card.textContent).not.toContain('archived thread');
         await openGroupArchive(workspaceKey());
         const list = document.body.querySelector<HTMLElement>('[aria-label="Archived chats"]')!;
+        await expandArchiveRow('c-6');
+        await expandArchiveRow('c-6a');
         expect(
             [...list.querySelectorAll('[role="row"][data-key]')].map(row => row.getAttribute('data-key')).sort()
         ).toEqual(['c-10', 'c-6', 'c-6a', 'c-6a1']);
@@ -3545,6 +3496,8 @@ describe('worktree cards', () => {
         await draw(() => ui().setGroupByWorktree(true));
         await openGroupArchive(workspaceKey());
         const list = document.body.querySelector<HTMLElement>('[aria-label="Archived chats"]')!;
+        await expandArchiveRow('c-6');
+        await expandArchiveRow('c-6a');
         await press(list.querySelector<HTMLElement>('[data-key="c-6a1"] button[aria-label^="Actions of"]')!);
         await press(menuItem('Unarchive'));
         await vi.waitFor(() => expect(project().chats.get('c-6a1')?.archivedAt).toBeUndefined());

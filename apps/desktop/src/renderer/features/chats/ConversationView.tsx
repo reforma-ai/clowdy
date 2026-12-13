@@ -172,6 +172,20 @@ export function ConversationView({
                 : undefined,
         [root, runId, answerable]
     );
+    const onAnswerQuestions = useMemo(
+        () =>
+            runId !== undefined && answerable
+                ? async (questionId: string, answers: Record<string, { answer: string; attachmentIds?: string[] }>) => {
+                      await perform(root, {
+                          type: 'run.answer',
+                          runId,
+                          questionId,
+                          answers,
+                      });
+                  }
+                : undefined,
+        [root, runId, answerable]
+    );
     // A request for permission is decided while its own item is open, whatever the run is doing, so the card gates itself and the handler only needs a run to name.
     const onDecide = useMemo(
         () =>
@@ -249,6 +263,7 @@ export function ConversationView({
                                 waitingUntil={usageLimit ? run?.usageLimitUntil : undefined}
                                 links={links}
                                 onAnswer={onAnswer}
+                                onAnswerQuestions={onAnswerQuestions}
                                 onDecide={onDecide}
                             />
                         </OwnAnswerContext>

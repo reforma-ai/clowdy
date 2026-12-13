@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { FixtureTransport } from '../../daemon/fixtureTransport';
 import { RootStore, RootStoreProvider } from '../../stores';
+import { Markdown } from '../../stream/Markdown';
 import { ChatListPreferences, chatListPreferences } from '../agents/chatListPreferences';
 import { busyEnter } from '../chats/busyEnter';
 import {
@@ -15,6 +16,7 @@ import {
     type SummaryBlock,
 } from '../chats/composerBannerPreferences';
 import { newChatDefaults } from '../chats/newChatDefaults';
+import { RecapPreference, recapPreference } from '../chats/recapPreference';
 import { swipeToReply } from '../chats/swipeReplyPreference';
 import { named } from './accessibleName';
 import { ChatPage } from './ChatPage';
@@ -23,6 +25,7 @@ import { ChatPage } from './ChatPage';
 
 // The babel plugin that makes the app's components observers does not run under Vitest.
 const Page = observer(ChatPage);
+const Message = observer(Markdown);
 
 let container: HTMLDivElement;
 let root: Root;
@@ -77,9 +80,9 @@ function reset() {
     busyEnter.setMode('steer');
     for (const block of SUMMARY_BLOCKS) composerBannerPreferences.setVisibility(block, 'always');
     swipeToReply.setEnabled(true);
+    recapPreference.setEnabled(true);
     newChatDefaults.setEngine(undefined);
     newChatDefaults.setMode(undefined);
-    newChatDefaults.setWorktree('current');
     chatListPreferences.setShowFinishedThreads(true);
     chatListPreferences.setExpandRunningAgents(true);
     chatListPreferences.setShowUnusedWorktrees(false);
@@ -136,8 +139,9 @@ describe('ChatPage', () => {
         expect(await store.transport.getArchiveRetention()).toEqual({ value: 'never' });
     });
 
-    it('leaves the worktree prefix to Source Control', () => {
+    it('keeps worktree settings off the Chat page', () => {
         expect(named(container, 'input', 'Branch prefix')).toBeNull();
+        expect(named(container, 'button', 'New chat worktree')).toBeNull();
     });
 
     it('offers a visibility selector for each block', () => {
@@ -181,17 +185,6 @@ describe('ChatPage', () => {
         expect(blockSelect('agents').textContent).toBe('When Info is closed');
     });
 
-    it('saves the worktree choice through settings', async () => {
-        const select = named<HTMLElement>(container, 'button', 'Worktree')!;
-        await press(select);
-        const choice = [...document.body.querySelectorAll<HTMLElement>('[role="option"]')].find(
-            item => item.textContent === 'New worktree'
-        )!;
-        await press(choice);
-        expect(newChatDefaults.worktree).toBe('new');
-        expect(select.textContent).toBe('New worktree');
-    });
-
     it('offers how a message sent while the agent works goes, steering by default', () => {
         expect(checked(LABEL)).toBe('Steer');
         expect(container.textContent).toContain(
@@ -228,6 +221,34 @@ describe('ChatPage', () => {
         expect(swipeToReply.enabled).toBe(true);
         expect(swipeSwitch().checked).toBe(true);
         expect(localStorage.getItem('clowdy:swipe-to-reply')).toBe('true');
+    });
+
+    it('shows recaps by default and saves a switch that hides them from open messages', () => {
+        const message = 'The build passed.';
+        const recap = 'Review is next.';
+        act(() =>
+            root.render(
+                <RootStoreProvider value={store}>
+                    <Page />
+                    <Message text={`${message}\n\n:::recap\n${recap}\n:::`} allowRecap />
+                </RootStoreProvider>
+            )
+        );
+        const toggle = named<HTMLInputElement>(container, 'input', 'Show recaps')!;
+        const recapShown = () => container.querySelector('[data-message-recap]')?.textContent;
+        expect([new RecapPreference(undefined).enabled, toggle.checked, recapShown()]).toEqual([true, true, recap]);
+
+        act(() => toggle.click());
+        expect([toggle.checked, recapShown(), new RecapPreference(localStorage).enabled]).toEqual([
+            false,
+            undefined,
+            false,
+        ]);
+        expect(container.textContent).toContain(message);
+        expect(container.textContent).not.toContain(':::recap');
+
+        act(() => toggle.click());
+        expect([toggle.checked, recapShown(), new RecapPreference(localStorage).enabled]).toEqual([true, recap, true]);
     });
 
     it('saves new chat choices and clears them with Last used', async () => {

@@ -27,17 +27,30 @@
 }
 
 /*
- * Fade at the top, under the header of the page, over the height of the air above the first message (so a stream at rest is not dimmed), and across the banner stack
- * at the bottom, to the message box's top edge, with at least 48px of fade.
+ * The chat sits on an opaque surface. Paint the two fade strips over the messages to avoid masking the entire scrollport.
+ * The bottom strip fades across the banners for at least 48px, then covers messages behind the composer.
  */
 .root[data-composer-overlay] .scroll {
-    mask-image: linear-gradient(
-        to bottom,
-        transparent 0,
-        #000 var(--spacing-xxl),
-        #000 max(0px, calc(100% - max(var(--composer-inset), var(--composer-surface-inset) + 48px))),
-        transparent max(0px, calc(100% - var(--composer-surface-inset)))
+    isolation: isolate;
+}
+
+.root[data-composer-overlay]::after {
+    --composer-fade-height: clamp(
+        0px,
+        max(var(--composer-inset), var(--composer-surface-inset) + 48px),
+        100% -
+        var(--spacing-xxl)
     );
+
+    content: '';
+    position: absolute;
+    inset: 0;
+    z-index: 0;
+    pointer-events: none;
+    background:
+        linear-gradient(to bottom, var(--color-surface), transparent) top / 100% var(--spacing-xxl) no-repeat,
+        linear-gradient(to top, var(--color-surface) var(--composer-surface-inset), transparent) bottom / 100%
+        var(--composer-fade-height) no-repeat;
 }
 
 .root[data-composer-overlay] .content {
@@ -50,9 +63,13 @@
     height: calc(var(--composer-inset) + 48px + var(--spacing-xxl));
 }
 
-/* An open question is answered in the stream, with the composer hidden, so no bottom fade is needed. */
-.root[data-question-open][data-composer-overlay] .scroll {
-    mask-image: linear-gradient(to bottom, transparent 0, #000 var(--spacing-xxl));
+/* An open question is answered in the stream, with the composer hidden, so no bottom fade or composer clearance is needed. */
+.root[data-question-open][data-composer-overlay]::after {
+    --composer-fade-height: 0px;
+}
+
+.root[data-question-open] .content {
+    padding-block-end: 0;
 }
 
 /* Scroll to the latest message: there while the stream is not at its end. */

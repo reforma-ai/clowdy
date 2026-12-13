@@ -4,10 +4,11 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { createFixtureData } from '../../daemon/fixtureData';
+import { createFixtureData, FIXTURE_EMPTY_PROJECT_ID, FIXTURE_PROJECT_ID } from '../../daemon/fixtureData';
 import { FixtureTransport } from '../../daemon/fixtureTransport';
 import { RootStore, RootStoreProvider, SETTINGS_PAGES } from '../../stores';
 import { SourceControlPreferences, sourceControlPreferences } from '../changes/sourceControlPreferences';
+import { newChatDefaults } from '../chats/newChatDefaults';
 import { named } from './accessibleName';
 import { SettingsWindow } from './SettingsWindow';
 
@@ -76,7 +77,8 @@ describe('Settings', () => {
             'Source Control',
             'Shortcuts',
             'Spaces',
-            'Backends',
+            'Worktrees',
+            'Clowdy Cloud',
             'Machines',
             'Providers',
             'Delegation',
@@ -96,8 +98,8 @@ describe('Settings', () => {
         expect(text.indexOf('Workspace')).toBeLessThan(text.indexOf('Spaces'));
         expect(text.indexOf('Agents')).toBeLessThan(text.indexOf('Providers'));
         // Clowdy follows Agents and contains System Access before About.
-        expect(text.indexOf('MCPs')).toBeLessThan(text.indexOf('Clowdy'));
-        expect(text.indexOf('Clowdy')).toBeLessThan(text.indexOf('System Access'));
+        expect(text.indexOf('MCPs')).toBeLessThan(text.lastIndexOf('Clowdy'));
+        expect(text.lastIndexOf('Clowdy')).toBeLessThan(text.indexOf('System Access'));
         expect(text.indexOf('System Access')).toBeLessThan(text.indexOf('About'));
     });
 
@@ -116,6 +118,59 @@ describe('Settings', () => {
 
         expect(store.ui.settingsPage).toBe('chat');
         expect(titleOf()).toBe('Chat');
+    });
+
+    it('consolidates new-chat and new-worktree defaults in Worktrees settings', async () => {
+        await draw();
+        await press(option('Worktrees'));
+
+        expect(titleOf()).toBe('Worktrees');
+        expect(named(container, 'input', 'Branch prefix')).not.toBeNull();
+        expect(named(container, 'button', 'Start from')).not.toBeNull();
+        const checkout = named<HTMLElement>(container, 'button', 'New chat worktree')!;
+        try {
+            await press(checkout);
+            await press(
+                [...document.body.querySelectorAll('[role="option"]')].find(item => item.textContent === 'New worktree')
+            );
+            expect(newChatDefaults.worktree).toBe('new');
+            expect(checkout.textContent).toBe('New worktree');
+        } finally {
+            act(() => newChatDefaults.setWorktree('current'));
+        }
+
+        await press(option('Source Control'));
+        expect(named(container, 'input', 'Branch prefix')).toBeNull();
+        expect(named(container, 'button', 'Start from')).toBeNull();
+    });
+
+    it('shows space favicons in the Worktrees section picker and its menu', async () => {
+        const project = store.projectById(FIXTURE_PROJECT_ID)!;
+        await store.projectIcons.load(project.id, project.folders[0]!.path);
+        store.ui.openWorktreeSettings(project.id);
+        await draw();
+
+        const picker = container.querySelector<HTMLButtonElement>('button[aria-label="Space"]')!;
+        expect(picker.textContent).toBe('Car Rental');
+        expect(picker.closest('section')?.querySelector('h2')?.textContent).toBe('Spaces and folders');
+        expect(picker.closest('[data-divided]')).toBeNull();
+        const folderHeadings = () =>
+            [...container.querySelectorAll('section[data-folder-id] h3')].map(heading => heading.textContent);
+        expect(folderHeadings()).toEqual(['car-rental']);
+        const favicon = picker.querySelector('img')?.src;
+        expect(favicon).toMatch(/^blob:/);
+
+        await press(picker);
+        const options = [...document.body.querySelectorAll('[role="listbox"] [role="option"]')];
+        const carRental = options.find(item => item.textContent === 'Car Rental');
+        expect(carRental?.querySelector('img')?.src).toBe(favicon);
+
+        const clowdy = options.find(item => item.textContent === 'Clowdy');
+        expect(clowdy?.querySelector('[data-initial="C"]')).not.toBeNull();
+        await press(clowdy);
+        expect(store.ui.settingsWorktreeTarget?.projectId).toBe(FIXTURE_EMPTY_PROJECT_ID);
+        expect(picker.textContent).toBe('Clowdy');
+        expect(folderHeadings()).toEqual(['clowdy']);
     });
 
     it('remembers the default diff layout chosen in Source Control', async () => {

@@ -73,8 +73,16 @@ export function turnsOf(items: readonly StreamItem[]): Turn[] {
                 break;
             case 'question':
                 if (body.answer !== undefined) {
-                    add('assistant', `Asked: ${[body.title, body.description].filter(Boolean).join('\n\n')}`);
-                    add('person', `Answered: ${body.answer}`);
+                    if (body.questions?.length && body.answers) {
+                        for (const q of body.questions) {
+                            const entry = body.answers[q.id];
+                            add('assistant', `Asked: ${[q.prompt, q.description].filter(Boolean).join('\n\n')}`);
+                            if (entry) add('person', `Answered: ${entry.answer}`);
+                        }
+                    } else {
+                        add('assistant', `Asked: ${[body.title, body.description].filter(Boolean).join('\n\n')}`);
+                        add('person', `Answered: ${body.answer}`);
+                    }
                 }
 
                 break;

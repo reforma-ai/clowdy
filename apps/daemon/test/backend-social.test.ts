@@ -387,8 +387,14 @@ test('Google callbacks are verified before any account rule applies', async () =
     expect(await errorOf('register', { ...person, override: { iat: past, exp: past + 60 } })).toBe('failed');
     expect(await errorOf('register', { ...person, email_verified: false })).toBe('email_unverified');
     expect(await errorOf('register', { ...person, email_verified: 'false' })).toBe('email_unverified');
-    expect(await errorOf('sign-in', person)).toBe('no_account');
+    expect(await errorOf('sign-in', { ...person, email_verified: false })).toBe('email_unverified');
     expect(store.db.query('SELECT count(*) AS n FROM users').get()).toEqual({ n: 1 });
+
+    // Closed servers do not auto-register on sign-in, while existing linked accounts can still sign in.
+    const closed = await backend({ registration: false });
+    expect((await closed.browser().roundTrip('google', 'sign-in', person)).fragment.get('social-error')).toBe(
+        'no_account'
+    );
 
     // The person declined at the provider.
     const started = await page.call('/auth/social/start', { provider: 'google', intent: 'register' });
@@ -421,7 +427,7 @@ test('no account is merged by email; linking needs the signed-in account', async
     const visitor = browser();
     const google = { sub: 'google-sub-ada', email: 'ada@example.com', email_verified: true };
     expect((await visitor.roundTrip('google', 'register', google)).fragment.get('social-error')).toBe('email_taken');
-    expect((await visitor.roundTrip('google', 'sign-in', google)).fragment.get('social-error')).toBe('no_account');
+    expect((await visitor.roundTrip('google', 'sign-in', google)).fragment.get('social-error')).toBe('email_taken');
     expect(identities(store)).toEqual([]);
 
     // Linking needs a session and its CSRF token.
@@ -467,7 +473,7 @@ test('no account is merged by email; linking needs the signed-in account', async
 
 // Break: trust an unverified or secondary GitHub address, a narrowed scope, or the login instead of the numeric id.
 test('GitHub registers from the primary verified email and signs in by numeric id', async () => {
-    const { browser, store } = await backend();
+    const { browser, store, origin } = await backend();
     const page = browser();
     const unverified = {
         id: 7,
@@ -494,6 +500,24 @@ test('GitHub registers from the primary verified email and signs in by numeric i
     const renamed = await browser().roundTrip('github', 'sign-in', { id: 7, login: 'grace-renamed', scope: '' });
     expect(renamed.fragment.get('social')).toBeTruthy();
     expect(identities(store)).toEqual([{ provider: 'github', subject: '7', userId: session.body.userId }]);
+    // A Desktop sign-in via `sign-in` auto-registers when public social registration is open.
+    const githubDesktop = await fetch(`${origin}/auth/desktop/start`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'x-clowdy-backend-protocol': '1' },
+        body: JSON.stringify({ state: 'G'.repeat(43) }),
+    }).then(response => response.json() as Promise<{ id: string }>);
+    const githubPage = browser();
+    const githubBack = await githubPage.roundTrip(
+        'github',
+        'sign-in',
+        { id: 88, login: 'sam', name: 'Sam', emails: [{ email: 'sam@example.com', primary: true, verified: true }] },
+        { desktop: { id: githubDesktop.id, state: 'G'.repeat(43) } }
+    );
+    expect(githubBack.page.searchParams.get('desktop')).toBe(githubDesktop.id);
+    const githubSession = await githubPage.exchange(githubBack.fragment.get('social')!);
+    expect(githubSession.status).toBe(200);
+    expect((await githubPage.call('/auth/account')).body).toMatchObject({ name: 'Sam', email: 'sam@example.com' });
+
     // A GitHub token exchange the provider refuses ends as a failure.
     const refused = await page.call('/auth/social/start', { provider: 'github', intent: 'sign-in' });
     const state = new URL(refused.body.url as string).searchParams.get('state')!;
@@ -615,7 +639,9 @@ test('a newer round trip replaces the older one, starts are limited per peer, re
         state: olderUrl.searchParams.get('state')!,
     });
     expect(new URLSearchParams(stale.hash.slice(1)).get('social-error')).toBe('failed');
-    expect((await page.roundTrip('google', 'sign-in', person)).fragment.get('social-error')).toBe('no_account');
+    expect(
+        (await page.roundTrip('google', 'sign-in', { ...person, email_verified: false })).fragment.get('social-error')
+    ).toBe('email_unverified');
     expect(
         store.db
             .query("SELECT detail FROM audit_events WHERE action='account.login-denied' ORDER BY seq")
@@ -623,7 +649,7 @@ test('a newer round trip replaces the older one, starts are limited per peer, re
             .map(row => JSON.parse((row as { detail: string }).detail))
     ).toEqual([
         { provider: 'google', reason: 'browser' },
-        { provider: 'google', reason: 'no_account' },
+        { provider: 'google', reason: 'email_unverified' },
     ]);
     let status = 200;
     for (let i = 0; i < 40 && status === 200; i++)

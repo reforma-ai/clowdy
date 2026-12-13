@@ -3,6 +3,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { FixtureTransport } from '../daemon/fixtureTransport';
 import { RootStore, RootStoreProvider } from '../stores';
+import { AssistantMessage } from './AssistantMessage';
 import { Markdown } from './Markdown';
 import { AttachmentReferences } from './markdown/AttachmentReferences';
 import { personMarkdown } from './personMarkdown';
@@ -28,6 +29,52 @@ const html = (text: string, links: StreamLinks = {}, props: { streaming?: boolea
     );
 
 describe('Markdown', () => {
+    describe('agent recaps', () => {
+        const reply = (text: string, streaming = false) =>
+            renderToStaticMarkup(
+                <RootStoreProvider value={store}>
+                    <StreamLinksContext value={{}}>
+                        <AssistantMessage text={text} at={0} streaming={streaming} />
+                    </StreamLinksContext>
+                </RootStoreProvider>
+            );
+
+        it('renders a trailing prose recap with clickable Markdown links', () => {
+            const out = reply('Setup is complete.\n\n:::recap\nSee the [guide](https://example.com).\n:::');
+
+            expect(out).toMatch(/Setup is complete\..*data-message-recap.*href="https:\/\/example\.com\/"/s);
+            expect(out).not.toContain(':::');
+        });
+
+        it('renders a streaming checklist with three named statuses and SVG icons', () => {
+            const out = reply(':::recap\n- [x] Build\n- [~] Review\n- [ ] Deploy\n::', true);
+            const steps = [...out.matchAll(/<li[^>]*>.*?<svg[^>]*>.*?<span[^>]*>([^<]+)<\/span>.*?<\/li>/gs)];
+
+            expect(steps.map(step => step[1])).toEqual(['Done', 'In progress', 'Pending']);
+            expect(out).not.toContain('::');
+        });
+
+        it('keeps literal recap syntax in a fenced code example', () => {
+            const out = reply('```markdown\n:::recap\nExample\n:::');
+
+            expect(out).toContain(':::recap');
+            expect(out).not.toContain('data-message-recap');
+        });
+
+        it('renders a recap after a fenced code example in a list', () => {
+            const out = reply('- ```txt\n  example\n  ```\n\n:::recap\nThe example is ready.\n:::');
+
+            expect(out).toMatch(/data-message-recap.*The example is ready\./s);
+        });
+
+        it('keeps recap syntax in a message written by the user', () => {
+            const out = html(':::recap\nExample\n:::', {}, { fromPerson: true });
+
+            expect(out).toContain(':::recap');
+            expect(out).not.toContain('data-message-recap');
+        });
+    });
+
     it('renders emphasis, lists and links as elements', () => {
         const out = html('**Plan** with a [link](https://example.com).\n\n1. first\n2. second\n\n- a\n- b');
 
@@ -226,6 +273,26 @@ describe('Markdown', () => {
             expect(person).not.toContain('[blocked]');
             expect(person).toContain('data-streamdown="inline-code-chip"');
         });
+
+        it.each([{ fromPerson: true }, {}, { streaming: true }])(
+            'renders Markdown links to absolute files as chips (%j)',
+            props => {
+                const out = html(
+                    'See [Screenshot](/tmp/clowdy-worktrees-space-picker.png), ' +
+                        '[notes](</Users/dev/My Notes/note%231.md:12>), [Windows](C:/Users/dev/notes.md#L5-L9), ' +
+                        '[web relative](//example.com/readme.md), and [web](https://example.com/readme.md).',
+                    {},
+                    props
+                );
+
+                expect(out.match(/data-streamdown="inline-code-chip"/g)).toHaveLength(3);
+                expect(out).toContain('aria-label="Open /tmp/clowdy-worktrees-space-picker.png"');
+                expect(out).toContain('/Users/dev/My Notes/note#1.md (12)');
+                expect(out).toContain('C:/Users/dev/notes.md (5-9)');
+                expect(out.replace(/<[^>]*>/g, '')).toContain('web relative');
+                expect(out).toContain('href="https://example.com/readme.md"');
+            }
+        );
     });
 
     describe("a person's text", () => {
@@ -243,11 +310,12 @@ describe('Markdown', () => {
         });
 
         it('renders same-line triple backticks as a block and keeps spaced backticks literal', () => {
-            const message = '` ` ` and `inline`\n```this is a code block```\nAfter the block';
+            const message = '` ` ` and `inline` and `trailing spaces   `\n```this is a code block```\nAfter the block';
             const out = html(personMarkdown(message), {}, { fromPerson: true });
 
             expect(out).toContain('` ` ` and ');
-            expect(out.match(/data-streamdown="inline-code"/g)).toHaveLength(1);
+            expect(out.match(/data-streamdown="inline-code"/g)).toHaveLength(2);
+            expect(out).toContain('>trailing spaces   </code>');
             expect(out.match(/data-streamdown="code-block"/g)).toHaveLength(1);
             expect(out).toContain('this is a code block');
             expect(out).toContain('After the block');

@@ -1,10 +1,12 @@
 import { Box } from '@clowdy/components/Box';
 import { Button } from '@clowdy/components/Button';
 import { Chip, type ChipTone } from '@clowdy/components/Chip';
+import { RowActionButton } from '@clowdy/components/List';
 import { openConfirmModal } from '@clowdy/components/modals';
 import { ProgressBar } from '@clowdy/components/ProgressBar';
 import { SettingsLayout } from '@clowdy/components/SettingsLayout';
 import { Text } from '@clowdy/components/Text';
+import { Trash } from '@clowdy/icons/14';
 
 import { Credit, downloadLegend, megabytes } from '../chats/dictation/DictationSetup';
 import { dictation } from '../chats/dictation/dictationStore';
@@ -57,16 +59,17 @@ function ModelAction({ state }: { state: SpeechState }) {
             );
         case 'ready':
             return (
-                <Button
-                    variant="ghost"
-                    color="danger"
-                    size="sm"
-                    isDisabled={dictation.busy}
-                    disabledReason={dictation.busy ? 'Finish the dictation in progress first' : undefined}
-                    onPress={() => confirmRemove(model)}
-                >
-                    Remove model
-                </Button>
+                <SettingsLayout.RowActions>
+                    <RowActionButton
+                        icon={<Trash aria-hidden="true" />}
+                        label="Remove model"
+                        color="danger"
+                        size="sm"
+                        isDisabled={dictation.busy}
+                        disabledReason={dictation.busy ? 'Finish the dictation in progress first' : undefined}
+                        onPress={() => confirmRemove(model)}
+                    />
+                </SettingsLayout.RowActions>
             );
         default:
             return null;
@@ -162,7 +165,7 @@ export function DictationPage({ microphones }: { microphones?: MicrophoneSource 
                         <SettingsLayout.Row
                             title="Input device"
                             description="Choose the microphone used for dictation"
-                            controlWidth="14rem"
+                            controlWidth
                         >
                             <MicrophoneSettings microphones={microphones} />
                         </SettingsLayout.Row>

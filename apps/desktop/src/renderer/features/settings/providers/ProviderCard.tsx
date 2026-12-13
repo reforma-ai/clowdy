@@ -121,7 +121,7 @@ export function ProviderCard({ agent, unconfigured = false }: { agent: AgentInfo
                           agent.maintenance?.state !== 'running' ? (
                             <Text as="span" variant="xs">
                                 <Tooltip content={updateHint(agent, agent.release.latestVersion)}>
-                                    <Button variant="inline" color="primary" onPress={update}>
+                                    <Button variant="inline" color="secondary" onPress={update}>
                                         Update available
                                     </Button>
                                 </Tooltip>
@@ -132,7 +132,7 @@ export function ProviderCard({ agent, unconfigured = false }: { agent: AgentInfo
                                     <Tooltip content={`Version ${agent.release.latestVersion}`}>
                                         <Button
                                             variant="inline"
-                                            color="primary"
+                                            color="secondary"
                                             href={agent.updateGuide}
                                             target="_blank"
                                             rel="noreferrer"
@@ -160,33 +160,35 @@ export function ProviderCard({ agent, unconfigured = false }: { agent: AgentInfo
                 </div>
 
                 <div className={styles.actions}>
-                    {updateUnchecked && (
-                        <Tooltip content={`Runs ${agent.updateCommand}`}>
-                            <Button
-                                variant="bordered"
-                                size="sm"
-                                isPending={commands.pending.has('maintain:update')}
-                                onPress={update}
-                            >
-                                Update
-                            </Button>
-                        </Tooltip>
-                    )}
-                    {showUpdates &&
-                        agent.updateGuide &&
-                        !agent.canUpdate &&
-                        (!agent.release || agent.release.state === 'unknown') && (
-                            <Button
-                                variant="bordered"
-                                size="sm"
-                                href={agent.updateGuide}
-                                target="_blank"
-                                rel="noreferrer"
-                            >
-                                Update instructions
-                            </Button>
+                    <SettingsLayout.RowActions className={styles.actions}>
+                        {updateUnchecked && (
+                            <Tooltip content={`Runs ${agent.updateCommand}`}>
+                                <Button
+                                    variant="bordered"
+                                    size="sm"
+                                    isPending={commands.pending.has('maintain:update')}
+                                    onPress={update}
+                                >
+                                    Update
+                                </Button>
+                            </Tooltip>
                         )}
-                    <SignInAction agent={agent} commands={commands} />
+                        {showUpdates &&
+                            agent.updateGuide &&
+                            !agent.canUpdate &&
+                            (!agent.release || agent.release.state === 'unknown') && (
+                                <Button
+                                    variant="bordered"
+                                    size="sm"
+                                    href={agent.updateGuide}
+                                    target="_blank"
+                                    rel="noreferrer"
+                                >
+                                    Update instructions
+                                </Button>
+                            )}
+                        <SignInAction agent={agent} commands={commands} />
+                    </SettingsLayout.RowActions>
                     <Switch
                         size="sm"
                         className={styles.switch}
@@ -297,9 +299,7 @@ export function ProviderCard({ agent, unconfigured = false }: { agent: AgentInfo
             {showCustomForm && <CustomAgent agent={unconfigured ? undefined : agent} />}
 
             {isOn && settings.length > 0 && (
-                <SettingsLayout.Block>
-                    <ProviderSettings name={agent.name} settings={settings} commands={commands} />
-                </SettingsLayout.Block>
+                <ProviderSettings name={agent.name} settings={settings} commands={commands} />
             )}
 
             {!unconfigured && (

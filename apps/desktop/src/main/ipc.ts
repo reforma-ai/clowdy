@@ -21,6 +21,7 @@ import { isValidDaemonId } from '../shared/daemons';
 import { REMOTE_CHANNELS } from '../shared/remote';
 import { registerBackendsIpc } from './backends/ipc';
 import { computerIssue } from './computer/diagnostics';
+import { readComputerInfo as defaultReadComputerInfo } from './computerInfo';
 import { nativeScrollAvailable, nativeScrollSnapshot } from './nativeScroll';
 import { isTrustedUrl } from './security';
 import { registerSpeechIpc, type SpeechIpcService } from './speech/ipc';
@@ -109,8 +110,8 @@ export interface IpcActions {
     setThemeSource: (theme: Theme) => void;
     /** Where the named (or default) daemon listens, or `undefined` when unavailable. */
     getDaemon: (daemonId?: string) => Promise<DesktopBridge['daemon']>;
-    /** The page rendered: an OTA bundle on its first launch stays. */
-    ready: () => Promise<void>;
+    /** Confirms the rendered bundle and reports whether to announce the applied update. */
+    ready: () => Promise<boolean | undefined>;
     /** Restarts into the OTA bundle installed during this run; without one, nothing happens. */
     restartToUpdate: () => void;
     /** What is known about updates now. */
@@ -133,6 +134,8 @@ export interface IpcActions {
     backends?: BackendsBridge;
     /** Dictation on this computer; each call checks what the page sent. Absent: the bridge's `speech` calls fail. */
     speech?: { service: SpeechIpcService; requestMicrophone: () => Promise<MicrophoneAccess> };
+    /** Optional override for local hardware/OS specs (used in tests). */
+    readComputerInfo?: () => Promise<import('../shared/bridge').ComputerInfo>;
 }
 
 export function registerIpc(
@@ -153,6 +156,7 @@ export function registerIpc(
         remote,
         backends,
         speech,
+        readComputerInfo = defaultReadComputerInfo,
     }: IpcActions
 ): void {
     ipcMain.handle(IPC_CHANNELS.taskAttachment, async (event, input: unknown) => {
@@ -378,7 +382,7 @@ export function registerIpc(
 
     ipcMain.handle(IPC_CHANNELS.ready, async event => {
         assertTrustedSender(event, trustedOrigin);
-        await ready();
+        return ready();
     });
 
     ipcMain.handle(IPC_CHANNELS.restartToUpdate, event => {
@@ -457,6 +461,12 @@ export function registerIpc(
         return pasteClipboardFiles(folder, items);
     });
 
+    ipcMain.handle(IPC_CHANNELS.computerInfo, event => {
+        assertTrustedSender(event, trustedOrigin);
+
+        return readComputerInfo();
+    });
+
     if (remote) registerRemoteIpc(ipcMain, trustedOrigin, remote);
 
     if (backends) registerBackendsIpc(ipcMain, event => assertTrustedSender(event, trustedOrigin), backends);
@@ -511,10 +521,10 @@ function registerRemoteIpc(ipcMain: Pick<IpcMain, 'handle'>, trustedOrigin: stri
         return remote.connect(id);
     });
 
-    ipcMain.handle(REMOTE_CHANNELS.disconnect, event => {
+    ipcMain.handle(REMOTE_CHANNELS.disconnect, (event, id: unknown) => {
         assertTrustedSender(event, trustedOrigin);
 
-        return remote.disconnect();
+        return remote.disconnect(id);
     });
 
     ipcMain.handle(REMOTE_CHANNELS.trust, (event, id: unknown, fingerprint: unknown) => {

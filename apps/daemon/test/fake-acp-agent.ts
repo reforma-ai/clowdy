@@ -534,14 +534,21 @@ const app = agent({ name: 'fake-acp-agent' })
 
         const text = params.prompt.map(block => (block.type === 'text' ? block.text : '')).join('\n');
 
-        if (session.prompting && process.env.FAKE_ACP_PROMPT_STEER === '1') {
+        if (
+            session.prompting &&
+            (process.env.FAKE_ACP_PROMPT_STEER === '1' || process.env.FAKE_ACP_PROMPT_STEER === 'late-handover')
+        ) {
             log(`prompt-steer ${text.replaceAll('\n', ' | ')}`);
             session.steers.push(text);
             const prevHandover = session.handover;
             const handed = new Promise<{ stopReason: 'end_turn' }>(resolve => {
                 session.handover = resolve;
             });
-            prevHandover?.({ stopReason: 'end_turn' });
+            if (process.env.FAKE_ACP_PROMPT_STEER === 'late-handover') {
+                setTimeout(() => prevHandover?.({ stopReason: 'end_turn' }), 30);
+            } else {
+                prevHandover?.({ stopReason: 'end_turn' });
+            }
             return await Promise.race([handed, session.turnDone!]);
         }
 

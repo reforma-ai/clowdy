@@ -79,14 +79,19 @@ function parseStatus(value: unknown): RemoteStatus | undefined {
 
 /** The state from what the main process sent, or `undefined` when it is not one: the preload passes on nothing else. */
 export function parseRemoteState(value: unknown): RemoteState | undefined {
-    if (!isObject(value) || !Array.isArray(value.environments)) return undefined;
+    if (!isObject(value) || !Array.isArray(value.environments) || !isObject(value.statuses)) return undefined;
 
     const environments = value.environments.map(parseEnvironment);
-    const status = parseStatus(value.status);
 
-    if (!status || environments.some(environment => environment === undefined)) return undefined;
+    if (environments.some(environment => environment === undefined)) return undefined;
 
-    if (value.activeId !== null && typeof value.activeId !== 'string') return undefined;
+    const statuses: Record<string, RemoteStatus> = {};
+    for (const [id, rawStatus] of Object.entries(value.statuses)) {
+        const parsed = parseStatus(rawStatus);
+        if (!parsed) return undefined;
+        statuses[id] = parsed;
+    }
+
     if (value.installingId !== undefined && typeof value.installingId !== 'string') return undefined;
     if (value.updatingId !== undefined && typeof value.updatingId !== 'string') return undefined;
     if (
@@ -108,8 +113,7 @@ export function parseRemoteState(value: unknown): RemoteState | undefined {
 
     return {
         environments: environments as RemoteEnvironment[],
-        activeId: value.activeId,
-        status,
+        statuses,
         ...(value.installingId !== undefined && { installingId: value.installingId }),
         ...(value.updatingId !== undefined && { updatingId: value.updatingId }),
         ...(value.updateResult !== undefined && { updateResult: value.updateResult as RemoteState['updateResult'] }),

@@ -468,8 +468,8 @@ export class V1Layer implements ProtocolLayer {
         let activePromptSeq = 0;
         let nextPromptSeq = 0;
         const handovers = new Map<number, (accepted: boolean) => void>();
-        const clearHandovers = () => {
-            for (const resolve of handovers.values()) resolve(false);
+        const clearHandovers = (accepted = false) => {
+            for (const resolve of handovers.values()) resolve(accepted);
             handovers.clear();
         };
 
@@ -690,7 +690,7 @@ export class V1Layer implements ProtocolLayer {
                             return;
                         }
                         activePromptSeq = 0;
-                        clearHandovers();
+                        clearHandovers(response.stopReason === 'end_turn');
                         channel.push({ kind: 'stop', response });
                     },
                     error => {

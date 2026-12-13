@@ -52,14 +52,12 @@ export type RemoteStatus =
     | { state: 'reconnecting'; since: number; reason: string }
     | { state: 'failed'; failure: RemoteFailure; message: string };
 
-/** Everything the Environments page shows. */
+/** Everything the remote SSH machines panel shows. */
 export interface RemoteState {
     environments: RemoteEnvironment[];
-    /** The environment the app is using, or null for this machine's own daemon. */
-    activeId: string | null;
-    /** The status of the active environment; `{ state: 'idle' }` when none is active. */
-    status: RemoteStatus;
-    /** The environment whose installation is still running, also after a window reload. */
+    /** Per-environment status (`idle` omitted). */
+    statuses: Record<string, RemoteStatus>;
+    /** The environment whose installation is still running. */
     installingId?: string;
     updatingId?: string;
     updateResult?: { id: string; message: string; failed: boolean };
@@ -67,17 +65,17 @@ export interface RemoteState {
     installations?: Record<string, 'pending' | 'failed' | 'succeeded'>;
 }
 
-/** `window.desktop.remote`. Every method that changes the active environment ends with the window reloaded against the new daemon. */
+/** `window.desktop.remote`. Manages saved SSH machines and their tunnels. */
 export interface RemoteBridge {
     state: () => Promise<RemoteState>;
     /** Adds an environment, or replaces the one with the same `id`. Rejects an invalid host, user, port or path. */
     save: (input: RemoteEnvironmentInput) => Promise<RemoteEnvironment>;
-    /** Removes it, and its trusted host key; disconnects first when it is the active one. */
+    /** Removes it, and its trusted host key; disconnects first when connected. */
     remove: (id: string) => Promise<void>;
-    /** Makes it the active environment and connects. Resolves when the status is settled: connected, `needs-trust` or `failed`. */
+    /** Connects the SSH machine. Resolves when the status is settled: connected, `needs-trust` or `failed`. */
     connect: (id: string) => Promise<void>;
-    /** Back to this machine's daemon. */
-    disconnect: () => Promise<void>;
+    /** Disconnects an active SSH machine tunnel. */
+    disconnect: (id: string) => Promise<void>;
     /** Trusts the host key of the environment whose status is `needs-trust`, when `fingerprint` is the one shown; then connects. */
     trust: (id: string, fingerprint: string) => Promise<void>;
     /** Install only on a trusted, saved environment after checking for an existing server. */

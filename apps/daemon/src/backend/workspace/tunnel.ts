@@ -186,13 +186,14 @@ export class BackendDaemonTunnel {
 
     async ensureSpace(token: string, machineId: string, input: SpaceEnsureInput): Promise<BackendSpaceEnsureResult> {
         const actor = this.store.authenticate(token);
-        const access = this.machines.authorizeWorkspace(actor, machineId);
+        const credentialId = this.store.credentialId(token);
+        const access = this.machines.authorizeWorkspace(actor, machineId, credentialId);
         if (!this.store.access.canUseSpace(input.spaceId, access.userId))
             throw new BackendError('not_found', 'Space not found');
         this.store.spaceFor({ backendId: this.store.backendId, kind: 'worker', machineId }, input.spaceId);
         const peer = this.peers.get(machineId);
         if (!peer?.data.ready) throw new BackendError('conflict', 'The machine is offline');
-        const epochs = this.epochs(machineId, access.userId, access.ownerUserId);
+        const epochs = this.epochs(machineId, access.userId, access.ownerUserId, credentialId);
 
         const requestId = crypto.randomUUID();
         const encoded = JSON.stringify({
@@ -242,8 +243,9 @@ export class BackendDaemonTunnel {
         websocket = false
     ): Promise<Response> {
         const actor = this.store.authenticate(token);
-        const access = this.machines.authorizeWorkspace(actor, machineId);
-        const epochs = this.epochs(machineId, access.userId, access.ownerUserId);
+        const credentialId = this.store.credentialId(token);
+        const access = this.machines.authorizeWorkspace(actor, machineId, credentialId);
+        const epochs = this.epochs(machineId, access.userId, access.ownerUserId, credentialId);
         const peer = this.peers.get(machineId);
         if (!peer?.data.ready) throw new BackendError('conflict', 'The machine is offline');
 
@@ -478,23 +480,32 @@ export class BackendDaemonTunnel {
             .map(([spaceId]) => spaceId);
     }
 
-    private epochs(machineId: string, userId: string, ownerUserId: string): string {
+    private epochs(machineId: string, userId: string, ownerUserId: string, credentialId: string | null): string {
         const db = this.store.db;
         const grant = db
             .query('SELECT epoch FROM workspace_grant_epochs WHERE machineId=? AND userId=?')
             .get(machineId, userId);
         const member = db.query('SELECT epoch FROM workspace_user_epochs WHERE userId=?').get(userId);
         const owner = db.query('SELECT epoch FROM workspace_user_epochs WHERE userId=?').get(ownerUserId);
+        const controller = credentialId
+            ? db
+                  .query('SELECT epoch FROM controller_epochs WHERE machineId=? AND credentialId=?')
+                  .get(machineId, credentialId)
+            : null;
         const spaceEpochs = this.spaceEpochsFor(machineId, userId, ownerUserId);
         const machineSpaces =
             userId === ownerUserId ? spaceEpochs.filter(([, archivedAt]) => archivedAt !== null) : spaceEpochs;
-        return JSON.stringify([grant, member, owner, machineSpaces]);
+        return JSON.stringify([grant, member, owner, controller, machineSpaces]);
     }
 
     private validateContext(token: string, machineId: string, ownerUserId: string, epochs: string, peer: Peer): void {
         const actor = this.store.authenticate(token);
-        const access = this.machines.authorizeWorkspace(actor, machineId);
-        if (access.ownerUserId !== ownerUserId || this.epochs(machineId, access.userId, ownerUserId) !== epochs)
+        const credentialId = this.store.credentialId(token);
+        const access = this.machines.authorizeWorkspace(actor, machineId, credentialId);
+        if (
+            access.ownerUserId !== ownerUserId ||
+            this.epochs(machineId, access.userId, ownerUserId, credentialId) !== epochs
+        )
             throw new BackendError('forbidden');
         const worker = this.store.authenticate(peer.data.workspaceToken!);
         if (

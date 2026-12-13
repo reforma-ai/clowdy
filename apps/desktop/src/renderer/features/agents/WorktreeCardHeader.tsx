@@ -2,18 +2,15 @@ import { Chip } from '@clowdy/components/Chip';
 import { RowActionButton, RowControls } from '@clowdy/components/List';
 import { Popover, PopoverTrigger, useContextMenu } from '@clowdy/components/Popover';
 import { toast } from '@clowdy/components/Toast';
-import { Archive, Folder, More, NewChat, Version, WorktreeFolder } from '@clowdy/icons/14';
+import { Archive, Folder, More, NewChat, WorktreeFolder } from '@clowdy/icons/14';
 import { mainFolder } from '@clowdy/protocol';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
 import { PlaceTransportProvider, usePlaceTransport } from '../../daemon/usePlaceTransport';
 import { StatusDot } from '../../shared';
 import { ProjectProvider, ProjectUiProvider, useProjectState, useProjectUi, useRootStore } from '../../stores';
-import { BranchPicker } from '../changes/BranchPicker';
-import { gitFactsOf } from '../changes/gitFacts';
 import { openInFiles } from '../files/openInFiles';
 import { OpenWithMenu, useFolderGit, useFolderRepair } from '../openWith';
-import { openFolderWorkspace } from '../settings/projects/FolderWorkspaceDialog';
 import { openInTerminal } from '../terminal/openInTerminal';
 import { worktreeMenuExtras } from '../worktrees/worktreeMenuExtras';
 import styles from './AgentList.module.css';
@@ -26,7 +23,6 @@ import type { DragEvent, MouseEvent, ReactNode } from 'react';
 import type { ThreadsActivity } from './agentTree';
 import type { WorktreeCard } from './worktreeCards';
 
-let previewGeneration = 0;
 const placeRequests = new WeakMap<object, number>();
 
 export function WorktreeCardHeader({
@@ -67,55 +63,6 @@ export function WorktreeCardHeader({
     };
     const contextMenu = useContextMenu();
     useEffect(() => contextMenu.close, [contextMenu.close]);
-    const [switchWorkspace, setSwitchWorkspace] = useState<ChatWorkspace | null>();
-    const request = useRef(0);
-    const openingPicker = useRef(false);
-    const beginPreview = useCallback(() => {
-        const current = ++previewGeneration;
-        return () => current === previewGeneration;
-    }, []);
-    const closePicker = useCallback(() => {
-        request.current++;
-        setMenuOpen(false);
-        setSwitchWorkspace(undefined);
-    }, []);
-    useEffect(
-        () => () => {
-            request.current++;
-            previewGeneration++;
-        },
-        [card.path, card.folder.id, project.id]
-    );
-    const root = useRootStore();
-    const switchBranch = async (fromContext = false) => {
-        if (card.missing || card.pending || card.workspace?.ready === false) return;
-        openingPicker.current = !fromContext;
-        if (card.main) {
-            setSwitchWorkspace(null);
-            return;
-        }
-        const current = ++request.current;
-        const result = await cardTransport.command({
-            type: 'workspace.open',
-            projectId: project.id,
-            folderId: card.folder.id,
-            path: card.path,
-        });
-        if (current !== request.current) return;
-        if (!result.ok) {
-            toast.error({ message: result.error.message });
-            return;
-        }
-        const { workspace } = result.data as { workspace: ChatWorkspace };
-        if (workspace?.id && typeof root.rememberWorkspaceDaemon === 'function') {
-            root.rememberWorkspaceDaemon(workspace.id, root.resolveDaemonId({ projectId: project.id }));
-        }
-        if (!workspace?.ready) {
-            toast.error({ message: 'Worktree not prepared yet' });
-            return;
-        }
-        setSwitchWorkspace(workspace);
-    };
     const newChat =
         onNewChat ??
         (() =>
@@ -155,9 +102,7 @@ export function WorktreeCardHeader({
     const status = card.pending ? 'Worktree not prepared yet' : card.missing ? 'Worktree no longer exists' : undefined;
     const openContextMenu = (event: MouseEvent) => {
         event.stopPropagation();
-        openingPicker.current = false;
-        previewGeneration++;
-        closePicker();
+        setMenuOpen(false);
         contextMenu.areaProps.onContextMenu(event);
     };
     return (
@@ -202,10 +147,6 @@ export function WorktreeCardHeader({
                                             onClose={contextMenu.close}
                                             onNewChat={newChat}
                                             onArchive={openArchive}
-                                            onSwitch={() => {
-                                                setMenuOpen(true);
-                                                void switchBranch(true);
-                                            }}
                                         />
                                     </PlaceTransportProvider>
                                 </ProjectProvider>
@@ -233,48 +174,17 @@ export function WorktreeCardHeader({
                                 </ProjectProvider>
                             </ProjectUiProvider>
                         </Popover>
-                        <PopoverTrigger
-                            isOpen={menuOpen}
-                            onOpenChange={open => {
-                                if (open) {
-                                    previewGeneration++;
-                                    setMenuOpen(true);
-                                } else if (openingPicker.current) {
-                                    openingPicker.current = false;
-                                } else closePicker();
-                            }}
-                        >
+                        <PopoverTrigger isOpen={menuOpen} onOpenChange={setMenuOpen}>
                             <RowActionButton
                                 ref={actionsRef}
                                 icon={<More />}
                                 label={`Worktree actions: ${title}${status ? ` — ${status}` : ''}`}
                             />
-                            <Popover
-                                placement="bottom end"
-                                spacing="xs"
-                                width={switchWorkspace !== undefined ? 288 : undefined}
-                                shouldCloseOnInteractOutside={element => !element.closest('[data-branch-context-menu]')}
-                            >
+                            <Popover placement="bottom end" spacing="xs">
                                 <ProjectUiProvider value={ui}>
                                     <ProjectProvider value={project}>
                                         <PlaceTransportProvider value={cardTransport}>
-                                            {switchWorkspace !== undefined ? (
-                                                <WorktreeBranchPicker
-                                                    projectId={project.id}
-                                                    folderId={card.folder.id}
-                                                    workspace={switchWorkspace ?? undefined}
-                                                    label={title}
-                                                    onClose={closePicker}
-                                                    beginPreview={beginPreview}
-                                                />
-                                            ) : (
-                                                <WorktreeCardMenu
-                                                    card={card}
-                                                    onNewChat={newChat}
-                                                    onArchive={openArchive}
-                                                    onSwitch={() => void switchBranch()}
-                                                />
-                                            )}
+                                            <WorktreeCardMenu card={card} onNewChat={newChat} onArchive={openArchive} />
                                         </PlaceTransportProvider>
                                     </ProjectProvider>
                                 </ProjectUiProvider>
@@ -316,13 +226,11 @@ export function WorktreeCardHeader({
 function WorktreeCardMenu({
     card,
     onNewChat,
-    onSwitch,
     onClose,
     onArchive,
 }: {
     card: WorktreeCard;
     onNewChat: () => void;
-    onSwitch: () => void;
     onArchive: () => void;
     onClose?: () => void;
 }) {
@@ -406,34 +314,11 @@ function WorktreeCardMenu({
             onNewChat={onNewChat}
             onOpenPlace={tab => void openPlace(tab)}
             onClose={onClose}
-            onManageWorktrees={
-                card.main && !card.missing && !card.pending && !project.project.personal
-                    ? () =>
-                          openFolderWorkspace({
-                              root,
-                              projectId: project.id,
-                              folderId: card.folder.id,
-                              name: card.folderName,
-                          })
-                    : undefined
-            }
-            extra={[
-                { id: 'archive', label: 'Archived chats', icon: <Archive aria-hidden="true" />, run: onArchive },
-                ...(!card.missing &&
-                !card.pending &&
-                card.workspace?.ready !== false &&
-                (card.main ? !!(folderGit?.branch || folderGit?.detached) : true)
-                    ? [
-                          {
-                              id: 'switch-branch',
-                              label: 'Switch branch',
-                              icon: <Version aria-hidden="true" />,
-                              run: onSwitch,
-                          },
-                      ]
-                    : []),
-                ...(!card.main
-                    ? worktreeMenuExtras({
+            onArchive={onArchive}
+            extra={
+                card.main
+                    ? undefined
+                    : worktreeMenuExtras({
                           root,
                           projectId: project.id,
                           folderId: card.folder.id,
@@ -442,32 +327,8 @@ function WorktreeCardMenu({
                           preview: card.actual,
                           previewLabel: card.branch,
                       })
-                    : []),
-            ]}
+            }
             aria-label="Worktree actions"
         />
     );
-}
-
-function WorktreeBranchPicker({
-    projectId,
-    workspace,
-    folderId,
-    label,
-    onClose,
-    beginPreview,
-}: {
-    projectId: string;
-    workspace?: ChatWorkspace;
-    folderId: string;
-    label: string;
-    onClose: () => void;
-    beginPreview: () => () => boolean;
-}) {
-    const transport = usePlaceTransport({ projectId });
-    const store = gitFactsOf(transport);
-    const key = { projectId, folderId, workspaceId: workspace?.id };
-    const facts = store.of(key);
-    useEffect(() => store.observe(key), [store, projectId, folderId, workspace?.id]);
-    return <BranchPicker facts={facts} label={label} embeddedClose={onClose} beginPreview={beginPreview} />;
 }

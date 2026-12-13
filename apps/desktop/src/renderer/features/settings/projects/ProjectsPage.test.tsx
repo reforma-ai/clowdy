@@ -405,10 +405,16 @@ describe('ProjectsPage project', () => {
         expect(container.textContent).not.toContain('Change folder');
     });
 
-    it('shows project-wide worktree actions', async () => {
+    it('lists worktrees inline for the space selected in Worktrees settings', async () => {
         await open(FIXTURE_PROJECT_ID);
-        expect(container.textContent).toContain('Manage worktrees');
-        expect(container.textContent).not.toContain('Tidy up worktrees');
+        expect(container.textContent).not.toContain('Manage worktrees');
+        const getProjectWorktrees = vi.spyOn(store.transport, 'getProjectWorktrees');
+        await act(async () => store.ui.openWorktreeSettings(FIXTURE_EMPTY_PROJECT_ID));
+        await flush();
+
+        expect(getProjectWorktrees).toHaveBeenCalledWith(FIXTURE_EMPTY_PROJECT_ID);
+        expect(named('Tidy up')).toBeDefined();
+        expect(Modal.opened).toHaveLength(0);
     });
 
     it('creates an AI member with a named role and instructions from Space settings', async () => {
@@ -1058,7 +1064,7 @@ describe('ProjectsPage icon', () => {
     });
 });
 
-describe('ProjectsPage workspace', () => {
+describe('Worktrees settings and folder names', () => {
     const API = 'fld_added_1';
     const NOTES = 'fld_added_2';
     const SETTINGS = { baseBranch: 'dev', setup: { files: ['.env', '.env*'], command: 'bun install\nbun run build' } };
@@ -1075,8 +1081,8 @@ describe('ProjectsPage workspace', () => {
     const settingsOf = (projectId: ProjectId, folderId: string) =>
         store.projects.find(project => project.id === projectId)?.folders.find(folder => folder.id === folderId)
             ?.settings;
-    const openButton = (name: string) =>
-        container.querySelector<HTMLButtonElement>(`button[aria-label="Folder settings: ${name}"]`);
+    const renameButton = (name: string) =>
+        container.querySelector<HTMLButtonElement>(`button[aria-label="Rename folder: ${name}"]`);
     const form = () =>
         document.body.querySelector<HTMLInputElement>('input[aria-label="Base branch"]')?.closest('form') ?? null;
     const field = (label: string) =>
@@ -1100,11 +1106,20 @@ describe('ProjectsPage workspace', () => {
         });
     }
 
-    /** Opens the page of Car Rental, and the Workspace dialog of one of its folders. */
-    async function openDialog(name: string, overrides: Parameters<typeof open>[1] = {}, data: FixtureData = folders()) {
-        await open(FIXTURE_PROJECT_ID, overrides, data);
-        await click(openButton(name)!);
+    async function editSetup(folderId: string) {
+        await act(async () => store.ui.openWorktreeSettings(FIXTURE_PROJECT_ID, folderId));
+        const group = container.querySelector<HTMLElement>(`section[data-folder-id="${folderId}"]`)!;
+        await click(group.querySelector('button[aria-label^="Worktree settings for"]')!);
         await flush();
+    }
+
+    async function openDialog(
+        folderId: string,
+        overrides: Parameters<typeof open>[1] = {},
+        data: FixtureData = folders()
+    ) {
+        await open(FIXTURE_PROJECT_ID, overrides, data);
+        await editSetup(folderId);
     }
 
     /** The commands the page sent, passed on to the fixture daemon. */
@@ -1118,24 +1133,24 @@ describe('ProjectsPage workspace', () => {
         });
     }
 
-    it('gives each folder of a project a Workspace button, and the personal space none', async () => {
+    it('lets you rename each folder of a project from Spaces', async () => {
         await open(FIXTURE_PROJECT_ID, {}, folders());
 
         expect(
-            rows().map(item => item.querySelector('button[aria-label^="Folder settings:"]')?.getAttribute('aria-label'))
-        ).toEqual(['Folder settings: car-rental', 'Folder settings: car-rental-api', 'Folder settings: notes']);
+            rows().map(item => item.querySelector('button[aria-label^="Rename folder:"]')?.getAttribute('aria-label'))
+        ).toEqual(['Rename folder: car-rental', 'Rename folder: car-rental-api', 'Rename folder: notes']);
         // Beside Open in GitHub, which a folder with a remote has.
         expect(rows()[0]!.querySelector('a[href="https://github.com/acme/car-rental"]')).not.toBeNull();
 
         await open(FIXTURE_PERSONAL_PROJECT_ID);
 
-        expect(container.querySelector('button[aria-label^="Folder settings:"]')).toBeNull();
+        expect(container.querySelector('button[aria-label^="Rename folder:"]')).toBeNull();
     });
 
     it("opens with what the folder has set, and with the repository's default branch as the placeholder of the base branch", async () => {
-        await openDialog('car-rental-api', {}, folders(SETTINGS));
+        await openDialog(API, {}, folders(SETTINGS));
 
-        expect(form()!.textContent).toContain('Settings of car-rental-api');
+        expect(form()!.textContent).toContain('Worktree setup for car-rental-api');
         expect(baseBranch().value).toBe('dev');
         expect(field('Files to copy').value).toBe('.env\n.env*');
         expect(field('Command').value).toBe('bun install\nbun run build');
@@ -1143,8 +1158,7 @@ describe('ProjectsPage workspace', () => {
 
         // A folder with nothing set shows the default the repository has.
         await act(async () => Modal.opened[0]!.close(false));
-        await click(openButton('car-rental')!);
-        await flush();
+        await editSetup('fld_car_rental');
 
         expect(baseBranch().value).toBe('');
         expect(baseBranch().placeholder).toBe('origin/main');
@@ -1153,29 +1167,31 @@ describe('ProjectsPage workspace', () => {
     });
 
     it('saves a custom folder name and clears it back to the automatic name', async () => {
-        await openDialog('car-rental-api', {}, folders(SETTINGS));
-        const nameInput = () => form()!.querySelector<HTMLInputElement>('input[aria-label="Folder name"]')!;
+        await open(FIXTURE_PROJECT_ID, {}, folders(SETTINGS));
+        await click(renameButton('car-rental-api')!);
+        const nameInput = () => document.body.querySelector<HTMLInputElement>('input[aria-label="Folder name"]')!;
         expect(nameInput().value).toBe('');
         typeInto(nameInput(), '  Backend  ');
-        await act(async () => form()!.requestSubmit());
+        await act(async () => nameInput().closest('form')!.requestSubmit());
         await flush();
         expect(settingsOf(FIXTURE_PROJECT_ID, API)).toMatchObject({ name: 'Backend', baseBranch: 'dev' });
-        expect(openButton('Backend')).not.toBeNull();
-        await click(openButton('Backend')!);
+        expect(renameButton('Backend')).not.toBeNull();
+        await click(renameButton('Backend')!);
         await flush();
         expect(nameInput().value).toBe('Backend');
         expect(nameInput().placeholder).toBe('car-rental-api');
         typeInto(nameInput(), '');
-        await act(async () => form()!.requestSubmit());
+        await act(async () => nameInput().closest('form')!.requestSubmit());
         await flush();
         expect(settingsOf(FIXTURE_PROJECT_ID, API)).toEqual(SETTINGS);
-        expect(openButton('car-rental-api')).not.toBeNull();
+        expect(renameButton('car-rental-api')).not.toBeNull();
     });
 
     it('saves the three fields for that folder with one command, closes, and the folder keeps them', async () => {
         const sent: unknown[] = [];
 
-        await openDialog('car-rental-api', recording(sent));
+        await openDialog(API, recording(sent));
+        const getWorktrees = vi.spyOn(store.transport, 'getProjectWorktrees');
         expect(save().disabled).toBe(true);
 
         typeInto(baseBranch(), '  origin/dev ');
@@ -1203,13 +1219,14 @@ describe('ProjectsPage workspace', () => {
         });
         expect(settingsOf(FIXTURE_PROJECT_ID, 'fld_car_rental')).toBeUndefined();
         expect(settingsOf(FIXTURE_PROJECT_ID, NOTES)).toBeUndefined();
+        expect(getWorktrees).toHaveBeenCalledWith(FIXTURE_PROJECT_ID);
         expect(form()).toBeNull();
     });
 
     it('sends null for what was emptied, and a folder with nothing left has no settings', async () => {
         const sent: unknown[] = [];
 
-        await openDialog('car-rental-api', recording(sent), folders(SETTINGS));
+        await openDialog(API, recording(sent), folders(SETTINGS));
         typeInto(baseBranch(), '');
         typeInto(field('Files to copy'), ' \n');
         typeInto(field('Command'), '');
@@ -1231,7 +1248,7 @@ describe('ProjectsPage workspace', () => {
     it('sends a field that changed with the others as they were, and nothing at all while nothing changed', async () => {
         const sent: unknown[] = [];
 
-        await openDialog('car-rental-api', recording(sent), folders(SETTINGS));
+        await openDialog(API, recording(sent), folders(SETTINGS));
         expect(save().disabled).toBe(true);
 
         // Spaces round the same text are no change.
@@ -1265,7 +1282,7 @@ describe('ProjectsPage workspace', () => {
             error: { code: 'invalid' as const, message: 'The file "../x" must not have a . or .. part' },
         };
 
-        await openDialog('car-rental-api', { command: async () => refusal });
+        await openDialog(API, { command: async () => refusal });
         typeInto(field('Files to copy'), '../x');
         await act(async () => form()!.requestSubmit());
         await flush();
@@ -1278,7 +1295,7 @@ describe('ProjectsPage workspace', () => {
     });
 
     it('says when the repository has no branch of the typed name, and when the folder is no repository', async () => {
-        await openDialog('car-rental-api');
+        await openDialog(API);
         typeInto(baseBranch(), 'origin/dev');
         expect(form()!.textContent).not.toContain('has no branch');
 
@@ -1289,8 +1306,7 @@ describe('ProjectsPage workspace', () => {
         expect(form()!.textContent).not.toContain('is not one');
 
         await act(async () => Modal.opened[0]!.close(false));
-        await click(openButton('notes')!);
-        await flush();
+        await editSetup(NOTES);
 
         expect(form()!.textContent).toContain('Worktrees need a git repository, and this folder is not one');
         typeInto(baseBranch(), 'release');
@@ -1298,7 +1314,7 @@ describe('ProjectsPage workspace', () => {
     });
 
     it('shows a configured base branch the repository has as its own value, and the generic placeholder once it is emptied', async () => {
-        await openDialog('car-rental-api', {}, folders({ baseBranch: 'dev' }));
+        await openDialog(API, {}, folders({ baseBranch: 'dev' }));
 
         expect(baseBranch().value).toBe('dev');
         // The answer for this folder is its own base: the repository's default is not known from it.
@@ -1311,7 +1327,7 @@ describe('ProjectsPage workspace', () => {
     it('says that a folder that left the project is gone, and saves nothing for it', async () => {
         const sent: unknown[] = [];
 
-        await openDialog('car-rental-api', recording(sent));
+        await openDialog(API, recording(sent));
         await store.command({
             type: 'project.update',
             projectId: FIXTURE_PROJECT_ID,
@@ -1341,8 +1357,7 @@ describe('ProjectsPage workspace', () => {
         expect(settingsOf(FIXTURE_PROJECT_ID, API)).toEqual(SETTINGS);
 
         // The dialog of the folder in its new place has them.
-        await click(openButton('car-rental-api')!);
-        await flush();
+        await editSetup(API);
         expect(baseBranch().value).toBe('dev');
         expect(field('Files to copy').value).toBe('.env\n.env*');
     });

@@ -1,10 +1,9 @@
 import { Button } from '@clowdy/components/Button';
-import { Chip } from '@clowdy/components/Chip';
 import { INPUT_CONTROL_AFFIX, Input } from '@clowdy/components/Input';
 import { PanelHeader } from '@clowdy/components/Panel';
 import { AddTab, Tab, TabStrip } from '@clowdy/components/TabStrip';
 import { toast } from '@clowdy/components/Toast';
-import { ArrowLeft, ArrowRight, ArrowUpRight, Close, CursorClick, Refresh } from '@clowdy/icons/14';
+import { ArrowLeft, ArrowRight, ArrowUpRight, Close, Refresh } from '@clowdy/icons/14';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 
 import { browserAddress, canOpenExternally } from '../../../shared/browser';
@@ -24,6 +23,7 @@ import { BrowserServersCard } from './BrowserServers';
 import styles from './BrowserTab.module.css';
 import { ViewportButton } from './BrowserViewport';
 import { BrowserWelcome } from './BrowserWelcome';
+import { BrowserWorkingChip } from './BrowserWorkingChip';
 import { watchBrowserBounds } from './browserBounds';
 import { shouldOfferBrowserImport } from './browserImportOffer';
 import { browserPreviewRoute } from './browserPreviewRoute';
@@ -85,8 +85,8 @@ export default function BrowserTab() {
     const current = drafting ? undefined : selected;
     // A blank tab the agent controls is not ours to fill or to load a server into.
     const blankTab = current?.url === 'about:blank' && !current.control;
-    const visibleSelection = useRef(false);
-    visibleSelection.current = !!selected || state.tabs.length === 0;
+    const hasSelectedPage = selected !== undefined;
+    const canShowPage = hasSelectedPage || tabCount === 0;
     const viewportFit = current?.viewport ? fitViewport(current.viewport, area) : undefined;
     // The page on show, for the message the person sends beside it: not the new tab page, a blank page or the offer that covers the panel.
     const shownUrl = current && !welcomeOpen && current.url !== 'about:blank' ? current.url : null;
@@ -208,14 +208,11 @@ export default function BrowserTab() {
         if (!editing) setValue(current?.url === 'about:blank' ? '' : (current?.url ?? ''));
     }, [current?.url, editing]);
     useEffect(() => {
-        if (!bridge || !host.current) return;
+        if (!bridge || !host.current || !canShowPage) return;
         // Something drawn over the page (a menu, a tooltip, a dialog) cannot stand above the native view: the page is taken as a picture and drawn in its place until it is free again.
         const freezer = createPageFreezer({
-            send: bounds =>
-                void bridge
-                    .command({ type: 'bounds', bounds: visibleSelection.current ? bounds : null })
-                    .catch(console.error),
-            freeze: bridge.freeze,
+            send: bounds => void bridge.command({ type: 'bounds', bounds }).catch(console.error),
+            freeze: hasSelectedPage ? bridge.freeze : undefined,
             show: setFrozen,
         });
         const stop = watchBrowserBounds(host.current, (bounds, covered) => {
@@ -233,14 +230,12 @@ export default function BrowserTab() {
             stop();
             freezer.stop();
         };
-    }, [bridge]);
+    }, [bridge, canShowPage, hasSelectedPage]);
 
     useLayoutEffect(() => {
-        if (!selected) {
-            setFrozen(null);
-            void bridge?.command({ type: 'bounds', bounds: null });
-        }
-    }, [bridge, selected?.id]);
+        if (!hasSelectedPage) setFrozen(null);
+        if (!canShowPage) void bridge?.command({ type: 'bounds', bounds: null });
+    }, [bridge, canShowPage, hasSelectedPage]);
 
     // [+] and Cmd+T: the address bar is put in front of the new tab page, empty and ready for the address.
     const startDraft = () => {
@@ -360,11 +355,7 @@ export default function BrowserTab() {
                         }}
                     >
                         {current?.control?.phase === 'active' && (
-                            <Chip slot="suffix" tone="neutral" icon={<CursorClick />} className={styles.controlBadge}>
-                                <span role="status" aria-live="polite">
-                                    Agent controls this tab
-                                </span>
-                            </Chip>
+                            <BrowserWorkingChip slot="suffix" className={styles.controlBadge} />
                         )}
                         <Button
                             slot="suffix"

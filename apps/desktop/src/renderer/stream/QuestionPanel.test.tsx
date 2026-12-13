@@ -68,7 +68,7 @@ const press = (key: string, init: KeyboardEventInit = {}) =>
     });
 
 describe('QuestionPanel', () => {
-    it('lists the options as numbered rows with their consequence and the recommended one preselected', async () => {
+    it('lists the options as numbered rows with their consequence, marks the recommended one, and starts unselected', async () => {
         await draw(undefined, vi.fn());
 
         // The words of the question are the card's, in the stream above the form; the form is named by them.
@@ -78,17 +78,42 @@ describe('QuestionPanel', () => {
             '2Everyone who sees orders',
         ]);
         expect(own().querySelector('textarea')).not.toBeNull();
-        expect(row('Admins only')?.getAttribute('aria-selected')).toBe('true');
+        expect(row('Admins only')?.getAttribute('aria-selected')).toBe('false');
         expect(row('Everyone')?.getAttribute('aria-selected')).toBe('false');
         // The agent's pick is marked with a check, and only that row.
         expect(row('Admins only')?.querySelector('[aria-label="Recommended option"]')).not.toBeNull();
         expect(row('Everyone')?.querySelector('[aria-label="Recommended option"]')).toBeNull();
     });
 
-    it('sends the label of the preselected option', async () => {
+    it('hides redundant "(Recommended)" suffix from recommended option labels', async () => {
+        await draw(
+            {
+                options: [
+                    { id: 'admins', label: 'Admins only (Recommended)' },
+                    { id: 'everyone', label: 'Everyone (Recommended)' },
+                ],
+                recommended: 'admins',
+            },
+            vi.fn()
+        );
+
+        expect(row('Admins only')?.textContent).toBe('1Admins only');
+        expect(row('Admins only')?.querySelector('[aria-label="Recommended option"]')).not.toBeNull();
+        // Unmarked rows keep their text if the option wasn't flagged as recommended.
+        expect(row('Everyone (Recommended)')?.textContent).toBe('2Everyone (Recommended)');
+    });
+
+    it('requires an explicit choice before sending when starting unselected', async () => {
         const onAnswer = vi.fn();
 
         await draw(undefined, onAnswer);
+        await act(async () => send()!.click());
+
+        expect(onAnswer).not.toHaveBeenCalled();
+        expect(container.querySelector('[data-invalid]')).not.toBeNull();
+        expect(container.textContent).toContain('Answer this to continue');
+
+        await act(async () => row('Admins only')!.click());
         await act(async () => send()!.click());
 
         expect(onAnswer).toHaveBeenCalledWith('Admins only');
@@ -120,15 +145,20 @@ describe('QuestionPanel', () => {
         expect(onAnswer).toHaveBeenCalledWith('Only the owner');
     });
 
-    it('offers no send while the field is picked and empty', async () => {
-        await draw(undefined, vi.fn());
+    it('validates when the field is picked and empty instead of submitting', async () => {
+        const onAnswer = vi.fn();
+        await draw(undefined, onAnswer);
         await act(async () => field().focus());
+        await act(async () => send()!.click());
 
-        expect(send()?.disabled).toBe(true);
+        expect(onAnswer).not.toHaveBeenCalled();
+        expect(container.querySelector('[data-invalid]')).not.toBeNull();
+        expect(container.textContent).toContain('Answer this to continue');
 
         await typeInField('Something');
+        await act(async () => send()!.click());
 
-        expect(send()?.disabled).toBe(false);
+        expect(onAnswer).toHaveBeenCalledWith('Something');
     });
 
     describe('a form left half done', () => {
@@ -158,14 +188,14 @@ describe('QuestionPanel', () => {
             expect(row('Admins only')?.getAttribute('aria-selected')).toBe('false');
         });
 
-        it('belongs to its question only, and a form changed back to its start keeps nothing', async () => {
+        it('belongs to its question only, and a form cleared back to its start keeps nothing', async () => {
             await draw(undefined, vi.fn());
             await typeInField('For the first question');
             await leave();
             await draw({ questionId: 'q2' }, vi.fn());
 
             expect(field().value).toBe('');
-            expect(row('Admins only')?.getAttribute('aria-selected')).toBe('true');
+            expect(row('Admins only')?.getAttribute('aria-selected')).toBe('false');
 
             await leave();
             await draw(undefined, vi.fn());
@@ -186,7 +216,7 @@ describe('QuestionPanel', () => {
             await draw(undefined, vi.fn());
 
             expect(field().value).toBe('');
-            expect(row('Admins only')?.getAttribute('aria-selected')).toBe('true');
+            expect(row('Admins only')?.getAttribute('aria-selected')).toBe('false');
         });
     });
 
@@ -244,7 +274,9 @@ describe('QuestionPanel', () => {
         await draw({ options: [], recommended: undefined }, onAnswer);
 
         expect(rows()).toHaveLength(0);
-        expect(send()?.disabled).toBe(true);
+        await act(async () => send()!.click());
+        expect(onAnswer).not.toHaveBeenCalled();
+        expect(container.textContent).toContain('Answer this to continue');
 
         await typeInField('Our own plan');
         await act(async () => send()!.click());
@@ -276,6 +308,7 @@ describe('QuestionPanel', () => {
         const onCancel = vi.fn(async () => undefined);
 
         await draw(undefined, onAnswer, onCancel);
+        await act(async () => row('Admins only')!.click());
         await act(async () => send()!.click());
         await act(async () => cancel()!.click());
 
@@ -303,7 +336,7 @@ describe('QuestionPanel', () => {
             await draw(undefined, vi.fn());
             await press(words('Everyone who sees orders'));
 
-            expect(row('Admins only')?.getAttribute('aria-selected')).toBe('true');
+            expect(row('Everyone')?.getAttribute('aria-selected')).toBe('false');
 
             await click(words('Everyone who sees orders'));
 
@@ -316,10 +349,213 @@ describe('QuestionPanel', () => {
             await press(words('Everyone who sees orders'));
             await click(words('Everyone who sees orders'));
 
-            expect(row('Admins only')?.getAttribute('aria-selected')).toBe('true');
+            expect(row('Admins only')?.getAttribute('aria-selected')).toBe('false');
             expect(row('Everyone')?.getAttribute('aria-selected')).toBe('false');
 
             vi.restoreAllMocks();
+        });
+    });
+
+    describe('multiple questions and multi-select', () => {
+        it('renders multiple questions at once, validates missing answers, and submits all answers together', async () => {
+            const onAnswerQuestions = vi.fn();
+            const multiQuestion: Question = {
+                kind: 'question',
+                questionId: 'q-multi',
+                title: 'First?',
+                options: [],
+                questions: [
+                    {
+                        id: 'platform',
+                        prompt: 'Where should it run?',
+                        options: [
+                            { id: 'web', label: 'Browser', description: 'No install', recommended: true },
+                            { id: 'desktop', label: 'Desktop' },
+                        ],
+                    },
+                    {
+                        id: 'features',
+                        prompt: 'Which features?',
+                        multiSelect: true,
+                        options: [
+                            { id: 'auth', label: 'Auth' },
+                            { id: 'billing', label: 'Billing' },
+                        ],
+                    },
+                ],
+            };
+
+            await act(async () =>
+                root.render(
+                    <QuestionPanel question={multiQuestion} onAnswerQuestions={onAnswerQuestions} onCancel={vi.fn()} />
+                )
+            );
+
+            expect(container.querySelectorAll('h4').length).toBe(2);
+            const firstTitle = container.querySelector('h4')!;
+            const q1Badge = [...container.querySelectorAll<HTMLElement>('[class*="proseNumber"]')][0]!;
+            expect(q1Badge.textContent).toBe('Q1');
+            expect(q1Badge.hasAttribute('data-active')).toBe(true);
+            expect(q1Badge.compareDocumentPosition(firstTitle) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+            expect(container.textContent).toContain('Q2');
+            expect(container.textContent).toContain('0 of 2 answered');
+            expect(container.textContent).toContain('Select all that apply');
+
+            const prevBtn = () => container.querySelector<HTMLButtonElement>('button[aria-label="Previous question"]');
+            const nextBtn = () => container.querySelector<HTMLButtonElement>('button[aria-label="Next question"]');
+            const footerButtons = [...container.querySelectorAll<HTMLButtonElement>('[class*="footer"] button')];
+            expect(footerButtons.slice(-2).map(b => b.getAttribute('aria-label') || b.textContent)).toEqual([
+                'Cancel',
+                'Next',
+            ]);
+            expect(prevBtn()?.dataset.size).toBe('sm');
+            expect(nextBtn()?.dataset.size).toBe('sm');
+            expect(prevBtn()?.disabled).toBe(true);
+            expect(nextBtn()?.disabled).toBe(false);
+
+            const questionBlocks = [...container.querySelectorAll<HTMLElement>('[class*="question"]')];
+            const scrolledTo: Element[] = [];
+            for (const block of questionBlocks) {
+                block.scrollIntoView = () => {
+                    scrolledTo.push(block);
+                };
+            }
+
+            await act(async () => nextBtn()!.click());
+            expect(scrolledTo).toEqual([questionBlocks[1]]);
+            expect(questionBlocks[1]?.hasAttribute('data-highlighted')).toBe(true);
+            expect(prevBtn()?.disabled).toBe(false);
+            expect(nextBtn()?.disabled).toBe(true);
+
+            await act(async () => prevBtn()!.click());
+            expect(scrolledTo).toEqual([questionBlocks[1], questionBlocks[0]]);
+            expect(questionBlocks[0]?.hasAttribute('data-highlighted')).toBe(true);
+            expect(questionBlocks[1]?.hasAttribute('data-highlighted')).toBe(false);
+            expect(prevBtn()?.disabled).toBe(true);
+
+            // Clicking Send before answering refuses and flags both unanswered cards.
+            await act(async () => send()!.click());
+            expect(onAnswerQuestions).not.toHaveBeenCalled();
+            expect(container.querySelectorAll('[data-invalid]')).toHaveLength(2);
+            expect(container.textContent).toContain('Answer this to continue');
+
+            await act(async () => row('Browser')!.click());
+            expect(container.textContent).toContain('1 of 2 answered');
+            const badges = () => [...container.querySelectorAll<HTMLElement>('[class*="proseNumber"]')];
+            expect(badges()[0]?.hasAttribute('data-active')).toBe(false);
+            expect(badges()[1]?.hasAttribute('data-active')).toBe(true);
+
+            await act(async () => row('Auth')!.click());
+            expect(container.textContent).toContain('2 of 2 answered');
+            expect(badges()[1]?.hasAttribute('data-active')).toBe(false);
+
+            await act(async () => row('Billing')!.click());
+            await act(async () => send()!.click());
+
+            expect(onAnswerQuestions).toHaveBeenCalledWith({
+                platform: { answer: 'Browser' },
+                features: { answer: 'Auth, Billing' },
+            });
+        });
+
+        it('scrolls the enclosing stream scroller smoothly to the target question heading on Prev/Next', async () => {
+            const scroller = document.createElement('div');
+            scroller.style.overflowY = 'auto';
+            container.append(scroller);
+            Object.defineProperties(scroller, {
+                clientHeight: { value: 600, configurable: true },
+                scrollHeight: { value: 1800, configurable: true },
+            });
+            scroller.scrollTop = 100;
+            const scrollTo = vi.fn(({ top }: ScrollToOptions) => {
+                if (typeof top === 'number') scroller.scrollTop = top;
+            });
+            scroller.scrollTo = scrollTo;
+
+            const innerRoot = createRoot(scroller);
+            const multiQuestion: Question = {
+                kind: 'question',
+                questionId: 'q-scroll',
+                title: 'First?',
+                options: [],
+                questions: [
+                    { id: 'q1', prompt: 'Question one?', options: [{ id: 'a', label: 'A' }] },
+                    { id: 'q2', prompt: 'Question two?', options: [{ id: 'b', label: 'B' }] },
+                ],
+            };
+
+            try {
+                await act(async () =>
+                    innerRoot.render(<QuestionPanel question={multiQuestion} onAnswerQuestions={vi.fn()} />)
+                );
+
+                const blocks = [...scroller.querySelectorAll<HTMLElement>('[class*="question"]')];
+                vi.spyOn(scroller, 'getBoundingClientRect').mockReturnValue({ top: 50 } as DOMRect);
+                vi.spyOn(blocks[0]!, 'getBoundingClientRect').mockImplementation(
+                    () =>
+                        ({
+                            top: 120 - scroller.scrollTop,
+                        }) as DOMRect
+                );
+                vi.spyOn(blocks[1]!, 'getBoundingClientRect').mockImplementation(
+                    () =>
+                        ({
+                            top: 620 - scroller.scrollTop,
+                        }) as DOMRect
+                );
+
+                await act(async () =>
+                    scroller.querySelector<HTMLButtonElement>('button[aria-label="Next question"]')?.click()
+                );
+                // 100 + (520 - 50) - 24 = 546
+                expect(scrollTo).toHaveBeenLastCalledWith({ top: 546, behavior: 'smooth' });
+
+                await act(async () =>
+                    scroller.querySelector<HTMLButtonElement>('button[aria-label="Previous question"]')?.click()
+                );
+                // 546 + ((120 - 546) - 50) - 24 = 46
+                expect(scrollTo).toHaveBeenLastCalledWith({ top: 46, behavior: 'smooth' });
+            } finally {
+                act(() => innerRoot.unmount());
+                vi.restoreAllMocks();
+                dropQuestionDraft('q-scroll');
+            }
+        });
+
+        it('keeps recommended options marked (not preselected) in multi-select and combines choices with custom words', async () => {
+            const onAnswer = vi.fn();
+            const multiSelect: Question = {
+                kind: 'question',
+                questionId: 'q-ms',
+                title: 'Pick providers',
+                options: [],
+                questions: [
+                    {
+                        id: 'providers',
+                        prompt: 'Pick providers',
+                        multiSelect: true,
+                        options: [
+                            { id: 'google', label: 'Google', recommended: true },
+                            { id: 'github', label: 'GitHub', recommended: true },
+                            { id: 'email', label: 'Email' },
+                        ],
+                    },
+                ],
+            };
+
+            await act(async () => root.render(<QuestionPanel question={multiSelect} onAnswer={onAnswer} />));
+
+            expect(row('Google')?.getAttribute('aria-selected')).toBe('false');
+            expect(row('GitHub')?.getAttribute('aria-selected')).toBe('false');
+            expect(row('Email')?.getAttribute('aria-selected')).toBe('false');
+            expect(row('Google')?.querySelector('[aria-label="Recommended option"]')).not.toBeNull();
+
+            await act(async () => row('Google')!.click());
+            await act(async () => row('GitHub')!.click());
+            await typeInField('SAML');
+            await act(async () => send()!.click());
+
+            expect(onAnswer).toHaveBeenCalledWith('Google, GitHub, SAML');
         });
     });
 });

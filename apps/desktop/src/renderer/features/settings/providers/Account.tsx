@@ -33,7 +33,7 @@ function CopyLinkButton({ url }: { url: string }) {
     const { copied, markCopied } = useCopyFeedback();
 
     return (
-        <Button variant="inline" color="primary" onPress={() => copyWithFeedback(url, markCopied)}>
+        <Button variant="inline" color="secondary" onPress={() => copyWithFeedback(url, markCopied)}>
             {copied ? 'Copied' : 'Copy link'}
         </Button>
     );
@@ -80,7 +80,7 @@ function PasteCodeBox({
             />
             <Button
                 variant="filled"
-                color="primary"
+                color="contrast"
                 size="sm"
                 isDisabled={!code.trim()}
                 isPending={pending}
@@ -145,7 +145,7 @@ export function SignInPlate({ session, paste, footer, className }: SignInPlatePr
                             {url.startsWith('https://') ? (
                                 <Button
                                     variant="inline"
-                                    color="primary"
+                                    color="secondary"
                                     className={styles.openPage}
                                     href={url}
                                     target="_blank"
@@ -292,7 +292,7 @@ export function SignInAction({ agent, commands }: AccountProps) {
             <Tooltip content="Opens a terminal on this machine with the sign-in command already run">
                 <Button
                     variant={signedIn ? 'bordered' : 'filled'}
-                    color={signedIn ? 'secondary' : 'primary'}
+                    color={signedIn ? 'secondary' : 'contrast'}
                     size="sm"
                     isPending={commands.pending.has('signInTerminal')}
                     onPress={() => void commands.signInInTerminal()}
@@ -318,7 +318,7 @@ export function SignInAction({ agent, commands }: AccountProps) {
     return (
         <Button
             variant={signedIn ? 'bordered' : 'filled'}
-            color={signedIn ? 'secondary' : 'primary'}
+            color={signedIn ? 'secondary' : 'contrast'}
             size="sm"
             isPending={commands.pending.has('signIn')}
             onPress={() => void commands.signIn()}

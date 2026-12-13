@@ -1,11 +1,12 @@
 import { Button } from '@clowdy/components/Button';
 import { Chip } from '@clowdy/components/Chip';
-import { ConfirmButton } from '@clowdy/components/ConfirmButton';
 import { SettingsLayout } from '@clowdy/components/SettingsLayout';
 import { Switch } from '@clowdy/components/Switch';
-import { Text } from '@clowdy/components/Text';
+import { inlineLink, Text } from '@clowdy/components/Text';
+import { Trash } from '@clowdy/icons/14';
 
 import { formatCommandLine } from '../providers/commandLine';
+import { bearerAuthorization } from './bearerAuthorization';
 import styles from './McpServerRow.module.css';
 
 import type { McpServerEntry } from '@clowdy/protocol';
@@ -13,9 +14,11 @@ import type { McpServerEntry } from '@clowdy/protocol';
 export interface McpServerRowProps {
     server: McpServerEntry;
     isPending: boolean;
+    canOpen?: boolean;
     onToggle: (enabled: boolean) => void;
     onEdit: () => void;
     onRemove: () => void;
+    onOpenSource?: () => void;
 }
 
 function serverSummary(server: McpServerEntry): string {
@@ -25,21 +28,24 @@ function serverSummary(server: McpServerEntry): string {
     return server.url ?? '';
 }
 
-function secretCountLabel(server: McpServerEntry): string | undefined {
-    const envCount = Object.keys(server.env ?? {}).length;
-    const headerCount = Object.keys(server.headers ?? {}).length;
-    if (server.transport === 'stdio' && envCount > 0) {
-        return `${envCount} ${envCount === 1 ? 'env variable' : 'env variables'}`;
-    }
-    if (server.transport !== 'stdio' && headerCount > 0) {
-        return `${headerCount} ${headerCount === 1 ? 'header' : 'headers'}`;
-    }
-    return undefined;
-}
-
-/** One Clowdy-managed MCP server row with edit, remove, and enable switch. */
-export function McpServerRow({ server, isPending, onToggle, onEdit, onRemove }: McpServerRowProps) {
-    const meta = secretCountLabel(server);
+/** One Clowdy-managed MCP server row with edit, remove, and enable switch (or Open for `.clowdy/.mcp.json`). */
+export function McpServerRow({
+    server,
+    isPending,
+    canOpen = true,
+    onToggle,
+    onEdit,
+    onRemove,
+    onOpenSource,
+}: McpServerRowProps) {
+    const isLocal = server.transport === 'stdio';
+    const envCount = isLocal ? Object.keys(server.env ?? {}).length : 0;
+    const hasBearerToken = !isLocal && Boolean(bearerAuthorization(server.headers));
+    const sourceLabel = server.sourceFile
+        ? server.folderName
+            ? `${server.folderName}/.clowdy/.mcp.json`
+            : '.clowdy/.mcp.json'
+        : undefined;
 
     return (
         <SettingsLayout.Block as="li" className={styles.row} data-off={!server.enabled || undefined}>
@@ -49,47 +55,66 @@ export function McpServerRow({ server, isPending, onToggle, onEdit, onRemove }: 
                         {server.name}
                     </Text>
                     <Chip size="xs" tone="neutral">
-                        {server.transport}
+                        {hasBearerToken ? `${server.transport} + auth` : server.transport}
                     </Chip>
+                    {envCount > 0 && (
+                        <Text variant="xs" color="secondary" whitespace="nowrap">
+                            {envCount} {envCount === 1 ? 'env variable' : 'env variables'}
+                        </Text>
+                    )}
+                    {sourceLabel && (
+                        <Text as="span" variant="xs">
+                            <Button
+                                variant="inline"
+                                color="secondary"
+                                className={inlineLink}
+                                onPress={onOpenSource}
+                                aria-label={`${canOpen ? 'Open' : 'Copy'} ${sourceLabel}`}
+                            >
+                                {sourceLabel}
+                            </Button>
+                        </Text>
+                    )}
                 </div>
                 <Text variant="sm" color="secondary" className={styles.summary}>
                     {serverSummary(server)}
                 </Text>
-                {meta && (
-                    <Text variant="xs" color="secondary">
-                        {meta}
-                    </Text>
-                )}
             </div>
 
-            <div className={styles.side}>
-                <Button
-                    variant="ghost"
-                    size="xs"
-                    isDisabled={isPending}
-                    onPress={onEdit}
-                    aria-label={`Edit ${server.name}`}
-                >
-                    Edit
-                </Button>
-                <ConfirmButton
-                    variant="ghost"
-                    color="danger"
-                    size="xs"
-                    isDisabled={isPending}
-                    onConfirm={onRemove}
-                    aria-label={`Remove ${server.name}`}
-                >
-                    Remove
-                </ConfirmButton>
-                <Switch
-                    size="sm"
-                    isSelected={server.enabled}
-                    isPending={isPending}
-                    aria-label={`Use ${server.name}`}
-                    onChange={onToggle}
-                />
-            </div>
+            {!server.sourceFile && (
+                <div className={styles.side}>
+                    <SettingsLayout.RowActions>
+                        <Button
+                            variant="ghost"
+                            size="sm"
+                            isDisabled={isPending}
+                            onPress={onEdit}
+                            aria-label={`Edit ${server.name}`}
+                        >
+                            Edit
+                        </Button>
+                        <Button
+                            variant="filling"
+                            color="danger"
+                            size="sm"
+                            iconOnly
+                            tooltip="Remove"
+                            isDisabled={isPending}
+                            onPress={onRemove}
+                            aria-label={`Remove ${server.name}`}
+                        >
+                            <Trash aria-hidden="true" />
+                        </Button>
+                    </SettingsLayout.RowActions>
+                    <Switch
+                        size="sm"
+                        isSelected={server.enabled}
+                        isPending={isPending}
+                        aria-label={`Use ${server.name}`}
+                        onChange={onToggle}
+                    />
+                </div>
+            )}
         </SettingsLayout.Block>
     );
 }

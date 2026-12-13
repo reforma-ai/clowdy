@@ -15,6 +15,7 @@ import type {
     CommandResult,
     DatabaseCompactResult,
     DatabaseInfo,
+    DirectoryListing,
     DocsTree,
     FolderGit,
     FolderId,
@@ -351,6 +352,8 @@ export interface Transport {
      * absent while `url` names no repository. Asked as the address and the folder change, so `signal` drops an answer that is no longer wanted. Rejects with a `TransportError` when the daemon cannot say.
      */
     getGitCloneTarget: (url: string, folder?: string, signal?: AbortSignal) => Promise<GitCloneTarget>;
+    /** Lists subdirectories of a folder on this daemon (defaults to home directory); owner-only. */
+    listDirectories?: (path?: string, signal?: AbortSignal) => Promise<DirectoryListing>;
     /**
      * Clones `request.url` into `request.path` (`POST git/clone`, a stream), with the person's own git and no prompt for a password. Reports git's own progress lines while it runs and resolves the
      * folder it made. Aborting `signal` closes the request, which cancels the clone and removes what it made: the promise then rejects with the signal's reason. Rejects with a `TransportError`

@@ -2,9 +2,11 @@ import { randomBytes } from 'node:crypto';
 import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 
+import { CLOUD_BACKEND_CONNECTION_ID } from '../../shared/backends';
 import { isBackendConnectionId } from './ids';
 import { checkBackendSsh } from './ssh';
 
+import type { BackendProfileAvatar } from '@clowdy/protocol';
 import type { BackendSsh } from '../../shared/backends';
 
 /** What `connections.json` keeps of a remote backend. No credential: those are in `secrets.ts`. */
@@ -18,8 +20,12 @@ export interface StoredConnection {
     ca: string | null;
     backendId: string;
     userId: string;
-    /** The member's name as the backend gave it when the connection was added. */
+    /** The member's name as the backend gave it when the connection was added or refreshed. */
     userName?: string;
+    /** The member's verified email when provided by the backend. */
+    userEmail?: string | null;
+    /** The member's avatar preference (`gaze`, hashed `gravatar`, or uploaded `dataUrl`). */
+    userAvatar?: BackendProfileAvatar;
     /** This computer left the backend here, but the backend did not confirm revoking its machine yet. */
     revocationPending?: { machineId: string };
 }
@@ -30,6 +36,16 @@ interface StoredFile {
 }
 
 const isText = (value: unknown, max: number): value is string => typeof value === 'string' && value.length <= max;
+
+function validAvatar(value: unknown): value is BackendProfileAvatar {
+    if (typeof value !== 'object' || value === null || Array.isArray(value)) return false;
+    const avatar = value as Record<string, unknown>;
+    if (avatar.kind === 'gaze') return true;
+    if (avatar.kind === 'gravatar') return isText(avatar.url, 512) && avatar.url.startsWith('https://');
+    if (avatar.kind === 'upload')
+        return isText(avatar.dataUrl, 2 * 1024 * 1024) && avatar.dataUrl.startsWith('data:image/');
+    return false;
+}
 
 function valid(value: unknown): value is StoredConnection {
     if (typeof value !== 'object' || value === null) return false;
@@ -45,7 +61,7 @@ function valid(value: unknown): value is StoredConnection {
     }
 
     return (
-        isBackendConnectionId(c.id) &&
+        (isBackendConnectionId(c.id) || c.id === CLOUD_BACKEND_CONNECTION_ID) &&
         isText(c.name, 80) &&
         c.name.length > 0 &&
         isText(c.url, 2048) &&
@@ -53,6 +69,8 @@ function valid(value: unknown): value is StoredConnection {
         isText(c.backendId, 200) &&
         isText(c.userId, 200) &&
         (c.userName === undefined || isText(c.userName, 200)) &&
+        (c.userEmail === undefined || c.userEmail === null || isText(c.userEmail, 320)) &&
+        (c.userAvatar === undefined || validAvatar(c.userAvatar)) &&
         (c.revocationPending === undefined ||
             (typeof c.revocationPending === 'object' &&
                 c.revocationPending !== null &&

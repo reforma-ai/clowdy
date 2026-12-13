@@ -180,7 +180,13 @@ function fakeDaemon(memberships: { backendId: string; machineId: string }[] = []
     return { call, calls, memberships };
 }
 
-async function service(local?: Fake, result?: LocalBackendResult, daemon = fakeDaemon(), pool?: BackendPool) {
+async function service(
+    local?: Fake,
+    result?: LocalBackendResult,
+    daemon = fakeDaemon(),
+    pool?: BackendPool,
+    cloud?: { name?: string; url: string; ca?: string | null }
+) {
     const store = new ConnectionStore(dir);
 
     await store.load();
@@ -194,6 +200,8 @@ async function service(local?: Fake, result?: LocalBackendResult, daemon = fakeD
         secrets: new BackendSecrets(path.join(dir, 'secrets'), storage),
         daemon: async () => daemon.call,
         ...(pool && { pool }),
+        ...(cloud && { cloud }),
+        wait: async () => undefined,
         startLocal: async () =>
             result ??
             (local
@@ -344,6 +352,7 @@ describe('BackendService', () => {
             {
                 id: 'local',
                 kind: 'local',
+                builtin: true,
                 name: 'This computer',
                 url: local.url,
                 networkUrl: 'https://studio.example:8443',
@@ -836,4 +845,213 @@ test('ensureWorkspace awaits reconnect on an existing offline proxy before retur
     expect(retried.status).toBe('connected');
     expect(retried.url).toBe(first.url);
     expect(retried.token).toBe(first.token);
+});
+
+test('built-in Clowdy Cloud preset stays non-removable, signs in and out, and survives restart', async () => {
+    const cloud = await backend('cloud-backend');
+    let state = '';
+    const originalHandler = cloud.server.listeners('request')[0] as (
+        req: IncomingMessage,
+        res: { writeHead: (s: number, h?: Record<string, string>) => void; end: (b?: string) => void }
+    ) => void;
+    cloud.server.removeAllListeners('request');
+    cloud.server.on('request', async (request, response) => {
+        if (request.url === '/auth/desktop/start' && request.method === 'POST') {
+            let body = '';
+            for await (const chunk of request) body += chunk;
+            state = (JSON.parse(body) as { state: string }).state;
+            response.writeHead(200, { 'content-type': 'application/json' });
+            response.end(
+                JSON.stringify({
+                    id: '11111111-1111-1111-1111-111111111111',
+                    pollSecret: 'poll_secret_12345678901234567890',
+                    state,
+                    backendId: 'cloud-backend',
+                    verificationCode: 'ABCD-2345',
+                    expiresAt: Date.now() + 300_000,
+                })
+            );
+            return;
+        }
+        if (request.url === '/auth/desktop/poll' && request.method === 'POST') {
+            response.writeHead(200, { 'content-type': 'application/json' });
+            response.end(
+                JSON.stringify({
+                    status: 'complete',
+                    backendId: 'cloud-backend',
+                    state,
+                    credential: {
+                        token: CLIENT,
+                        principal: { backendId: 'cloud-backend', kind: 'client', userId: 'u1' },
+                    },
+                    expiresAt: Date.now() + 300_000,
+                })
+            );
+            return;
+        }
+        if (request.url === '/v1/session/revoke' && request.method === 'POST') {
+            response.writeHead(200, { 'content-type': 'application/json' });
+            response.end(JSON.stringify({ ok: true }));
+            return;
+        }
+        originalHandler(request, response);
+    });
+
+    const { instance, opened } = await service(undefined, undefined, fakeDaemon(), undefined, { url: cloud.url });
+    await instance.start();
+    // Signed-out Clowdy Cloud stays listed without contacting the remote backend on startup.
+    expect(cloud.seen).toHaveLength(0);
+    expect(await instance.list()).toMatchObject([
+        { id: 'local', kind: 'local', builtin: true },
+        { id: 'cloud', kind: 'remote', builtin: true, name: 'Clowdy Cloud', url: cloud.url, status: 'signedOut' },
+    ]);
+
+    await expect(instance.remove('cloud')).rejects.toThrow('cannot be removed');
+    await expect(instance.rename('cloud', 'Other')).rejects.toThrow('cannot be renamed');
+    expect((await instance.retry('cloud')).status).toBe('signedOut');
+
+    const signedIn = await instance.signIn({ connectionId: 'cloud' });
+    expect(opened[0]).toContain(`${cloud.url}/?desktop=11111111-1111-1111-1111-111111111111`);
+    expect(signedIn).toMatchObject({
+        id: 'cloud',
+        builtin: true,
+        name: 'Clowdy Cloud',
+        status: 'connected',
+        backendId: 'cloud-backend',
+        user: { id: 'u1', name: 'Alice' },
+    });
+
+    // Reloading from disk keeps Clowdy Cloud signed in and connected.
+    const { instance: reloaded } = await service(undefined, undefined, fakeDaemon(), undefined, { url: cloud.url });
+    await reloaded.start();
+    expect(await reloaded.list()).toMatchObject([
+        { id: 'local', builtin: true },
+        { id: 'cloud', builtin: true, status: 'connected', user: { id: 'u1', name: 'Alice' } },
+    ]);
+
+    const signedOut = await reloaded.signOut('cloud');
+    expect(signedOut).toMatchObject({
+        id: 'cloud',
+        builtin: true,
+        name: 'Clowdy Cloud',
+        status: 'signedOut',
+        user: null,
+        backendId: null,
+    });
+});
+
+test('pairs an SSH daemon into the local backend through its reverse relay URL and revokes it on removal', async () => {
+    const local = await backend();
+    const seen: { method?: string; url?: string; body?: unknown }[] = [];
+    const originalListeners = local.server.listeners('request').slice();
+    local.server.removeAllListeners('request');
+    local.server.on('request', (request, response) => {
+        const chunks: Buffer[] = [];
+        request.on('data', chunk => chunks.push(typeof chunk === 'string' ? Buffer.from(chunk) : chunk));
+        request.on('end', () => {
+            const raw = Buffer.concat(chunks).toString('utf8');
+            seen.push({ method: request.method, url: request.url, body: raw ? JSON.parse(raw) : undefined });
+            if (request.url === '/v1/pairings' && request.method === 'POST') {
+                response.writeHead(200, { 'content-type': 'application/json' });
+                response.end(JSON.stringify({ code: 'SSH_PAIR_CODE' }));
+                return;
+            }
+            if (request.url === '/v1/machines/m_ssh_1' && request.method === 'DELETE') {
+                response.writeHead(200, { 'content-type': 'application/json' });
+                response.end(JSON.stringify({ ok: true }));
+                return;
+            }
+            for (const listener of originalListeners) listener.call(local.server, request, response);
+        });
+    });
+
+    const { instance } = await service(local);
+    await instance.prepareLocalWorkspace();
+
+    const paired: { urlPath: string; body: unknown }[] = [];
+    const result = await instance.pairLocalDaemon({
+        name: 'Linux GPU',
+        relayPort: 45123,
+        daemon: async (method, urlPath, body) => {
+            paired.push({ urlPath, body });
+            if (method === 'GET' && urlPath === '/v1/backend-worker') {
+                return { status: 200, body: { memberships: [], links: [] } };
+            }
+            if (method === 'POST' && urlPath === '/v1/backend-worker/pair') {
+                return { status: 200, body: { backendId: 'local-backend', machine: { id: 'm_ssh_1' } } };
+            }
+            return { status: 404, body: {} };
+        },
+    });
+
+    expect(result).toEqual({ kind: 'paired', machineId: 'm_ssh_1' });
+    expect(paired).toContainEqual({
+        urlPath: '/v1/backend-worker/pair',
+        body: { url: 'http://127.0.0.1:45123', code: 'SSH_PAIR_CODE', name: 'Linux GPU' },
+    });
+
+    await instance.revokeLocalMachine('m_ssh_1');
+    expect(seen).toContainEqual({ method: 'DELETE', url: '/v1/machines/m_ssh_1', body: undefined });
+});
+
+test('refreshes user profile fields from /v1/identity and repairs a cached userId name', async () => {
+    const cloud = await backend('cloud-backend');
+    const originalHandler = cloud.server.listeners('request').at(-1) as (
+        request: IncomingMessage,
+        response: import('node:http').ServerResponse
+    ) => void;
+    cloud.server.removeAllListeners('request');
+    cloud.server.on('request', (request, response) => {
+        if (request.url === '/v1/identity') {
+            response.writeHead(200, { 'content-type': 'application/json' });
+            response.end(
+                JSON.stringify({
+                    backendId: 'cloud-backend',
+                    protocol: 1,
+                    principal: { backendId: 'cloud-backend', kind: 'client', userId: 'u1' },
+                    user: {
+                        id: 'u1',
+                        name: 'Maksim Kachurin',
+                        email: 'maksim@example.test',
+                        avatar: { kind: 'gaze' },
+                    },
+                })
+            );
+            return;
+        }
+        originalHandler(request, response);
+    });
+
+    const store = new ConnectionStore(dir);
+    await store.load();
+    await store.save({
+        id: 'cloud',
+        name: 'Clowdy Cloud',
+        url: cloud.url,
+        ca: null,
+        backendId: 'cloud-backend',
+        userId: 'u1',
+        // Legacy connection where /v1/users 403 left userId cached as userName.
+        userName: 'u1',
+    });
+    const secrets = new BackendSecrets(path.join(dir, 'secrets'), storage);
+    await secrets.save('cloud', CLIENT);
+
+    const { instance } = await service(undefined, undefined, fakeDaemon(), undefined, { url: cloud.url });
+    await instance.start();
+    const checked = await instance.retry('cloud');
+    expect(checked.user).toEqual({
+        id: 'u1',
+        name: 'Maksim Kachurin',
+        email: 'maksim@example.test',
+        avatar: { kind: 'gaze' },
+    });
+
+    const reloaded = new ConnectionStore(dir);
+    await reloaded.load();
+    expect(reloaded.list()[0]).toMatchObject({
+        userName: 'Maksim Kachurin',
+        userEmail: 'maksim@example.test',
+        userAvatar: { kind: 'gaze' },
+    });
 });

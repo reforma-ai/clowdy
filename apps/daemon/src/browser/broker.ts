@@ -28,6 +28,7 @@ interface Lease extends BrowserOwner {
     connection: BrowserConnection;
     spaceId: string;
     state: 'active' | 'paused' | 'handed_off';
+    idleTimer?: ReturnType<typeof setTimeout>;
     operation?: boolean;
     staged?: { actionId: string; action: BrowserAction; result: BrowserResult; cleanup: () => void };
     pending?: {
@@ -39,6 +40,8 @@ interface Lease extends BrowserOwner {
         cleanup: () => void;
     };
 }
+
+const BROWSER_LEASE_IDLE_MS = 2 * 60_000;
 
 function callTitle(value: string | undefined): string | undefined {
     if (value === undefined) return undefined;
@@ -56,8 +59,8 @@ function immutableContext(context: BrowserContext): BrowserContext {
 }
 
 /**
- * Run-bound leases over the tabs of one desktop: a lost connection, cancellation or the end of the run ends the lease. The desktop must open with a hello that
- * speaks `BROWSER_CONTRACT_VERSION` and lists the action, or the broker sends it nothing, and the tool says to update Clowdy.
+ * Run-bound leases over the tabs of one desktop also end when active control goes idle. The desktop must open with a hello that speaks
+ * `BROWSER_CONTRACT_VERSION` and lists the action, or the broker sends it nothing, and the tool says to update Clowdy.
  */
 export class BrowserBroker {
     #connection?: BrowserConnection;
@@ -78,7 +81,8 @@ export class BrowserBroker {
 
     constructor(
         private readonly timeoutMs = 30_000,
-        private readonly store?: Store
+        private readonly store?: Store,
+        private readonly idleMs = BROWSER_LEASE_IDLE_MS
     ) {}
 
     watch(owner: BrowserOwner, notify: (reason: string) => void): () => void {
@@ -230,6 +234,7 @@ export class BrowserBroker {
             return;
         lease.staged.cleanup();
         lease.staged = undefined;
+        this.#armIdleRelease(leaseId, lease);
     }
 
     /** Consume the staged result only after the caller has approved its destination. */
@@ -244,7 +249,21 @@ export class BrowserBroker {
             return false;
         lease.staged.cleanup();
         lease.staged = undefined;
+        this.#armIdleRelease(leaseId, lease);
         return true;
+    }
+
+    #armIdleRelease(leaseId: string, lease: Lease): void {
+        clearTimeout(lease.idleTimer);
+        if (lease.state !== 'active') return;
+        lease.idleTimer = setTimeout(() => {
+            lease.idleTimer = undefined;
+            // Replies and result approval rearm the timer when this work finishes.
+            if (lease.pending || lease.operation || lease.staged) return;
+            // Expiry only releases the tab. A concurrent tool call may be working outside the browser.
+            this.#end(leaseId, 'Browser tab was idle', false);
+        }, this.idleMs);
+        lease.idleTimer.unref();
     }
 
     #active(owner: BrowserOwner): boolean {
@@ -565,7 +584,9 @@ export class BrowserBroker {
             this.#end(leaseId, 'Browser page is unavailable');
             return;
         }
+        const changed = lease.state !== state;
         lease.state = state;
+        if (changed) this.#armIdleRelease(leaseId, lease);
         if (state !== 'active' && lease.staged && !(state === 'handed_off' && lease.staged.action.type === 'handoff'))
             this.discardResult(lease, leaseId, lease.staged.actionId);
         if (state !== 'active' && lease.pending) {
@@ -588,6 +609,7 @@ export class BrowserBroker {
         }
         lease.pending = undefined;
         pending.cleanup();
+        this.#armIdleRelease(leaseId, lease);
         if (error) {
             // Desktop errors may contain page-controlled URLs or text.
             const safeErrors: readonly string[] = [
@@ -649,8 +671,9 @@ export class BrowserBroker {
     #end(leaseId: string, reason: string, notify = true): void {
         const lease = this.#leases.get(leaseId);
         if (!lease) return;
-        if (lease.staged) this.discardResult(lease, leaseId, lease.staged.actionId);
         this.#leases.delete(leaseId);
+        clearTimeout(lease.idleTimer);
+        lease.staged?.cleanup();
         lease.pending?.cleanup();
         lease.pending?.reject(new Error(reason));
         if (notify) this.#notify(lease, reason);

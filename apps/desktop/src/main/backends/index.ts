@@ -1,6 +1,7 @@
 import { hostname } from 'node:os';
 import path from 'node:path';
 
+import { CLOUD_BACKEND_NAME } from '../../shared/backends';
 import { type DaemonContext, type DaemonRuntime, findRunning } from '../daemon';
 import { KnownHosts } from '../remote/trust';
 import { callBackend } from './client';
@@ -21,6 +22,20 @@ import type { SecureStorage } from '../remote/directSecrets';
 
 export { BackendService } from './service';
 
+declare const __CLOWDY_CLOUD_URL__: string | undefined;
+
+export const DEFAULT_CLOUD_BACKEND_URL = 'https://clowdy.max.reforma.dev';
+
+/** The default Clowdy Cloud URL, overridable via `CLOWDY_CLOUD_URL` or build-time `__CLOWDY_CLOUD_URL__`. */
+export function cloudBackendUrl(env: NodeJS.ProcessEnv = process.env): string {
+    const configured = env.CLOWDY_CLOUD_URL?.trim();
+    if (configured) return configured;
+
+    return typeof __CLOWDY_CLOUD_URL__ === 'string' && __CLOWDY_CLOUD_URL__
+        ? __CLOWDY_CLOUD_URL__
+        : DEFAULT_CLOUD_BACKEND_URL;
+}
+
 export interface BackendsOptions {
     /** `<userData>/backends`: `connections.json` and the encrypted credentials. */
     dir: string;
@@ -30,8 +45,6 @@ export interface BackendsOptions {
     bundleVersion?: string;
     /** The daemon of this computer, to make it a machine of the local backend. */
     daemon: DaemonContext;
-    /** True while the window works on a remote environment: this computer's daemon is not the one shown, so it is not paired. */
-    remoteActive: () => boolean;
     storage: SecureStorage;
     /** Opens a backend's sign-in page in the system browser. */
     openBrowser?: (url: string) => Promise<void>;
@@ -49,7 +62,6 @@ export async function createBackendService({
     runtime,
     bundleVersion,
     daemon,
-    remoteActive,
     storage,
     openBrowser,
     known,
@@ -79,12 +91,6 @@ export async function createBackendService({
         return result;
     };
     const pairThisComputer = async (result: Extract<LocalBackendResult, { kind: 'running' }>): Promise<void> => {
-        if (remoteActive()) {
-            log('This computer is not paired with the local backend while a remote environment is active');
-
-            return;
-        }
-
         const running = await findRunning(daemon).catch(() => undefined);
 
         if (!running) {
@@ -125,6 +131,7 @@ export async function createBackendService({
         daemon: daemonCall,
         secrets: new BackendSecrets(path.join(dir, 'secrets'), storage),
         startLocal,
+        cloud: { name: CLOUD_BACKEND_NAME, url: cloudBackendUrl() },
         ...(openBrowser && { openBrowser }),
         log,
     });

@@ -12,8 +12,11 @@ import {
     ToggleButtonGroupContext,
 } from 'react-aria-components';
 
+import { PanelEmptyState } from '../Panel';
 import { Text } from '../Text';
 import styles from './SettingsKit.module.css';
+
+import type { Spacing } from '../types';
 
 export interface SettingsSectionProps {
     title: string;
@@ -23,16 +26,22 @@ export interface SettingsSectionProps {
     action?: ReactNode;
     /** What the group is, under the heading. */
     description?: ReactNode;
+    /** Space between the header and content blocks. */
+    gap?: Spacing;
     /** Usually a `SettingsLayout.Card`. */
     children?: ReactNode;
 }
 
 /** A group of settings: an `h2` that names the section, a line on what it is, and the card that holds them. */
-function Section({ title, aside, action, description, children }: SettingsSectionProps) {
+function Section({ title, aside, action, description, gap, children }: SettingsSectionProps) {
     const titleId = useId();
 
     return (
-        <section className={styles.section} aria-labelledby={titleId}>
+        <section
+            className={styles.section}
+            aria-labelledby={titleId}
+            style={gap ? { gap: `var(--spacing-${gap})` } : undefined}
+        >
             <div className={styles.sectionHeader}>
                 <div className={styles.caption}>
                     <div className={styles.heading}>
@@ -69,6 +78,25 @@ function Card({ as: Tag = 'div', divided = true, className, ...props }: Settings
     return <Element {...props} className={cn(styles.card, className)} data-divided={divided || undefined} />;
 }
 
+/** A collection with no entries keeps the same surface as its populated card. */
+function EmptyCard({ label, action }: { label: ReactNode; action?: ReactNode }) {
+    return (
+        <Card>
+            <PanelEmptyState fill={false} label={label} action={action} className={styles.emptyCard} />
+        </Card>
+    );
+}
+
+/** Compact collection actions, placed immediately below a populated list. */
+function ListActions({ className, ...props }: HTMLAttributes<HTMLDivElement>) {
+    return <div {...props} className={cn(styles.listActions, className)} />;
+}
+
+/** Secondary record actions stay in the tab order and are revealed when the row is engaged. */
+function RowActions({ className, ...props }: HTMLAttributes<HTMLDivElement>) {
+    return <div {...props} className={cn(styles.rowActions, className)} />;
+}
+
 export interface SettingsBlockProps extends HTMLAttributes<HTMLElement> {
     /** `li` for a block of a card that is a list. */
     as?: 'div' | 'li';
@@ -82,6 +110,8 @@ function Block({ as: Tag = 'div', className, ...props }: SettingsBlockProps) {
 }
 
 export interface SettingsRowProps extends Omit<HTMLAttributes<HTMLElement>, 'title'> {
+    /** Leading icon placed beside the row's title and description. */
+    icon?: ReactNode;
     title: ReactNode;
     description?: ReactNode;
     /**
@@ -97,12 +127,13 @@ export interface SettingsRowProps extends Omit<HTMLAttributes<HTMLElement>, 'tit
     as?: 'div' | 'li';
     /** The card's inset around the row (the default); off for a row inside a block or a list of the feature's own. */
     inset?: boolean;
-    /** A fixed width for the control (`14rem`), so the controls of a card line up. */
-    controlWidth?: string;
+    /** Align fields at the standard settings width, or supply a custom width for a compound control. */
+    controlWidth?: true | string;
 }
 
 /** One setting: what it is, a line on what it does, and its control at the end, as in macOS and iOS settings. */
 function Row({
+    icon,
     title,
     description,
     children,
@@ -119,25 +150,37 @@ function Row({
     const titleId = useId();
     const descriptionId = useId();
     const labelled = { 'aria-labelledby': titleId, 'aria-describedby': description ? descriptionId : undefined };
+    const textContent = (
+        <div className={styles.text}>
+            <Text id={titleId} variant="sm" weight="medium">
+                {title}
+            </Text>
+            {description && (
+                <Text id={descriptionId} variant="sm" color="secondary">
+                    {description}
+                </Text>
+            )}
+        </div>
+    );
 
     return (
         <Element
             {...props}
             className={cn(styles.row, inset && styles.block, className)}
-            style={controlWidth ? { ...style, '--settings-control-width': controlWidth } : style}
+            style={typeof controlWidth === 'string' ? { ...style, '--settings-control-width': controlWidth } : style}
             data-stacked={stacked || undefined}
             data-control-width={controlWidth ? '' : undefined}
         >
-            <div className={styles.text}>
-                <Text id={titleId} variant="sm" weight="medium">
-                    {title}
-                </Text>
-                {description && (
-                    <Text id={descriptionId} variant="sm" color="secondary">
-                        {description}
-                    </Text>
-                )}
-            </div>
+            {icon ? (
+                <div className={styles.leading}>
+                    <span className={styles.rowIcon} aria-hidden>
+                        {icon}
+                    </span>
+                    {textContent}
+                </div>
+            ) : (
+                textContent
+            )}
             {children && (
                 <Provider
                     values={[
@@ -164,4 +207,4 @@ Card.displayName = 'SettingsLayout.Card';
 Block.displayName = 'SettingsLayout.Block';
 Row.displayName = 'SettingsLayout.Row';
 
-export { Block, Card, Row, Section };
+export { Block, Card, EmptyCard, ListActions, Row, RowActions, Section };

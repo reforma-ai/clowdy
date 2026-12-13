@@ -228,6 +228,48 @@ describe('the point a turn ends at', () => {
         ]);
     });
 
+    test('a compact turn steered by a user message records a rewind point on its answer', async () => {
+        const gate = latch();
+        const { h, engine, chat, send, read, settled } = await setup(
+            async function* (turn) {
+                yield { type: 'session', sessionId: 's1' };
+                if (turn.number === 1) {
+                    yield* say('First answer', 'm1');
+                    yield { type: 'done', result: 'First answer' };
+                    return;
+                }
+
+                await gate.wait(turn.signal);
+                yield* say('Steered answer', 'm2');
+                yield { type: 'done', result: 'Steered answer' };
+            },
+            true,
+            'claude'
+        );
+
+        engine.steerAnswer = () => true;
+
+        const { runId } = send('One');
+
+        await settled(runId, 1);
+        h.ok('chat.compact', { chatId: chat.id });
+        await waitFor(() => engine.turns.length === 2 && h.run(runId).status === 'running', 'the compact turn');
+
+        send('Check the deploy', { mode: 'steer' });
+        await eventually(async () => (await read()).length === 3, 'the steer to land');
+
+        gate.release();
+        await settled(runId, 2);
+
+        expect(offers(await read())).toEqual(['user edit', 'assistant fork', 'user edit', 'assistant fork']);
+        expect(listItems(h.store.db, runId, 0).map(item => itemRef(h.store.db, runId, item.seq))).toEqual([
+            undefined,
+            'm1',
+            undefined,
+            'm2',
+        ]);
+    });
+
     test('a turn the agent starts by itself in a session that stays open ends at a point of its own', async () => {
         const first = latch();
         const { h, engine, send, read } = await setup(async function* (turn) {

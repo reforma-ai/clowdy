@@ -4,6 +4,8 @@ import type { ReactNode } from 'react';
 export interface OwnAnswerControls {
     /** The person chose their own answer. */
     selected: boolean;
+    /** Hint shown in an empty field. */
+    placeholder?: string;
     /** The caret went into the field: its row is the one picked. */
     onFocus: () => void;
     /** The person asked to send what is in the field (Enter). */

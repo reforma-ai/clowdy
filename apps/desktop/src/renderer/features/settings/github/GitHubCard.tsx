@@ -34,7 +34,7 @@ export function GitHubCard({ setup, commands }: { setup: GitHubSetup; commands: 
                 !running && (
                     <Button
                         variant={signedIn ? 'bordered' : 'filled'}
-                        color={signedIn ? 'secondary' : 'primary'}
+                        color={signedIn ? 'secondary' : 'contrast'}
                         size="sm"
                         isDisabled={waiting}
                         isPending={commands.pending.has('signIn')}

@@ -5,11 +5,14 @@ import { RemoteEnvironments } from './remoteStore';
 import type { RemoteBridge, RemoteEnvironment, RemoteState } from '../../../shared/remote';
 
 const build: RemoteEnvironment = { id: 'env_build', name: 'Build server', host: 'build.example.com' };
-const local: RemoteState = { environments: [build], activeId: null, status: { state: 'idle' } };
+const lab: RemoteEnvironment = { id: 'env_lab', name: 'Home lab', host: '192.168.1.40' };
+const idle: RemoteState = { environments: [build, lab], statuses: {} };
 const connected: RemoteState = {
-    environments: [build],
-    activeId: 'env_build',
-    status: { state: 'connected', serverVersion: '0.1.0', protocol: 4 },
+    environments: [build, lab],
+    statuses: {
+        env_build: { state: 'connected', serverVersion: '0.1.0', protocol: 4 },
+        env_lab: { state: 'reconnecting', since: 1, reason: 'dropped' },
+    },
 };
 
 function bridgeOf(first: RemoteState) {
@@ -33,45 +36,41 @@ describe('RemoteEnvironments', () => {
         await store.start(undefined).loaded;
 
         expect(store.available).toBe(false);
-        expect(store.remote).toBe(false);
-        expect(store.active).toBeUndefined();
-        expect(store.status).toEqual({ state: 'idle' });
+        expect(store.environments).toEqual([]);
+        expect(store.statusOf('env_build')).toEqual({ state: 'idle' });
     });
 
-    it('is on this computer while no environment is active', async () => {
-        const { bridge } = bridgeOf(local);
+    it('reads saved environments and defaults omitted statuses to idle', async () => {
+        const { bridge } = bridgeOf(idle);
         const store = new RemoteEnvironments();
 
         await store.start(bridge).loaded;
 
         expect(store.available).toBe(true);
-        expect(store.remote).toBe(false);
-        expect(store.environments).toEqual([build]);
+        expect(store.environments).toEqual([build, lab]);
         expect(store.statusOf('env_build')).toEqual({ state: 'idle' });
-        expect(store.interrupted).toBe(false);
     });
 
-    it('is remote with the active environment, which has the state status; the others are idle', async () => {
+    it('tracks per-environment statuses independently', async () => {
         const { bridge } = bridgeOf(connected);
         const store = new RemoteEnvironments();
 
         await store.start(bridge).loaded;
 
-        expect(store.remote).toBe(true);
-        expect(store.active).toEqual(build);
         expect(store.statusOf('env_build').state).toBe('connected');
+        expect(store.statusOf('env_lab').state).toBe('reconnecting');
         expect(store.statusOf('env_other')).toEqual({ state: 'idle' });
     });
 
     it('follows the changes the main process sends, and stops when told to', async () => {
-        const { bridge, send, listeners } = bridgeOf(local);
+        const { bridge, send, listeners } = bridgeOf(idle);
         const store = new RemoteEnvironments();
         const started = store.start(bridge);
 
         await started.loaded;
         send(connected);
 
-        expect(store.remote).toBe(true);
+        expect(store.statusOf('env_build').state).toBe('connected');
 
         started.stop();
 
@@ -79,14 +78,14 @@ describe('RemoteEnvironments', () => {
     });
 
     it('keeps a change that arrived before the first read answered', async () => {
-        const { bridge, send } = bridgeOf(local);
+        const { bridge, send } = bridgeOf(idle);
         const store = new RemoteEnvironments();
         const started = store.start(bridge);
 
         send(connected);
         await started.loaded;
 
-        expect(store.remote).toBe(true);
+        expect(store.statusOf('env_build').state).toBe('connected');
     });
 
     it('says the read failed when the first answer is refused', async () => {
@@ -97,59 +96,5 @@ describe('RemoteEnvironments', () => {
 
         expect(store.state).toBeUndefined();
         expect(store.readFailed).toBe(true);
-    });
-
-    it('is interrupted while the active connection is lost or failed, and not for the others', () => {
-        const store = new RemoteEnvironments();
-
-        store.apply({ ...connected, status: { state: 'reconnecting', since: 1, reason: 'dropped' } });
-        expect(store.interrupted).toBe(true);
-
-        store.apply({ ...connected, status: { state: 'failed', failure: 'unreachable', message: '' } });
-        expect(store.interrupted).toBe(true);
-
-        store.apply(connected);
-        expect(store.interrupted).toBe(false);
-
-        store.apply({ ...local, status: { state: 'failed', failure: 'unreachable', message: '' } });
-        expect(store.interrupted).toBe(false);
-    });
-
-    it('shows the restart notice until it is closed, and again when a new one comes', () => {
-        const store = new RemoteEnvironments();
-        const noticed = (notice: string): RemoteState => ({
-            ...connected,
-            status: { state: 'connected', serverVersion: '0.1.0', protocol: 4, notice },
-        });
-
-        store.apply(noticed('Runs were interrupted'));
-        expect(store.notice).toBe('Runs were interrupted');
-
-        store.dismissNotice();
-        store.apply(noticed('Runs were interrupted'));
-        expect(store.notice).toBeUndefined();
-
-        store.apply(noticed('Restarted again'));
-        expect(store.notice).toBe('Restarted again');
-    });
-
-    it('tells the same restart notice again after the connection went down and came back', () => {
-        const store = new RemoteEnvironments();
-        const noticed: RemoteState = {
-            ...connected,
-            status: { state: 'connected', serverVersion: '0.1.0', protocol: 4, notice: 'Runs were interrupted' },
-        };
-
-        store.apply(noticed);
-        store.dismissNotice();
-        store.apply(noticed);
-        expect(store.notice).toBeUndefined();
-
-        store.apply({
-            ...connected,
-            status: { state: 'reconnecting', since: 1, reason: 'the daemon stopped answering' },
-        });
-        store.apply(noticed);
-        expect(store.notice).toBe('Runs were interrupted');
     });
 });

@@ -95,6 +95,7 @@ import type {
     CommandResult,
     DatabaseCompactResult,
     DatabaseInfo,
+    DirectoryListing,
     DocsTree,
     EventData,
     FolderGit,
@@ -327,6 +328,7 @@ const named = <T>(change: T | null | undefined, kept: T | undefined): T | undefi
  * tasks, their tree, their archive and their comments, which follow the daemon's (`fixtureTasks.ts`).
  */
 export class FixtureTransport implements Transport {
+    isLocal = true;
     readonly #data: FixtureData;
     #systemSkillsEnabled = true;
     #delegation: NonNullable<RootSnapshot['delegation']> = {};
@@ -742,6 +744,27 @@ export class FixtureTransport implements Transport {
         signal?.throwIfAborted();
 
         return structuredClone(this.#gitClone.target(url, folder));
+    }
+
+    async listDirectories(path?: string, signal?: AbortSignal): Promise<DirectoryListing> {
+        signal?.throwIfAborted();
+        const home = '/Users/dev';
+        const target = !path || path === '~' ? home : path.startsWith('~/') ? `${home}/${path.slice(2)}` : path;
+        const normalized = target.replace(/\/+$/, '') || '/';
+        const parent = normalized === '/' ? null : normalized.slice(0, normalized.lastIndexOf('/')) || '/';
+        const knownDirs: Record<string, string[]> = {
+            '/': ['Users', 'srv', 'tmp'],
+            '/Users': ['dev'],
+            '/Users/dev': ['car-rental', 'code', 'projects'],
+            '/Users/dev/code': ['api', 'web'],
+            '/Users/dev/projects': ['clowdy'],
+            '/srv': ['apps', 'repos'],
+        };
+        const entries = (knownDirs[normalized] ?? []).map(name => ({
+            name,
+            path: normalized === '/' ? `/${name}` : `${normalized}/${name}`,
+        }));
+        return { path: normalized, parent, home, entries };
     }
 
     cloneGit(
@@ -2369,7 +2392,13 @@ export class FixtureTransport implements Transport {
                     ? config.folderId === undefined
                     : config.folderId !== undefined && folderIds.has(config.folderId))
         );
-        return structuredClone({ servers, inheritedCount, providerConfigs, warnings: [] });
+        return structuredClone({
+            servers,
+            inheritedCount,
+            providerConfigs,
+            warnings: [],
+            configPath: '/Users/dev/.clowdy/.mcp.json',
+        });
     }
 
     async createMcpProviderConfig(input: {
@@ -2377,6 +2406,17 @@ export class FixtureTransport implements Transport {
         projectId?: ProjectId;
         folderId?: string;
     }): Promise<{ path: string }> {
+        if (input.providerId === 'clowdy') {
+            if (input.projectId !== undefined) {
+                const project = this.#project(input.projectId);
+                const folder =
+                    (input.folderId ? project.folders.find(candidate => candidate.id === input.folderId) : undefined) ??
+                    project.folders[0];
+                if (!folder) throw new TransportError('Folder not found', 404);
+                return { path: `${folder.path}/.clowdy/.mcp.json` };
+            }
+            return { path: '/Users/dev/.clowdy/.mcp.json' };
+        }
         const project = input.projectId !== undefined ? this.#project(input.projectId) : undefined;
         const folderIds = new Set(project?.folders.map(folder => folder.id));
         const activeAgents = new Set(
@@ -3759,12 +3799,11 @@ export class FixtureTransport implements Transport {
             case 'run.stopBackground':
                 return this.#stopBackground(command.runId, command.itemId);
             case 'run.answer':
-                return this.#answerQuestion(
-                    command.runId,
-                    command.questionId,
-                    command.answer,
-                    command.attachmentIds ?? []
-                );
+                return this.#answerQuestion(command.runId, command.questionId, {
+                    answer: command.answer,
+                    attachmentIds: command.attachmentIds ?? [],
+                    answers: command.answers,
+                });
 
             case 'run.decide':
                 return this.#decideApproval(command.runId, command.approvalId, command.decision);
@@ -4977,7 +5016,15 @@ export class FixtureTransport implements Transport {
         }
     }
 
-    #answerQuestion(runId: RunId, questionId: string, answer: string, attachmentIds: string[]): Outcome {
+    #answerQuestion(
+        runId: RunId,
+        questionId: string,
+        input: {
+            answer?: string;
+            attachmentIds: string[];
+            answers?: Record<string, { answer: string; attachmentIds?: string[] }>;
+        }
+    ): Outcome {
         const run = this.#data.runs.find(candidate => candidate.id === runId);
         const item = this.#data.items[runId]?.find(
             candidate => candidate.body.kind === 'question' && candidate.body.questionId === questionId
@@ -4985,28 +5032,82 @@ export class FixtureTransport implements Transport {
 
         if (!run || !item || item.body.kind !== 'question') return fail('not_found', 'No such question');
 
-        if (!answer.trim() && attachmentIds.length === 0) return fail('invalid', 'The answer is empty');
+        const claimFiles = (ids: readonly string[]): Attachment[] | Outcome => {
+            const files: StoredFile[] = [];
+            for (const id of new Set(ids)) {
+                const stored = this.#files.get(id);
+                if (stored?.projectId !== run.projectId) return fail('not_found', `No such attachment: ${id}`);
+                if (stored.sent) return fail('conflict', `${stored.attachment.name} was sent already`);
+                files.push(stored);
+            }
+            for (const stored of files) stored.sent = true;
+            return files.map(stored => structuredClone(stored.attachment));
+        };
 
-        // The files are claimed as a message claims its own: uploaded to the run's project and not sent yet.
-        const files: StoredFile[] = [];
+        let answer = '';
+        let attachments: Attachment[] = [];
+        let storedAnswers: Record<string, { answer: string; attachments?: Attachment[] }> | undefined;
 
-        for (const id of new Set(attachmentIds)) {
-            const stored = this.#files.get(id);
+        if (input.answers) {
+            const questions = item.body.questions;
+            if (!questions?.length) return fail('invalid', 'This question does not take per-question answers');
+            const seenFiles = new Set<string>();
+            storedAnswers = {};
+            const allFiles: Attachment[] = [];
 
-            if (stored?.projectId !== run.projectId) return fail('not_found', `No such attachment: ${id}`);
+            for (const q of questions) {
+                const entry = input.answers[q.id];
+                if (!entry) return fail('invalid', `Missing answer for question: ${q.id}`);
+                const words = entry.answer.trim();
+                const ids = entry.attachmentIds ?? [];
+                if (!words && ids.length === 0) return fail('invalid', 'The answer is empty');
+                for (const id of ids) {
+                    if (seenFiles.has(id))
+                        return fail('invalid', 'A file cannot be attached to more than one question');
+                    seenFiles.add(id);
+                }
+                const claimed = claimFiles(ids);
+                if (!Array.isArray(claimed)) return claimed;
+                allFiles.push(...claimed);
+                storedAnswers[q.id] = { answer: words, ...(claimed.length > 0 && { attachments: claimed }) };
+            }
 
-            if (stored.sent) return fail('conflict', `${stored.attachment.name} was sent already`);
-
-            files.push(stored);
+            attachments = allFiles;
+            answer =
+                questions.length === 1
+                    ? storedAnswers[questions[0]!.id]!.answer
+                    : questions
+                          .map(q => {
+                              const entry = storedAnswers![q.id]!;
+                              const text = entry.answer || `[files: ${entry.attachments?.map(f => f.name).join(', ')}]`;
+                              return `${q.prompt}: ${text}`;
+                          })
+                          .join('\n');
+        } else {
+            const words = (input.answer ?? '').trim();
+            if (!words && input.attachmentIds.length === 0) return fail('invalid', 'The answer is empty');
+            const claimed = claimFiles(input.attachmentIds);
+            if (!Array.isArray(claimed)) return claimed;
+            attachments = claimed;
+            answer = input.answer ?? '';
+            if (item.body.questions?.length === 1) {
+                storedAnswers = {
+                    [item.body.questions[0]!.id]: {
+                        answer,
+                        ...(attachments.length > 0 && { attachments }),
+                    },
+                };
+            }
         }
-
-        for (const stored of files) stored.sent = true;
-
-        const attachments = files.map(stored => structuredClone(stored.attachment));
 
         this.#saveItem(run, {
             ...item,
-            body: { ...item.body, answer, ...(attachments.length > 0 && { attachments }) },
+            body: {
+                ...item.body,
+                answer,
+                ...(storedAnswers && { answers: storedAnswers }),
+                ...(attachments.length > 0 && { attachments }),
+            },
         });
 
         // The run goes on only when no card is left to answer: a request for permission that still waits keeps it waiting, as it does in the daemon, which counts both.

@@ -67,45 +67,43 @@ export function ProjectRow({ project, info, slot, onManage, onOpen, onRemove }: 
                     ))}
                 </>
             }
+            trailing={slot !== undefined ? <CommandHotkey id={projectSwitchCommand(slot)} /> : undefined}
             actions={
-                <>
-                    {slot !== undefined && <CommandHotkey id={projectSwitchCommand(slot)} />}
-                    <MenuTrigger>
-                        <Button
-                            variant="filling"
-                            color="secondary"
-                            size="sm"
-                            iconOnly
+                <MenuTrigger>
+                    <Button
+                        variant="filling"
+                        color="secondary"
+                        size="sm"
+                        iconOnly
+                        aria-label={`${project.name} actions`}
+                    >
+                        <More />
+                    </Button>
+                    <Popover placement="bottom end" width={200}>
+                        <Menu
                             aria-label={`${project.name} actions`}
+                            size="md"
+                            onAction={key => {
+                                if (key === CONFIGURE) onManage();
+                                else if (key === OPEN) onOpen();
+                                else if (key === REMOVE) onRemove?.();
+                            }}
                         >
-                            <More />
-                        </Button>
-                        <Popover placement="bottom end" width={200}>
-                            <Menu
-                                aria-label={`${project.name} actions`}
-                                size="md"
-                                onAction={key => {
-                                    if (key === CONFIGURE) onManage();
-                                    else if (key === OPEN) onOpen();
-                                    else if (key === REMOVE) onRemove?.();
-                                }}
-                            >
-                                <MenuItem id={CONFIGURE} text="Configure" icon={<Sliders />} />
-                                <MenuItem id={OPEN} text="Open space" icon={<Folder />} />
-                                {onRemove && <MenuSeparator />}
-                                {onRemove && (
-                                    <MenuItem
-                                        id={REMOVE}
-                                        text="Remove…"
-                                        icon={<Trash />}
-                                        isDanger
-                                        isDisabled={(info?.activeRuns ?? 0) > 0}
-                                    />
-                                )}
-                            </Menu>
-                        </Popover>
-                    </MenuTrigger>
-                </>
+                            <MenuItem id={CONFIGURE} text="Configure" icon={<Sliders />} />
+                            <MenuItem id={OPEN} text="Open space" icon={<Folder />} />
+                            {onRemove && <MenuSeparator />}
+                            {onRemove && (
+                                <MenuItem
+                                    id={REMOVE}
+                                    text="Remove…"
+                                    icon={<Trash />}
+                                    isDanger
+                                    isDisabled={(info?.activeRuns ?? 0) > 0}
+                                />
+                            )}
+                        </Menu>
+                    </Popover>
+                </MenuTrigger>
             }
         >
             <span

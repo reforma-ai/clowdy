@@ -11,7 +11,6 @@ import { ProjectIcon } from '../../../shared/ProjectIcon';
 import { useProjectIcon, useRootStore } from '../../../stores';
 import { SpaceBackendSection } from '../../backends';
 import { LinkedPreferences } from '../../backends/LinkedPreferences';
-import { openManageWorktrees } from '../../worktrees';
 import { useDraftField } from '../useDraftField';
 import { SpaceAiMembers } from './AiMembersSection';
 import styles from './ProjectDetail.module.css';
@@ -35,7 +34,7 @@ export interface ProjectDetailProps {
 
 /**
  * The blocks of the page of one project in Settings, which opens over the Projects page (its title and the line under it are the layer's,
- * in `ProjectsPage`): its name and icon, its folders with their git remotes, and removal of the space. The personal space has its folder and worktree management.
+ * in `ProjectsPage`): its name and icon, its folders with their git remotes, and removal of the space.
  */
 export function ProjectDetail({ project, info, infoFailed }: ProjectDetailProps) {
     return (
@@ -49,8 +48,6 @@ export function ProjectDetail({ project, info, infoFailed }: ProjectDetailProps)
             )}
 
             <ProjectFolders project={project} info={info} infoFailed={infoFailed} />
-
-            <WorktreesSection project={project} />
 
             <SpaceAiMembers project={project} />
 
@@ -69,21 +66,6 @@ export function ProjectDetail({ project, info, infoFailed }: ProjectDetailProps)
     );
 }
 
-function WorktreesSection({ project }: { project: Project }) {
-    const root = useRootStore();
-    return (
-        <SettingsLayout.Section title="Worktrees">
-            <SettingsLayout.Card>
-                <SettingsLayout.Row title="Worktrees" description="Manage or clean up worktrees across this space">
-                    <Button onPress={() => openManageWorktrees({ root, projectId: project.id })}>
-                        Manage worktrees
-                    </Button>
-                </SettingsLayout.Row>
-            </SettingsLayout.Card>
-        </SettingsLayout.Section>
-    );
-}
-
 /** Rename on blur or Enter; Escape puts the name back. The draft stays on screen until the daemon's own name arrives. */
 function NameRow({ project }: { project: Project }) {
     const root = useRootStore();
@@ -97,7 +79,7 @@ function NameRow({ project }: { project: Project }) {
     });
 
     return (
-        <SettingsLayout.Row title="Name" description="How the space is listed in Clowdy" controlWidth="18rem">
+        <SettingsLayout.Row title="Name" description="How the space is listed in Clowdy" controlWidth>
             <Input {...fieldProps} type="text" variant="bordered" className={styles.nameField}>
                 <IconField slot="prefix" project={project} />
             </Input>
@@ -189,7 +171,7 @@ function RemoveRow({ project, info }: { project: Project; info: ProjectInfo | un
                 )
             }
         >
-            <Button color="danger" isDisabled={working} onPress={() => removeProject(root, project, info)}>
+            <Button color="danger" size="sm" isDisabled={working} onPress={() => removeProject(root, project, info)}>
                 Remove space
             </Button>
         </SettingsLayout.Row>

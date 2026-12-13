@@ -71,7 +71,25 @@ function entryOf(item: StreamItem): string | undefined {
             return undefined;
         case 'note':
             return `Clowdy: ${clip(body.text)}`;
-        case 'question':
+        case 'question': {
+            if (body.questions && body.questions.length > 1) {
+                const prompts = body.questions
+                    .map(q => clip([q.prompt, q.description].filter(Boolean).join('\n\n')))
+                    .join('\n');
+                if (body.state === 'dismissed') {
+                    return `You asked the user:\n${prompts}\nThe user cancelled the questions without an answer.`;
+                }
+                if (body.state === 'cancelled' || body.state === 'expired' || body.state === 'preparing') {
+                    return `You tried to ask the user:\n${prompts}\nThe questions were withdrawn without an answer.`;
+                }
+                const pairs = body.questions
+                    .map(q => {
+                        const entry = body.answers?.[q.id];
+                        return `${clip([q.prompt, q.description].filter(Boolean).join('\n\n'))}${entry ? answerOf(entry) : ''}`;
+                    })
+                    .join('\n');
+                return `You asked the user:\n${pairs}${body.abandoned ? ' The user stopped that work; do not resume it unless asked.' : ''}`;
+            }
             if (body.state === 'dismissed') {
                 return `You asked the user: ${clip([body.title, body.description].filter(Boolean).join('\n\n'))} The user cancelled the question without an answer.`;
             }
@@ -79,6 +97,7 @@ function entryOf(item: StreamItem): string | undefined {
                 return `You tried to ask the user: ${clip([body.title, body.description].filter(Boolean).join('\n\n'))} The question was withdrawn without an answer.`;
             }
             return `You asked the user: ${clip([body.title, body.description].filter(Boolean).join('\n\n'))}${answerOf(body)}${body.abandoned ? ' The user stopped that work; do not resume it unless asked.' : ''}`;
+        }
         case 'error':
             return `Error: ${clip(body.text)}`;
     }

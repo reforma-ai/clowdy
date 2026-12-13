@@ -10,7 +10,7 @@ import type {
 } from './types';
 
 export const singleLineFence = /^```(?!`)((?:(?!```)[^\n])+?)(?<!`)```$/;
-export const singleBacktickCode = /(?<![\\`])`([^`\s](?:[^`\n]*[^`\s])?)`(?!`)/;
+export const singleBacktickCode = /(?<![\\`])`([^`\s][^`\n]*)`(?!`)/;
 
 export function codeBlockFromText(text: string): ComposerDoc | undefined {
     const normalized = text.replaceAll(/\r\n?/g, '\n').replace(/\n$/, '');

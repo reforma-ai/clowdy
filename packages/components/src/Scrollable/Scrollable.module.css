@@ -146,8 +146,52 @@
     }
 
     /* Vertical scroll edge fade — only when root has .edgeFade (see `edgeFade` prop) */
-    .edgeFade {
+    .edgeFade,
+    .solidEdgeFade {
         --scrollbar-fade: 20px;
+    }
+
+    /* On solid surfaces, paint just the fade strips. A mask covers the entire scrollport. */
+    .solidEdgeFade::before,
+    .solidEdgeFade::after {
+        position: absolute;
+        z-index: var(--z-raised);
+        pointer-events: none;
+        background: linear-gradient(var(--fade-direction), var(--scrollable-edge-fade-background), transparent);
+    }
+
+    .solidEdgeFade.scrollV[data-scroll-v-start='false']::before,
+    .solidEdgeFade.scrollV[data-scroll-v-end='false']::after {
+        content: '';
+        inset-inline: 0;
+        height: var(--scrollbar-fade);
+    }
+
+    .solidEdgeFade.scrollV::before {
+        --fade-direction: to bottom;
+        top: 0;
+    }
+
+    .solidEdgeFade.scrollV::after {
+        --fade-direction: to top;
+        bottom: 0;
+    }
+
+    .solidEdgeFade.scrollH:not(.scrollV)[data-scroll-h-start='false']::before,
+    .solidEdgeFade.scrollH:not(.scrollV)[data-scroll-h-end='false']::after {
+        content: '';
+        inset-block: 0;
+        width: var(--scrollbar-fade);
+    }
+
+    .solidEdgeFade.scrollH:not(.scrollV)::before {
+        --fade-direction: to right;
+        left: 0;
+    }
+
+    .solidEdgeFade.scrollH:not(.scrollV)::after {
+        --fade-direction: to left;
+        right: 0;
     }
 
     /* Mid-scroll — fade top and bottom */

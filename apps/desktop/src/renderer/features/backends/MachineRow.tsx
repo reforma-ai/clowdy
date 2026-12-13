@@ -170,15 +170,7 @@ const MachineSettings = observer(function MachineSettings({
         });
 
     return (
-        <DialogLayout
-            title={machine.name}
-            description="Machine settings"
-            actions={
-                <Button variant="filled" color="secondary" fullWidth onPress={() => modal.cancel()}>
-                    Done
-                </Button>
-            }
-        >
+        <DialogLayout title={machine.name} description="Machine settings">
             <FormField layout="vertical">
                 <FormField.Label>Scoped sharing</FormField.Label>
                 <Text variant="sm" color="secondary">

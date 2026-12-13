@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
 import { GridList } from '@clowdy/components/List';
+import { Modal } from '@clowdy/components/Modal';
 import { runInAction } from 'mobx';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
@@ -13,7 +14,10 @@ import { ProjectProvider, ProjectUiProvider, RootStore, RootStoreProvider } from
 import { Backends } from '../backends/backendsStore';
 import { fixtureBackends } from '../backends/fixtureBackends';
 import { WindowGitHubPolicy } from '../changes/gitHubPolicy';
+import { named } from '../settings/accessibleName';
+import { addFolders } from '../settings/projects/projectActions';
 import { useProjectsInfo } from '../settings/projects/useProjectsInfo';
+import { SettingsWindow } from '../settings/SettingsWindow';
 import { DraftChat } from './DraftChat';
 import { DraftMachineSelect } from './DraftMachineSelect';
 import { WorktreeCardHeader } from './WorktreeCardHeader';
@@ -79,7 +83,7 @@ describe('Enrolled machines in one Space', () => {
         vi.restoreAllMocks();
     });
 
-    function createMultiMachineSetup(opts?: { prelinked?: boolean }) {
+    function createMultiMachineSetup(opts?: { prelinked?: boolean; canonicalLocalSpaces?: boolean }) {
         const connection: BackendConnection = {
             id: 'team',
             kind: 'remote',
@@ -145,6 +149,7 @@ describe('Enrolled machines in one Space', () => {
         });
 
         const root = new RootStore(localTransport, {
+            ...(opts?.canonicalLocalSpaces && { canonicalLocalSpaces: true }),
             backends,
             ensureWorkspace: async ({ connectionId, machineId }): Promise<BackendWorkspaceBinding> => ({
                 daemonId: `enrolled:${connectionId}:${machineId}`,
@@ -213,6 +218,45 @@ describe('Enrolled machines in one Space', () => {
         await expect(revokedBinding?.transport.getRootSnapshot()).rejects.toThrow();
 
         root.dispose();
+    });
+
+    it('opens Worktrees settings on the active enrolled checkout and asks that machine for folder setup', async () => {
+        const { root, backends, bridge, remoteWrapped } = createMultiMachineSetup();
+        try {
+            await backends.start(bridge).loaded;
+            await backends.refreshDirectory(backends.connectionOf('team')!);
+            runInAction(() => {
+                backends.worker = {
+                    memberships: [],
+                    links: [{ projectId: FIXTURE_PROJECT_ID, backendId: 'backend_team', spaceId: 'space_site' }],
+                };
+            });
+            await root.load();
+            root.selectProject(FIXTURE_PROJECT_ID, { instant: true });
+            await vi.waitFor(() => expect(root.projectState('prj_remote')?.status).toBe('ready'));
+            root.ui.forProject(FIXTURE_PROJECT_ID).openChat('cht_remote_1');
+            root.ui.openSettings('worktrees');
+
+            const read = vi.spyOn(remoteWrapped, 'getFolderGit');
+            await act(async () =>
+                reactRoot.render(
+                    <RootStoreProvider value={root}>
+                        <SettingsWindow />
+                    </RootStoreProvider>
+                )
+            );
+
+            expect(container.querySelector('button[aria-label="Space"]')?.textContent).toBe('Remote Site (Build box)');
+            expect(named(container, 'button', 'Folder')?.textContent).toContain('site');
+            const edit = [...container.querySelectorAll('button')].find(
+                button => button.textContent === 'Edit setup…'
+            )!;
+            await act(async () => edit.click());
+            expect(read).toHaveBeenCalledWith('prj_remote', 'fld_remote');
+        } finally {
+            for (const modal of [...Modal.opened].reverse()) await act(async () => modal.close(false));
+            root.dispose();
+        }
     });
 
     it('renders the small machine marker badge only on non-local worktree groups and shows machine picker in DraftChat', async () => {
@@ -539,6 +583,75 @@ describe('Enrolled machines in one Space', () => {
         expect(latest.info.has('prj_remote')).toBe(true);
         expect(latest.info.has(FIXTURE_PROJECT_ID)).toBe(true);
         expect(remoteInfoSpy).toHaveBeenCalledTimes(2);
+        root.dispose();
+    });
+
+    it('creates a Space directly on an online remote machine and adds remote folders via projectById', async () => {
+        const { root, backends, bridge, remoteWrapped } = createMultiMachineSetup({ canonicalLocalSpaces: true });
+        await backends.start(bridge).loaded;
+        await backends.refreshDirectory(backends.connectionOf('team')!);
+        await root.load();
+
+        expect(root.availableCreateMachines().map(m => m.daemonId)).toEqual(['local', 'enrolled:team:machine_build']);
+
+        const remoteRequest = vi.spyOn(bridge, 'request').mockImplementation(async req => {
+            if (req.method === 'GET' && req.path === '/v1/teams') {
+                return { ok: true, status: 200, body: [{ id: 'team_1', name: 'Team', role: 'owner' }] };
+            }
+            if (req.method === 'POST' && req.path === '/v1/spaces') {
+                return { ok: true, status: 200, body: { id: 'space_new', name: 'GPU App' } };
+            }
+            if (req.method === 'POST' && req.path === '/v1/machines/machine_build/spaces') {
+                return { ok: true, status: 200, body: { ok: true } };
+            }
+            return { ok: true, status: 200, body: [] };
+        });
+
+        let createdRemoteProject: Project = {
+            id: 'prj_remote_new',
+            name: 'GPU App',
+            folders: [{ id: 'fld_remote_new', path: '/srv/gpu-app' }],
+            taskPrefix: 'GPU',
+            settings: {},
+            createdAt: 10,
+            position: 1,
+        };
+        const commandSpy = vi.spyOn(remoteWrapped, 'command').mockImplementation(async cmd => {
+            if (cmd.type === 'project.add') {
+                expect(cmd.backend).toEqual({ backendId: 'backend_team', spaceId: 'space_new' });
+                expect(cmd.folders).toEqual(['/srv/gpu-app']);
+                return { ok: true, requestId: 'r1', data: { project: createdRemoteProject } };
+            }
+            if (cmd.type === 'project.update') {
+                createdRemoteProject = {
+                    ...createdRemoteProject,
+                    folders: [...createdRemoteProject.folders, { id: 'fld_remote_2', path: '/srv/gpu-data' }],
+                };
+                return { ok: true, requestId: 'r2', data: { project: createdRemoteProject } };
+            }
+            return { ok: true, requestId: 'r0', data: {} };
+        });
+        vi.spyOn(remoteWrapped, 'getRootSnapshot').mockImplementation(async () => ({
+            ...makeRemoteSnapshot(createdRemoteProject),
+            projects: [createdRemoteProject],
+        }));
+
+        const added = await root.addProject(
+            { name: 'GPU App', folders: ['/srv/gpu-app'] },
+            { daemonId: 'enrolled:team:machine_build' }
+        );
+        expect(added.ok).toBe(true);
+        if (added.ok) expect(added.data.project.id).toBe('prj_remote_new');
+        expect(remoteRequest).toHaveBeenCalledWith(
+            expect.objectContaining({ method: 'POST', path: '/v1/machines/machine_build/spaces' })
+        );
+
+        await addFolders(root, createdRemoteProject, ['/srv/gpu-data']);
+        expect(commandSpy).toHaveBeenCalledWith({
+            type: 'project.update',
+            projectId: 'prj_remote_new',
+            folders: [{ id: 'fld_remote_new' }, { path: '/srv/gpu-data' }],
+        });
         root.dispose();
     });
 });

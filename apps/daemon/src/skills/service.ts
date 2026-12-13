@@ -54,7 +54,7 @@ export class SkillsService {
         private store: Store,
         private config: Config
     ) {
-        this.settings = new SkillSettings(config.dataDir);
+        this.settings = new SkillSettings(config.configDir ?? config.dataDir);
         this.systemSource = snapshotSystemSkills(
             config.systemSkillsSource ?? defaultSystemSkillsSource(),
             config.dataDir

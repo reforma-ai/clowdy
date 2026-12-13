@@ -3,7 +3,14 @@ import { BACKEND_WORKSPACE_CONFIRMATION } from '@clowdy/protocol';
 import { reasonOf } from '../remote/remoteActions';
 import { isConnected, membershipOn } from './backendsView';
 
-import type { BackendMachineView, BackendPairing, BackendSpace, BackendTeam } from '@clowdy/protocol';
+import type {
+    BackendControllerPairing,
+    BackendMachinePlatform,
+    BackendMachineView,
+    BackendPairing,
+    BackendSpace,
+    BackendTeam,
+} from '@clowdy/protocol';
 import type { BackendConnection } from '../../../shared/backends';
 import type { Backends } from './backendsStore';
 
@@ -204,16 +211,18 @@ export async function selectAuthorizedSpace(
     }
 }
 
-/** Provision a new Space on the automatically paired local backend, using the existing owner's grant route. */
-export async function prepareLocalSpace(
+/** Provisions a Space on a connected backend and grants the given machine access to it. */
+export async function prepareSpaceForMachine(
     store: Backends,
+    connectionId: string,
+    machineId: string,
     name: string
 ): Promise<{ backendId: string; spaceId: string }> {
-    await store.refreshWorker();
-    const connection = store.connected.find(candidate => candidate.kind === 'local');
+    const connection = store.connectionOf(connectionId);
     const backendId = connection?.backendId;
-    const membership = membershipOn(store.worker.memberships, backendId ?? null);
-    if (!connection || !backendId || !membership || store.workerFailed) throw new Error('Local backend unavailable');
+    if (!connection || !backendId || connection.status !== 'connected') {
+        throw new Error('Backend connection unavailable');
+    }
     // Only an Organization administrator makes Spaces; an older backend lists no role and lets any member make one.
     const teams = (await store.request<BackendTeam[]>(connection.id, 'GET', '/v1/teams')).filter(
         team => team.role !== 'member'
@@ -225,12 +234,25 @@ export async function prepareLocalSpace(
         name,
     });
     assertCurrentConnection(store, connection);
-    await store.request(connection.id, 'POST', `/v1/machines/${encodeURIComponent(membership.machineId)}/spaces`, {
+    await store.request(connection.id, 'POST', `/v1/machines/${encodeURIComponent(machineId)}/spaces`, {
         spaceId: space.id,
         granted: true,
     });
     assertCurrentConnection(store, connection);
     return { backendId, spaceId: space.id };
+}
+
+/** Provision a new Space on the automatically paired local backend, using the existing owner's grant route. */
+export async function prepareLocalSpace(
+    store: Backends,
+    name: string
+): Promise<{ backendId: string; spaceId: string }> {
+    await store.refreshWorker();
+    const connection = store.connected.find(candidate => candidate.kind === 'local');
+    const backendId = connection?.backendId;
+    const membership = membershipOn(store.worker.memberships, backendId ?? null);
+    if (!connection || !backendId || !membership || store.workerFailed) throw new Error('Local backend unavailable');
+    return prepareSpaceForMachine(store, connection.id, membership.machineId, name);
 }
 
 /** Takes a project back to local tasks. The backend keeps its Space and the tasks in it. */
@@ -301,4 +323,83 @@ export async function setMachineWorkspaceGrant(
         canonical.workspace.grants?.some(grant => grant.userId === userId) !== granted
     )
         throw new Error("Couldn't confirm workspace access; refresh machine settings");
+}
+
+/** Creates a short-lived XXXX-XXXX controller pairing code and enables controller approval on the machine. */
+export async function createControllerPairing(
+    store: Backends,
+    connection: BackendConnection,
+    machineId: string
+): Promise<BackendControllerPairing> {
+    assertCurrentConnection(store, connection);
+    const pairing = await store.request<BackendControllerPairing>(
+        connection.id,
+        'POST',
+        `/v1/machines/${encodeURIComponent(machineId)}/controller-pairings`,
+        {}
+    );
+    await store.refreshDirectory(connection);
+    assertCurrentConnection(store, connection);
+    return pairing;
+}
+
+/** Enrolls this computer on `connection` (if needed) and issues a controller pairing code for another device. */
+export async function enableRemoteControl(
+    store: Backends,
+    connection: BackendConnection
+): Promise<{ machineId: string; pairing: BackendControllerPairing }> {
+    const machineId = await pairThisComputer(store, connection);
+    const pairing = await createControllerPairing(store, connection, machineId);
+    return { machineId, pairing };
+}
+
+/** Disables controller approval on the backend and disconnects this computer from that backend. */
+export async function disableRemoteControl(
+    store: Backends,
+    connection: BackendConnection,
+    machine: Pick<BackendMachineView, 'id'>
+): Promise<void> {
+    assertCurrentConnection(store, connection);
+    try {
+        await store.request(connection.id, 'PATCH', `/v1/machines/${encodeURIComponent(machine.id)}`, {
+            controllerRequired: false,
+        });
+    } catch {
+        // Unpairing below also clears controller access if the machine update failed on a stale record.
+    }
+    await unpairMachine(store, connection, machine);
+}
+
+/** Revokes a single approved controller device from a machine. */
+export async function revokeControllerDevice(
+    store: Backends,
+    connection: BackendConnection,
+    machineId: string,
+    controllerId: string
+): Promise<void> {
+    assertCurrentConnection(store, connection);
+    await store.request(
+        connection.id,
+        'DELETE',
+        `/v1/machines/${encodeURIComponent(machineId)}/controllers/${encodeURIComponent(controllerId)}`
+    );
+    await store.refreshDirectory(connection);
+}
+
+/** Redeems a XXXX-XXXX pairing code from another computer so this device can control it. */
+export async function redeemControllerPairing(
+    store: Backends,
+    connection: BackendConnection,
+    input: { code: string; name: string; platform: BackendMachinePlatform }
+): Promise<BackendMachineView> {
+    assertCurrentConnection(store, connection);
+    const result = await store.request<{ machine: BackendMachineView }>(
+        connection.id,
+        'POST',
+        '/v1/controller-pairings/redeem',
+        input
+    );
+    await store.refreshDirectory(connection);
+    assertCurrentConnection(store, connection);
+    return result.machine;
 }

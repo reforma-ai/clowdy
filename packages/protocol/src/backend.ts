@@ -21,6 +21,7 @@ export interface BackendExecutionRef extends BackendScope {
 export interface BackendUser {
     id: BackendUserId;
     name: string;
+    email?: string | null;
     avatar?: BackendProfileAvatar;
     /** Server administrator listings only: a disabled account authenticates nowhere and reaches no Organization. */
     disabled?: boolean;
@@ -85,7 +86,9 @@ export type BackendAuditAction =
     | 'account.identity-linked'
     | 'account.identity-unlinked'
     | 'machine.workspace-granted'
-    | 'machine.workspace-revoked';
+    | 'machine.workspace-revoked'
+    | 'machine.controller-paired'
+    | 'machine.controller-revoked';
 /** An administrative change, kept for audit. Never carries credentials. */
 export interface BackendAuditEvent {
     seq: number;
@@ -115,6 +118,8 @@ export interface BackendIdentity {
     backendId: BackendId;
     protocol: typeof BACKEND_PROTOCOL_VERSION;
     principal: BackendPrincipal;
+    /** Present for client credentials on current backends so the desktop shows name, email and avatar without a second query. */
+    user?: BackendUser;
 }
 
 /** Operating systems a worker runs on: all three are first-class machine types. */
@@ -151,6 +156,27 @@ export interface BackendMachineView extends BackendMachine {
     spaceIds?: BackendSpaceId[];
     /** Full workspace authority on this machine; absent from backends that predate it. */
     workspace?: BackendMachineWorkspace;
+    /** True when remote controllers must redeem a one-time pairing code to control this machine. */
+    controllerRequired?: boolean;
+    /** Owner only: approved client devices allowed to control this machine remotely. */
+    controllers?: BackendMachineController[];
+}
+
+/** An approved client device allowed to control a machine remotely. */
+export interface BackendMachineController {
+    id: string;
+    userId: BackendUserId;
+    userName: string;
+    name: string;
+    platform: BackendMachinePlatform;
+    createdAt: number;
+    lastSeenAt: number | null;
+}
+
+/** A one-time code shown by a machine owner so another device can approve controlling it. */
+export interface BackendControllerPairing {
+    code: string;
+    expiresAt: number;
 }
 
 /**
@@ -534,9 +560,26 @@ export interface BackendRoutes {
     'GET /v1/machines/:id': { response: BackendMachineView };
     /** Owner: rename, share with one of the owner's teams (`null`: personal), restrict to listed team members (`null`: all). */
     'PATCH /v1/machines/:id': {
-        body: { name?: string; teamId?: BackendTeamId | null; allowedUserIds?: BackendUserId[] | null };
+        body: {
+            name?: string;
+            teamId?: BackendTeamId | null;
+            allowedUserIds?: BackendUserId[] | null;
+            controllerRequired?: boolean;
+        };
         response: BackendMachineView;
     };
+    /** Owner only: generate a short-lived XXXX-XXXX code allowing another signed-in device to control this machine. */
+    'POST /v1/machines/:id/controller-pairings': {
+        body: Record<string, never>;
+        response: BackendControllerPairing;
+    };
+    /** Any signed-in client: redeem a controller pairing code to gain control access to that machine. */
+    'POST /v1/controller-pairings/redeem': {
+        body: { code: string; name: string; platform: BackendMachinePlatform };
+        response: { machine: BackendMachineView };
+    };
+    /** Owner only: revoke a previously approved controller device's access to this machine. */
+    'DELETE /v1/machines/:id/controllers/:controllerId': { response: { ok: true } };
     /** Owner or admin: unpair. The credential stops working, the connection closes, live claims and requests fail. */
     'DELETE /v1/machines/:id': { response: { ok: true } };
     /** Owner (a member of the Space's team) or admin: let the worker act in a Space for its owner, or stop it. */
@@ -657,9 +700,9 @@ export interface BackendAuthCapabilities {
 /** A social sign-in provider: Google (OpenID Connect) or GitHub (OAuth). */
 export type BackendSocialProviderId = 'google' | 'github';
 /**
- * Why a provider round trip started with `POST /auth/social/start` ends: `sign-in` signs in an account already connected to
- * that provider account, `register` creates a new account from a provider-verified email (and signs in when the provider
- * account is already connected), `link` connects the provider account to the signed-in account.
+ * Why a provider round trip started with `POST /auth/social/start` ends: `sign-in` signs in a connected account or creates
+ * one when public social registration is open, `register` creates a new account from a provider-verified email (and
+ * signs in when the provider account is already connected), `link` connects the provider account to the signed-in account.
  */
 export type BackendSocialIntent = 'sign-in' | 'register' | 'link';
 /** A Desktop sign-in the page was opened for (`?desktop=<id>&state=<state>`); the callback leads back to it. */

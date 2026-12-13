@@ -104,3 +104,21 @@
 .microphoneList {
     padding: 0 var(--spacing-sm) var(--spacing-sm);
 }
+
+.microphoneTrigger {
+    min-width: 0;
+    gap: var(--spacing-6);
+}
+
+.microphoneValue {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-align: start;
+    text-overflow: ellipsis;
+}
+
+.microphoneChevron {
+    flex-shrink: 0;
+    opacity: var(--opacity-inactive);
+}

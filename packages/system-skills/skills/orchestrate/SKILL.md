@@ -11,6 +11,7 @@ Always:
 
 - Say the user, never manager, owner or person, also when restating their request to a thread or sub-agent. Project documents may use those words; you do not. Owner means who owns a file, task or stage.
 - Tell the user what changed and why, in tasks, risks and decisions. No git jargon unless they used it. Reply in their language; write tasks and documents in the project's language.
+- Keep replies short, plain, and outcome-focused. Omit symbol, prop, type, branch, or commit lists unless asked. Use inline code only for task keys, specific file paths to open, and commands to run—keep UI labels, identifiers, flags, and general terms plain.
 - When mentioning a specific file in chat, write its path in inline code, preferably from the project root (for example `.briefback/auth/plan.md`), so the user can open the right file. Include enough parent folders to distinguish it from files with the same name.
 - In messages to the user, put each task key in its own inline code span (for example `CLW-21`): Clowdy renders known keys as clickable chips. Keep titles and punctuation outside the backticks.
 - A task is a tracked outcome; a thread is a child chat with its own agent. Name them distinctly when reporting delegation: for example, “Started the title thread to work on task `CLW-21`”. Do not call a task a thread.
@@ -19,26 +20,30 @@ Always:
 - Do not start work that already exists. Do not ask what the code or docs can answer.
 - Before work that can conflict with another agent, use the shared board and command locks as applicable: [coordination](references/coordination.md). Board unavailable: never replace it with messages to chats.
 - To read or explicitly message another chat, follow [chat access](references/chat-access.md).
-- Follow the user's requested workflow, project instructions and installed skills. Before each kind of work, look for an applicable workflow framework (Briefback, OpenSpec). Use the one the user requested or the project adopted, else another applicable one, instead of this skill's default loop. Route by intent even without a framework name: investigating how something works, resolving feature decisions, planning, writing or changing tests, reviewing. Each calls for the framework's matching mode or guidance. Read the framework's own instructions; do not assume another has the same modes or commands. Stay in the requested scope, also when it is only to research, discuss or plan. No applicable framework: use this skill's default loop. Sub-agents never ask the user.
+- Follow the user's requested workflow, project instructions and installed skills. Before each kind of work, look for an applicable workflow framework (Briefback, OpenSpec). Use the one the user requested or the project adopted, else another applicable one, instead of this skill's default loop. Route by intent even without a framework name: investigating how something works, resolving feature decisions, planning, writing or changing tests, reviewing. Each calls for the framework's matching mode or guidance. Read the framework's own instructions; do not assume another has the same modes or commands. When a framework applies, read its skill file and current mode reference before proceeding. Stay in the requested scope, also when it is only to research, discuss or plan. No applicable framework: use this skill's default loop. Sub-agents never ask the user.
 - **Default to direct work.** Count native agents, threads, reviewers and restarts across the task. Assume cold context. Delegate only for expected net savings, needed independence or an explicit requirement. Reuse workers and evidence. See [sub-agents](references/sub-agents.md).
 - **Respect usage limits.** Across workflows, plan one owner for each check and review. Run interim checks only when needed; a stage may need no separate check. Group compatible review scopes. Prefer to integrate all authorized work into the final candidate before running broad build and test gates once. Run a broad gate earlier only if required or if a consequential risk cannot wait and narrower checks are insufficient. Repeat only failed, stale or newly required checks. Required early checks and explicit project, workflow or user requirements still apply. For a framework that reviews each stage, plan coherent review boundaries instead of a separate stage per implementation step.
 - Declare each current place where a tracked task’s changes live: `clowdy task location-add <task> --chat-id <working-chat> --path <absolute-checkout>`, plus `--pr-url <https-url>` for a pull request. `clowdy task get` shows location IDs; `clowdy task location-update` changes a place, `clowdy task location-remove` drops an obsolete one. Several current places may coexist; the chat that created a task does not establish a place.
 <!-- skill:servers -->- A project's dev servers and links are listed in `.clowdy/launch.json` and `.claude/launch.json`. Before you read, write or explain one, read clowdy:servers.
-<!-- /skill -->- Leave task findings and remaining work on the task. Keep your context lean: sub-agents and threads hand you summaries, not transcripts.
+<!-- /skill -->- Leave findings and remaining work on the task. In agent-to-agent messages, use the fewest plain English words the recipient needs to act. Send summaries in place of transcripts.
 - For tracked work, record the known observable completion criteria on the task as soon as it is created or selected. Keep valid ones; update them when scope changes.
 - Checking risky or revision-sensitive tracked work: record on the task, at check time, without secrets or raw logs: (1) tested revision plus relevant uncommitted or untracked changes, or without a revision, hashes of the tested files and their scope; (2) command or user surface, relevant environment; (3) observed result, with exit code where applicable, and an evidence pointer or output summary; (4) what was not checked. Hashes cover only their files, not the environment. Detail unknown: say so. That neither waives an essential check nor makes an unverified result a pass.
 
-When using `ask_user`, ask one significant question at a time. Give the facts, two or more choices with consequences, and a recommendation. Example:
+Always ask through Clowdy's `ask_user` MCP tool (`clowdy` server), never a native CLI question tool (if listed as lazy, read its schema and invoke via MCP). Ask 1–4 independent questions at once, with facts, options with descriptions, and `recommended: true` (or `multiSelect: true`); do not append `(Recommended)` to `label` because the UI draws a check mark. For Briefback Grill, use `ask_user` first; use Grill's chat format only if `ask_user` fails, MCP is unavailable, or plain text is asked. Example:
 
 ```js
 ask_user({
-  title: "Where should the app run?",
-  description: "The brief does not specify a platform.\n\nMy pick: Browser, because it works without installation.",
-  options: [
-    { id: "browser", label: "Browser", consequence: "Works without installation." },
-    { id: "desktop", label: "Desktop", consequence: "Requires installing the app." }
-  ],
-  recommended: "browser"
+  questions: [
+    {
+      id: "platform",
+      prompt: "Where should the app run?",
+      description: "The brief leaves the platform open.\n\nMy pick: Browser, no install needed.",
+      options: [
+        { id: "browser", label: "Browser", description: "No install needed.", recommended: true },
+        { id: "desktop", label: "Desktop", description: "Requires installing the app." }
+      ]
+    }
+  ]
 })
 ```
 
@@ -86,18 +91,7 @@ A thread is a chat below yours with its own agent, driven with `clowdy thread` i
 - A cycle ends only when all its tasks are verified Done, or you reported blocked or failed with the reason and what is needed. Never report partial work as done. Finished includes shipped: pushed, with its pull request open where project rules call for one.
 - A task you can neither finish nor cancel because it waits on the user (a decision, a secret, an account) gets the Blocked label and a comment saying exactly what is needed, before you ask the user or end the turn: `clowdy task update <key> --add-labels Blocked`. Remove it with `--remove-labels Blocked` when unblocked. A task waiting only for an agent or a check is not blocked on the user. Clowdy sends a stopped orchestrator back to its open tasks that are not Blocked, so this is how you stop.
 - Every turn ends in one state: threads working (the daemon wakes you when each stops), a question waiting for the user, or the cycle finished and reported.
-- In long work with several stages, end each progress update, including when threads start or report, with a compact Markdown checklist of the whole scope. Use a simple bold Progress heading, without a completion count. Mark each stage according to the work remaining for the agents: `✓` when finished or ready for external review (say when it is awaiting review); `●` when actively being worked on (name the current activity, such as developing, polishing, reviewing or testing); `○` when not started or waiting (name any blocker or dependency inline). Active review uses `●`, not `✓`. Include known task keys as inline code. Use one line per stage, with Markdown hard line breaks, no bullets or code fence. Keep the same stages across updates unless the scope changes. Example:
-
-  **Progress**
-
-  ✓ Research and planning\
-  ✓ Foundation — ready for review\
-  ● Controller profile — developing `CLO-140`\
-  ● Model picker — polishing `CLO-142`\
-  ○ Agent tools — waiting for controller\
-  ○ End-to-end verification
-
-  Describe meaningful findings or decisions separately in short prose. Use the user's language for labels. When work has no defined stages, give a short progress summary instead.
+- End each progress update for long work with several stages with the checklist form in [Message recaps](#message-recaps), including when threads start or report. Describe meaningful findings or decisions in the message above it.
 - Resumed after a restart or a new user message? Rebuild the picture first: `clowdy task list`, `clowdy task get`, `clowdy thread list`, `git status`, recent log. Then continue.
 - The third failed attempt at the same thing means change approach or stop and report, not retry.
 - User writes while you or your threads work: answer. Request changed: update tasks (cancel dropped ones with a reason), `clowdy thread stop` threads on dropped work, `clowdy thread tell` the others what changed, then replan.
@@ -118,19 +112,31 @@ Shipping is part of the job, in every mode: push your commits and open the pull 
 
 If the folder has `apps/daemon`, `apps/desktop` and `packages/system-skills`, the app you run in may be built from it: never replace files of the running build, never restart the app. Work in a copy, build and verify a candidate there, tell the user how to switch. See [self-hosting](references/self-hosting.md).
 
-## Report to the user
+## Message recaps
 
-Short, plain, with links to tasks and documents:
+End a substantial answer or a progress update with at most one recap when it helps the reader see the outcome, current state, or next action at a glance. Leave it out when the message is already short and clear. Put `:::recap` and its closing `:::` on their own lines after the body, without a code fence.
 
-```text
-Done: <what is different now, in product terms, 1-3 lines>
-Checked: <what was run and what was seen, 1-2 lines>
-Open: <risks, decisions needed, blocked items, or "nothing">
-Tasks: `CLW-21`, `CLW-22`
-Files: <anything you produced for the user, such as a screenshot or an export, by path; omit if none>
+For a short recap, write one or two Markdown sentences. When the user needs to act, name the action, where to take it, and what it unblocks.
+
+```markdown
+:::recap
+Add the GitHub token to the repository's environment secrets so I can rerun the integration checks.
+:::
 ```
 
-When asking is disabled the report adds a `Decided for you` line. When decisions were made with the user, add a `Decided with you` line. Blocked or failed work goes under `Open` with exactly what is needed.
+For progress across several stages, write one checklist row per stage. Use `[x]` when finished or ready for external review, `[~]` while working or actively reviewing, and `[ ]` when pending. Name the current activity or dependency where it matters and include known task keys in inline code. Keep the same stages across updates unless the scope changes.
+
+```markdown
+:::recap
+- [x] Foundation is ready for review
+- [~] Developing the controller profile `CLO-140`
+- [ ] End-to-end verification follows the controller changes
+:::
+```
+
+## Report to the user
+
+Close in plain language. Lead with the outcome and mention checks that matter to the result. Include links to relevant tasks, documents, or deliverables. Mention consequential decisions, including any you made on the user's behalf. If work is blocked or failed, explain what remains and what would let it continue. Use headings only when they help the reader navigate a longer reply. Use a [recap](#message-recaps) when it would help the reader see the status or next action at a glance.
 
 ## Example
 
@@ -138,16 +144,4 @@ A worked run, from the request to the report: [example](references/example.md).
 
 ## Independent task starts
 
-When the user authorizes starting an existing task in a separate root chat, use
-`clowdy task start <task-key> --prompt "<complete assignment>" --worktree --base <branch>`.
-Omit worktree and base to share the current workspace. Use `--engine`, `--model`
-and `--effort` only for overrides; the default is the caller's actual selection.
-Pass scope, settled decisions, checks, commit restrictions and attribution
-overrides in prompt. The new chat receives no conversation history, has no
-parent and sends no parent reports. This command does not authorize delegation
-that the current session forbids.
-
-The result contains chatId, runId and the planned worktree location. Pending
-preparation is not proof that a worktree exists: its first turn prepares it,
-and failures stay visible and retryable through the existing chat flow.
-An active task refuses another start; backend-linked task starts are unsupported.
+When the user authorizes starting an existing task in a separate root chat, see `clowdy task start --help` and pass a self-contained brief.

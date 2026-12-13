@@ -85,7 +85,7 @@ function CreateWorktreeForm({ root, projectId, folderId, reload }: CreateWorktre
                             <span className={styles.branchName}>{prefix}/</span>.{' '}
                         </>
                     )}
-                    Change the prefix in Settings → Chat → Branch prefix.
+                    Change the prefix in Settings → Worktrees → Branch prefix.
                 </FormField.Description>
                 <Input
                     type="text"
@@ -112,7 +112,7 @@ function CreateWorktreeForm({ root, projectId, folderId, reload }: CreateWorktre
             {/* No Cancel: the window's close button, Escape and a click outside already close it. */}
             <Button
                 type="submit"
-                color="primary"
+                color="contrast"
                 fullWidth
                 isDisabled={!branchName || !!problem}
                 isPending={pending}

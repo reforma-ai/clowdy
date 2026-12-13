@@ -363,3 +363,85 @@ test('credential reset ends browser sessions and approved desktop authorizations
     expect(store.authenticate(reset.credential.token).kind).toBe('client');
     expect((await auth.login('alice', 'a long synthetic password', origin)).userId).toBe(local.user.id);
 });
+
+test('loopback desktop grant requires grant + pollSecret together and never completes without grant', async () => {
+    const { store, local, auth } = fixture();
+    const { startBackend } = await import('../src/backend/server');
+    const server = startBackend(store, { web: { respond: () => undefined } });
+    cleanup.push(() => server.stop(true));
+    const origin = `http://127.0.0.1:${server.port}`;
+    await auth.setup(auth.setupLink(local.admin.principal, local.user.id), 'alice', 'a long synthetic password');
+    const login = await fetch(`${origin}/auth/login`, {
+        method: 'POST',
+        headers: { origin, 'content-type': 'application/json' },
+        body: JSON.stringify({ login: 'alice', password: 'a long synthetic password' }),
+    });
+    const cookie = login.headers.get('set-cookie')!.split(';')[0]!;
+    const { proof, csrf } = (await login.json()) as { proof: string; csrf: string };
+    const headers = {
+        origin,
+        cookie,
+        'x-clowdy-proof': proof,
+        'x-clowdy-csrf': csrf,
+        'content-type': 'application/json',
+    };
+    const state = 'g'.repeat(43);
+    const flow = auth.start(state);
+
+    const granted = await fetch(`${origin}/auth/desktop/grant`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ id: flow.id, state }),
+    });
+    expect(granted.status).toBe(200);
+    const { grant } = (await granted.json()) as { grant: string };
+    expect(grant).toBeTruthy();
+
+    // Polling without the grant stays pending: a phishing link never authorizes an attacker's poll.
+    const withoutGrant = await fetch(`${origin}/auth/desktop/poll`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'x-clowdy-backend-protocol': '1' },
+        body: JSON.stringify({ id: flow.id, pollSecret: flow.pollSecret, state }),
+    });
+    expect(withoutGrant.status).toBe(200);
+    expect(await withoutGrant.json()).toEqual({ status: 'pending' });
+
+    // A wrong grant is refused with 409 without completing.
+    const wrongGrant = await fetch(`${origin}/auth/desktop/poll`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'x-clowdy-backend-protocol': '1' },
+        body: JSON.stringify({ id: flow.id, pollSecret: flow.pollSecret, state, grant: 'wrong-grant' }),
+    });
+    expect(wrongGrant.status).toBe(409);
+
+    // Completing with the matching grant + pollSecret issues the credential and deletes the row.
+    const completed = await fetch(`${origin}/auth/desktop/poll`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'x-clowdy-backend-protocol': '1' },
+        body: JSON.stringify({ id: flow.id, pollSecret: flow.pollSecret, state, grant }),
+    });
+    expect(completed.status).toBe(200);
+    const result = (await completed.json()) as { status: string; credential: { token: string } };
+    expect(result.status).toBe('complete');
+    expect(store.authenticate(result.credential.token)).toMatchObject({ kind: 'client', userId: local.user.id });
+
+    // Reusing the grant or requesting another grant for the completed flow is refused with 409.
+    const again = await fetch(`${origin}/auth/desktop/grant`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ id: flow.id, state }),
+    });
+    expect(again.status).toBe(409);
+
+    // /v1/identity returns the signed-in user's profile summary alongside the principal.
+    const identity = await fetch(`${origin}/v1/identity`, {
+        headers: { authorization: `Bearer ${result.credential.token}`, 'x-clowdy-backend-protocol': '1' },
+    });
+    expect(identity.status).toBe(200);
+    expect(await identity.json()).toMatchObject({
+        backendId: store.backendId,
+        protocol: 1,
+        principal: { backendId: store.backendId, kind: 'client', userId: local.user.id },
+        user: { id: local.user.id, name: local.user.name, email: null, avatar: { kind: 'gaze' } },
+    });
+});

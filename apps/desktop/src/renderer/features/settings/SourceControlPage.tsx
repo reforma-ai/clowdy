@@ -15,11 +15,9 @@ import {
     savePullRequestAttribution,
     sourceControlPreferences,
 } from '../changes/sourceControlPreferences';
-import { BranchPrefixRow } from './BranchPrefixRow';
 import { GitHubSection } from './github/GitHubSection';
 import { GitLabSection } from './gitlab/GitLabSection';
 import { isUsableProvider } from './providers/providerView';
-import { WorktreeStartRow } from './WorktreeStartRow';
 
 import type { CommitMessageProvider } from '@clowdy/protocol';
 
@@ -119,7 +117,7 @@ export const SourceControlPage = observer(function SourceControlPage() {
                                     {!writesCommitMessages(selected) && (
                                         <Button
                                             variant="inline"
-                                            color="primary"
+                                            color="secondary"
                                             size="sm"
                                             onPress={() => root.ui.openSettings('providers')}
                                         >
@@ -194,12 +192,6 @@ export const SourceControlPage = observer(function SourceControlPage() {
                             onChange={enabled => sourceControlPreferences.setAutoSync(enabled)}
                         />
                     </SettingsLayout.Row>
-                </SettingsLayout.Card>
-            </SettingsLayout.Section>
-            <SettingsLayout.Section title="New worktrees">
-                <SettingsLayout.Card divided>
-                    <WorktreeStartRow />
-                    <BranchPrefixRow />
                 </SettingsLayout.Card>
             </SettingsLayout.Section>
             <SettingsLayout.Section title="Diffs">

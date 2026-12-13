@@ -17,6 +17,8 @@ export type OpenConfirmModalOptions = {
     title: string;
     message: ReactNode;
     confirmLabel?: string;
+    /** Emphasis for a non-destructive confirmation. */
+    confirmColor?: 'primary' | 'contrast';
     cancelLabel?: string;
     cancelVariant?: 'bordered' | 'filled';
     /** Omit Cancel. The confirm button is the only action. */
@@ -109,6 +111,7 @@ export function ConfirmModalContent({
     title,
     message,
     confirmLabel = 'Confirm',
+    confirmColor = 'primary',
     cancelLabel = 'Cancel',
     cancelVariant = 'bordered',
     showCancel = true,
@@ -167,7 +170,7 @@ export function ConfirmModalContent({
 
             <Button
                 autoFocus={initialFocus === 'confirm' || !showCancel}
-                color={destructive ? 'danger' : 'primary'}
+                color={destructive ? 'danger' : confirmColor}
                 isPending={isPending}
                 isDisabled={isPending || isConfirmDisabled}
                 onPress={() => void handleConfirm()}

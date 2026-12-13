@@ -1,8 +1,9 @@
 import { type RichInputHandle } from '@clowdy/components/RichInput';
-import { useEffect, useRef } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 
 import { usePlaceTransport } from '../../daemon/usePlaceTransport';
 import { useProjectState } from '../../stores';
+import { normalizeQuestions, type QuestionBody } from '../../stream/questionModel';
 import { chatPlace } from '../sidePanel/currentPlace';
 import { AnswerField } from './AnswerField';
 import { registerAnswerBox } from './answerBoxes';
@@ -14,13 +15,15 @@ import { useComposerFiles } from './useComposerFiles';
 import type { Chat, Run } from '@clowdy/protocol';
 import type { OwnAnswer } from '../../stream/ownAnswer';
 
+const MAX_QUESTIONS = 4;
+
 /**
  * The key a question's own answer is kept under, for its words (`draftOf`) and its files (`composerFiles`) alike, as `editDraftKey` does for the edit of a
  * message: under the chat's own key it would share the draft and the files with the message box, which is hidden while the question waits. Question drafts
  * survive reloads, including when a cancelled question cannot move its draft into an occupied message box.
  */
-export function questionAnswerKey(chatId: string, questionId: string): string {
-    return `question:${chatId}:${questionId}`;
+export function questionAnswerKey(chatId: string, questionId: string, subQuestionId?: string): string {
+    return subQuestionId ? `question:${chatId}:${questionId}:${subQuestionId}` : `question:${chatId}:${questionId}`;
 }
 
 export interface OwnAnswerBox extends OwnAnswer {
@@ -31,14 +34,20 @@ export interface OwnAnswerBox extends OwnAnswer {
     pasteFiles: (files: readonly File[]) => void;
 }
 
-/**
- * The person's own answer to the question of this chat's orchestrator as a small message box: its words, mentions and files, kept as a draft until the question
- * is answered. The card of the question in the stream draws the field (`OwnAnswerContext`) and asks it what to send. With no question open nothing is
- * kept under this hook's key and nothing is registered; files dropped on the chat or pasted on the page while one waits go into the answer (`answerBoxes`).
- */
-export function useOwnAnswer(chat: Chat, run: Run | undefined, questionId: string | undefined): OwnAnswerBox {
+export interface OwnQuestionsResult {
+    own: OwnAnswerBox;
+    forQuestion: (subQuestionId: string) => OwnAnswerBox;
+    uploading: boolean;
+}
+
+function useOwnAnswerSlot(
+    chat: Chat,
+    run: Run | undefined,
+    key: string,
+    active: boolean,
+    onFocusActive?: () => void
+): OwnAnswerBox {
     const transport = usePlaceTransport();
-    const key = questionAnswerKey(chat.id, questionId ?? '');
     const field = useRef<RichInputHandle>(null);
     const attach = useComposerFiles(key, chat.projectId);
     const { folders } = useProjectState().project;
@@ -61,13 +70,13 @@ export function useOwnAnswer(chat: Chat, run: Run | undefined, questionId: strin
 
     useEffect(
         () =>
-            questionId === undefined
+            !active
                 ? undefined
                 : registerAnswerBox(chat.id, {
                       addFiles: files => latest.current.addFiles(files),
                       pasteFiles: files => latest.current.pasteFiles(files),
                   }),
-        [chat.id, questionId]
+        [chat.id, active]
     );
 
     return {
@@ -80,7 +89,13 @@ export function useOwnAnswer(chat: Chat, run: Run | undefined, questionId: strin
                 place={place}
                 field={field}
                 attach={attach}
-                controls={controls}
+                controls={{
+                    ...controls,
+                    onFocus: () => {
+                        onFocusActive?.();
+                        controls.onFocus();
+                    },
+                }}
             />
         ),
         empty: !hasWords && attach.files.length === 0,
@@ -105,5 +120,69 @@ export function useOwnAnswer(chat: Chat, run: Run | undefined, questionId: strin
         },
         addFiles: attach.add,
         pasteFiles: pasteInto,
+    };
+}
+
+/**
+ * The person's own answer to the question of this chat's orchestrator as a small message box: its words, mentions and files, kept as a draft until the question
+ * is answered. The card of the question in the stream draws the field (`OwnAnswerContext`) and asks it what to send. With no question open nothing is
+ * kept under this hook's key and nothing is registered; files dropped on the chat or pasted on the page while one waits go into the answer (`answerBoxes`).
+ */
+export function useOwnAnswer(chat: Chat, run: Run | undefined, questionId: string | undefined): OwnAnswerBox {
+    return useOwnAnswerSlot(chat, run, questionAnswerKey(chat.id, questionId ?? ''), questionId !== undefined);
+}
+
+/** Manages per-sub-question rich answer fields for a pending question card (1–4 questions). */
+export function useOwnQuestions(chat: Chat, run: Run | undefined, asked: QuestionBody | undefined): OwnQuestionsResult {
+    const normalized = useMemo(() => (asked ? normalizeQuestions(asked) : []), [asked]);
+    const [activeIndex, setActiveIndex] = useState(0);
+
+    useEffect(() => {
+        setActiveIndex(0);
+    }, [asked?.questionId]);
+
+    const keyFor = (index: number) => {
+        if (!asked) return questionAnswerKey(chat.id, '');
+        if (normalized.length <= 1) return questionAnswerKey(chat.id, asked.questionId);
+        const sub = normalized[index];
+        return sub
+            ? questionAnswerKey(chat.id, asked.questionId, sub.id)
+            : questionAnswerKey(chat.id, asked.questionId, `slot-${index}`);
+    };
+
+    const clampedActive = activeIndex < normalized.length ? activeIndex : 0;
+    const slot0 = useOwnAnswerSlot(chat, run, keyFor(0), asked !== undefined && clampedActive === 0, () =>
+        setActiveIndex(0)
+    );
+    const slot1 = useOwnAnswerSlot(
+        chat,
+        run,
+        keyFor(1),
+        asked !== undefined && normalized.length > 1 && clampedActive === 1,
+        () => setActiveIndex(1)
+    );
+    const slot2 = useOwnAnswerSlot(
+        chat,
+        run,
+        keyFor(2),
+        asked !== undefined && normalized.length > 2 && clampedActive === 2,
+        () => setActiveIndex(2)
+    );
+    const slot3 = useOwnAnswerSlot(
+        chat,
+        run,
+        keyFor(3),
+        asked !== undefined && normalized.length > 3 && clampedActive === 3,
+        () => setActiveIndex(3)
+    );
+    const slots = [slot0, slot1, slot2, slot3].slice(0, Math.max(1, Math.min(normalized.length, MAX_QUESTIONS)));
+
+    return {
+        own: slot0,
+        forQuestion: (subId: string) => {
+            const index = normalized.findIndex(q => q.id === subId);
+            return slots[index >= 0 ? index : 0] ?? slot0;
+        },
+        uploading: slots.some(slot => slot.uploading),
     };
 }

@@ -12,7 +12,6 @@ import { FixtureTransport } from '../../daemon/fixtureTransport';
 import { type PlaceRef, TransportError } from '../../daemon/transport';
 import { RootStore } from '../../stores';
 import { browserPreference } from '../browser/browserPreference';
-import { remoteEnvironments } from '../remote/remoteStore';
 import { chatPlace, type Place } from '../sidePanel/currentPlace';
 import { terminalsStoreOf } from '../terminal/useTerminalsStore';
 import {
@@ -99,7 +98,6 @@ beforeEach(async () => {
 afterEach(() => {
     serversOf(transport).dispose();
     root.dispose();
-    remoteEnvironments.state = undefined;
     window.desktop = undefined;
     vi.useRealTimers();
     vi.restoreAllMocks();
@@ -278,18 +276,13 @@ describe('starting a server', () => {
         expect(toasts().error).not.toHaveBeenCalled();
     });
 
-    it('asks nothing of the daemon on a remote host, or for a worktree that is not made yet', async () => {
+    it('asks nothing of the daemon for a worktree that is not made yet', async () => {
         const server = await serverOf('buzz-api');
         const start = vi.spyOn(transport, 'startServer');
         const read = vi.spyOn(transport, 'listServers');
         const unmade = { folder: worktree.folder, workspace: { ...worktree.workspace!, ready: false } };
 
         expect(await startServer(context(unmade), server)).toMatchObject({ ok: false });
-
-        remoteEnvironments.state = { activeId: 'server', environments: [], status: { state: 'idle' } };
-
-        expect(await startServer(context(worktree), server)).toMatchObject({ ok: false });
-        expect(await stopServer(context(worktree), server)).toMatchObject({ ok: false });
         expect([start, read, toasts().progress].map(call => call.mock.calls.length)).toEqual([0, 0, 0]);
     });
 });
@@ -406,8 +399,6 @@ describe('opening a server', () => {
         }
     });
 
-    const REMOTE = { activeId: 'server', environments: [], status: { state: 'idle' } } as const;
-
     it.each([
         ['a server with no address', (server: ServerInfo) => ({ server: { ...server, url: null } })],
         [
@@ -418,13 +409,6 @@ describe('opening a server', () => {
         [
             'a window with no browser',
             (server: ServerInfo) => ({ server, prepare: () => void (window.desktop = undefined) }),
-        ],
-        [
-            'a remote host',
-            (server: ServerInfo) => ({
-                server,
-                prepare: () => void (remoteEnvironments.state = { ...REMOTE, environments: [] }),
-            }),
         ],
     ])('is a no-op with a reason for %s', async (_name, refuse) => {
         const refusal: { server: ServerInfo; projectId?: null; prepare?: () => void } = refuse(await running());
@@ -493,14 +477,12 @@ describe('opening a server', () => {
             expect(open).toHaveBeenCalledOnce();
         });
 
-        it('opens nothing for a server that cannot be opened, and nothing on a remote host', async () => {
+        it('opens nothing for a server that cannot be opened', async () => {
             const server = await running();
 
             expect(
                 await openServer(root, FIXTURE_PROJECT_ID, { ...server, status: 'starting' }, 'new-tab')
             ).toMatchObject({ ok: false });
-            remoteEnvironments.state = { ...REMOTE, environments: [] };
-            expect(await openServer(root, FIXTURE_PROJECT_ID, server, 'new-tab')).toMatchObject({ ok: false });
             expect(open).not.toHaveBeenCalled();
         });
     });
@@ -554,17 +536,6 @@ describe('showing a server’s output', () => {
         expect(await showServerOutput(context(worktree), gone)).toMatchObject({ ok: false });
         expect(toasts().error).toHaveBeenCalledOnce();
         expect(ui().sidePanelOpen).toBe(false);
-    });
-
-    it('asks nothing of the daemon on a remote host', async () => {
-        const list = vi.spyOn(transport, 'listTerminals');
-
-        remoteEnvironments.state = { activeId: 'server', environments: [], status: { state: 'idle' } };
-
-        expect(
-            await showServerOutput(context(worktree), { ...(await serverOf('buzz-api')), terminalId: 'trm_1' })
-        ).toMatchObject({ ok: false });
-        expect(list).not.toHaveBeenCalled();
     });
 
     it('permits reachable links on an enrolled daemon and blocks loopback links', () => {

@@ -5,7 +5,6 @@ import { ChevronLeft, ChevronRight } from '@clowdy/icons/16';
 import { SpaceSwitcher } from '../features/agents/SpaceSwitcher';
 import { spaceSwitcher } from '../features/agents/spaceSwitcherPreference';
 import { notificationPreferences } from '../features/notifications/notificationPreferences';
-import { RemoteIndicator } from '../features/remote';
 import { commandTooltip } from '../hotkeys';
 import { useRootStore } from '../stores';
 import { ActivityStatus } from './ActivityStatus';
@@ -52,7 +51,6 @@ export function TitleBand() {
                             <ChevronRight />
                         </Button>
                         {root.projectScreenReady && !root.backendOnlySelected && <SearchButton />}
-                        <RemoteIndicator />
                     </div>
                     {spaceSwitcher.mode === 'tabs' && (
                         <>

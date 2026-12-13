@@ -36,7 +36,7 @@ const remote: RemoteBridge = {
     save: input => ipcRenderer.invoke(REMOTE_CHANNELS.save, input),
     remove: id => ipcRenderer.invoke(REMOTE_CHANNELS.remove, id),
     connect: id => ipcRenderer.invoke(REMOTE_CHANNELS.connect, id),
-    disconnect: () => ipcRenderer.invoke(REMOTE_CHANNELS.disconnect),
+    disconnect: id => ipcRenderer.invoke(REMOTE_CHANNELS.disconnect, id),
     trust: (id, fingerprint) => ipcRenderer.invoke(REMOTE_CHANNELS.trust, id, fingerprint),
     install: (id, operationId) => ipcRenderer.invoke(REMOTE_CHANNELS.install, id, operationId),
     checkUpdate: id => ipcRenderer.invoke(REMOTE_CHANNELS.checkUpdate, id),
@@ -361,6 +361,7 @@ const desktop: DesktopBridge = {
     readClipboardFiles: () => ipcRenderer.invoke(IPC_CHANNELS.clipboardFiles),
     writeClipboardFiles: paths => ipcRenderer.invoke(IPC_CHANNELS.copyFiles, paths),
     pasteClipboardFiles: (folder, items) => ipcRenderer.invoke(IPC_CHANNELS.pasteFiles, folder, items),
+    computerInfo: () => ipcRenderer.invoke(IPC_CHANNELS.computerInfo),
     ...(daemon && { daemon }),
 };
 

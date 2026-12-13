@@ -22,7 +22,7 @@ export function WorktreeStartRow() {
         const revision = root.worktreeStartRevision;
         setSaving(true);
         try {
-            const result = await root.command({ type: 'settings.setWorktreeStart', value });
+            const result = await root.transport.command({ type: 'settings.setWorktreeStart', value });
             if (result.ok) root.setWorktreeStart(value, revision);
             else toast.error({ message: result.error.message });
         } catch {

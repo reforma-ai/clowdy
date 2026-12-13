@@ -22,6 +22,22 @@ export interface ParsedFileUrl {
 }
 
 const LINE_HASH = /^#L?(\d+)(?:C\d+)?(?:-L?(\d+)(?:C\d+)?)?$/i;
+const LINE_SUFFIX = /:(\d+)(?:-(\d+))?$/;
+// A scheme-relative web destination (//host/path) is not an absolute file path.
+const ABSOLUTE_PATH = /^(?:\/(?![/\\]|$)|[a-z]:[/\\])/i;
+
+function decodePath(path: string): string {
+    try {
+        return decodeURIComponent(path);
+    } catch {
+        return path;
+    }
+}
+
+function fileReference(path: string, match: RegExpMatchArray | null): ParsedFileUrl {
+    const lines = match ? (match[2] ? `${match[1]}-${match[2]}` : match[1]) : undefined;
+    return { path, ...(lines && { lines }) };
+}
 
 /** Extracts a filesystem path and optional `#L10` / `#L10-L20` line range from a `file:` URL. */
 export function parseFileUrl(href: string): ParsedFileUrl | undefined {
@@ -31,24 +47,30 @@ export function parseFileUrl(href: string): ParsedFileUrl | undefined {
 
     if (!parsed || parsed.protocol !== 'file:') return undefined;
 
-    let decoded: string;
-
-    try {
-        decoded = decodeURIComponent(parsed.pathname);
-    } catch {
-        decoded = parsed.pathname;
-    }
-
+    const decoded = decodePath(parsed.pathname);
     const host = parsed.hostname && parsed.hostname.toLowerCase() !== 'localhost' ? `//${parsed.hostname}` : '';
     const rawPath = host ? `${host}${decoded}` : /^\/[A-Za-z]:\//.test(decoded) ? decoded.slice(1) : decoded;
     const path = rawPath.replace(/[\r\n]/g, '');
 
     if (!path || path === '/') return undefined;
 
-    const match = LINE_HASH.exec(parsed.hash);
-    const lines = match ? (match[2] ? `${match[1]}-${match[2]}` : match[1]) : undefined;
+    return fileReference(path, LINE_HASH.exec(parsed.hash));
+}
 
-    return { path, ...(lines && { lines }) };
+function parseAbsoluteFilePath(href: string): ParsedFileUrl | undefined {
+    if (!ABSOLUTE_PATH.test(href)) return undefined;
+
+    const hashAt = href.indexOf('#');
+    const rawPath = hashAt < 0 ? href : href.slice(0, hashAt);
+    if (rawPath.includes('?')) return undefined;
+
+    const match = hashAt < 0 ? LINE_SUFFIX.exec(rawPath) : LINE_HASH.exec(href.slice(hashAt));
+    if (hashAt >= 0 && !match) return undefined;
+
+    const path = decodePath(hashAt < 0 && match ? rawPath.slice(0, match.index) : rawPath);
+    if (!ABSOLUTE_PATH.test(path) || path.includes('\0') || /[\r\n]/.test(path)) return undefined;
+
+    return fileReference(path, match);
 }
 
 function isParent(node: HastNode): node is HastNode & HastParent {
@@ -63,8 +85,9 @@ function normalizeChildren(parent: HastParent): void {
             const element = child as HastElement;
             const href = element.properties?.href;
 
-            if (typeof href === 'string' && /^file:/i.test(href)) {
-                const parsed = parseFileUrl(href);
+            if (typeof href === 'string') {
+                const isFileUrl = /^file:/i.test(href);
+                const parsed = isFileUrl ? parseFileUrl(href) : parseAbsoluteFilePath(href);
 
                 if (parsed) {
                     next.push({
@@ -76,11 +99,13 @@ function normalizeChildren(parent: HastParent): void {
                         },
                         children: [{ type: 'text', value: parsed.path }],
                     });
-                } else {
-                    next.push(...element.children);
+                    continue;
                 }
 
-                continue;
+                if (isFileUrl) {
+                    next.push(...element.children);
+                    continue;
+                }
             }
         }
 
@@ -95,8 +120,8 @@ function normalizeChildren(parent: HastParent): void {
 }
 
 /**
- * Rehype plugin run before `rehype-sanitize` and `rehype-harden` so `file://` Markdown links
- * normalize to inline file-chip code nodes instead of being stripped and labeled `[blocked]`.
+ * Normalize Markdown links to absolute paths and `file:` URLs into file chips
+ * before rehype-sanitize and rehype-harden apply the web link policy.
  */
 export function rehypeNormalizeFileLinks() {
     return (tree: HastParent) => {

@@ -48,7 +48,7 @@ import type {
     ChatMode,
     EngineId,
     Project,
-    QuestionOption,
+    QuestionEntryAnswer,
     Run,
     RunContext,
     RunStatus,
@@ -64,6 +64,7 @@ import type { RunProcess } from '../db/runs';
 import type { AgentRegistry } from '../engine/acp/registry';
 import type { ApprovalRequest, EngineRegistry } from '../engine/types';
 import type { Store } from '../store';
+import type { AskQuestionPayload } from './tool-kit';
 import type { WorkerResults } from './worker-tools';
 
 const CANCEL_REASON = 'Cancelled by user';
@@ -72,6 +73,13 @@ const CANCEL_REASON = 'Cancelled by user';
 export interface QuestionAnswer {
     words: string;
     files: AgentFile[];
+    byQuestion?: Record<string, { words: string; files: AgentFile[] }>;
+}
+
+export interface QuestionAnswerInput {
+    answer?: string;
+    attachmentIds?: readonly string[];
+    answers?: Record<string, { answer: string; attachmentIds?: readonly string[] }>;
 }
 
 /** A run the driver drives: a chat's orchestrator. A native sub-agent is made by `createNative`. */
@@ -538,10 +546,7 @@ export class RunService {
 
     /* -------------------------------- Questions -------------------------------- */
 
-    prepareDurableQuestion(
-        runId: string,
-        question: { title: string; description?: string; options: QuestionOption[]; recommended?: string }
-    ): string {
+    prepareDurableQuestion(runId: string, question: AskQuestionPayload): string {
         return this.store.tx(() => {
             for (const item of listOpenQuestions(this.store.db, runId)) {
                 if (item.body.kind === 'question' && !item.body.durable && !this.answers.has(item.body.questionId)) {
@@ -601,11 +606,7 @@ export class RunService {
      * Puts a question card into the run's stream, parks the run in `waiting_user` until `answerQuestion` delivers
      * the user's reply, then takes a slot again. Returns the reply: the words, and where the files that came with them are.
      */
-    async ask(
-        runId: string,
-        question: { title: string; description?: string; options: QuestionOption[]; recommended?: string },
-        signal: AbortSignal
-    ): Promise<QuestionAnswer> {
+    async ask(runId: string, question: AskQuestionPayload, signal: AbortSignal): Promise<QuestionAnswer> {
         if (this.asking.has(runId)) {
             throw new Error(
                 'Another question is waiting for the user. Ask one question at a time and wait for its answer.'
@@ -777,11 +778,14 @@ export class RunService {
      * and the question stays open. The item keeps the words in `answer` and the files in `attachments`; the agent reads the words and then the list of
      * where the files are (`messageWithFiles`), on the live path (`ask`) and on the durable one (the prompt of the turn the answer starts).
      */
-    answerQuestion(runId: string, questionId: string, answer: string, attachmentIds: readonly string[] = []): void {
-        const words = answer.trim();
+    answerQuestion(runId: string, questionId: string, input: QuestionAnswerInput): void {
+        if (input.answers === undefined) {
+            const words = (input.answer ?? '').trim();
+            const ids = input.attachmentIds ?? [];
 
-        if (!words && attachmentIds.length === 0) {
-            throw invalid('The answer is empty');
+            if (!words && ids.length === 0) {
+                throw invalid('The answer is empty');
+            }
         }
 
         this.store.tx(() => {
@@ -800,27 +804,100 @@ export class RunService {
                 throw conflict('This question has already been answered');
             }
 
+            const resolve = this.answers.get(questionId);
+
             if (item.body.durable) {
                 if (run.status !== 'waiting_user') throw conflict('The run is not waiting for an answer');
-                const files = this.claimAnswerFiles(run, attachmentIds);
-                updateItem(this.store, runId, item.seq, { ...item.body, answer: words, ...attached(files) });
+            } else if (run.status !== 'waiting_user' || !resolve) {
+                throw conflict('The run is not waiting for an answer');
+            }
+
+            const questions = item.body.questions;
+            let words: string;
+            let allFiles: AttachmentRecord[];
+            let storedAnswers: Record<string, QuestionEntryAnswer> | undefined;
+            let byQuestion: Record<string, { words: string; files: AgentFile[] }> | undefined;
+
+            if (input.answers !== undefined) {
+                if (!questions?.length) {
+                    throw invalid('This question does not take per-question answers');
+                }
+                const expectedIds = new Set(questions.map(q => q.id));
+                for (const key of Object.keys(input.answers)) {
+                    if (!expectedIds.has(key)) throw invalid(`Unknown question: ${key}`);
+                }
+                const seenFiles = new Set<string>();
+                storedAnswers = {};
+                byQuestion = {};
+                allFiles = [];
+
+                for (const question of questions) {
+                    const entry = input.answers[question.id];
+                    if (!entry) throw invalid(`Missing answer for question: ${question.id}`);
+                    const entryWords = entry.answer.trim();
+                    const entryIds = entry.attachmentIds ?? [];
+                    if (!entryWords && entryIds.length === 0) {
+                        throw invalid('The answer is empty');
+                    }
+                    for (const fileId of entryIds) {
+                        if (seenFiles.has(fileId)) throw invalid('A file cannot be attached to more than one question');
+                        seenFiles.add(fileId);
+                    }
+                    const claimed = this.claimAnswerFiles(run, entryIds);
+                    allFiles.push(...claimed);
+                    storedAnswers[question.id] = { answer: entryWords, ...attached(claimed) };
+                    byQuestion[question.id] = {
+                        words: entryWords,
+                        files: claimed.map(file => this.attachments.agentFile(file)),
+                    };
+                }
+
+                words =
+                    questions.length === 1
+                        ? storedAnswers[questions[0]!.id]!.answer
+                        : questions
+                              .map(q => {
+                                  const entry = storedAnswers![q.id]!;
+                                  const fileNames = entry.attachments?.map(file => file.name).join(', ');
+                                  const text = entry.answer || (fileNames ? `[files: ${fileNames}]` : '');
+                                  return `${q.prompt}: ${text}`;
+                              })
+                              .join('\n');
+            } else {
+                if ((questions?.length ?? 0) > 1) {
+                    throw invalid('Answer every question');
+                }
+                words = (input.answer ?? '').trim();
+                allFiles = this.claimAnswerFiles(run, input.attachmentIds ?? []);
+                if (questions?.length === 1) {
+                    const only = questions[0]!;
+                    storedAnswers = { [only.id]: { answer: words, ...attached(allFiles) } };
+                    byQuestion = {
+                        [only.id]: { words, files: allFiles.map(file => this.attachments.agentFile(file)) },
+                    };
+                }
+            }
+
+            updateItem(this.store, runId, item.seq, {
+                ...item.body,
+                answer: words,
+                ...(storedAnswers && { answers: storedAnswers }),
+                ...attached(allFiles),
+            });
+
+            if (item.body.durable) {
                 this.setAwaitingUser(runId, false);
                 this.resume(runId);
                 this.store.afterCommit(() => this.onDurableAnswer(runId));
                 return;
             }
 
-            const resolve = this.answers.get(questionId);
-
-            if (run.status !== 'waiting_user' || !resolve) {
-                throw conflict('The run is not waiting for an answer');
-            }
-
-            const files = this.claimAnswerFiles(run, attachmentIds);
-
-            updateItem(this.store, runId, item.seq, { ...item.body, answer: words, ...attached(files) });
             this.store.afterCommit(() =>
-                resolve({ words, files: files.map(file => this.attachments.agentFile(file)) })
+                resolve!({
+                    words,
+                    files: allFiles.map(file => this.attachments.agentFile(file)),
+                    ...(byQuestion && { byQuestion }),
+                })
             );
         });
     }

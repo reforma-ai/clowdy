@@ -8,18 +8,7 @@ export function gitLabHostName(host: string): string {
     return host === GITLAB_COM ? 'GitLab.com' : host;
 }
 
-/** The GitLab CLI card's line: installed or not, and how many hosts it is signed in to. */
-export function glabLine(setup: GitLabSetup): ToolLine {
-    if (!setup.glab.installed) return { text: 'Not installed', tone: 'warning' };
-
-    const signedIn = setup.hosts.filter(isGitLabHostSignedIn);
-
-    if (signedIn.length === 0) return { text: 'Not signed in', tone: 'warning' };
-
-    return { text: `Signed in to ${signedIn.map(host => gitLabHostName(host.host)).join(', ')}`, tone: 'default' };
-}
-
-/** What a host's row says of the login there, in the words of the GitHub card. `detail` is the daemon's reason, for a note under the row. */
+/** What a host's row says of the login there, in the words of the GitHub card. `detail` is the daemon's reason, for a note below the sign-in status. */
 export function gitLabHostLine(setup: GitLabSetup, host: GitLabHost): ToolLine {
     const { signIn } = host;
 
@@ -31,7 +20,7 @@ export function gitLabHostLine(setup: GitLabSetup, host: GitLabHost): ToolLine {
     if (!signIn) return { text: 'Sign-in status unavailable', tone: 'muted' };
     if (signIn.status === 'signed-out') return { text: 'Not signed in', tone: 'warning', detail: signIn.detail };
 
-    return { text: 'Could not tell who is signed in', tone: 'muted', detail: signIn.detail };
+    return { text: 'Sign-in status unavailable', tone: 'muted', detail: signIn.detail };
 }
 
 export function isGitLabHostSignedIn(host: GitLabHost): boolean {

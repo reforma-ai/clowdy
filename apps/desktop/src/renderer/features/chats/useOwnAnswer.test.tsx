@@ -8,7 +8,7 @@ import { OwnAnswerContext, QuestionCard } from '../../stream';
 import { answerBoxOf } from './answerBoxes';
 import { draftOf, dropDraft, messageOf } from './composerDrafts';
 import { filesOf, setFiles } from './composerFiles';
-import { questionAnswerKey, useOwnAnswer } from './useOwnAnswer';
+import { questionAnswerKey, useOwnAnswer, useOwnQuestions } from './useOwnAnswer';
 
 import type { Attachment, Chat, Run, StreamItemBody } from '@clowdy/protocol';
 import type { Editor } from '@tiptap/core';
@@ -229,5 +229,87 @@ describe('useOwnAnswer: the own answer of the question a chat waits on', () => {
 
         expect(answerBoxOf(chat.id)).toBeUndefined();
         root = createRoot(container);
+    });
+});
+
+describe('useOwnQuestions: per-question rich inputs for multi-question cards', () => {
+    it('keeps independent rich text and file attachments for each question', async () => {
+        const multi: Question = {
+            kind: 'question',
+            questionId: 'q-multi',
+            title: 'First?',
+            options: [],
+            questions: [
+                { id: 'q1', prompt: 'First?', options: [{ id: 'a', label: 'A' }] },
+                { id: 'q2', prompt: 'Second?', options: [{ id: 'b', label: 'B' }] },
+            ],
+        };
+        const onAnswerQuestions = vi.fn(async () => undefined);
+
+        function MultiAnswering() {
+            const ownQuestions = useOwnQuestions(chat, run, multi);
+
+            return (
+                <OwnAnswerContext
+                    value={{
+                        questionId: multi.questionId,
+                        own: ownQuestions.own,
+                        forQuestion: ownQuestions.forQuestion,
+                        uploading: ownQuestions.uploading,
+                    }}
+                >
+                    <QuestionCard question={multi} at={0} onAnswerQuestions={onAnswerQuestions} />
+                </OwnAnswerContext>
+            );
+        }
+
+        const transport = {
+            uploadAttachment: uploads,
+            deleteAttachment: vi.fn(async () => undefined),
+            getDocsTree: vi.fn(async () => []),
+            getProjectFiles: vi.fn(async () => []),
+            getSkills: vi.fn(async () => ({ entries: [], tokens: 0, warnings: [] })),
+        };
+        const store = {
+            command: vi.fn(),
+            transport,
+            skillsRevision: 0,
+            selectedProject: { project: { id: 'p', folders: [{ id: 'f1', path: '/Users/dev/web' }] }, taskList: [] },
+        };
+
+        await act(async () => {
+            root.render(
+                <RootStoreProvider value={store as unknown as RootStore}>
+                    <MultiAnswering />
+                </RootStoreProvider>
+            );
+        });
+
+        const ownBoxes = [...container.querySelectorAll<HTMLElement>('[data-own-answer]')];
+        const inputs = [...container.querySelectorAll<HTMLInputElement>('[data-own-answer] input[type="file"]')];
+
+        expect(ownBoxes).toHaveLength(2);
+
+        await act(async () => {
+            container.querySelector<HTMLElement>('[role="row"]')?.click();
+        });
+        await act(async () => {
+            ownBoxes[1]!.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+        });
+        const editors = [...container.querySelectorAll<HTMLElement>('[data-own-answer] [contenteditable="true"]')];
+        await act(() => {
+            (editors[1] as HTMLElement & { editor: Editor }).editor.commands.insertContent('Custom note');
+        });
+        Object.defineProperty(inputs[1]!, 'files', { value: [text('spec.txt')], configurable: true });
+        await act(async () => {
+            inputs[1]!.dispatchEvent(new Event('change', { bubbles: true }));
+        });
+
+        await act(async () => button('Next')?.click());
+
+        expect(onAnswerQuestions).toHaveBeenCalledWith({
+            q1: { answer: 'A' },
+            q2: { answer: 'Custom note', attachmentIds: ['a-spec.txt'] },
+        });
     });
 });

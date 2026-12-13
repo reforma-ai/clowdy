@@ -1,6 +1,8 @@
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
 const http = require('node:http');
 const path = require('node:path');
+const { pathToFileURL } = require('node:url');
 const { app, BrowserWindow, dialog, session } = require('electron');
 
 const root = process.env.CLOWDY_BROWSER_CHECK_DIR;
@@ -16,6 +18,39 @@ async function waitFor(done, message, timeout = 5000) {
     while (!done()) {
         if (Date.now() > deadline) throw new Error(`Timed out: ${message}`);
         await pause(25);
+    }
+}
+
+async function checkLocalImageLink(BrowserViews) {
+    const page = path.join(root, 'image links.html');
+    const image = path.join(root, 'sample image.svg');
+    fs.writeFileSync(page, '<a href="./sample%20image.svg" target="_blank">Open image</a>');
+    fs.writeFileSync(
+        image,
+        '<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16"><rect width="16" height="16"/></svg>'
+    );
+    const window = new BrowserWindow({ show: false, webPreferences: { sandbox: true } });
+    const browser = new BrowserViews(window, session.fromPartition('browser-local-image-check'), () => undefined);
+    try {
+        browser.execute({ type: 'space', space: 'p' });
+        const source = browser.execute({ type: 'new', url: pathToFileURL(page).href }).selectedId;
+        const contents = window.contentView.children[0].children[0].children[0].webContents;
+        await waitFor(() => contents.getURL() === pathToFileURL(page).href && !contents.isLoading(), 'local HTML');
+        await contents.executeJavaScript("document.querySelector('a').click()", true);
+        const imageUrl = pathToFileURL(image).href;
+        await waitFor(
+            () => browser.state().tabs.some(tab => tab.url === imageUrl && !tab.loading && !tab.error),
+            'local image opens in a tab'
+        );
+        const state = browser.state();
+        assert.equal(state.tabs.length, 2);
+        assert.equal(state.tabs.find(tab => tab.id === source)?.url, pathToFileURL(page).href);
+        assert.equal(state.tabs.find(tab => tab.id === state.selectedId)?.url, imageUrl);
+        const opened = window.contentView.children[1].children[0].children[0].webContents;
+        assert.equal(await opened.executeJavaScript('document.documentElement.localName'), 'svg');
+    } finally {
+        browser.dispose();
+        window.destroy();
     }
 }
 
@@ -1041,6 +1076,7 @@ app.whenReady()
     .then(async () => {
         const { BrowserViews } = require(path.join(root, 'browser.cjs'));
         const { BrowserAgent } = require(path.join(root, 'browserAgent.cjs'));
+        await checkLocalImageLink(BrowserViews);
         const requests = [];
         const server = http.createServer((request, response) => {
             requests.push(request.url);

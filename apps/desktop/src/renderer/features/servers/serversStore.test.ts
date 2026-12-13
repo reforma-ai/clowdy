@@ -29,7 +29,7 @@ beforeEach(() => {
         data: withFixtureWorkspace(createFixtureData()),
         servers: { startDelayMs: 500 },
     });
-    store = new ServersStore(transport, () => false);
+    store = new ServersStore(transport);
 });
 
 afterEach(() => {
@@ -64,7 +64,7 @@ describe('the servers of a place', () => {
             data: withFixtureWorkspace(createFixtureData()),
             servers: { states: ['finished', 'failed'] },
         });
-        const own = new ServersStore(daemon, () => false);
+        const own = new ServersStore(daemon);
 
         own.observe(FOLDER);
         await settle();
@@ -81,7 +81,7 @@ describe('the servers of a place', () => {
             data: withFixtureWorkspace(createFixtureData()),
             servers: { states: ['running', 'external'] },
         });
-        const own = new ServersStore(daemon, () => false);
+        const own = new ServersStore(daemon);
 
         own.observe(FOLDER);
         await settle();
@@ -111,14 +111,11 @@ describe('the servers of a place', () => {
             servers: [row('stopped', null), row('invalid', 'The name is used twice in .clowdy/launch.json')],
             problems: [],
         };
-        const stub = new ServersStore(
-            {
-                listServers: vi.fn().mockResolvedValue(duplicated),
-                startServer: vi.fn().mockReturnValue(new Promise(() => undefined)),
-                stopServer: vi.fn(),
-            },
-            () => false
-        );
+        const stub = new ServersStore({
+            listServers: vi.fn().mockResolvedValue(duplicated),
+            startServer: vi.fn().mockReturnValue(new Promise(() => undefined)),
+            stopServer: vi.fn(),
+        });
 
         stub.observe(FOLDER);
         await settle();
@@ -278,7 +275,7 @@ describe('reading while a surface draws the place', () => {
             data: withFixtureWorkspace(createFixtureData()),
             servers: { states: ['external'] },
         });
-        const own = new ServersStore(external, () => false);
+        const own = new ServersStore(external);
 
         own.observe(FOLDER);
         await settle();
@@ -339,24 +336,5 @@ describe('a read that fails', () => {
             stale: true,
             isEmpty: false,
         });
-    });
-});
-
-describe('a remote host', () => {
-    it('reads nothing, starts nothing and stops nothing, however the place is observed', async () => {
-        const remote = new ServersStore(transport, () => true);
-        const read = vi.spyOn(transport, 'listServers');
-        const start = vi.spyOn(transport, 'startServer');
-        const stop = vi.spyOn(transport, 'stopServer');
-
-        remote.observe(FOLDER);
-        await vi.advanceTimersByTimeAsync(SERVERS_POLL_MS * 3);
-
-        await expect(remote.start(FOLDER, 'buzz-api')).rejects.toBeInstanceOf(TransportError);
-        await expect(remote.stop(FOLDER, 'buzz-api')).rejects.toBeInstanceOf(TransportError);
-
-        expect([read, start, stop].map(call => call.mock.calls.length)).toEqual([0, 0, 0]);
-        expect(remote.of(FOLDER).rows).toEqual([]);
-        remote.dispose();
     });
 });

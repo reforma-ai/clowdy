@@ -33,8 +33,7 @@ const hello = (patch: Partial<BrowserHello> = {}): BrowserHello => ({
 });
 
 /** A broker with one desktop that has said hello. */
-function connected(greeting: BrowserHello = hello()) {
-    const broker = new BrowserBroker();
+function connected(greeting: BrowserHello = hello(), broker = new BrowserBroker()) {
     const client = desktop();
     broker.connect(client.connection);
     broker.hello(client.connection, greeting);
@@ -101,6 +100,50 @@ describe('the version handshake', () => {
 });
 
 describe('browser leases', () => {
+    it('releases idle control after pending and staged browser work finishes', async () => {
+        const { broker, client } = connected(hello(), new BrowserBroker(2_000, undefined, 20));
+        const reasons: string[] = [];
+        const stopWatching = broker.watch(owner, reason => reasons.push(reason));
+        try {
+            const opening = await opened(broker, client);
+            expect(broker.publishApproved(owner, opening.leaseId, opening.actionId)).toBe(true);
+            const acting = broker.action(owner, opening.leaseId, { type: 'observe' }, signal());
+            const request = client.messages.at(-1) as BrowserActionRequest;
+            await Bun.sleep(60);
+            expect(client.messages.at(-1)).toEqual(request);
+            broker.reply(client.connection, request.leaseId, request.actionId, page());
+            const action = await acting;
+            await Bun.sleep(60);
+            expect(client.messages.at(-1)).toEqual(request);
+            expect(broker.publishApproved(owner, opening.leaseId, action.actionId)).toBe(true);
+
+            await Bun.sleep(60);
+            expect(client.messages.at(-1)).toEqual({ type: 'end', leaseId: opening.leaseId });
+            expect(broker.valid(owner, opening.leaseId)).toBe(false);
+            expect(reasons).toEqual([]);
+        } finally {
+            stopWatching();
+            broker.stop();
+        }
+    });
+
+    it.each(['paused', 'handed_off'] as const)('keeps a user-directed %s until control resumes', async state => {
+        const { broker, client } = connected(hello(), new BrowserBroker(2_000, undefined, 20));
+        try {
+            const { leaseId, actionId } = await opened(broker, client);
+            expect(broker.publishApproved(owner, leaseId, actionId)).toBe(true);
+            broker.state(client.connection, leaseId, state);
+            await Bun.sleep(60);
+            expect(client.messages.some(message => message.type === 'end')).toBe(false);
+
+            broker.state(client.connection, leaseId, 'active');
+            await Bun.sleep(60);
+            expect(client.messages.at(-1)).toEqual({ type: 'end', leaseId });
+        } finally {
+            broker.stop();
+        }
+    });
+
     it('delivers the supplied call title on opening and probing without retaining an old title', async () => {
         const { broker, client } = connected();
         const opening = broker.open(owner, 'https://example.test/', signal(), { callTitle: '  Review the page  ' });

@@ -130,7 +130,7 @@ const BrowserOptions = observer(function BrowserOptions() {
                         <Spinner size="sm" /> Finding browsers
                     </div>
                 ) : profiles.length === 0 ? (
-                    <p role="status">No supported browsers found</p>
+                    <SettingsLayout.EmptyCard label="No supported browsers found" />
                 ) : (
                     <SettingsLayout.Card divided>
                         {[...groups].map(([browser, options]) => {

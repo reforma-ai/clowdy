@@ -39,7 +39,11 @@ function asking(questions: number, answers: Answers): Script {
 
         if (turn.number === 1) {
             for (let index = 0; index < questions; index++) {
-                answers.push(yield* turn.call('ask_user', { title: `Which one ${index + 1}?`, options: OPTIONS }));
+                answers.push(
+                    yield* turn.call('ask_user', {
+                        questions: [{ id: `q${index + 1}`, prompt: `Which one ${index + 1}?`, options: OPTIONS }],
+                    })
+                );
             }
 
             yield* say('answer 1', 'm1');
@@ -57,7 +61,7 @@ function durableAsking(): Script {
         if (turn.number === 1) {
             await turn.options.tools
                 .find(tool => tool.name === 'ask_user')!
-                .execute({ title: 'Which one?', options: OPTIONS }, turn.options.signal);
+                .execute({ questions: [{ id: 'q1', prompt: 'Which one?', options: OPTIONS }] }, turn.options.signal);
         }
 
         yield { type: 'done', result: 'done' };
@@ -149,7 +153,12 @@ describe('an answer that carries files (the agent is waiting on the question)', 
         expect(answer(h, runId, question, 'Admins only', [file.id]).ok).toBe(true);
         await waitFor(() => h.run(runId).status === 'succeeded', 'the turn to end');
 
-        expect(answers).toEqual([{ answer: `Admins only\n\nAttached files:\n${listing(h, file)}` }]);
+        expect(answers).toEqual([
+            {
+                answer: `Admins only\n\nAttached files:\n${listing(h, file)}`,
+                answers: { 'Which one 1?': `Admins only\n\nAttached files:\n${listing(h, file)}` },
+            },
+        ]);
         expect(resultFiles(answers[0])).toEqual([
             { id: file.id, path: pathOf(h, file), mediaType: file.mediaType, size: file.size },
         ]);
@@ -200,7 +209,12 @@ describe('an answer that carries files (the agent is waiting on the question)', 
         expect(answer(h, runId, question, '', [file.id]).ok).toBe(true);
         await waitFor(() => h.run(runId).status === 'succeeded', 'the turn to end');
 
-        expect(answers).toEqual([{ answer: `Attached files:\n${listing(h, file)}` }]);
+        expect(answers).toEqual([
+            {
+                answer: `Attached files:\n${listing(h, file)}`,
+                answers: { 'Which one 1?': `Attached files:\n${listing(h, file)}` },
+            },
+        ]);
         expect(questionsOf(h, runId)[0]).toMatchObject({ answer: '', attachments: [file] });
     });
 
@@ -213,7 +227,7 @@ describe('an answer that carries files (the agent is waiting on the question)', 
         expect(answer(h, runId, question, ' Blue ').ok).toBe(true);
         await waitFor(() => h.run(runId).status === 'succeeded', 'the turn to end');
 
-        expect(answers).toEqual([{ answer: 'Blue' }]);
+        expect(answers).toEqual([{ answer: 'Blue', answers: { 'Which one 1?': 'Blue' } }]);
         expect(questionsOf(h, runId)[0].answer).toBe('Blue');
         expect(questionsOf(h, runId)[0]).not.toHaveProperty('attachments');
     });
@@ -230,8 +244,14 @@ describe('an answer that carries files (the agent is waiting on the question)', 
         await waitFor(() => h.run(runId).status === 'succeeded', 'the turn to end');
 
         expect(answers).toEqual([
-            { answer: `Blue\n\nAttached files:\n${listing(h, first)}` },
-            { answer: `Blue\n\nAttached files:\n${listing(h, second)}` },
+            {
+                answer: `Blue\n\nAttached files:\n${listing(h, first)}`,
+                answers: { 'Which one 1?': `Blue\n\nAttached files:\n${listing(h, first)}` },
+            },
+            {
+                answer: `Blue\n\nAttached files:\n${listing(h, second)}`,
+                answers: { 'Which one 2?': `Blue\n\nAttached files:\n${listing(h, second)}` },
+            },
         ]);
         expect(questionsOf(h, runId).map(question => [question.answer, question.attachments])).toEqual([
             ['Blue', [first]],
@@ -253,6 +273,9 @@ describe('an answer that carries files (the agent is waiting on the question)', 
         expect(answers).toEqual([
             {
                 answer: `See these\n\nAttached files:\n${listing(h, shot)}\n- @"${pathOf(h, log)}" (text/plain, 3 B)`,
+                answers: {
+                    'Which one 1?': `See these\n\nAttached files:\n${listing(h, shot)}\n- @"${pathOf(h, log)}" (text/plain, 3 B)`,
+                },
             },
         ]);
         expect(questionsOf(h, runId)[0].attachments).toEqual([shot, log]);
@@ -299,7 +322,10 @@ describe('an answer that carries files (the agent is waiting on the question)', 
         expect(answers).toHaveLength(1);
         expect(answer(h, runId, question, 'two', [good.id]).ok).toBe(true);
         await waitFor(() => h.run(runId).status === 'succeeded', 'the turn to end');
-        expect(answers[1]).toEqual({ answer: `two\n\nAttached files:\n${listing(h, good)}` });
+        expect(answers[1]).toEqual({
+            answer: `two\n\nAttached files:\n${listing(h, good)}`,
+            answers: { 'Which one 2?': `two\n\nAttached files:\n${listing(h, good)}` },
+        });
     });
 
     test('a question that was answered takes no second answer, and its files stay with the first', async () => {
@@ -315,7 +341,12 @@ describe('an answer that carries files (the agent is waiting on the question)', 
         expect(errorOf(answer(h, runId, question, 'again', [late.id]))).toBe('conflict');
         expect(rowOf(h, late.id)?.chat_id).toBeNull();
         await waitFor(() => h.run(runId).status === 'succeeded', 'the turn to end');
-        expect(answers).toEqual([{ answer: `one\n\nAttached files:\n${listing(h, first)}` }]);
+        expect(answers).toEqual([
+            {
+                answer: `one\n\nAttached files:\n${listing(h, first)}`,
+                answers: { 'Which one 1?': `one\n\nAttached files:\n${listing(h, first)}` },
+            },
+        ]);
     });
 });
 
@@ -517,5 +548,139 @@ describe('what is told again of an answer with files', () => {
             'question: Which? (answered: [files: notes.txt])'
         );
         expect(describeItem(asked({ answer: 'Admins only' }))).toBe('question: Which? (answered: Admins only)');
+    });
+});
+
+describe('multiple questions at once', () => {
+    test('delivers per-question answers and per-question files to the waiting agent', async () => {
+        const answers: Answers = [];
+        const { h, project, chat } = await setup(async function* (turn: Turn) {
+            yield { type: 'session', sessionId: `s${turn.number}` };
+            if (turn.number === 1) {
+                answers.push(
+                    yield* turn.call('ask_user', {
+                        questions: [
+                            {
+                                id: 'auth',
+                                prompt: 'Which auth methods?',
+                                multiSelect: true,
+                                options: [
+                                    { id: 'oauth', label: 'OAuth', recommended: true },
+                                    { id: 'smtp', label: 'SMTP' },
+                                ],
+                            },
+                            {
+                                id: 'notes',
+                                prompt: 'Any extra context?',
+                                options: [{ id: 'none', label: 'None' }],
+                            },
+                        ],
+                    })
+                );
+            }
+            yield { type: 'done', result: 'done' };
+        });
+        const file = await upload(h, project.id, 'creds.txt');
+        const { runId } = h.ok('chat.send', { chatId: chat.id, text: 'Configure auth' });
+        const question = await opened(h, runId, 0);
+
+        expect(question.questions).toHaveLength(2);
+        expect(errorOf(h.send('run.answer', { runId, questionId: question.questionId, answer: 'OAuth' }))).toBe(
+            'invalid'
+        );
+        expect(
+            errorOf(
+                h.send('run.answer', {
+                    runId,
+                    questionId: question.questionId,
+                    answers: { auth: { answer: 'OAuth' }, notes: { answer: '   ' } },
+                })
+            )
+        ).toBe('invalid');
+        expect(
+            errorOf(
+                h.send('run.answer', {
+                    runId,
+                    questionId: question.questionId,
+                    answers: {
+                        auth: { answer: 'OAuth', attachmentIds: [file.id] },
+                        notes: { answer: 'See file', attachmentIds: [file.id] },
+                    },
+                })
+            )
+        ).toBe('invalid');
+
+        const ok = h.send('run.answer', {
+            runId,
+            questionId: question.questionId,
+            answers: {
+                auth: { answer: 'OAuth, SMTP' },
+                notes: { answer: 'Use these keys', attachmentIds: [file.id] },
+            },
+        });
+
+        expect(ok.ok).toBe(true);
+        await waitFor(() => h.run(runId).status === 'succeeded', 'the turn to end');
+
+        expect(answers).toEqual([
+            {
+                answer: `Which auth methods?: OAuth, SMTP\n\nAny extra context?: Use these keys\n\nAttached files:\n${listing(h, file)}`,
+                answers: {
+                    'Which auth methods?': 'OAuth, SMTP',
+                    'Any extra context?': `Use these keys\n\nAttached files:\n${listing(h, file)}`,
+                },
+            },
+        ]);
+        expect(resultFiles(answers[0])).toEqual([
+            { id: file.id, path: pathOf(h, file), mediaType: file.mediaType, size: file.size },
+        ]);
+        expect(questionsOf(h, runId)[0].answers).toEqual({
+            auth: { answer: 'OAuth, SMTP' },
+            notes: { answer: 'Use these keys', attachments: [file] },
+        });
+    });
+
+    test('durable multi-question forwards every question, answer and attachment to the next turn', async () => {
+        const { h, engine, project, chat } = await setup(
+            async function* (turn: Turn) {
+                yield { type: 'session', sessionId: `s${turn.number}` };
+                if (turn.number === 1) {
+                    await turn.options.tools
+                        .find(tool => tool.name === 'ask_user')!
+                        .execute(
+                            {
+                                questions: [
+                                    { id: 'q1', prompt: 'First?', options: [{ id: 'a', label: 'Alpha' }] },
+                                    { id: 'q2', prompt: 'Second?', options: [{ id: 'b', label: 'Beta' }] },
+                                ],
+                            },
+                            turn.options.signal
+                        );
+                }
+                yield { type: 'done', result: 'done' };
+            },
+            { durable: true }
+        );
+        const file = await upload(h, project.id, 'spec.txt');
+        const { runId } = h.ok('chat.send', { chatId: chat.id, text: 'Ask two' });
+        const question = await opened(h, runId, 0);
+
+        expect(
+            h.send('run.answer', {
+                runId,
+                questionId: question.questionId,
+                answers: {
+                    q1: { answer: 'Alpha' },
+                    q2: { answer: 'Custom', attachmentIds: [file.id] },
+                },
+            }).ok
+        ).toBe(true);
+        await waitFor(() => h.run(runId).status === 'succeeded', 'the continued turn');
+
+        expect(engine.turns).toHaveLength(2);
+        expect(engine.turns[1].prompt).toContain('Question: First?\nAnswer: Alpha');
+        expect(engine.turns[1].prompt).toContain(
+            `Question: Second?\nAnswer: Custom\n\nAttached files:\n${listing(h, file)}`
+        );
     });
 });

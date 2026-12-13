@@ -47,16 +47,16 @@ export const needsCredential = (connection: BackendConnection): boolean =>
     !!connection.ssh &&
     (connection.status === 'signedOut' || connection.status === 'unauthorized');
 
-/** What to do about a connection that is not connected, from the pages outside Settings > Backends. */
+/** What to do about a connection that is not connected, from the pages outside Settings > Clowdy Cloud. */
 export function connectionNextStep(connection: BackendConnection): string | undefined {
-    if (needsCredential(connection)) return 'Enter a member credential in Settings > Backends';
+    if (needsCredential(connection)) return 'Enter a member credential in Settings > Clowdy Cloud';
 
     switch (connection.status) {
         case 'signedOut':
         case 'unauthorized':
-            return 'Sign in from Settings > Backends';
+            return 'Sign in from Settings > Clowdy Cloud';
         case 'unreachable':
-            return 'Retry from Settings > Backends';
+            return 'Retry from Settings > Clowdy Cloud';
         default:
             return undefined;
     }
@@ -73,6 +73,14 @@ export const connectionName = (connection: BackendConnection): string =>
 const PLATFORMS: Record<BackendMachinePlatform, string> = { darwin: 'macOS', linux: 'Linux', windows: 'Windows' };
 
 export const platformLabel = (platform: BackendMachinePlatform): string => PLATFORMS[platform];
+
+export function localPlatform(
+    platform: string | undefined = globalThis.window?.desktop?.platform
+): BackendMachinePlatform {
+    if (platform === 'win32') return 'windows';
+    if (platform === 'linux') return 'linux';
+    return 'darwin';
+}
 
 /** The platform, and for a machine that is offline when it was last seen. */
 export function machineDescription(

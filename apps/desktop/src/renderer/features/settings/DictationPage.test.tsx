@@ -49,7 +49,9 @@ const press = (target: Element) =>
         (target as HTMLElement).click();
     });
 const button = (label: string) =>
-    [...container.querySelectorAll<HTMLButtonElement>('button')].find(item => item.textContent === label);
+    [...container.querySelectorAll<HTMLButtonElement>('button')].find(
+        item => (item.getAttribute('aria-label') ?? item.textContent) === label
+    );
 const text = () => container.textContent ?? '';
 
 function source(list: 'locked' | MediaDeviceInfo[]): MicrophoneSource {

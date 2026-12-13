@@ -7,7 +7,7 @@ export const MACHINE_SCHEMA = `
         id TEXT PRIMARY KEY, machineKey TEXT NOT NULL UNIQUE, name TEXT NOT NULL, ownerUserId TEXT NOT NULL REFERENCES users(id),
         platform TEXT NOT NULL CHECK(platform IN ('linux','darwin','windows')), arch TEXT NOT NULL,
         teamId TEXT REFERENCES teams(id), restricted INTEGER NOT NULL DEFAULT 0, capabilities TEXT, lastSeenAt INTEGER,
-        createdAt INTEGER NOT NULL, revokedAt INTEGER);
+        createdAt INTEGER NOT NULL, revokedAt INTEGER, controllerRequired INTEGER NOT NULL DEFAULT 0);
     CREATE TABLE IF NOT EXISTS machine_users (machineId TEXT NOT NULL REFERENCES machines(id), userId TEXT NOT NULL REFERENCES users(id), PRIMARY KEY(machineId, userId));
     CREATE TABLE IF NOT EXISTS machine_grants (machineId TEXT NOT NULL REFERENCES machines(id), spaceId TEXT NOT NULL REFERENCES spaces(id), PRIMARY KEY(machineId, spaceId));
     CREATE TABLE IF NOT EXISTS pairings (hash TEXT PRIMARY KEY, ownerUserId TEXT NOT NULL REFERENCES users(id), expiresAt INTEGER NOT NULL);
@@ -45,5 +45,46 @@ export const MACHINE_WORKSPACE_EPOCH_SCHEMA = `
     WHEN OLD.disabledAt IS NULL AND NEW.disabledAt IS NOT NULL BEGIN
         INSERT INTO workspace_user_epochs VALUES (NEW.id, 1)
         ON CONFLICT(userId) DO UPDATE SET epoch=epoch+1;
+    END;
+`;
+
+/**
+ * v26: approved controller devices (`machine_controllers`) and short-lived XXXX-XXXX controller pairing codes.
+ * Revoking or deleting a controller bumps `controller_epochs` so live tunneled connections close immediately.
+ */
+export const MACHINE_CONTROLLER_SCHEMA = `
+    CREATE TABLE IF NOT EXISTS controller_pairings (
+        hash TEXT PRIMARY KEY,
+        machineId TEXT NOT NULL REFERENCES machines(id),
+        expiresAt INTEGER NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS machine_controllers (
+        id TEXT PRIMARY KEY,
+        machineId TEXT NOT NULL REFERENCES machines(id),
+        credentialId TEXT NOT NULL REFERENCES credential_lifecycle(id) ON DELETE CASCADE,
+        userId TEXT NOT NULL REFERENCES users(id),
+        name TEXT NOT NULL,
+        platform TEXT NOT NULL CHECK(platform IN ('linux','darwin','windows')),
+        createdAt INTEGER NOT NULL,
+        lastSeenAt INTEGER,
+        revokedAt INTEGER
+    );
+    CREATE UNIQUE INDEX IF NOT EXISTS machine_controllers_active ON machine_controllers(machineId, credentialId) WHERE revokedAt IS NULL;
+    CREATE INDEX IF NOT EXISTS machine_controllers_credential ON machine_controllers(credentialId) WHERE revokedAt IS NULL;
+    CREATE TABLE IF NOT EXISTS controller_epochs (
+        machineId TEXT NOT NULL,
+        credentialId TEXT NOT NULL,
+        epoch INTEGER NOT NULL,
+        PRIMARY KEY(machineId, credentialId)
+    );
+    CREATE TRIGGER IF NOT EXISTS machine_controller_revoked AFTER UPDATE OF revokedAt ON machine_controllers
+    WHEN OLD.revokedAt IS NULL AND NEW.revokedAt IS NOT NULL BEGIN
+        INSERT INTO controller_epochs VALUES (NEW.machineId, NEW.credentialId, 1)
+        ON CONFLICT(machineId, credentialId) DO UPDATE SET epoch=epoch+1;
+    END;
+    CREATE TRIGGER IF NOT EXISTS machine_controller_deleted AFTER DELETE ON machine_controllers
+    WHEN OLD.revokedAt IS NULL BEGIN
+        INSERT INTO controller_epochs VALUES (OLD.machineId, OLD.credentialId, 1)
+        ON CONFLICT(machineId, credentialId) DO UPDATE SET epoch=epoch+1;
     END;
 `;

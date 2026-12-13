@@ -4,21 +4,20 @@ import { openConfirmModal } from '@clowdy/components/modals';
 import { SettingsLayout } from '@clowdy/components/SettingsLayout';
 import { Text } from '@clowdy/components/Text';
 import { toast } from '@clowdy/components/Toast';
-import { Cloud, EditPen, Laptop, Trash } from '@clowdy/icons/14';
+import { Cloud, EditPen, Trash } from '@clowdy/icons/14';
 import { useEffect, useRef, useState } from 'react';
 
 import styles from './EnvironmentCard.module.css';
 import { openEnvironmentDialog } from './EnvironmentDialog';
 import { EnvironmentNotice } from './EnvironmentNotice';
 import { reasonOf } from './remoteActions';
-import { addressOf, type StatusView, statusView, thisComputerName } from './remoteView';
+import { addressOf, type StatusView, statusView } from './remoteView';
 
 import type { ReactNode } from 'react';
 import type { RemoteBridge, RemoteEnvironment, RemoteStatus } from '../../../shared/remote';
 
 /**
- * Runs one call of the bridge and tells which one is running, so its button waits. A refusal of the main process is a toast with its own words; the window may reload when the call
- * ends (the active environment changed), which leaves nothing to clean up.
+ * Runs one call of the bridge and tells which one is running, so its button waits. A refusal of the main process is a toast with its own words.
  */
 function useBridgeCall() {
     const [running, setRunning] = useState<string>();
@@ -54,30 +53,11 @@ function CardTitle({ icon, name, badge }: { icon: ReactNode; name: string; badge
     );
 }
 
-/** This computer's connection is up whenever it is the active one. */
-const LOCAL_BADGE: StatusView = { label: 'Connected', tone: 'success' };
-
-/** This computer's own daemon, always the first of the list: it is the one in use while no remote environment is active. */
-export function LocalCard({ isActive }: { isActive: boolean }) {
-    const name = thisComputerName();
-
-    return (
-        <SettingsLayout.Card as="section" aria-label={name} divided>
-            <SettingsLayout.Row
-                title={<CardTitle icon={<Laptop />} name={name} badge={isActive ? LOCAL_BADGE : undefined} />}
-                description="Runs on this computer"
-            />
-        </SettingsLayout.Card>
-    );
-}
-
 /** Asks, then removes the environment and its trusted host key; the server and what runs on it stay as they are. */
-function removeEnvironment(bridge: RemoteBridge, environment: RemoteEnvironment, isActive: boolean): void {
+function removeEnvironment(bridge: RemoteBridge, environment: RemoteEnvironment): void {
     openConfirmModal({
         title: `Remove ${environment.name}?`,
-        message: `Clowdy forgets this environment and the host key you trusted. Nothing changes on the server.${
-            isActive ? ` You go back to ${thisComputerName()}.` : ''
-        }`,
+        message: 'Clowdy forgets this environment and the host key you trusted. Nothing changes on the server.',
         confirmLabel: 'Remove environment',
         destructive: true,
         onConfirm: async () => {
@@ -89,21 +69,18 @@ function removeEnvironment(bridge: RemoteBridge, environment: RemoteEnvironment,
 export interface EnvironmentCardProps {
     bridge: RemoteBridge;
     environment: RemoteEnvironment;
-    /** The status of this environment: the connection's while it is the active one, idle otherwise. */
     status: RemoteStatus;
-    isActive: boolean;
     isInstalling?: boolean;
     isUpdating?: boolean;
     updateResult?: { message: string; failed: boolean };
     isInstallationRunning?: boolean;
 }
 
-/** One remote environment: its name, address and badge, the buttons that connect, disconnect, edit and remove it, and under them what the person needs to know about its status. */
+/** One SSH remote machine: its name, address and badge, connect/disconnect/install/update/edit/remove actions, and status details. */
 export function EnvironmentCard({
     bridge,
     environment,
     status,
-    isActive,
     isInstalling = false,
     isUpdating = false,
     updateResult,
@@ -120,9 +97,12 @@ export function EnvironmentCard({
     const [checkAttempt, setCheckAttempt] = useState(0);
     const bridgeRef = useRef(bridge);
     bridgeRef.current = bridge;
+
     const waiting = status.state === 'needs-trust';
+    const live = status.state === 'connected' || status.state === 'connecting' || status.state === 'reconnecting';
     const needsInstallCheck =
-        environment.transport !== 'direct' && isActive && status.state === 'failed' && status.failure === 'no-daemon';
+        environment.transport !== 'direct' && status.state === 'failed' && status.failure === 'no-daemon';
+
     useEffect(() => {
         if (!needsInstallCheck || isInstalling) return;
         let current = true;
@@ -146,7 +126,7 @@ export function EnvironmentCard({
             current = false;
         };
     }, [environment.id, needsInstallCheck, isInstalling, checkAttempt]);
-    // A changed host key is never accepted by trying again: the way is to remove the environment and add it again, which the notice says.
+
     const canRetry = status.state === 'failed' && status.failure !== 'host-key-changed';
 
     return (
@@ -167,8 +147,8 @@ export function EnvironmentCard({
                 }
                 description={<span className={styles.address}>{addressOf(environment)}</span>}
             >
-                <div className={styles.actions}>
-                    {!isActive && (
+                <SettingsLayout.RowActions className={styles.actions}>
+                    {status.state === 'idle' && (
                         <Button
                             variant="filling"
                             color="secondary"
@@ -180,7 +160,7 @@ export function EnvironmentCard({
                             Connect
                         </Button>
                     )}
-                    {isActive && canRetry && (
+                    {canRetry && (
                         <Button
                             variant="filling"
                             color="secondary"
@@ -199,7 +179,7 @@ export function EnvironmentCard({
                             Try again
                         </Button>
                     )}
-                    {environment.transport !== 'direct' && isActive && status.state === 'connected' && !isUpdating && (
+                    {environment.transport !== 'direct' && status.state === 'connected' && !isUpdating && (
                         <Button
                             variant="filling"
                             color="secondary"
@@ -229,8 +209,8 @@ export function EnvironmentCard({
                     )}
                     {needsInstallCheck && (
                         <Button
-                            variant="filling"
-                            color="primary"
+                            variant="filled"
+                            color="contrast"
                             size="sm"
                             isPending={isInstalling || running === 'install' || checkingInstall}
                             isDisabled={running !== undefined && running !== 'install'}
@@ -249,13 +229,13 @@ export function EnvironmentCard({
                                     : 'Check again'}
                         </Button>
                     )}
-                    {isActive && !waiting && (
+                    {live && !waiting && (
                         <Button
                             variant="filling"
                             color="secondary"
                             size="sm"
                             isPending={running === 'disconnect'}
-                            onPress={() => void call('disconnect', () => bridge.disconnect())}
+                            onPress={() => void call('disconnect', () => bridge.disconnect(environment.id))}
                         >
                             Disconnect
                         </Button>
@@ -267,7 +247,7 @@ export function EnvironmentCard({
                         iconOnly
                         aria-label={`Edit ${environment.name}`}
                         tooltip="Edit"
-                        isDisabled={isActive}
+                        isDisabled={live || waiting}
                         disabledReason="Disconnect to edit"
                         onPress={() => openEnvironmentDialog({ bridge, environment })}
                     >
@@ -281,11 +261,11 @@ export function EnvironmentCard({
                         aria-label={`Remove ${environment.name}`}
                         tooltip="Remove"
                         isDisabled={isInstalling || isUpdating}
-                        onPress={() => removeEnvironment(bridge, environment, isActive)}
+                        onPress={() => removeEnvironment(bridge, environment)}
                     >
                         <Trash />
                     </Button>
-                </div>
+                </SettingsLayout.RowActions>
             </SettingsLayout.Row>
             {(isUpdating || updateError || updateCheck || updated || updateResult) && (
                 <SettingsLayout.Block>
@@ -328,7 +308,7 @@ export function EnvironmentCard({
                         status={status}
                         isBusy={running === 'trust' || running === 'cancel'}
                         onTrust={fingerprint => void call('trust', () => bridge.trust(environment.id, fingerprint))}
-                        onCancel={() => void call('cancel', () => bridge.disconnect())}
+                        onCancel={() => void call('cancel', () => bridge.disconnect(environment.id))}
                     />
                 </SettingsLayout.Block>
             )}

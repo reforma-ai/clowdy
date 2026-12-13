@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import { Modal } from '@clowdy/components/Modal';
 import { act } from 'react';
+import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
@@ -15,8 +16,8 @@ import {
 } from '../../daemon/fixtureData';
 import { FixtureTransport } from '../../daemon/fixtureTransport';
 import { overrideTransport } from '../../daemon/testing';
-import { RootStore } from '../../stores';
-import { openManageWorktrees } from './ManageWorktrees';
+import { RootStore, RootStoreProvider } from '../../stores';
+import { SettingsDialog } from '../settings/SettingsDialog';
 
 import type { FolderWorktrees } from '@clowdy/protocol';
 import type { Transport } from '../../daemon/transport';
@@ -30,6 +31,19 @@ const MISSING_WORKTREE = '/Users/dev/car-rental-old';
 const DETACHED_WORKTREE = '/Users/dev/worktrees/car-rental-api/readme';
 
 let store: RootStore;
+let settingsRoot: ReturnType<typeof createRoot> | undefined;
+
+async function mountSettings(projectId: string, folderId?: string) {
+    settingsRoot = createRoot(document.body.appendChild(document.createElement('div')));
+    await act(async () => {
+        store.ui.openWorktreeSettings(projectId, folderId);
+        settingsRoot!.render(
+            <RootStoreProvider value={store}>
+                <SettingsDialog />
+            </RootStoreProvider>
+        );
+    });
+}
 
 const memoryStorage = () => {
     const data: Record<string, string> = {};
@@ -96,7 +110,7 @@ async function open(
     await store.load();
     store.selectProject(projectId);
     await flush();
-    act(() => openManageWorktrees({ root: store, projectId, ...(folderId && { folderId }) }));
+    await mountSettings(projectId, folderId);
     await settle();
 }
 
@@ -105,8 +119,6 @@ const groups = () => [...document.body.querySelectorAll<HTMLElement>('section[da
 const group = (name: string) => groups().find(section => section.querySelector('h3')?.textContent === name)!;
 const rowsOf = (section: HTMLElement) => [...section.querySelectorAll<HTMLElement>('li[data-worktree-path]')];
 const row = (path: string) => document.body.querySelector<HTMLElement>(`li[data-worktree-path="${path}"]`)!;
-const buttonIn = (parent: HTMLElement, label: string) =>
-    parent.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`);
 const textButton = (parent: HTMLElement, text: string) =>
     [...parent.querySelectorAll<HTMLButtonElement>('button')].find(candidate => candidate.textContent?.trim() === text);
 const click = (element: HTMLElement) => act(async () => element.click());
@@ -127,9 +139,20 @@ async function openMore(path: string) {
     await settle();
 }
 
+async function newChatFrom(path: string) {
+    await openMore(path);
+    await click(item('New chat')!);
+}
+
 async function openChats() {
-    await click(textButton(row(CLOWDY_WORKTREE), '1 chat + 1 archived chat')!);
+    await click(textButton(row(CLOWDY_WORKTREE), '1 chat')!);
     await settle();
+}
+
+async function openArchive() {
+    await openMore(CLOWDY_WORKTREE);
+    await click(item('Archived chats')!);
+    return until(() => document.querySelector('[aria-label="Archived chats"]'), 'The shared archive did not open');
 }
 
 /** Opens the More menu of a row, reads its items (their text and whether each is off), and shuts it again, so the next row's menu is the only one on the page. */
@@ -174,7 +197,11 @@ beforeEach(() => {
 });
 
 afterEach(async () => {
-    for (const modal of Modal.opened) await modal.close(false);
+    await act(async () => {
+        for (const modal of [...Modal.opened].reverse()) await modal.close(false);
+        settingsRoot?.unmount();
+        settingsRoot = undefined;
+    });
 
     vi.restoreAllMocks();
     delete (window as { desktop?: unknown }).desktop;
@@ -188,11 +215,11 @@ describe('Manage worktrees', () => {
         expect(row(CLOWDY_WORKTREE)).toBeTruthy();
         await act(async () => Modal.opened[0]!.close(false));
         const read = vi.spyOn(store.transport, 'getProjectWorktrees').mockReturnValue(new Promise(() => undefined));
-        act(() => openManageWorktrees({ root: store, projectId: FIXTURE_PROJECT_ID }));
+        act(() => store.ui.openWorktreeSettings(FIXTURE_PROJECT_ID));
         await settle();
         expect(read).toHaveBeenCalled();
         expect(row(CLOWDY_WORKTREE)).toBeTruthy();
-        expect(textButton(dialog()!, 'Tidy up…')?.disabled).toBe(true);
+        expect(textButton(dialog()!, 'Tidy up')?.disabled).toBe(true);
     });
 
     it('adds a named worktree to the selected repository and returns to the refreshed list', async () => {
@@ -213,7 +240,8 @@ describe('Manage worktrees', () => {
         await open({ folderId: 'fld_api' });
         const add = textButton(group('car-rental-api'), 'New worktree')!;
 
-        expect(add.closest('li')).toBe(group('car-rental-api').querySelector('ul')!.lastElementChild);
+        const list = group('car-rental-api').querySelector('ul')!;
+        expect(list.compareDocumentPosition(add)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
         await click(add);
         await settle();
 
@@ -229,7 +257,7 @@ describe('Manage worktrees', () => {
         // No Cancel: the window's close button, Escape and a click outside already close it.
         expect(textButton(form, 'Cancel')).toBeUndefined();
         expect(form.textContent).not.toContain('Repository:');
-        expect(form.textContent).toContain('Settings → Chat → Branch prefix');
+        expect(form.textContent).toContain('Settings → Worktrees → Branch prefix');
         expect(submit.disabled).toBe(true);
         await typeName('../next');
         expect(submit.disabled).toBe(true);
@@ -261,7 +289,7 @@ describe('Manage worktrees', () => {
             toJSON: () => ({}),
         });
         await open();
-        await click(textButton(dialog()!, 'Tidy up…')!);
+        await click(textButton(dialog()!, 'Tidy up')!);
         expect(document.querySelector('input[aria-label^="Remove "]')).not.toBeNull();
         await click(textButton(group('car-rental-api'), 'New worktree')!);
         await settle();
@@ -273,7 +301,7 @@ describe('Manage worktrees', () => {
         await click(textButton(input.closest('form')!, 'Create worktree')!);
         await settle();
         expect(document.querySelector('input[aria-label^="Remove "]')).toBeNull();
-        expect(textButton(dialog()!, 'Tidy up…')).toBeDefined();
+        expect(textButton(dialog()!, 'Tidy up')).toBeDefined();
     });
 
     it('shows worktrees for all project repositories in one window', async () => {
@@ -299,12 +327,11 @@ describe('Manage worktrees', () => {
 
         expect(main.dataset.main).toBe('true');
         expect(main.textContent).toContain('main');
-        expect(main.textContent).toContain('Folder checkout');
+        expect(main.textContent).toContain('Main worktree');
         expect(main.textContent).not.toContain('No local changes');
         // The base is no place to compare the folder's own checkout with.
         expect(main.textContent).not.toContain('merged');
         expect(removeOf(await moreMenu('/Users/dev/car-rental'))).toBeUndefined();
-        expect(buttonIn(main, 'New chat in this folder: main')).not.toBeNull();
     });
 
     it('says for each worktree its branch or the commit it is on, how many files are changed, whether its work is in the base, and its path', async () => {
@@ -352,7 +379,7 @@ describe('Manage worktrees', () => {
             // A badge is a design-system chip, which carries its shape.
             [...row(path).querySelectorAll<HTMLElement>('[data-shape]')].map(badge => badge.textContent);
 
-        expect(badges('/Users/dev/car-rental')).toEqual(['Folder checkout']);
+        expect(badges('/Users/dev/car-rental')).toEqual(['Main worktree']);
         // Merged into the base, and locked: the lock is what to know.
         expect(badges(LOCKED_WORKTREE)).toEqual(['Locked']);
         expect(badges(MISSING_WORKTREE)).toEqual(['Missing on disk']);
@@ -360,7 +387,7 @@ describe('Manage worktrees', () => {
         expect(badges(CLOWDY_WORKTREE)).toEqual(['Not merged']);
     });
 
-    it('marks a locked worktree and one whose folder is gone, which has no state of its own to show and no chat to start', async () => {
+    it('marks a locked worktree and one whose folder is gone, which has no state of its own to show', async () => {
         await open();
 
         expect(row(LOCKED_WORKTREE).textContent).toContain('Locked');
@@ -371,24 +398,18 @@ describe('Manage worktrees', () => {
         expect(missing.dataset.missing).toBe('true');
         expect(missing.textContent).toContain('Missing on disk');
         expect(missing.textContent).not.toContain('No local changes');
-        expect(buttonIn(missing, 'New chat in this worktree: old-pricing')!.disabled).toBe(true);
-        // A disabled button takes no hover and no focus, so the reason is on the focusable stand-in beside it.
-        expect(missing.querySelector('[role="button"][aria-disabled]')?.getAttribute('aria-label')).toBe(
-            'New chat in this worktree: old-pricing'
-        );
-        expect(row(FOUND_WORKTREE).querySelector('[role="button"][aria-disabled]')).toBeNull();
         expect(row(FOUND_WORKTREE).textContent).not.toContain('Missing on disk');
-        expect(buttonIn(row(FOUND_WORKTREE), 'New chat in this worktree: search-filters')!.disabled).toBe(false);
     });
 
     it('shows a chat count beside the changes without a preview tooltip', async () => {
         await open();
 
         const worktree = row(CLOWDY_WORKTREE);
-        const count = textButton(worktree, '1 chat + 1 archived chat')!;
+        const count = textButton(worktree, '1 chat')!;
 
         expect(worktree.textContent).toContain('3 changes');
-        expect(worktree.textContent).toContain('1 chat + 1 archived chat');
+        expect(worktree.textContent).toContain('1 archived chat');
+        expect(textButton(worktree, '1 archived chat')).toBeUndefined();
         expect(worktree.textContent).not.toContain('·');
         expect(worktree.textContent).not.toContain('Weekend surcharge in a worktree');
         expect(textButton(row(FOUND_WORKTREE), '0 chats')).toBeUndefined();
@@ -402,6 +423,7 @@ describe('Manage worktrees', () => {
     it('opens the chat that works in a worktree when it is pressed, and closes the dialog', async () => {
         await open();
         await openChats();
+        expect(item('Show the weekend surcharge in the form')).toBeUndefined();
         await click(item('Weekend surcharge in a worktree')!);
         await flush();
 
@@ -411,8 +433,14 @@ describe('Manage worktrees', () => {
 
     it('brings an archived chat out of the archive, as a link to one does, when it is pressed', async () => {
         await open();
-        await openChats();
-        await click(item('Show the weekend surcharge in the form')!);
+        const archive = await openArchive();
+        expect(archive.querySelector(`[data-key="${FIXTURE_WORKSPACE_CHAT_ID}"]`)).toBeNull();
+        const chat = archive.querySelector<HTMLElement>(`[data-key="${FIXTURE_WORKTREE_SECOND_CHAT_ID}"]`)!;
+        await act(async () => {
+            chat.focus();
+            chat.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+            chat.dispatchEvent(new KeyboardEvent('keyup', { key: 'Enter', bubbles: true }));
+        });
         await flush();
 
         const ui = store.ui.forProject(FIXTURE_PROJECT_ID);
@@ -424,9 +452,20 @@ describe('Manage worktrees', () => {
         expect(isOpen()).toBe(false);
     });
 
-    it('opens the new-chat page in the worktree, in its folder, when New chat in this worktree is pressed, and closes the dialog', async () => {
+    it('updates the worktree count after restoring a chat from its archive', async () => {
         await open();
-        await click(buttonIn(row(FOUND_WORKTREE), 'New chat in this worktree: search-filters')!);
+        const archive = await openArchive();
+        await click(archive.querySelector<HTMLElement>('button[aria-label^="Actions of"]')!);
+        await click(await until(() => item('Unarchive'), 'The archive row actions did not open'));
+
+        await until(() => textButton(row(CLOWDY_WORKTREE), '2 chats'), 'The worktree did not refresh');
+        expect(row(CLOWDY_WORKTREE).textContent).not.toContain('archived chat');
+        expect(store.ui.settingsOpen).toBe(true);
+    });
+
+    it('opens the new-chat page in the worktree, in its folder, when New chat is chosen from its menu, and closes the dialog', async () => {
+        await open();
+        await newChatFrom(FOUND_WORKTREE);
 
         const ui = store.ui.forProject(FIXTURE_PROJECT_ID);
 
@@ -439,7 +478,7 @@ describe('Manage worktrees', () => {
 
     it("opens the new-chat page for another folder of the project, in that folder's worktree", async () => {
         await open({ folderId: 'fld_api' });
-        await click(buttonIn(row(DETACHED_WORKTREE), 'New chat in this worktree: Detached at 3a2b1c0')!);
+        await newChatFrom(DETACHED_WORKTREE);
 
         const ui = store.ui.forProject(FIXTURE_PROJECT_ID);
 
@@ -447,12 +486,12 @@ describe('Manage worktrees', () => {
         expect(ui.draftWorkspace).toEqual({ mode: 'existing', path: DETACHED_WORKTREE });
     });
 
-    it("opens the new-chat page in the folder's own checkout, with no worktree, when New chat in this folder is pressed", async () => {
+    it("opens the new-chat page in the folder's own checkout, with no worktree, when New chat is chosen from the checkout menu", async () => {
         await open({ folderId: 'fld_api' });
 
         // Start from a worktree, as the page may have had one chosen: the checkout is the folder itself.
         store.ui.forProject(FIXTURE_PROJECT_ID).openDraft([], null, { mode: 'existing', path: FOUND_WORKTREE });
-        await click(buttonIn(row('/Users/dev/car-rental-api'), 'New chat in this folder: feature/payments')!);
+        await newChatFrom('/Users/dev/car-rental-api');
 
         const ui = store.ui.forProject(FIXTURE_PROJECT_ID);
 
@@ -467,13 +506,14 @@ describe('Manage worktrees', () => {
 
         trigger.focus();
         await open();
-        await click(buttonIn(row(FOUND_WORKTREE), 'New chat in this worktree: search-filters')!);
+        await newChatFrom(FOUND_WORKTREE);
 
         expect(isOpen()).toBe(false);
         expect(document.activeElement).not.toBe(trigger);
 
         trigger.focus();
-        await open();
+        act(() => store.ui.openWorktreeSettings(FIXTURE_PROJECT_ID));
+        await settle();
         await openChats();
         await click(item('Weekend surcharge in a worktree')!);
         await flush();
@@ -571,19 +611,14 @@ describe('Manage worktrees', () => {
         expect(remove?.text).toContain("The repository's own working tree");
     });
 
-    it('has only two buttons at the end of a row, New chat and More, and the rest in the More menu', async () => {
+    it('shows Worktree settings only on the folder checkout and More on both kinds of checkout', async () => {
         await open();
 
         const buttons = (path: string) =>
-            [...row(path).querySelectorAll<HTMLElement>('[class*="actions"] button')].map(button =>
-                button.getAttribute('aria-label')
-            );
+            [...row(path).querySelectorAll('button')].map(button => button.getAttribute('aria-label'));
 
-        expect(buttons(FOUND_WORKTREE)).toEqual([
-            'New chat in this worktree: search-filters',
-            'More for search-filters',
-        ]);
-        expect(buttons('/Users/dev/car-rental')).toEqual(['New chat in this folder: main', 'More for main']);
+        expect(buttons(FOUND_WORKTREE)).toEqual(['More for search-filters']);
+        expect(buttons('/Users/dev/car-rental')).toEqual(['Worktree settings for car-rental', 'More for main']);
     });
 
     it('opens the More menu of a worktree with New chat, the copy of its path and Open in…, then Remove under a separator, and without Open in Files, which would act behind the dialog', async () => {
@@ -626,31 +661,6 @@ describe('Manage worktrees', () => {
         expect(await openIn()).toEqual(['Open in GitHub']);
     });
 
-    it('marks a row open while its More menu or its right-click menu is, so its buttons stay shown after the pointer has left', async () => {
-        await open();
-
-        expect(row(FOUND_WORKTREE).dataset.open).toBeUndefined();
-
-        await openMore(FOUND_WORKTREE);
-
-        expect(row(FOUND_WORKTREE).dataset.open).toBe('true');
-
-        await pressEscape();
-        await settle();
-
-        expect(row(FOUND_WORKTREE).dataset.open).toBeUndefined();
-
-        await act(
-            async () =>
-                void row(FOUND_WORKTREE).dispatchEvent(
-                    new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 40, clientY: 60 })
-                )
-        );
-        await settle();
-
-        expect(row(FOUND_WORKTREE).dataset.open).toBe('true');
-    });
-
     it('opens the same menu on a right-click anywhere on the row, and shuts it when an item is chosen', async () => {
         await open();
         await act(
@@ -677,18 +687,6 @@ describe('Manage worktrees', () => {
             mode: 'existing',
             path: FOUND_WORKTREE,
         });
-        expect(isOpen()).toBe(false);
-    });
-
-    it('starts a new chat in the worktree from the More menu as the button does, and closes the dialog', async () => {
-        await open();
-        await openMore(FOUND_WORKTREE);
-        await click(item('New chat')!);
-
-        const ui = store.ui.forProject(FIXTURE_PROJECT_ID);
-
-        expect(ui.draft).toBe(true);
-        expect(ui.draftWorkspace).toEqual({ mode: 'existing', path: FOUND_WORKTREE });
         expect(isOpen()).toBe(false);
     });
 
@@ -844,15 +842,15 @@ describe('Manage worktrees', () => {
         store.selectProject(FIXTURE_PROJECT_ID);
         await flush();
         failSnapshot = true;
-        act(() => openManageWorktrees({ root: store, projectId: FIXTURE_PROJECT_ID }));
+        await mountSettings(FIXTURE_PROJECT_ID);
         await settle();
         expect(row(FOUND_WORKTREE)).not.toBeNull();
-        expect(textButton(dialog()!, 'Tidy up…')!.disabled).toBe(true);
+        expect(textButton(dialog()!, 'Tidy up')!.disabled).toBe(true);
         expect(textButton(dialog()!, 'Try again')).toBeDefined();
         failSnapshot = false;
         await click(textButton(dialog()!, 'Try again')!);
         await settle();
-        expect(textButton(dialog()!, 'Tidy up…')!.disabled).toBe(false);
+        expect(textButton(dialog()!, 'Tidy up')!.disabled).toBe(false);
     });
 
     it('keeps the list it has and says so when a later read fails', async () => {
@@ -921,8 +919,7 @@ describe('Manage worktrees', () => {
     it('takes the person to the project with Settings shut when a new chat or a chat is chosen, though the window showed another project with Settings open', async () => {
         await open();
         await act(async () => store.selectProject(FIXTURE_EMPTY_PROJECT_ID));
-        act(() => store.ui.openProjectSettings(FIXTURE_PROJECT_ID));
-        await click(buttonIn(row(FOUND_WORKTREE), 'New chat in this worktree: search-filters')!);
+        await newChatFrom(FOUND_WORKTREE);
 
         expect(store.selectedProjectId).toBe(FIXTURE_PROJECT_ID);
         expect(store.ui.settingsOpen).toBe(false);
