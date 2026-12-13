@@ -3737,7 +3737,7 @@
     "desktop_settings_skills_up_to_date": "Up to date",
     "desktop_settings_preference_inherited": "Inherited",
     "desktop_settings_preference_override": "Override",
-    "desktop_settings_ssh_update_available": "A newer Clowdy server ({version}) is available for {host}",
+    "desktop_settings_ssh_update_available": "A new server version is available",
     "desktop_settings_preference_days": [
         {
             "declarations": ["input count", "local category = count: plural"],

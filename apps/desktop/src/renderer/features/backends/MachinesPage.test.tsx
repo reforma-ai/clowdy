@@ -673,7 +673,7 @@ describe('Machines page', () => {
 
         const sshRow = container.querySelector('li[aria-label="Build server"]')!;
         expect(ssh.checkUpdate).toHaveBeenCalledTimes(1);
-        expect(text(sshRow)).toContain('A newer Clowdy server (42) is available');
+        expect(text(sshRow)).toContain('A new server version is available');
 
         await press(buttonNamed(sshRow, 'Update server'));
         await settle();

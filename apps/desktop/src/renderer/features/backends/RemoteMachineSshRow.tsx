@@ -568,10 +568,7 @@ export function RemoteMachineSshRow({
                     {showUpdateAvailable && updateCheck && (
                         <div className={styles.sshInstallRow}>
                             <Text variant="sm" color="secondary" className={styles.sshDetailText}>
-                                {m.desktop_settings_ssh_update_available({
-                                    version: updateCheck.version,
-                                    host: environment.host,
-                                })}
+                                {m.desktop_settings_ssh_update_available()}
                             </Text>
                             <Button
                                 variant="filled"
