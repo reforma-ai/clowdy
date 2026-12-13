@@ -24,7 +24,6 @@
 .recap {
     color: var(--color-secondary-muted-text);
     font-size: calc(var(--text-sm) * var(--streamdown-font-factor, 1));
-    font-style: italic;
     line-height: calc(var(--leading-md) * var(--streamdown-font-factor, 1));
 }
 

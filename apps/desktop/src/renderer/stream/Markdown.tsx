@@ -1,4 +1,4 @@
-import { TaskPlaned, TaskProgress, TaskResult } from '@clowdy/icons/14';
+import { Completed, TaskPlaned, TaskProgress } from '@clowdy/icons/14';
 import { cn } from '@clowdy/lib';
 import { useRef } from 'react';
 import { type AnimateOptions, Streamdown } from 'streamdown';
@@ -14,7 +14,7 @@ import './markdown/markdown.css';
 const STREAM_FADE = { animation: 'fadeIn', sep: 'word', duration: 150, stagger: 0 } as const satisfies AnimateOptions;
 
 const RECAP_STATUS = {
-    x: { Icon: TaskResult, label: 'Done' },
+    x: { Icon: Completed, label: 'Done' },
     '~': { Icon: TaskProgress, label: 'In progress' },
     ' ': { Icon: TaskPlaned, label: 'Pending' },
 };
