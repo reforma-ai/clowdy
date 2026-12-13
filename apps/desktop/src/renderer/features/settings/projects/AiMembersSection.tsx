@@ -125,7 +125,9 @@ function RemoteMembers({ connection, spaceId }: { connection: BackendConnection;
     if (!members)
         return (
             <SettingsLayout.Section title={m.desktop_settings_copy_ai_members()}>
-                <Text color="secondary">{failure ? 'AI members unavailable' : 'Loading…'}</Text>
+                <Text color="secondary">
+                    {failure ? m.desktop_ai_members_unavailable() : m.desktop_settings_copy_loading()}
+                </Text>
             </SettingsLayout.Section>
         );
     return (
@@ -251,7 +253,7 @@ function MemberForm({ member, save }: { member?: AiMember; save: SaveMember }) {
             await save(result.data);
             modal.cancel();
         } catch (error) {
-            setError(error instanceof Error ? error.message : 'Could not save AI member');
+            setError(error instanceof Error ? displayError(error) : m.desktop_project_ai_member_save_failed());
             setPending(false);
         }
     };
@@ -267,11 +269,11 @@ function MemberForm({ member, save }: { member?: AiMember; save: SaveMember }) {
                             isDisabled={pending}
                             onPress={() => void submit({ ...member, archived: !member.archived })}
                         >
-                            {member.archived ? 'Restore' : 'Archive'}
+                            {member.archived ? m.desktop_restore() : m.desktop_conversation_archive()}
                         </Button>
                     )}
                     <Button type="submit" color="contrast" isDisabled={!valid.success} isPending={pending}>
-                        {member ? 'Save' : 'Add member'}
+                        {member ? m.common_save() : m.desktop_member_add()}
                     </Button>
                 </>
             }
@@ -295,7 +297,7 @@ function MemberForm({ member, save }: { member?: AiMember; save: SaveMember }) {
                     type="text"
                     value={draft.role}
                     onChange={role => change({ role })}
-                    placeholder="Marketing"
+                    placeholder={m.desktop_project_ai_member_role_example()}
                     maxLength={100}
                 />
             </FormField>

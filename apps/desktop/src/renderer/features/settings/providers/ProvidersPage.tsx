@@ -16,9 +16,6 @@ import { providerAgents } from './providerView';
 /** How often the page asks for the agents while it is open; the daemon reads again only what is older than its own freshness. */
 const POLL_MS = 60_000;
 
-const INTRO =
-    "The agents Clowdy can run. Each one uses the account you're already signed in with in the selected environment.";
-
 /** Settings > Providers: one card per provider, with its account, its usage and its settings. */
 export function ProvidersPage() {
     const { agents, status, error, refresh } = useAgents();
@@ -33,6 +30,7 @@ export function ProvidersPage() {
             agent.maintenance?.state !== 'running'
     );
     const [updatingAll, setUpdatingAll] = useState(false);
+    const description = m.desktop_settings_providers_description();
 
     /** One `agent.maintain` for each provider with a newer version; they run side by side, each as its own job, and a refusal is a toast that names the provider. */
     const updateAll = async () => {
@@ -65,7 +63,7 @@ export function ProvidersPage() {
 
     if (status === 'loading' && agents.length === 0) {
         return (
-            <SettingsLayout.Page description={INTRO}>
+            <SettingsLayout.Page description={description}>
                 <PanelLoadingState label={m.desktop_providers_searching()} />
             </SettingsLayout.Page>
         );
@@ -73,7 +71,7 @@ export function ProvidersPage() {
 
     if (status === 'failed' && agents.length === 0) {
         return (
-            <SettingsLayout.Page description={INTRO}>
+            <SettingsLayout.Page description={description}>
                 <ReadFailed
                     message={m.desktop_the_agents_could_not_be_loaded_error({ error })}
                     onRetry={() => void refresh()}
@@ -83,7 +81,7 @@ export function ProvidersPage() {
     }
 
     return (
-        <SettingsLayout.Page description={INTRO}>
+        <SettingsLayout.Page description={description}>
             {status === 'failed' && (
                 <ReadFailed
                     message={m.desktop_the_agents_could_not_be_read_again_so_what_is_shown_may_be_out_of_date_error({

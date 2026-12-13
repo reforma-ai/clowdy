@@ -8,6 +8,7 @@ import * as m from '@clowdy/i18n/messages';
 import { useCallback, useEffect, useState } from 'react';
 
 import { TransportError } from '../../../daemon/transport';
+import { displayError } from '../../../shared/i18nDaemon';
 import { useRootStore } from '../../../stores';
 import styles from './RecommendedSkill.module.css';
 
@@ -124,7 +125,11 @@ export function RecommendedSkill({ onInstalled, revision }: { onInstalled: () =>
                   ? m.desktop_update_briefback()
                   : m.desktop_install_briefback(),
             message: m.desktop_briefback_goes_in_agents_skills_and_claude_skills_replacing_any_copy_already_there(),
-            confirmLabel: reinstall ? 'Reinstall' : installed ? 'Update' : 'Install',
+            confirmLabel: reinstall
+                ? m.desktop_settings_reinstall()
+                : installed
+                  ? m.desktop_update()
+                  : m.desktop_provider_install(),
             confirmColor: 'contrast',
             initialFocus: 'cancel',
             onConfirm: () => {
@@ -138,7 +143,7 @@ export function RecommendedSkill({ onInstalled, revision }: { onInstalled: () =>
                     title: m.desktop_installing_briefback(),
                     total: 1,
                     initialValue: null,
-                    format: () => 'Working…',
+                    format: () => m.desktop_conversation_working(),
                 });
                 let success = false;
                 void (async () => {
@@ -152,8 +157,8 @@ export function RecommendedSkill({ onInstalled, revision }: { onInstalled: () =>
                     } catch (error) {
                         const message =
                             error instanceof TransportError && (error.status === 503 || error.status === 409)
-                                ? error.message
-                                : "Couldn't install Briefback. Try again";
+                                ? displayError(error)
+                                : m.desktop_settings_briefback_install_failed();
                         toast.error({ message, timeout: 0 });
                         // The filesystem may have changed since confirmation; inspect it before allowing another attempt.
                         try {
@@ -176,30 +181,30 @@ export function RecommendedSkill({ onInstalled, revision }: { onInstalled: () =>
     const partial = state.kind === 'ready' && state.status.copies.some(copy => copy.exists);
     const label =
         state.kind === 'loading'
-            ? 'Checking…'
+            ? `${m.desktop_settings_checking()}…`
             : state.kind === 'failed'
-              ? 'Unavailable'
+              ? m.desktop_conversation_unavailable()
               : needsRecovery
-                ? 'Recovery needed'
+                ? m.desktop_settings_skills_recovery_needed()
                 : unsupported
-                  ? 'Unavailable'
+                  ? m.desktop_conversation_unavailable()
                   : installed
                     ? m.desktop_settings_dictation_installed()
                     : partial
-                      ? 'Partially installed'
+                      ? m.desktop_settings_skills_partially_installed()
                       : m.desktop_connections_not_installed();
     const retry = state.kind === 'failed' || needsRecovery || unsupported;
     const showUpdate = installed && !needsRecovery && !unsupported;
     const showAction = !retry && (installing || !installed || update !== 'checking');
     const actionLabel = !installed
         ? installing
-            ? 'Installing…'
-            : 'Install'
+            ? `${m.desktop_installing()}…`
+            : m.desktop_provider_install()
         : installing
-          ? 'Updating…'
+          ? `${m.desktop_updating()}…`
           : update === 'up-to-date'
-            ? 'Reinstall'
-            : 'Update';
+            ? m.desktop_settings_reinstall()
+            : m.desktop_update();
 
     return (
         <SettingsLayout.Section title={m.desktop_settings_copy_recommended_skills()}>
@@ -242,12 +247,12 @@ export function RecommendedSkill({ onInstalled, revision }: { onInstalled: () =>
                         {showUpdate && (
                             <Text variant="sm" color="secondary" data-testid="briefback-update-status">
                                 {update === 'checking'
-                                    ? 'Checking for updates…'
+                                    ? m.desktop_settings_skills_checking_updates()
                                     : update === 'unknown'
-                                      ? 'Version unknown'
+                                      ? m.desktop_settings_skills_version_unknown()
                                       : update === 'update-available'
-                                        ? 'Update available'
-                                        : 'Up to date'}
+                                        ? m.desktop_settings_provider_update_available()
+                                        : m.desktop_settings_skills_up_to_date()}
                             </Text>
                         )}
                         {retry ? (

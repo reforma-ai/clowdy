@@ -36,7 +36,7 @@ function CopyLinkButton({ url }: { url: string }) {
 
     return (
         <Button variant="inline" color="secondary" onPress={() => copyWithFeedback(url, markCopied)}>
-            {copied ? 'Copied' : m.desktop_settings_account_copy_link()}
+            {copied ? m.common_copied() : m.desktop_settings_account_copy_link()}
         </Button>
     );
 }
@@ -241,7 +241,9 @@ export function AccountNotice({ agent, className }: { agent: AgentInfo; classNam
         .replace(/^.*?did not say who is signed in:\s*(.)/i, (_, first: string) => first.toUpperCase())
         .trim();
     const failure =
-        agent.signInSession?.step === 'failed' ? (agent.signInSession.message ?? 'Sign-in failed') : undefined;
+        agent.signInSession?.step === 'failed'
+            ? (agent.signInSession.message ?? m.desktop_settings_account_sign_in_failed())
+            : undefined;
 
     return (
         <>

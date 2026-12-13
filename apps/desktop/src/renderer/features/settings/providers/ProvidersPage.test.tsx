@@ -417,7 +417,7 @@ describe('the cards', () => {
         await start();
 
         expect(switchOf(card('Claude Code'), 'Memory').checked).toBe(false);
-        expect(switchOf(card('Claude Code'), '1M context window').checked).toBe(true);
+        expect(switchOf(card('Claude Code'), '1M-token context').checked).toBe(true);
         expect(named(card('Claude Code'), 'input', 'Commit messages')).toBeNull();
         expect(named(card('Codex'), 'input', 'Commit messages')).toBeNull();
         expect(named(card('Cursor'), 'input', 'Suggest next messages')).toBeNull();

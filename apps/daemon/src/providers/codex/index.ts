@@ -60,6 +60,8 @@ export const codex: Provider = {
                 // Codex's memories are a feature that is off until the person turns it on, so "on" has to turn the feature on too; "off" is also stated, so a feature the person turned on in their own Codex does not reach Clowdy's runs.
                 id: 'memory',
                 label: 'Memory',
+                labelMessage: { key: 'daemon_provider_memory' },
+                descriptionMessage: { key: 'daemon_codex_memory_desc' },
                 description: 'Let Codex recall its memories and save new ones from your runs',
                 default: false,
                 effect: on => ({
@@ -74,6 +76,8 @@ export const codex: Provider = {
                 // The keys of Codex 0.145 and newer (the adapter pins 0.166); an older Codex names them differently.
                 id: 'subagents',
                 label: 'Enable sub-agents',
+                labelMessage: { key: 'daemon_provider_enable_subagents' },
+                descriptionMessage: { key: 'daemon_codex_subagents_desc' },
                 description:
                     'Let Codex start sub-agents inside a run. Off turns them off, so agents delegate through Clowdy only.',
                 default: true,
@@ -89,13 +93,29 @@ export const codex: Provider = {
     // The modes of `codex-acp@2.8.0` (`AgentMode`). Codex's permission profiles come from the person's own config and stay out. Only `agent-full-access` opens the
     // sandbox and the network; the others keep the workspace sandbox with the network off.
     permissions: modePermissions([
-        { id: 'ask', mode: 'read-only', description: 'Asks before editing files or using the network' },
+        {
+            id: 'ask',
+            mode: 'read-only',
+            description: 'Asks before editing files or using the network',
+            descriptionMessage: { key: 'daemon_codex_permission_ask' },
+        },
         {
             id: 'accept-edits',
             mode: 'workspace-write',
             description: 'Edits workspace files, asks before going outside them or using the network',
+            descriptionMessage: { key: 'daemon_codex_permission_edits' },
         },
-        { id: 'auto', mode: 'agent', description: 'Reviews risky actions itself, asks about the rest' },
-        { id: 'full', mode: 'agent-full-access', description: 'No sandbox, never asks' },
+        {
+            id: 'auto',
+            mode: 'agent',
+            description: 'Reviews risky actions itself, asks about the rest',
+            descriptionMessage: { key: 'daemon_codex_permission_auto' },
+        },
+        {
+            id: 'full',
+            mode: 'agent-full-access',
+            description: 'No sandbox, never asks',
+            descriptionMessage: { key: 'daemon_codex_permission_full' },
+        },
     ]),
 };

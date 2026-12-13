@@ -119,6 +119,7 @@ export const copilot: Provider = {
     // Writes commit messages, pull request descriptions and chat titles with Copilot's own choice of model, in a home of its own, with no tool (`copilot-text.ts`).
     gitTextPriority: 6,
     textNote: TEXT_COST,
+    textNoteMessage: { key: 'daemon_copilot_text_cost' },
     commitMessage: { kind: 'process', recipe: copilotCommitRecipe },
     chatTitle: { kind: 'process', recipe: copilotTitleRecipe },
     pullRequest: pullRequestFrom(copilotCommitRecipe),
@@ -128,7 +129,12 @@ export const copilot: Provider = {
         programs: ['copilot'],
         launch: { kind: 'binary', args: ['--acp'] },
         login: 'copilot login',
-        settings: [commitMessageSetting('GitHub Copilot CLI', false, TEXT_COST)],
+        settings: [
+            {
+                ...commitMessageSetting('GitHub Copilot CLI', false, TEXT_COST),
+                descriptionMessage: { key: 'daemon_copilot_commit_message_desc' },
+            },
+        ],
         // Copilot treats every ACP client as automation unless it says otherwise (`copilot help acp`); Clowdy is driven by a person.
         clientMeta: { 'github.com/copilot': { interactive: true } },
         strictModelSelection: true,

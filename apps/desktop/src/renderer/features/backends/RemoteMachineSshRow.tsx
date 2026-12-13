@@ -42,8 +42,8 @@ function sshStatusDisplay(
     checkingInstall: boolean,
     installChecked: boolean
 ): StatusView & { busy?: boolean } {
-    if (isInstalling) return { label: 'Installing', tone: 'neutral', busy: true };
-    if (isUpdating) return { label: 'Updating', tone: 'neutral', busy: true };
+    if (isInstalling) return { label: m.desktop_installing(), tone: 'neutral', busy: true };
+    if (isUpdating) return { label: m.desktop_updating(), tone: 'neutral', busy: true };
     if (isUninstalling) return { label: m.desktop_ssh_uninstalling(), tone: 'neutral', busy: true };
     if (status.state === 'connected') return { label: m.desktop_connections_online(), tone: 'success' };
     if (status.state === 'idle') return { label: m.desktop_conversation_offline(), tone: 'neutral' };
@@ -53,7 +53,7 @@ function sshStatusDisplay(
         return { label: m.desktop_connections_reconnecting(), tone: 'warning', busy: true };
     if (environment.transport !== 'direct' && status.state === 'failed' && status.failure === 'no-daemon') {
         if (installChecked) return { label: m.desktop_connections_not_installed(), tone: 'neutral' };
-        if (checkingInstall) return { label: 'Checking', tone: 'neutral', busy: true };
+        if (checkingInstall) return { label: m.desktop_settings_checking(), tone: 'neutral', busy: true };
     }
     return statusView(status, environment);
 }
@@ -546,7 +546,10 @@ export function RemoteMachineSshRow({
                     {showUpdateAvailable && updateCheck && (
                         <div className={styles.sshInstallRow}>
                             <Text variant="sm" color="secondary" className={styles.sshDetailText}>
-                                {`A newer Clowdy server (${updateCheck.version}) is available for ${environment.host}`}
+                                {m.desktop_settings_ssh_update_available({
+                                    version: updateCheck.version,
+                                    host: environment.host,
+                                })}
                             </Text>
                             <Button
                                 variant="filled"
@@ -557,7 +560,9 @@ export function RemoteMachineSshRow({
                                 isDisabled={isInstallationRunning || (running !== undefined && running !== 'update')}
                                 onPress={triggerUpdate}
                             >
-                                {isUpdating || running === 'update' ? 'Updating' : 'Update server'}
+                                {isUpdating || running === 'update'
+                                    ? m.desktop_updating()
+                                    : m.desktop_connections_update_server()}
                             </Button>
                         </div>
                     )}
@@ -592,7 +597,7 @@ export function RemoteMachineSshRow({
                                 onPress={confirmInstallServer}
                             >
                                 {isInstalling || running === 'install'
-                                    ? 'Installing'
+                                    ? m.desktop_installing()
                                     : m.desktop_connections_install_server()}
                             </Button>
                         </div>

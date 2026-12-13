@@ -195,11 +195,11 @@ export function AppearancePage() {
                     >
                         <Box direction="row" gap="lg" role="group" aria-label={m.desktop_side_rails()}>
                             {[
-                                { label: 'Normal', shown: true },
-                                { label: 'Compact', shown: false },
+                                { label: m.desktop_settings_rail_normal(), shown: true },
+                                { label: m.desktop_settings_rail_compact(), shown: false },
                             ].map(({ label, shown }) => (
                                 <PreviewCard
-                                    key={label}
+                                    key={String(shown)}
                                     label={label}
                                     isActive={railLabels.shown === shown}
                                     onSelect={() => railLabels.setShown(shown)}

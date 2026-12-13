@@ -88,7 +88,7 @@ export function MissingProviderDialog({
                 <>
                     {agent.installCommand && (
                         <Text variant="sm" color="secondary">
-                            {`Runs ${agent.installCommand}`}
+                            {localizedMessages.desktop_settings_provider_run_command({ command: agent.installCommand })}
                         </Text>
                     )}
                     {agent.maintenanceNote && (

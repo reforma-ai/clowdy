@@ -22,7 +22,6 @@ import { observer } from 'mobx-react-lite';
 import { useEffect, useState } from 'react';
 
 import { useRootStore } from '../../stores';
-import { reasonOf } from '../remote/remoteActions';
 import diaIcon from './assets/dia.png';
 import { BrowserDataSettings } from './BrowserDataSettings';
 import { BrowserDownloadsSettings } from './BrowserDownloadsSettings';
@@ -91,20 +90,24 @@ const BrowserOptions = observer(function BrowserOptions() {
     const [selected, setSelected] = useState<Record<string, string>>({});
     const [pending, setPending] = useState<string | null>(null);
     const [imported, setImported] = useState<Set<string>>(() => new Set());
-    const [error, setError] = useState<string>();
+    const [loadFailed, setLoadFailed] = useState(false);
+    const importError = !bridge
+        ? m.desktop_connections_browser_import_is_available_in_the_desktop_app()
+        : loadFailed
+          ? m.desktop_connections_couldn_t_find_browser_profiles()
+          : undefined;
 
     useEffect(() => {
-        if (!bridge) {
-            setError('Browser import is available in the desktop app');
-            return;
-        }
+        if (!bridge) return;
         let active = true;
         void bridge.importSources().then(
             found => {
-                if (active) setProfiles(found);
+                if (!active) return;
+                setProfiles(found);
+                setLoadFailed(false);
             },
             () => {
-                if (active) setError('Couldn’t find browser profiles');
+                if (active) setLoadFailed(true);
             }
         );
         return () => {
@@ -132,8 +135,8 @@ const BrowserOptions = observer(function BrowserOptions() {
                 title={m.desktop_connections_import_browser_data()}
                 description={m.desktop_connections_browser_import_notice()}
             >
-                {error ? (
-                    <p role="status">{error ? reasonOf(error) : ''}</p>
+                {importError ? (
+                    <p role="status">{importError}</p>
                 ) : profiles === null ? (
                     <div className={styles.loading} role="status">
                         <Spinner size="sm" />
@@ -167,7 +170,7 @@ const BrowserOptions = observer(function BrowserOptions() {
                                         {options.length > 1 && (
                                             <Select
                                                 size="sm"
-                                                aria-label={`${browser} profile`}
+                                                aria-label={m.desktop_settings_browser_profile({ browser })}
                                                 items={options}
                                                 selectedKey={profile}
                                                 isDisabled={pending !== null}
@@ -183,7 +186,11 @@ const BrowserOptions = observer(function BrowserOptions() {
                                             size="sm"
                                             variant="ghost"
                                             color="secondary"
-                                            aria-label={`${done ? m.desktop_connections_imported() : m.desktop_connections_import()} ${browser}`}
+                                            aria-label={
+                                                done
+                                                    ? m.desktop_settings_browser_imported({ browser })
+                                                    : m.desktop_settings_browser_import({ browser })
+                                            }
                                             isDisabled={!bridge || pending !== null || done}
                                             isPending={pending === profile}
                                             onPress={() => {

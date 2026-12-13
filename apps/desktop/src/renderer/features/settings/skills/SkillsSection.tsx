@@ -35,7 +35,12 @@ export const SkillsSection = observer(function SkillsSection() {
     const system = entries('', 'system');
     const shown = entries(selectedId, selectedId ? 'project' : 'user');
     const options = [
-        { id: 'global', name: 'Global skills', count: entries('', 'user')?.length, project: undefined },
+        {
+            id: 'global',
+            name: m.desktop_settings_global_skills(),
+            count: entries('', 'user')?.length,
+            project: undefined,
+        },
         ...root.projects.map(item => ({
             id: item.id,
             name: item.name,

@@ -28,7 +28,9 @@ async function render(transport: Transport, settings = false) {
 }
 async function press(label: string) {
     await act(async () => {
-        const button = [...container.querySelectorAll('button')].find(item => item.textContent === label);
+        const button = [...container.querySelectorAll('button')].find(
+            item => (item.getAttribute('aria-label') ?? item.textContent) === label
+        );
         expect(button, label).toBeDefined();
         button!.click();
     });
@@ -69,7 +71,7 @@ it('keeps the settings row while checking rather than adding a loading block', a
     expect(badge()?.getAttribute('data-tone')).toBe('success');
 
     const disconnect = [...container.querySelectorAll('button')].find(
-        button => button.textContent === 'Disconnect GitHub App'
+        button => button.getAttribute('aria-label') === 'Disconnect GitHub App'
     );
     await act(async () => window.dispatchEvent(new Event('focus')));
     expect(badge()?.textContent).toBe('Checking connection');

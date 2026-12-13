@@ -7,7 +7,7 @@ import * as m from '@clowdy/i18n/messages';
 import { chatTitleAgent } from '@clowdy/protocol';
 import { useState } from 'react';
 
-import { displayError } from '../../../shared/i18nDaemon';
+import { displayError, i18nDaemon } from '../../../shared/i18nDaemon';
 import { useRootStore } from '../../../stores';
 import { isUsableProvider } from './providerView';
 
@@ -44,7 +44,7 @@ export function ChatTitlesRow({ agents, isDisabled }: { agents: readonly AgentIn
     // OpenCode, Pi and Hermes write with the model the person set up in them: where the message goes is theirs to know, so it is not said to stay here.
     const ownModel = selected?.chatTitles?.ownModel === true;
     // What a title costs, when the agent bills it (Copilot counts each as a premium request).
-    const cost = selected?.textNote;
+    const cost = selected?.textNote ? i18nDaemon(selected.textNote, selected.textNoteMessage) : undefined;
 
     async function choose(provider: string | null) {
         setSaving(true);
@@ -89,7 +89,7 @@ export function ChatTitlesRow({ agents, isDisabled }: { agents: readonly AgentIn
                 isDisabled={saving || isDisabled}
                 items={options}
                 selectedKey={selected ? (isUsableProvider(selected) ? selected.id : null) : FIRST_WORDS}
-                placeholder={selected ? `${selected.name} (unavailable)` : undefined}
+                placeholder={selected ? m.desktop_name_unavailable({ name: selected.name }) : undefined}
                 onSelectionChange={(key: unknown) => {
                     const choice = options.find(option => option.id === key);
 

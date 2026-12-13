@@ -2,6 +2,7 @@ import { Dialog } from '@clowdy/components/Modal';
 import { DialogLayout } from '@clowdy/components/modals';
 import { Spinner } from '@clowdy/components/Spinner';
 import { Text } from '@clowdy/components/Text';
+import * as m from '@clowdy/i18n/messages';
 import { useEffect, useMemo } from 'react';
 
 import { TerminalHost } from '../../terminal/TerminalHost';
@@ -65,7 +66,7 @@ export function OperationDialog({ name, title, running, isOpen, onOpenChange, ma
                             <TerminalHost session={terminal} onGone={() => terminals.forget(terminal)} />
                         ) : (
                             <Text variant="sm" color="secondary" wrap="anywhere" className={styles.updateLog}>
-                                {maintenance?.log || maintenance?.message || 'Starting operation'}
+                                {maintenance?.log || maintenance?.message || m.desktop_agent_starting()}
                             </Text>
                         )}
                         {maintenance?.state === 'failed' && maintenance.message && (terminal || maintenance.log) && (

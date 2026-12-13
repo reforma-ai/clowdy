@@ -10,7 +10,7 @@ import { commitMessageAgent, writesCommitMessages } from '@clowdy/protocol';
 import { observer } from 'mobx-react-lite';
 import { useEffect, useRef, useState } from 'react';
 
-import { displayError } from '../../shared/i18nDaemon';
+import { displayError, i18nDaemon } from '../../shared/i18nDaemon';
 import { useAgents, useRootStore } from '../../stores';
 import {
     currentPullRequestAttribution,
@@ -114,7 +114,7 @@ export const SourceControlPage = observer(function SourceControlPage() {
                                 <>
                                     {selected.textNote && (
                                         <Text variant="sm" color="secondary">
-                                            {selected.textNote}
+                                            {i18nDaemon(selected.textNote, selected.textNoteMessage)}
                                         </Text>
                                     )}
                                     {!writesCommitMessages(selected) && (
