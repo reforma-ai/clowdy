@@ -39,7 +39,7 @@ import type { BackendMachineController, BackendMachineView, SleepMode } from '@c
 import type { BackendConnection } from '../../../shared/backends';
 import type { ComputerInfo } from '../../../shared/bridge';
 
-const DESCRIPTION = 'Control this computer remotely and manage your machines';
+const DESCRIPTION = 'Control this computer remotely, or connect and run agents on other machines';
 const PLATFORM_ICONS = { darwin: Apple, linux: OsLinux, windows: OsWindows };
 const POLL_MS = 10_000;
 
