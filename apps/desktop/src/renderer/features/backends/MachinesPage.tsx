@@ -464,14 +464,6 @@ export const MachinesPage = observer(function MachinesPage() {
                 <SettingsLayout.Section
                     title={m.desktop_connections_remote_machines()}
                     description={m.desktop_connections_connect_to_another_computer_or_server_remotely()}
-                    action={
-                        hasMachines ? (
-                            <Button variant="filling" color="secondary" size="sm" onPress={() => connectOtherMachine()}>
-                                <Plus size={14} aria-hidden />
-                                {m.desktop_connections_connect_machine()}
-                            </Button>
-                        ) : undefined
-                    }
                 >
                     {remoteEnvironments.readFailed && sshEnvironments.length === 0 && (
                         <Text variant="xs" color="danger" role="alert">
@@ -657,6 +649,14 @@ export const MachinesPage = observer(function MachinesPage() {
                                     />
                                 ))}
                         </ul>
+                    )}
+                    {hasMachines && (
+                        <SettingsLayout.ListActions>
+                            <Button color="contrast" size="sm" onPress={() => connectOtherMachine()}>
+                                <Plus size={14} aria-hidden="true" />
+                                {m.desktop_connections_connect_machine()}
+                            </Button>
+                        </SettingsLayout.ListActions>
                     )}
                 </SettingsLayout.Section>
             )}
