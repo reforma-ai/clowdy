@@ -1,4 +1,5 @@
 import { Popover, PopoverScroll, PopoverTrigger } from '@clowdy/components/Popover';
+import * as m from '@clowdy/i18n/messages';
 import { LinkChain } from '@clowdy/icons/14';
 
 import { isInPickerPopover } from '../../shared/PickerPopover';
@@ -23,16 +24,32 @@ export function DependenciesProperty(props: DependencyListProps) {
         );
     }).length;
     const text =
-        ids.length === 0 ? 'Dependencies' : `${ids.length} ${ids.length === 1 ? 'dependency' : 'dependencies'}`;
-    const spoken = ids.length === 0 ? 'None' : open > 0 ? `${text}, ${open} open` : text;
+        ids.length === 0
+            ? m.desktop_workspace_dependencies()
+            : m.desktop_workspace_dependency_count({ count: ids.length });
+    const spoken =
+        ids.length === 0
+            ? m.desktop_workspace_none()
+            : open > 0
+              ? m.desktop_workspace_dependencies_open({ text, count: open })
+              : text;
 
     if (isReadOnly && ids.length === 0)
-        return <PropertyPill name="Dependencies" text={text} spoken={spoken} icon={<LinkChain />} isEmpty isStatic />;
+        return (
+            <PropertyPill
+                name={m.desktop_workspace_dependencies()}
+                text={text}
+                spoken={spoken}
+                icon={<LinkChain />}
+                isEmpty
+                isStatic
+            />
+        );
 
     return (
         <PopoverTrigger>
             <PropertyPill
-                name="Dependencies"
+                name={m.desktop_workspace_dependencies()}
                 text={text}
                 spoken={spoken}
                 icon={<LinkChain />}
@@ -42,7 +59,7 @@ export function DependenciesProperty(props: DependencyListProps) {
             <Popover
                 placement="bottom start"
                 spacing="xs"
-                aria-label="Dependencies"
+                aria-label={m.desktop_workspace_dependencies()}
                 className={styles.popover}
                 shouldCloseOnInteractOutside={element => !isInPickerPopover(element)}
             >

@@ -1,5 +1,6 @@
 import { Button } from '@clowdy/components/Button';
 import { Text } from '@clowdy/components/Text';
+import * as localizedMessages from '@clowdy/i18n/messages';
 
 import { openEffects } from '../openWith';
 import { GitHubAppConnection } from '../settings/github/GitHubAppConnection';
@@ -28,7 +29,7 @@ export function GitHubAccessActions({ details, transport }: { details: unknown; 
             </Text>
             {access.github === 'grant_required' && (
                 <Button size="sm" variant="bordered" onPress={() => openEffects.openUrl(access.installUrl)}>
-                    Grant repository access
+                    {localizedMessages.desktop_git_grant_repo_access()}
                 </Button>
             )}
         </>

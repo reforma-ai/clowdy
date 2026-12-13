@@ -27,9 +27,7 @@ describe('the words of a pull request site', () => {
     });
 
     it('name the row for a screen reader on its site', () => {
-        expect(pullRequestLabel(pr)).toBe(
-            'Open pull request 12 on GitHub: Open, Charge a weekend surcharge, 1 failed, 2 passed'
-        );
+        expect(pullRequestLabel(pr)).toBe('Open PR 12 on GitHub: Open, Charge a weekend surcharge, 1 failed, 2 passed');
         expect(pullRequestLabel(pr, 'gitlab')).toBe(
             'Open merge request 12 on GitLab: Open, Charge a weekend surcharge, 1 failed, 2 passed'
         );

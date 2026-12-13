@@ -4,6 +4,7 @@ import { OverlayTriggerStateContext, Popover, PopoverScroll, PopoverTrigger } fr
 import { Show } from '@clowdy/components/Show';
 import { Badge } from '@clowdy/components/Tag';
 import { Text } from '@clowdy/components/Text';
+import * as m from '@clowdy/i18n/messages';
 import { use, useEffect, useRef, useState } from 'react';
 
 import { perform } from '../features/chats/commands';
@@ -240,10 +241,10 @@ function ProviderUsage({ agent, now, onOpenProviders, isRefreshing, onRefresh }:
             {isSignedOut && (
                 <div className={styles.note}>
                     <Text variant="sm" color="secondary">
-                        Sign in to see your limits
+                        {m.desktop_settings_provider_usage_sign_in()}
                     </Text>
                     <Button variant="bordered" size="xs" onPress={onOpenProviders}>
-                        Open Providers
+                        {m.desktop_settings_usage_open_providers()}
                     </Button>
                 </div>
             )}
@@ -300,7 +301,7 @@ function UsageBadges({ providers }: { providers: readonly AgentInfo[] }) {
             className={styles.group}
             data-compact={providers.length >= 4 || undefined}
             role="group"
-            aria-label="Plan usage of the providers"
+            aria-label={m.desktop_settings_copy_plan_usage_of_the_providers()}
         >
             <For each={providers}>
                 {agent => (

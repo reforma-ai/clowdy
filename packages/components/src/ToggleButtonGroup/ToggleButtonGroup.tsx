@@ -83,6 +83,7 @@ export function ToggleButtonGroup(props: ToggleButtonGroupProps) {
                 className={cn(styles.group, className, { 'w-full': fullWidth })}
                 data-variant={variant}
                 data-size={size}
+                data-full-width={fullWidth || undefined}
                 data-active={isActive || undefined}
                 data-placeholder-selected={isPlaceholderSelected || undefined}
             >

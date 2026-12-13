@@ -1,3 +1,4 @@
+import * as m from '@clowdy/i18n/messages';
 import { Trash } from '@clowdy/icons/14';
 
 import { openRemoveWorktree } from './RemoveWorktreeDialog';
@@ -10,7 +11,7 @@ export function worktreeMenuExtras(target: WorktreeTarget): OpenMenuExtra[] {
     return [
         {
             id: 'remove-worktree',
-            label: 'Remove worktree…',
+            label: m.desktop_workspace_remove_worktree(),
             icon: <Trash />,
             isDanger: true,
             run: () => void openRemoveWorktree(target),

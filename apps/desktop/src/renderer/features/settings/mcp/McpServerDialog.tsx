@@ -8,6 +8,7 @@ import { DialogLayout } from '@clowdy/components/modals';
 import { Select } from '@clowdy/components/Select';
 import { Text } from '@clowdy/components/Text';
 import { Textarea } from '@clowdy/components/Textarea';
+import * as m from '@clowdy/i18n/messages';
 import { ChevronDown } from '@clowdy/icons/8';
 import { type McpServerEntry, type McpServerInput, type McpTransport, mcpServerInputSchema } from '@clowdy/protocol';
 import { useState } from 'react';
@@ -17,7 +18,12 @@ import { bearerAuthorization, isAuthorizationHeader } from './bearerAuthorizatio
 import styles from './McpServerDialog.module.css';
 
 const TRANSPORTS: readonly { id: McpTransport; label: string }[] = [
-    { id: 'stdio', label: 'Stdio (local process)' },
+    {
+        id: 'stdio',
+        get label() {
+            return m.desktop_settings_mcp_stdio();
+        },
+    },
     { id: 'http', label: 'Streamable HTTP' },
     { id: 'sse', label: 'SSE' },
 ];
@@ -51,14 +57,17 @@ function parseKeyValueLines(raw: string, mode: 'env' | 'headers'): { values?: Re
         const splitAt = mode === 'env' ? eq : colon >= 0 && (eq < 0 || colon < eq) ? colon : eq;
         if (splitAt <= 0) {
             return {
-                error: mode === 'env' ? 'Write environment variables as KEY=VALUE' : 'Write headers as Header: Value',
+                error: mode === 'env' ? m.desktop_settings_mcp_format_env() : m.desktop_settings_mcp_format_headers(),
             };
         }
         const key = trimmed.slice(0, splitAt).trim();
         const value = trimmed.slice(splitAt + 1).trimStart();
         if (!key) {
             return {
-                error: mode === 'env' ? 'Environment variable name cannot be empty' : 'Header name cannot be empty',
+                error:
+                    mode === 'env'
+                        ? m.desktop_settings_mcp_missing_env_name()
+                        : m.desktop_settings_mcp_missing_header_name(),
             };
         }
         values[key] = value;
@@ -86,13 +95,13 @@ export function McpServerForm({ server, projectName, onSave }: McpServerFormProp
     const [submitError, setSubmitError] = useState('');
 
     const token = httpFields.bearerToken.trim();
-    const tokenError = /\s/.test(token) ? 'Enter the token without spaces or a Bearer prefix' : undefined;
+    const tokenError = /\s/.test(token) ? m.desktop_settings_mcp_token_spaces() : undefined;
     const parsedHeaders = parseKeyValueLines(httpFields.headersText, 'headers');
     const headers = parsedHeaders.values ?? {};
     const headersError =
         parsedHeaders.error ??
         (token && Object.keys(headers).some(isAuthorizationHeader)
-            ? 'Use either the Bearer token field or an Authorization header'
+            ? m.desktop_settings_mcp_token_or_header()
             : undefined);
     const authorizationError = tokenError ?? headersError;
     const hasSavedHeaders = Object.keys(server?.headers ?? {}).length > 0;
@@ -100,7 +109,7 @@ export function McpServerForm({ server, projectName, onSave }: McpServerFormProp
     const buildCandidate = (): { input?: McpServerInput; error?: string } => {
         if (transport === 'stdio') {
             const parsedArgs = argsText.trim() ? parseCommandLine(argsText) : [];
-            if (parsedArgs === undefined) return { error: 'Close the quotation mark in arguments' };
+            if (parsedArgs === undefined) return { error: m.desktop_settings_mcp_close_quotes() };
             const parsedEnv = parseKeyValueLines(envText, 'env');
             if (parsedEnv.error) return { error: parsedEnv.error };
             const input: McpServerInput = {
@@ -114,7 +123,7 @@ export function McpServerForm({ server, projectName, onSave }: McpServerFormProp
             };
             const validated = mcpServerInputSchema.safeParse(input);
             if (!validated.success) {
-                return { error: validated.error.issues[0]?.message ?? 'Invalid MCP server configuration' };
+                return { error: validated.error.issues[0]?.message ?? m.desktop_settings_mcp_invalid() };
             }
             return { input: validated.data };
         }
@@ -130,7 +139,7 @@ export function McpServerForm({ server, projectName, onSave }: McpServerFormProp
         };
         const validated = mcpServerInputSchema.safeParse(input);
         if (!validated.success) {
-            return { error: validated.error.issues[0]?.message ?? 'Invalid MCP server configuration' };
+            return { error: validated.error.issues[0]?.message ?? m.desktop_settings_mcp_invalid() };
         }
         return { input: validated.data };
     };
@@ -141,11 +150,11 @@ export function McpServerForm({ server, projectName, onSave }: McpServerFormProp
     const nameError = nameCheck && !nameCheck.success ? nameCheck.error.issues[0]?.message : undefined;
     const description = server
         ? projectName
-            ? `Changes apply to new sessions in ${projectName}`
-            : 'Changes apply to new agent sessions'
+            ? m.desktop_settings_mcp_edit_project_desc({ name: projectName })
+            : m.desktop_settings_mcp_edit_global_desc()
         : projectName
-          ? `Available to sessions in ${projectName}`
-          : 'Available to all agent sessions';
+          ? m.desktop_settings_mcp_add_project_desc({ name: projectName })
+          : m.desktop_settings_mcp_add_global_desc();
 
     const submit = async () => {
         if (pending || !candidate.input) return;
@@ -155,26 +164,26 @@ export function McpServerForm({ server, projectName, onSave }: McpServerFormProp
             await onSave(candidate.input);
             modal.cancel();
         } catch (error) {
-            setSubmitError(error instanceof Error ? error.message : 'Could not save MCP server');
+            setSubmitError(error instanceof Error ? error.message : m.desktop_settings_mcp_save_failed());
             setPending(false);
         }
     };
 
     return (
         <DialogLayout
-            title={server ? 'Edit MCP server' : 'Add MCP server'}
+            title={server ? m.desktop_settings_mcp_edit() : m.desktop_settings_mcp_add()}
             description={description}
             onSubmit={() => void submit()}
             actions={
                 <Button type="submit" color="contrast" isDisabled={!candidate.input} isPending={pending}>
-                    {server ? 'Save' : 'Add server'}
+                    {server ? m.common_save() : m.desktop_settings_mcp_add_button()}
                 </Button>
             }
         >
             <FormField layout="vertical" isInvalid={Boolean(nameError)}>
-                <FormField.Label>Name</FormField.Label>
+                <FormField.Label>{m.desktop_settings_copy_name()}</FormField.Label>
                 <Input
-                    aria-label="Name"
+                    aria-label={m.desktop_settings_copy_name()}
                     type="text"
                     value={name}
                     onChange={setName}
@@ -186,9 +195,9 @@ export function McpServerForm({ server, projectName, onSave }: McpServerFormProp
             </FormField>
 
             <FormField layout="vertical">
-                <FormField.Label>Transport</FormField.Label>
+                <FormField.Label>{m.desktop_settings_copy_transport()}</FormField.Label>
                 <Select
-                    aria-label="Transport"
+                    aria-label={m.desktop_settings_copy_transport()}
                     items={TRANSPORTS}
                     selectedKey={transport}
                     onSelectionChange={(key: unknown) => typeof key === 'string' && setTransport(key as McpTransport)}
@@ -200,9 +209,9 @@ export function McpServerForm({ server, projectName, onSave }: McpServerFormProp
             {transport === 'stdio' ? (
                 <>
                     <FormField layout="vertical">
-                        <FormField.Label>Command</FormField.Label>
+                        <FormField.Label>{m.desktop_settings_copy_command()}</FormField.Label>
                         <Input
-                            aria-label="Command"
+                            aria-label={m.desktop_settings_copy_command()}
                             type="text"
                             value={command}
                             onChange={setCommand}
@@ -211,9 +220,9 @@ export function McpServerForm({ server, projectName, onSave }: McpServerFormProp
                         />
                     </FormField>
                     <FormField layout="vertical">
-                        <FormField.Label>Arguments</FormField.Label>
+                        <FormField.Label>{m.desktop_settings_copy_arguments()}</FormField.Label>
                         <Input
-                            aria-label="Arguments"
+                            aria-label={m.desktop_settings_copy_arguments()}
                             type="text"
                             value={argsText}
                             onChange={setArgsText}
@@ -221,9 +230,9 @@ export function McpServerForm({ server, projectName, onSave }: McpServerFormProp
                         />
                     </FormField>
                     <FormField layout="vertical">
-                        <FormField.Label>Environment variables</FormField.Label>
+                        <FormField.Label>{m.desktop_settings_copy_environment_variables()}</FormField.Label>
                         <Textarea
-                            aria-label="Environment variables"
+                            aria-label={m.desktop_settings_copy_environment_variables()}
                             value={envText}
                             onChange={setEnvText}
                             rows={3}
@@ -261,16 +270,16 @@ export function McpServerForm({ server, projectName, onSave }: McpServerFormProp
                                             aria-hidden
                                         />
                                         {hasSavedHeaders
-                                            ? 'Edit headers or authorization'
-                                            : 'Add headers or authorization'}
+                                            ? m.desktop_settings_mcp_edit_auth()
+                                            : m.desktop_settings_mcp_add_auth()}
                                     </Button>
                                 </CollapsibleTrigger>
                                 {state.isExpanded ? (
                                     <CollapsibleContent className={styles.authorizationFields}>
                                         <FormField layout="vertical" isInvalid={Boolean(tokenError)}>
-                                            <FormField.Label>Bearer token</FormField.Label>
+                                            <FormField.Label>{m.desktop_settings_copy_bearer_token()}</FormField.Label>
                                             <PasswordInput
-                                                aria-label="Bearer token"
+                                                aria-label={m.desktop_settings_copy_bearer_token()}
                                                 autoComplete="off"
                                                 value={httpFields.bearerToken}
                                                 onChange={bearerToken =>
@@ -280,9 +289,9 @@ export function McpServerForm({ server, projectName, onSave }: McpServerFormProp
                                             <FormField.Error>{tokenError}</FormField.Error>
                                         </FormField>
                                         <FormField layout="vertical" isInvalid={Boolean(headersError)}>
-                                            <FormField.Label>Headers</FormField.Label>
+                                            <FormField.Label>{m.desktop_settings_copy_headers()}</FormField.Label>
                                             <Textarea
-                                                aria-label="Headers"
+                                                aria-label={m.desktop_settings_copy_headers()}
                                                 value={httpFields.headersText}
                                                 onChange={headersText =>
                                                     setHttpFields(fields => ({ ...fields, headersText }))

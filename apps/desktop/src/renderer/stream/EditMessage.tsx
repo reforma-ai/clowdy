@@ -1,5 +1,6 @@
 import { Button } from '@clowdy/components/Button';
 import { Text } from '@clowdy/components/Text';
+import * as m from '@clowdy/i18n/messages';
 import { Close, EditPen } from '@clowdy/icons/14';
 
 import styles from './EditMessage.module.css';
@@ -22,11 +23,17 @@ export interface EditMessageProps {
  */
 export function EditMessage({ turn, onCancel, children }: EditMessageProps) {
     return (
-        <div className={styles.root} role="group" aria-label="Editing message" data-turn={turn} data-message-id={turn}>
+        <div
+            className={styles.root}
+            role="group"
+            aria-label={m.desktop_conversation_editing_message()}
+            data-turn={turn}
+            data-message-id={turn}
+        >
             <div className={styles.cap}>
                 <EditPen aria-hidden className={styles.icon} />
                 <Text variant="xs" className={styles.title}>
-                    Editing message
+                    {m.desktop_conversation_editing_message()}
                 </Text>
                 <Button
                     size="xs"
@@ -34,8 +41,8 @@ export function EditMessage({ turn, onCancel, children }: EditMessageProps) {
                     color="secondary"
                     iconOnly
                     className={styles.close}
-                    aria-label="Stop editing"
-                    tooltip="Stop editing"
+                    aria-label={m.desktop_conversation_stop_editing()}
+                    tooltip={m.desktop_conversation_stop_editing()}
                     tooltipPlacement="bottom"
                     onPress={onCancel}
                 >

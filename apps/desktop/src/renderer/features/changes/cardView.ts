@@ -1,3 +1,5 @@
+import * as m from '@clowdy/i18n/messages';
+
 import type { GitChangedFile, GitFileSides } from '@clowdy/protocol';
 import type { SidesEntry } from './fileSides';
 
@@ -18,7 +20,9 @@ export type CardBody =
 
 /** The words of the body's states, kept in one place so the card and its tests say the same thing. */
 export const CARD_TEXT = {
-    binary: 'Binary file',
+    get binary() {
+        return m.common_binary_file();
+    },
     tooLarge: 'Too large to show',
     error: "Couldn't read this file",
     emptyFile: 'Empty file',

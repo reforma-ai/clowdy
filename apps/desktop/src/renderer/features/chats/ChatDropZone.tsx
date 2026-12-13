@@ -1,5 +1,6 @@
 import { FileDropOverlay } from '@clowdy/components/FileDropOverlay';
 import { useFileDrag, useFilePaste } from '@clowdy/components/hooks';
+import * as m from '@clowdy/i18n/messages';
 import { type DragEvent, type ReactNode, useState } from 'react';
 
 import styles from './ChatDropZone.module.css';
@@ -67,7 +68,7 @@ export function ChatDropZone({ onFiles, onPasteFiles = onFiles, disabled = false
             onPaste={paste.onPaste}
         >
             {children}
-            <FileDropOverlay open={over} label="Drop files to attach them to the message" />
+            <FileDropOverlay open={over} label={m.desktop_conversation_drop_files_to_attach_them_to_the_message()} />
         </div>
     );
 }

@@ -1,6 +1,7 @@
 import { Attachments, PreviewableAttachment } from '@clowdy/components/Attachment';
 import { Button } from '@clowdy/components/Button';
 import { Text } from '@clowdy/components/Text';
+import * as localizedMessages from '@clowdy/i18n/messages';
 
 import { draftOf, messageOf, useDraftRevision } from './composerDrafts';
 import { useDraftFiles } from './composerFiles';
@@ -30,7 +31,7 @@ export function CancelledAnswerDraft({
     return (
         <div>
             <Text variant="sm" color="secondary">
-                Unsent answer
+                {localizedMessages.desktop_answer_draft_unsent()}
             </Text>
             {text && <div style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{text}</div>}
             {files.length > 0 && (
@@ -52,7 +53,7 @@ export function CancelledAnswerDraft({
                 </Attachments>
             )}
             <Button size="sm" variant="filling" isDisabled={occupied} onPress={() => restore(key)}>
-                Use answer draft
+                {localizedMessages.desktop_answer_draft_use()}
             </Button>
         </div>
     );

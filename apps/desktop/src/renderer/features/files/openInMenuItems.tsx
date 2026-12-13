@@ -1,3 +1,4 @@
+import * as m from '@clowdy/i18n/messages';
 import { Copy, Follow } from '@clowdy/icons/14';
 
 import {
@@ -31,8 +32,12 @@ export interface OpenInMenuInput {
 
 /** What each copy of the path is called in the submenu that holds them, where the word Copy is already said by the submenu. */
 const COPY_LABELS: Partial<Record<OpenAction['id'], string>> = {
-    copyPath: 'Absolute path',
-    copyRelative: 'Relative path',
+    get copyPath() {
+        return m.desktop_workspace_absolute_path();
+    },
+    get copyRelative() {
+        return m.desktop_workspace_relative_path();
+    },
 };
 
 /**
@@ -81,7 +86,7 @@ export function openInMenuItems({
                 ? [
                       {
                           id: 'copy-path',
-                          label: 'Copy path',
+                          label: m.desktop_workspace_copy_path(),
                           icon: <Copy aria-hidden="true" />,
                           onAction: () => undefined,
                           children: copying,
@@ -92,7 +97,7 @@ export function openInMenuItems({
                 ? [
                       {
                           id: 'open-in',
-                          label: 'Open in…',
+                          label: m.desktop_workspace_open_in_prompt(),
                           icon: <Follow aria-hidden="true" />,
                           onAction: () => undefined,
                           children: outside,

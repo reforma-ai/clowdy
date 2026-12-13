@@ -1,3 +1,5 @@
+import { formatDateTime, formatRelativeTime } from '@clowdy/i18n';
+import * as m from '@clowdy/i18n/messages';
 import { isClosedCategory, isTerminalRunStatus } from '@clowdy/protocol';
 
 import { UNASSIGNED_ID } from './taskAssignees';
@@ -233,11 +235,17 @@ export function blockingOptions(tasks: readonly Task[], task: Pick<Task, 'id'>):
  */
 export function dependencyState(category: TaskStatusCategory | undefined): {
     resolved: boolean;
-    label: 'Done' | 'Canceled' | 'Not done';
+    label: string;
 } {
-    if (category === undefined || !isClosedCategory(category)) return { resolved: false, label: 'Not done' };
+    if (category === undefined || !isClosedCategory(category))
+        return {
+            resolved: false,
+            get label() {
+                return m.desktop_workspace_not_done_text();
+            },
+        };
 
-    return { resolved: true, label: category === 'canceled' ? 'Canceled' : 'Done' };
+    return { resolved: true, label: category === 'canceled' ? 'Canceled' : m.desktop_conversation_done() };
 }
 
 /** The dependency list with `id` taken out when it is there and added at the end when it is not. `task.update` replaces the whole list, so this is what to send. */
@@ -285,21 +293,35 @@ export interface Activity {
     run?: Run;
 }
 
-const FINISHED_TEXT: Record<string, string> = {
-    succeeded: 'finished',
-    failed: 'failed',
-    cancelled: 'was cancelled',
-    interrupted: 'was interrupted',
+const FINISHED_TEXT = {
+    succeeded: m.desktop_task_activity_agent_finished,
+    failed: m.desktop_task_activity_agent_failed,
+    cancelled: m.desktop_task_activity_agent_cancelled,
+    interrupted: m.desktop_task_activity_agent_interrupted,
 };
+
+function finishedMessage(run: Run, nameOf: RunNamer): string | undefined {
+    switch (run.status) {
+        case 'succeeded':
+        case 'failed':
+        case 'cancelled':
+        case 'interrupted':
+            return FINISHED_TEXT[run.status]({ name: nameOf(run) });
+        default:
+            return undefined;
+    }
+}
 
 function createdText(actor: Actor, creator: Run | undefined, nameOf: RunNamer): string {
     switch (actor.kind) {
         case 'user':
-            return 'You created the task';
+            return m.desktop_workspace_you_created_the_task_text();
         case 'run':
-            return `${creator ? nameOf(creator) : 'An agent'} created the task`;
+            return creator
+                ? m.desktop_task_activity_agent_created({ name: nameOf(creator) })
+                : m.desktop_task_activity_unknown_agent_created();
         case 'provider':
-            return `Imported from ${providerName(actor.provider)}`;
+            return m.desktop_task_activity_imported({ name: providerName(actor.provider) });
     }
 }
 
@@ -324,25 +346,31 @@ export function taskActivity(
     });
 
     if (task.updatedAt - task.createdAt > 1000)
-        activity.push({ id: 'updated', at: task.updatedAt, text: 'Task updated' });
+        activity.push({ id: 'updated', at: task.updatedAt, text: m.desktop_task_updated() });
 
     for (const run of taskRuns) {
         if (run.startedAt === undefined) {
             activity.push({
                 id: `${run.id}:queued`,
                 at: run.createdAt,
-                text: `${nameOf(run)} is waiting to start`,
+                text: m.desktop_task_activity_agent_waiting({ name: nameOf(run) }),
                 run,
             });
         } else {
-            activity.push({ id: `${run.id}:started`, at: run.startedAt, text: `${nameOf(run)} started working`, run });
+            activity.push({
+                id: `${run.id}:started`,
+                at: run.startedAt,
+                text: m.desktop_task_activity_agent_started({ name: nameOf(run) }),
+                run,
+            });
         }
 
-        if (run.finishedAt !== undefined && FINISHED_TEXT[run.status]) {
+        const finished = run.finishedAt !== undefined ? finishedMessage(run, nameOf) : undefined;
+        if (run.finishedAt !== undefined && finished !== undefined) {
             activity.push({
                 id: `${run.id}:finished`,
                 at: run.finishedAt,
-                text: `${nameOf(run)} ${FINISHED_TEXT[run.status]}`,
+                text: finished,
                 detail: run.error ?? run.result,
                 run,
             });
@@ -352,24 +380,23 @@ export function taskActivity(
     return activity.sort((a, b) => b.at - a.at).slice(0, limit);
 }
 
-const relative = new Intl.RelativeTimeFormat('en', { numeric: 'auto' });
-const calendar = new Intl.DateTimeFormat('en', { month: 'short', day: 'numeric' });
-
 /** `just now`, `2 minutes ago`, `yesterday`, then the date once it is a week old. */
 export function formatAgo(at: number, now: number): string {
     const minutes = Math.round((now - at) / 60_000);
 
-    if (minutes < 1) return 'just now';
+    if (minutes < 1) return m.desktop_workspace_just_now();
 
-    if (minutes < 60) return relative.format(-minutes, 'minute');
+    if (minutes < 60) return formatRelativeTime(-minutes, 'minute', { numeric: 'auto' });
 
     const hours = Math.round(minutes / 60);
 
-    if (hours < 24) return relative.format(-hours, 'hour');
+    if (hours < 24) return formatRelativeTime(-hours, 'hour', { numeric: 'auto' });
 
     const days = Math.round(hours / 24);
 
-    return days < 7 ? relative.format(-days, 'day') : calendar.format(at);
+    return days < 7
+        ? formatRelativeTime(-days, 'day', { numeric: 'auto' })
+        : formatDateTime(at, { month: 'short', day: 'numeric' });
 }
 
 /* --------------------------------- Results --------------------------------- */
@@ -405,10 +432,25 @@ function artifactRow(artifact: Artifact): ResultRow {
 
         row.verdict =
             exitCode === undefined
-                ? { label: 'Waiting', tone: 'warning' }
+                ? {
+                      get label() {
+                          return m.desktop_status_waiting();
+                      },
+                      tone: 'warning',
+                  }
                 : exitCode === 0
-                  ? { label: 'Passed', tone: 'success' }
-                  : { label: 'Failed', tone: 'danger' };
+                  ? {
+                        get label() {
+                            return m.desktop_workspace_passed_text();
+                        },
+                        tone: 'success',
+                    }
+                  : {
+                        get label() {
+                            return m.desktop_status_failed();
+                        },
+                        tone: 'danger',
+                    };
     } else if (kind === 'doc') {
         row.docPath = text(ref.path);
     } else {
@@ -429,8 +471,15 @@ export function resultRows(artifacts: readonly Artifact[], { expectChecks }: { e
         rows.push({
             id: 'checks-waiting',
             kind: 'check',
-            title: 'Checks',
-            verdict: { label: 'Waiting', tone: 'warning' },
+            get title() {
+                return m.desktop_workspace_checks_text();
+            },
+            verdict: {
+                get label() {
+                    return m.desktop_status_waiting();
+                },
+                tone: 'warning',
+            },
         });
     }
 

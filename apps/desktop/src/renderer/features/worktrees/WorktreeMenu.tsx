@@ -1,6 +1,7 @@
 import { For } from '@clowdy/components/For';
 import { Menu, MenuItem, MenuSeparator, SubmenuTrigger } from '@clowdy/components/List';
 import { Popover, PopoverScroll } from '@clowdy/components/Popover';
+import * as m from '@clowdy/i18n/messages';
 import { ChevronRight } from '@clowdy/icons/8';
 import { Archive, Follow, NewChat, Trash } from '@clowdy/icons/14';
 
@@ -97,14 +98,14 @@ export function WorktreeMenu({
 
     return (
         <PopoverScroll>
-            <Menu aria-label={`Actions for ${label}`} size="sm" onAction={key => run(String(key))}>
+            <Menu aria-label={m.desktop_actions_named({ name: label })} size="sm" onAction={key => run(String(key))}>
                 <MenuItem
                     id={NEW_CHAT}
                     icon={<NewChat aria-hidden="true" />}
-                    textValue="New chat"
+                    textValue={m.desktop_workspace_new_chat()}
                     isDisabled={worktree.missing}
                 >
-                    New chat
+                    {m.desktop_workspace_new_chat()}
                 </MenuItem>
                 {copy && (
                     <MenuItem id={copy.id} icon={actionIcon(copy)} textValue={copy.label}>
@@ -117,14 +118,18 @@ export function WorktreeMenu({
                         <MenuItem
                             id={OPEN_IN}
                             icon={<Follow aria-hidden="true" />}
-                            textValue="Open in…"
+                            textValue={m.desktop_workspace_open_in_prompt()}
                             isDisabled={outside.every(action => action.isDisabled)}
                             endAffix={<ChevronRight />}
                         >
-                            Open in…
+                            {m.desktop_workspace_open_in_prompt()}
                         </MenuItem>
                         <Popover spacing="xs">
-                            <Menu aria-label="Open in" size="sm" onAction={key => run(String(key))}>
+                            <Menu
+                                aria-label={m.desktop_workspace_open_in()}
+                                size="sm"
+                                onAction={key => run(String(key))}
+                            >
                                 <For each={outside}>{item}</For>
                             </Menu>
                         </Popover>
@@ -133,7 +138,11 @@ export function WorktreeMenu({
                 {hasArchivedChats && (
                     <>
                         <MenuSeparator />
-                        <MenuItem id={ARCHIVE} icon={<Archive aria-hidden="true" />} text="Archived chats" />
+                        <MenuItem
+                            id={ARCHIVE}
+                            icon={<Archive aria-hidden="true" />}
+                            text={m.desktop_settings_copy_archived_chats()}
+                        />
                     </>
                 )}
                 {!worktree.main && (
@@ -142,13 +151,15 @@ export function WorktreeMenu({
                         <MenuItem
                             id={REMOVE}
                             icon={<Trash aria-hidden="true" />}
-                            textValue={worktree.missing ? 'Remove record' : 'Remove'}
+                            textValue={worktree.missing ? m.desktop_workspace_remove_record() : m.common_remove()}
                             isDanger
                             isDisabled={hint !== undefined}
                             stacked={hint !== undefined}
                             description={hint}
                         >
-                            {worktree.missing ? 'Remove record…' : 'Remove…'}
+                            {worktree.missing
+                                ? m.desktop_workspace_remove_record_action()
+                                : m.desktop_workspace_remove()}
                         </MenuItem>
                     </>
                 )}

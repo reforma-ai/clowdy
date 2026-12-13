@@ -4,6 +4,7 @@ import { Chip } from '@clowdy/components/Chip';
 import { CopyButton, copyWithFeedback } from '@clowdy/components/CopyButton';
 import { SettingsLayout } from '@clowdy/components/SettingsLayout';
 import { Text } from '@clowdy/components/Text';
+import * as m from '@clowdy/i18n/messages';
 import { Github } from '@clowdy/icons/logo';
 import { useCallback, useEffect, useRef, useState } from 'react';
 
@@ -85,17 +86,25 @@ export function GitHubAppConnection({
                     onPress={() => void send(() => transport.startGitHubAppAuthorization())}
                 >
                     {!connecting && <Github size={14} aria-hidden="true" />}
-                    Connect GitHub App
+                    {m.desktop_settings_github_app_connect()}
                 </Button>
             )}
             {status.connected && (
                 <>
-                    <Button size={settings ? 'sm' : 'xs'} variant="bordered" href={status.installUrl}>
-                        Manage repository access
+                    <Button
+                        size={settings ? 'sm' : 'xs'}
+                        variant="bordered"
+                        href={status.installUrl}
+                        aria-label={m.desktop_settings_github_app_access()}
+                    >
+                        {settings
+                            ? m.desktop_settings_github_app_access_short()
+                            : m.desktop_settings_github_app_access()}
                     </Button>
                     <Button
                         size={settings ? 'sm' : 'xs'}
                         variant={settings ? 'bordered' : 'ghost'}
+                        aria-label={m.desktop_settings_github_app_disconnect()}
                         isPending={pending}
                         onPress={() =>
                             void send(async () => {
@@ -103,7 +112,9 @@ export function GitHubAppConnection({
                             })
                         }
                     >
-                        Disconnect GitHub App
+                        {settings
+                            ? m.desktop_settings_github_app_disconnect_short()
+                            : m.desktop_settings_github_app_disconnect()}
                     </Button>
                 </>
             )}
@@ -114,7 +125,7 @@ export function GitHubAppConnection({
         <Box gap="sm">
             {!settings && !status && !error && (
                 <Text role="status" variant="sm">
-                    Checking GitHub App connection…
+                    {m.desktop_settings_github_app_checking()}
                 </Text>
             )}
             {error && (
@@ -125,10 +136,10 @@ export function GitHubAppConnection({
             {status?.failure && (
                 <Text role="alert" color="warning" variant="sm">
                     {status.failure === 'expired'
-                        ? 'The authorization code expired — connect again'
+                        ? m.desktop_settings_github_app_expired()
                         : status.failure === 'denied'
-                          ? 'GitHub authorization was declined — connect again to retry'
-                          : 'GitHub could not be reached — try connecting again'}
+                          ? m.desktop_settings_github_app_denied()
+                          : m.desktop_settings_github_app_unreachable()}
                 </Text>
             )}
             {status && (
@@ -140,16 +151,16 @@ export function GitHubAppConnection({
                             weight={status.connected ? 'medium' : undefined}
                         >
                             {status.connected
-                                ? 'GitHub App connected'
+                                ? m.desktop_settings_github_app_connected()
                                 : compact
-                                  ? 'Connect the GitHub App to reach this repository'
-                                  : 'Not connected'}
+                                  ? m.desktop_settings_github_app_repo_hint()
+                                  : m.desktop_settings_github_app_disconnected()}
                         </Text>
                     )}
                     {status.authorization ? (
                         <Box gap="sm">
                             <Text variant="xs" color="secondary">
-                                Enter this code on GitHub to authorize Clowdy
+                                {m.desktop_settings_github_app_enter_code()}
                             </Text>
                             <Box direction="row" gap="sm" align="center">
                                 <Text variant="code" select="text">
@@ -159,7 +170,7 @@ export function GitHubAppConnection({
                                     value={status.authorization.userCode}
                                     size="xs"
                                     variant="filling"
-                                    aria-label="Copy code"
+                                    aria-label={m.desktop_settings_github_app_copy_code()}
                                 />
                             </Box>
                             <Box direction="row" gap="sm" wrap>
@@ -172,7 +183,9 @@ export function GitHubAppConnection({
                                             copyWithFeedback(status.authorization.userCode, () => {});
                                     }}
                                 >
-                                    {compact ? 'Open GitHub' : 'Open GitHub authorization'}
+                                    {compact
+                                        ? m.desktop_settings_github_app_open()
+                                        : m.desktop_settings_github_app_open_auth()}
                                 </Button>
                                 <Button
                                     size={settings ? 'sm' : 'xs'}
@@ -180,7 +193,7 @@ export function GitHubAppConnection({
                                     isPending={pending}
                                     onPress={() => void send(() => transport.cancelGitHubAppAuthorization())}
                                 >
-                                    {compact ? 'Cancel' : 'Cancel authorization'}
+                                    {compact ? m.common_cancel() : m.desktop_settings_github_app_cancel_auth()}
                                 </Button>
                             </Box>
                         </Box>
@@ -191,7 +204,7 @@ export function GitHubAppConnection({
             )}
             {error && (
                 <Button size="sm" variant="bordered" isDisabled={pending} onPress={() => void refresh()}>
-                    Try again
+                    {m.desktop_try_again()}
                 </Button>
             )}
         </Box>
@@ -209,18 +222,18 @@ export function GitHubAppConnection({
                             role="status"
                         >
                             {checking
-                                ? 'Checking connection'
+                                ? m.desktop_settings_github_app_checking_short()
                                 : error
-                                  ? 'Check failed'
+                                  ? m.desktop_settings_github_app_check_failed()
                                   : status?.connected
-                                    ? 'Connected'
+                                    ? m.desktop_settings_github_app_connected_short()
                                     : status?.authorizing || status?.authorization
-                                      ? 'Authorizing'
-                                      : 'Not connected'}
+                                      ? m.desktop_settings_github_app_authorizing()
+                                      : m.desktop_settings_github_app_disconnected()}
                         </Chip>
                     </Box>
                 }
-                description="An alternative to GitHub CLI with access limited to selected repositories"
+                description={m.desktop_settings_github_app_desc()}
             >
                 {actions}
             </SettingsLayout.Row>

@@ -158,7 +158,10 @@ describe('delegation settings', () => {
             ]);
             expect(button('Configure Research')).toBeUndefined();
         });
-        await press(button('Restore default roles'));
+        const restore = button('Restore default roles');
+        expect(restore.getAttribute('data-variant')).toBe('filling');
+        expect(restore.parentElement).toBe(button('Add custom role').parentElement);
+        await press(restore);
         await vi.waitFor(async () => {
             const settings = (await transport.getRootSnapshot()).delegation;
             expect(settings?.removedBuiltinRoles).toEqual([]);
@@ -322,10 +325,10 @@ describe('delegation settings', () => {
         expect(section.textContent).toContain('Clowdy’s own server always stays');
         expect(section.textContent).toContain('only the servers in your user config.toml');
         // Everything is loaded until a switch is turned off.
-        expect(contextBox('Include skill list').checked).toBe(true);
+        expect(contextBox('Include Skills list').checked).toBe(true);
         expect(contextBox('Load optional MCP servers').checked).toBe(true);
 
-        await act(async () => contextBox('Include skill list').click());
+        await act(async () => contextBox('Include Skills list').click());
         await act(async () => contextBox('Load optional MCP servers').click());
         await saveRole();
         await vi.waitFor(async () =>
@@ -335,7 +338,7 @@ describe('delegation settings', () => {
 
         // Turning each back on saves no policy.
         await press(button('Configure Research'));
-        await act(async () => contextBox('Include skill list').click());
+        await act(async () => contextBox('Include Skills list').click());
         await act(async () => contextBox('Load optional MCP servers').click());
         await saveRole();
         await vi.waitFor(async () => expect((await research())?.contextPolicy).toBeUndefined());
@@ -346,7 +349,7 @@ describe('delegation settings', () => {
             (await transport.getRootSnapshot()).delegation?.profiles?.find(profile => profile.id === 'review');
         await press(button('Configure Review'));
         const section = document.querySelector('[role="group"][aria-label="Agent context"]')!;
-        expect(contextBox('Include skill list').checked).toBe(false);
+        expect(contextBox('Include Skills list').checked).toBe(false);
         expect(contextBox('Load optional MCP servers').checked).toBe(false);
         expect(section.textContent).toContain('The skill list is left out for Codex by an earlier setting');
         expect(section.textContent).toContain('Optional MCP servers are limited for Codex and Claude Code');
@@ -359,7 +362,7 @@ describe('delegation settings', () => {
 
         // Turning the skill list on clears that part only; the server choices stay as saved.
         await press(button('Configure Review'));
-        await act(async () => contextBox('Include skill list').click());
+        await act(async () => contextBox('Include Skills list').click());
         await saveRole();
         await vi.waitFor(async () =>
             expect((await review())?.context).toEqual({ codex: { mcpServers: ['docs'] }, claude: { mcpServers: [] } })
@@ -383,7 +386,7 @@ describe('delegation settings', () => {
                 .find(element => element.textContent?.trim() === label)!
                 .querySelector('input')!;
         expect(document.querySelector('[role="group"][aria-label="Claude Code tools"]')).toBeNull();
-        for (const label of ['Allow worktree and Git', 'Allow board and locks']) {
+        for (const label of ['Allow worktree and Git commands', 'Allow board and locks']) {
             expect(toggle(label).checked).toBe(false);
             await act(async () => toggle(label).click());
         }
@@ -609,7 +612,11 @@ describe('delegation settings', () => {
         expect(container.querySelector('[aria-label*="Add model"]')).toBeNull();
         expect(container.textContent).toContain('old-model');
         expect(container.textContent).toContain('Inherited from default');
-        await press(button('Configure Research'));
+        const configure = button('Configure Research');
+        expect(configure.getAttribute('data-variant')).toBe('filling');
+        expect(configure.hasAttribute('data-icon-only')).toBe(true);
+        expect(configure.textContent).toBe('');
+        await press(configure);
         expect(document.body.textContent).toContain('A selected provider is unavailable or switched off');
         await press(document.querySelector('[aria-label^="Remove Research model"]')!);
         await press(button('Close'));

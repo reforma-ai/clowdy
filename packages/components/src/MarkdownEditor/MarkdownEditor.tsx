@@ -1,6 +1,8 @@
+import * as m from '@clowdy/i18n/messages';
 import { cn } from '@clowdy/lib';
 import Placeholder from '@tiptap/extension-placeholder';
 import { EditorContent, useEditor } from '@tiptap/react';
+import { observer } from 'mobx-react-lite';
 import { type ReactNode, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
 import { Scrollable } from '../Scrollable';
@@ -61,7 +63,7 @@ function linesBetweenDelimiters(frontMatter: string): string {
 }
 
 /** Rich text editing for a markdown file: markdown in through `value`, out through `onChange`. */
-export function MarkdownEditor({
+export const MarkdownEditor = observer(function MarkdownEditor({
     value,
     onChange,
     onUnsupported,
@@ -195,7 +197,10 @@ export function MarkdownEditor({
             <Scrollable className={styles.scroll}>
                 <Show when={frontMatterText}>
                     <div className={styles.frontMatter}>
-                        <figure className={cn(styles.page, styles.frontMatterColumn)} aria-label="Front matter">
+                        <figure
+                            className={cn(styles.page, styles.frontMatterColumn)}
+                            aria-label={m.common_front_matter()}
+                        >
                             <pre className={styles.frontMatterCode}>{frontMatterText}</pre>
                         </figure>
                     </div>
@@ -207,4 +212,4 @@ export function MarkdownEditor({
             </Scrollable>
         </div>
     );
-}
+});

@@ -1,5 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import { createServer, type Server, type ServerResponse } from 'node:http';
+import { getLocale } from '@clowdy/i18n';
+import * as m from '@clowdy/i18n/messages';
 
 import { BACKEND_TOKEN } from './secrets';
 
@@ -418,12 +420,12 @@ function completion(answer: Record<string, unknown>, backendId: string, state: s
     };
 }
 
-const LOOPBACK_ERROR_HTML = `<!doctype html>
-<html lang="en">
+const loopbackErrorHtml = () => `<!doctype html>
+<html lang="${getLocale()}">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Sign-in could not be completed</title>
+<title>${escapeHtml(m.main_sign_in_could_not_be_completed())}</title>
 <style>
   :root { color-scheme: light dark; }
   body { margin: 0; min-height: 100vh; display: grid; place-items: center; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; background: #f8f7f5; color: #1b1c1d; }
@@ -435,8 +437,8 @@ const LOOPBACK_ERROR_HTML = `<!doctype html>
 </head>
 <body>
   <main class="card">
-    <h1>Sign-in could not be completed</h1>
-    <p class="muted">Return to Clowdy and try again</p>
+    <h1>${escapeHtml(m.main_sign_in_could_not_be_completed())}</h1>
+    <p class="muted">${escapeHtml(m.main_return_to_clowdy_and_try_again())}</p>
   </main>
 </body>
 </html>`;
@@ -486,7 +488,7 @@ async function startLoopbackServer(expectedState: string): Promise<LoopbackListe
         const state = url.searchParams.get('state');
         const grant = url.searchParams.get('grant');
         if (state !== expectedState || !grant || !GRANT.test(grant) || !handler) {
-            sendLoopbackHtml(response, 400, LOOPBACK_ERROR_HTML);
+            sendLoopbackHtml(response, 400, loopbackErrorHtml());
             return;
         }
         handler(grant, response);
@@ -519,4 +521,8 @@ async function startLoopbackServer(expectedState: string): Promise<LoopbackListe
             return new Promise<void>(resolve => server.close(() => resolve()));
         },
     };
+}
+
+function escapeHtml(value: string): string {
+    return value.replace(/[&<>"']/g, char => `&#${char.charCodeAt(0)};`);
 }

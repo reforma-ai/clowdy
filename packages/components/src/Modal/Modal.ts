@@ -19,6 +19,7 @@
     });
  */
 
+import { LocaleProvider } from '@clowdy/i18n/react';
 import { clamp, getRandomId } from '@clowdy/lib';
 import { makeObservable } from '@clowdy/lib/observers';
 import { action, computed, observable, observableRef, runInAction } from 'mobx';
@@ -777,9 +778,7 @@ class Modal<Opts extends ModalOptions = ModalOptions> {
 
         flushSync(() => {
             root.render(
-                React.createElement(ModalRoot, {
-                    modal: this,
-                })
+                React.createElement(LocaleProvider, { children: React.createElement(ModalRoot, { modal: this }) })
             );
         });
 

@@ -1,6 +1,8 @@
 import { toast } from '@clowdy/components/Toast';
+import * as m from '@clowdy/i18n/messages';
 import { runInAction, when } from 'mobx';
 
+import { displayError } from '../../shared/i18nDaemon';
 import { resolveSelection, visibleChats } from '../agents/agentTree';
 import { setReplyQuote } from '../chats/composerQuotes';
 import { panelTabBeforeAsk } from '../sidePanel/infoSelection';
@@ -41,7 +43,7 @@ async function createSideChat(
     quote?: { itemId: string; text: string; role: 'user' | 'assistant' }
 ): Promise<void> {
     if (source?.workspace && !source.workspace.ready) {
-        toast.error({ message: 'Wait until the worktree is ready' });
+        toast.error({ message: m.desktop_conversation_wait_until_the_worktree_is_ready() });
         return;
     }
     const key = quote ? `${source!.id}:${quote.itemId}` : `blank:${projectId}`;
@@ -88,7 +90,7 @@ async function createSideChat(
             ...(source?.mode && { mode: source?.mode }),
         });
         if (!result.ok) {
-            toast.error({ message: result.error.message || "Couldn't open chat" });
+            toast.error({ message: displayError(result.error) || m.desktop_conversation_couldn_t_open_chat() });
             return;
         }
         const { chat } = result.data as { chat: Chat };

@@ -2,6 +2,7 @@ import { ListBoxItem } from '@clowdy/components/List';
 import { Select } from '@clowdy/components/Select';
 import { Separator } from '@clowdy/components/Separator';
 import { SettingsLayout } from '@clowdy/components/SettingsLayout';
+import * as m from '@clowdy/i18n/messages';
 import { observer } from 'mobx-react-lite';
 
 import { ProjectIcon } from '../../shared/ProjectIcon';
@@ -12,9 +13,24 @@ import { BranchPrefixRow } from './BranchPrefixRow';
 import { WorktreeStartRow } from './WorktreeStartRow';
 
 const CHAT_WORKTREES = [
-    { id: 'current', label: 'Current chat' },
-    { id: 'main', label: 'Folder checkout' },
-    { id: 'new', label: 'New worktree' },
+    {
+        id: 'current',
+        get label() {
+            return m.desktop_settings_worktree_current_chat();
+        },
+    },
+    {
+        id: 'main',
+        get label() {
+            return m.desktop_settings_worktree_folder_checkout();
+        },
+    },
+    {
+        id: 'new',
+        get label() {
+            return m.desktop_settings_worktree_chat_new();
+        },
+    },
 ] as const;
 
 export const WorktreesPage = observer(function WorktreesPage({
@@ -49,14 +65,16 @@ export const WorktreesPage = observer(function WorktreesPage({
         projects.find(project => !project.personal) ??
         projects[0];
     return (
-        <SettingsLayout.Page description="Set worktree defaults and manage checkouts by space">
+        <SettingsLayout.Page
+            description={m.desktop_settings_extra_set_worktree_defaults_and_manage_checkouts_by_space()}
+        >
             <SettingsLayout.Card>
                 <SettingsLayout.Row
-                    title="New chat worktree"
-                    description="Where the New chat button and shortcut start a chat"
+                    title={m.desktop_settings_extra_new_chat_worktree()}
+                    description={m.desktop_settings_extra_where_the_new_chat_button_and_shortcut_start_a_chat()}
                 >
                     <Select
-                        aria-label="New chat worktree"
+                        aria-label={m.desktop_settings_extra_new_chat_worktree()}
                         size="sm"
                         items={CHAT_WORKTREES}
                         selectedKey={newChatDefaults.worktree}
@@ -75,8 +93,8 @@ export const WorktreesPage = observer(function WorktreesPage({
             <Separator spacing={0} />
 
             <SettingsLayout.Section
-                title="Spaces and folders"
-                description="Choose a space to manage its worktrees and set up individual folders"
+                title={m.desktop_settings_extra_spaces_and_folders()}
+                description={m.desktop_settings_extra_choose_a_space_to_manage_its_worktrees_and_set_up_individual_folders()}
                 gap="xxl"
                 action={
                     project && (
@@ -111,7 +129,7 @@ export const WorktreesPage = observer(function WorktreesPage({
                         targetFolderId={target?.projectId === project.id ? target.folderId : undefined}
                     />
                 ) : (
-                    <SettingsLayout.EmptyCard label="No spaces with folders" />
+                    <SettingsLayout.EmptyCard label={m.desktop_settings_extra_no_spaces_with_folders()} />
                 )}
             </SettingsLayout.Section>
         </SettingsLayout.Page>

@@ -2,6 +2,7 @@ import { Button } from '@clowdy/components/Button';
 import { GridList } from '@clowdy/components/List';
 import { Text } from '@clowdy/components/Text';
 import { toast } from '@clowdy/components/Toast';
+import * as m from '@clowdy/i18n/messages';
 import { Settings } from '@clowdy/icons/14';
 import { cn } from '@clowdy/lib';
 import { useEffect, useRef, useState } from 'react';
@@ -35,7 +36,8 @@ export function useBrowserServers(): BrowserServersView {
     const view = useServers(project?.id, place);
     const openFile = async (file: string) => {
         if (!root || !project || !place) return;
-        if (!(await openInFiles(root, project.id, place, file))) toast.error({ message: `Couldn’t open ${file}` });
+        if (!(await openInFiles(root, project.id, place, file)))
+            toast.error({ message: m.desktop_connections_couldn_t_open_v0({ v0: file }) });
     };
 
     return { ...view, openFile, folder: place ? placePath(place) : '' };
@@ -132,7 +134,7 @@ export function BrowserServersCard({
     } else if (servers === undefined) {
         body = (
             <Text variant="sm" color="secondary" className={styles.note}>
-                Servers are available once the worktree is made
+                {m.desktop_connections_servers_are_available_once_the_worktree_is_made()}
             </Text>
         );
     } else if (servers.settled) {
@@ -146,7 +148,7 @@ export function BrowserServersCard({
             <>
                 {problems.map(problem => (
                     <div key={problem.file} className={styles.problem}>
-                        <Text variant="sm">Couldn’t read {problem.file}</Text>
+                        <Text variant="sm">{m.desktop_connections_read_server_file({ file: problem.file })}</Text>
                         <Text variant="sm" color="secondary">
                             {problem.problem}
                         </Text>
@@ -156,13 +158,17 @@ export function BrowserServersCard({
                             size="xs"
                             onPress={() => void openFile(problem.file)}
                         >
-                            Open file
+                            {m.common_open_file()}
                         </Button>
                     </div>
                 ))}
                 {shown.length > 0 && (
                     <div className={styles.card}>
-                        <GridList aria-label="Commands and links" size="sm" keyboardNavigationBehavior="tab">
+                        <GridList
+                            aria-label={m.desktop_conversation_commands_and_links()}
+                            size="sm"
+                            keyboardNavigationBehavior="tab"
+                        >
                             {shown.map(row => (
                                 <ServerGridItem
                                     key={row.key}
@@ -183,7 +189,7 @@ export function BrowserServersCard({
                 {bare && (
                     <div className={cn(styles.card, styles.emptyCard)}>
                         <Text variant="sm" color="secondary">
-                            Add a server to run or a link to open
+                            {m.desktop_connections_add_a_server_to_run_or_a_link_to_open()}
                         </Text>
                     </div>
                 )}
@@ -194,7 +200,7 @@ export function BrowserServersCard({
                 )}
                 {rows.length === 0 && problems.length === 0 && !servers.isEmpty && (
                     <Text variant="xs" color="secondary" className={styles.note}>
-                        Couldn’t load the servers
+                        {m.desktop_connections_couldn_t_load_the_servers()}
                     </Text>
                 )}
             </>
@@ -207,8 +213,16 @@ export function BrowserServersCard({
                 color="secondary"
                 size="sm"
                 iconOnly
-                aria-label={servers.isEmpty ? 'Add a command or link' : 'Edit commands and links'}
-                tooltip={servers.isEmpty ? 'Add a command or link' : 'Edit commands and links'}
+                aria-label={
+                    servers.isEmpty
+                        ? m.desktop_workspace_add_a_command_or_link()
+                        : m.desktop_workspace_edit_commands_and_links()
+                }
+                tooltip={
+                    servers.isEmpty
+                        ? m.desktop_workspace_add_a_command_or_link()
+                        : m.desktop_workspace_edit_commands_and_links()
+                }
                 onPress={() =>
                     void (servers.isEmpty ? actions.addServer() : actions.addServer(EDIT_LAUNCH_FILE_FAILURE))
                 }
@@ -219,16 +233,20 @@ export function BrowserServersCard({
 
         hint =
             rows.length > 0 || servers.isEmpty ? (
-                <Hint action={settings}>Run a server to preview your app, or enter a URL</Hint>
+                <Hint action={settings}>{m.desktop_connections_run_a_server_to_preview_your_app_or_enter_a_url()}</Hint>
             ) : problems.length > 0 ? (
-                <Hint>Fix the file to run a server here, or enter a URL</Hint>
+                <Hint>{m.desktop_connections_fix_the_file_to_run_a_server_here_or_enter_a_url()}</Hint>
             ) : (
-                <Hint>Enter a URL to preview your app</Hint>
+                <Hint>{m.desktop_connections_enter_a_url_to_preview_your_app()}</Hint>
             );
     }
 
     return (
-        <section className={styles.overlay} data-browser-page-overlay={coversPage || undefined} aria-label="New tab">
+        <section
+            className={styles.overlay}
+            data-browser-page-overlay={coversPage || undefined}
+            aria-label={m.desktop_connections_new_tab()}
+        >
             <div className={styles.body}>
                 {hint}
                 {body}

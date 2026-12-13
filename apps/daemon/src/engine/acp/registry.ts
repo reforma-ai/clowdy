@@ -828,6 +828,7 @@ export class AgentRegistry {
                 },
             }),
             ...(provider?.textNote && { textNote: provider.textNote }),
+            ...(provider?.textNoteMessage && { textNoteMessage: provider.textNoteMessage }),
             permissions: permissionsInfo(this.permissionsOf(entry.id), override, this.globalPermission()),
             ...((override.path || override.env) && {
                 overrides: {
@@ -1043,8 +1044,10 @@ const settingValue = (setting: AgentSettingSpec, override: AgentOverride): boole
 const PROMPT_SUGGESTIONS_SETTING: AgentSettingSpec = {
     id: 'promptSuggestions',
     label: 'Suggest next messages',
+    labelMessage: { key: 'daemon_6e970fb33fb5' },
     description:
         'Let the agent predict your next message when supported. Applies to new sessions and may use an additional model request.',
+    descriptionMessage: { key: 'daemon_7e0e9d325d67' },
     default: true,
 };
 
@@ -1059,7 +1062,9 @@ function settingsOf(spec: AgentSpec | undefined, override: AgentOverride): Agent
     return settingsFor(spec).map(setting => ({
         id: setting.id,
         label: setting.label,
+        labelMessage: setting.labelMessage,
         description: setting.description,
+        descriptionMessage: setting.descriptionMessage,
         value: settingValue(setting, override),
         default: setting.default,
     }));
@@ -1090,7 +1095,13 @@ function permissionsInfo(
     const chosen = chosenPreset(support, override);
 
     return {
-        presets: support.presets.map(({ id, description }) => ({ id, name: PERMISSION_PRESET_NAMES[id], description })),
+        presets: support.presets.map(({ id, description, descriptionMessage }) => ({
+            id,
+            name: PERMISSION_PRESET_NAMES[id],
+            description,
+            descriptionMessage,
+            nameMessage: { key: `daemon_permission_${id.replaceAll('-', '_')}` },
+        })),
         ...(chosen && { value: chosen }),
         global,
         effective: effectivePreset(support, override, global),

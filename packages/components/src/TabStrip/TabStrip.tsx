@@ -1,5 +1,7 @@
+import * as m from '@clowdy/i18n/messages';
 import { Close, Plus } from '@clowdy/icons/14';
 import { cn } from '@clowdy/lib';
+import { observer } from 'mobx-react-lite';
 import { useEffect, useRef } from 'react';
 
 import { Button } from '../Button';
@@ -60,7 +62,7 @@ export interface TabProps {
 }
 
 /** One tab of a `TabStrip`: its label selects it, and an opened or chosen one scrolls into view. */
-export function Tab({
+export const Tab = observer(function Tab({
     label,
     tooltip,
     icon,
@@ -124,10 +126,10 @@ export function Tab({
             >
                 <Close />
             </Button>
-            {dirty && <span className={styles.dirtyDot} role="img" aria-label="Unsaved changes" />}
+            {dirty && <span className={styles.dirtyDot} role="img" aria-label={m.common_unsaved_changes()} />}
         </div>
     );
-}
+});
 
 export interface AddTabProps {
     /** Names the button, and is its text when `showLabel` is set. */

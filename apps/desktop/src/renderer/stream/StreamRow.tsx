@@ -1,5 +1,6 @@
 import { Fragment, useEffect, useMemo, useState } from 'react';
 
+import { i18nDaemon } from '../shared/i18nDaemon';
 import { ApprovalCard } from './ApprovalCard';
 import { AssistantMessage } from './AssistantMessage';
 import { BrowserSitePreview } from './BrowserSitePreview';
@@ -164,7 +165,7 @@ export function StreamRow({
                 />
             );
         case 'error':
-            return <ErrorLine text={body.text} action={errorAction?.(item)} />;
+            return <ErrorLine text={i18nDaemon(body.text, body.textMessage)} action={errorAction?.(item)} />;
     }
 }
 

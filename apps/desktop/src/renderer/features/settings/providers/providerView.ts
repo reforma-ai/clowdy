@@ -1,3 +1,7 @@
+import * as m from '@clowdy/i18n/messages';
+
+import { i18nDaemon } from '../../../shared/i18nDaemon';
+
 import type { AgentInfo, AgentSignInSession, AgentUsageWindow } from '@clowdy/protocol';
 
 /** The daemon's registered agents, in the order it returns them. */
@@ -206,53 +210,58 @@ export interface AccountLine {
 
 /** Who is signed in to `agent`, or what is wrong, as one line for a person. */
 export function accountLine(agent: AgentInfo): AccountLine {
+    const detail = agent.detail ? i18nDaemon(agent.detail, agent.detailMessage) : undefined;
+
     if (agent.status === 'missing') {
         if (agent.overrides?.path) {
             return {
-                text: 'Program not found',
+                text: m.desktop_program_not_found(),
                 tone: 'warning',
-                detail: agent.detail,
+                detail,
             };
         }
 
         const canOfferSetup = Boolean(agent.canInstall || agent.canInstallGlobally || agent.installGuide);
 
         return {
-            text: canOfferSetup ? 'Not installed, turn on to install' : 'Not installed',
+            text: canOfferSetup ? m.desktop_not_installed_turn_on_to_install() : m.desktop_connections_not_installed(),
             tone: 'muted',
-            detail: agent.detail,
+            detail,
         };
     }
 
     if (agent.status === 'needs-runtime') {
-        return { text: 'Needs Bun to start', tone: 'warning', detail: agent.detail };
+        return { text: m.desktop_needs_bun_to_start(), tone: 'warning', detail };
     }
 
     const { signIn } = agent;
+    const signInDetail = signIn?.detail ? i18nDaemon(signIn.detail, signIn.detailMessage) : undefined;
 
     if (signIn?.status === 'signed-in') {
         const { account } = signIn;
-        const text =
-            (account?.email ? `Signed in as ${account.email}` : undefined) ??
-            (account?.name ? `Signed in as ${account.name}` : undefined) ??
-            (account?.method === 'api-key' ? 'Signed in with an API key' : 'Signed in');
+        const identity = account?.email || account?.name;
+        const text = identity
+            ? m.desktop_connections_signed_in_as_v0({ v0: identity })
+            : account?.method === 'api-key'
+              ? m.desktop_settings_account_signed_in_api_key()
+              : m.desktop_signed_in();
 
-        return { text, plan: account?.plan, tone: 'default', detail: signIn.detail };
+        return { text, plan: account?.plan, tone: 'default', detail: signInDetail };
     }
 
     if (agent.status === 'disabled') {
-        return { text: 'Turned off in Clowdy', tone: 'muted' };
+        return { text: m.desktop_turned_off_in_clowdy(), tone: 'muted' };
     }
 
     if (!signIn) {
-        return { text: 'Sign-in status unavailable', tone: 'muted' };
+        return { text: m.desktop_sign_in_status_unavailable(), tone: 'muted' };
     }
 
     if (signIn.status === 'signed-out') {
-        return { text: 'Not signed in', tone: 'warning', detail: signIn.detail };
+        return { text: m.desktop_not_signed_in(), tone: 'warning', detail: signInDetail };
     }
 
-    return { text: 'Could not tell who is signed in', tone: 'muted', detail: signIn.detail };
+    return { text: m.desktop_could_not_tell_who_is_signed_in(), tone: 'muted', detail: signInDetail };
 }
 
 /** A sign-in the daemon is still running. */
@@ -286,7 +295,7 @@ export function parseEnv(text: string): ParsedEnv {
         const key = equals === -1 ? '' : line.slice(0, equals).trim();
 
         if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(key)) {
-            return { ok: false, message: `Line ${index + 1} is not KEY=VALUE` };
+            return { ok: false, message: m.desktop_line_number_is_not_key_value({ number: index + 1 }) };
         }
 
         env[key] = line.slice(equals + 1).trim();

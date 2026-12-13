@@ -1,6 +1,7 @@
 import { Button } from '@clowdy/components/Button';
 import { Badge } from '@clowdy/components/Tag';
 import { Text } from '@clowdy/components/Text';
+import * as m from '@clowdy/i18n/messages';
 import { Close, Folder } from '@clowdy/icons/14';
 
 import { CardRow } from '../shared/CardRow';
@@ -47,8 +48,8 @@ export function FolderRow({
         </Text>
     );
     const mark = isMain && (
-        <Badge size="xs" textValue="Main">
-            Main
+        <Badge size="xs" textValue={m.desktop_settings_folder_main()}>
+            {m.desktop_settings_folder_main()}
         </Badge>
     );
     const controls = (actions || onRemove) && (
@@ -60,7 +61,8 @@ export function FolderRow({
                     size="sm"
                     variant="filling"
                     color="secondary"
-                    aria-label={`Remove ${name}`}
+                    aria-label={m.common_remove_label({ label: name })}
+                    data-folder-remove
                     isDisabled={isRemoveDisabled}
                     onPress={onRemove}
                 >

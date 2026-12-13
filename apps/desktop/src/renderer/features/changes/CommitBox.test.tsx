@@ -613,9 +613,13 @@ describe('the commit box', () => {
             expect(conflictRow.textContent).toContain('limits.ts');
             expect(stagedRow.getAttribute('aria-label')).toMatch(/6.*2/);
             expect(conflictRow.getAttribute('aria-label')).not.toMatch(/\d+ (added|removed)/);
-            expect(headings()).toEqual(['Conflicts1', 'Files to commit1']);
+            expect(headings()).toEqual(['Conflicts1', 'Changed files1']);
             expect(box()?.querySelector('details')).toBeNull();
-            expect(buttonOf('Abort merge')).toBeDefined();
+            await press(buttonOf('Abort merge')!);
+            await vi.waitFor(() =>
+                expect(document.querySelector('[data-modal-window]')?.textContent).toContain('Abort merge?')
+            );
+            await act(async () => Modal.opened.at(-1)?.close(false));
             const appendText = vi.fn(() => true);
             const unregister = registerComposer(vi.fn(), undefined, appendText);
             try {
@@ -658,7 +662,7 @@ describe('the commit box', () => {
             await settle();
             expect(list('Conflicting files')).toBeNull();
             expect(list('Files to commit')?.textContent).toContain('limits.ts');
-            expect(headings()).toEqual(['Files to commit2']);
+            expect(headings()).toEqual(['Changed files2']);
             expect(checkboxes()).toHaveLength(0);
             expect(box()?.textContent).not.toContain('Conflicts resolved');
             expect(buttonOf('Abort merge')).toBeUndefined();

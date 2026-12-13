@@ -4,10 +4,12 @@ import { FormField } from '@clowdy/components/FormField';
 import { Input } from '@clowdy/components/Input';
 import { openConfirmModal } from '@clowdy/components/modals';
 import { Text } from '@clowdy/components/Text';
+import * as m from '@clowdy/i18n/messages';
 import { ChevronLeft } from '@clowdy/icons/14';
 import { isBlockedLabel, MAX_TASK_LABEL_NAME } from '@clowdy/protocol';
 import { useState } from 'react';
 
+import { displayError } from '../../shared/i18nDaemon';
 import { useProjectState, useRootStore } from '../../stores';
 import styles from './LabelForm.module.css';
 import { colorName, swatchesFor } from './taskLabels';
@@ -61,7 +63,7 @@ export function LabelForm({ label, carriers, onBack, isCreating = false, confirm
         setIsSaving(false);
 
         if (result.ok) onBack();
-        else setError(result.error.message);
+        else setError(displayError(result.error));
     };
 
     const remove = async () => {
@@ -71,15 +73,15 @@ export function LabelForm({ label, carriers, onBack, isCreating = false, confirm
 
         if (result.ok) onBack();
         else {
-            setError(result.error.message);
-            if (confirmInDialog) throw new Error(result.error.message);
+            setError(displayError(result.error));
+            if (confirmInDialog) throw new Error(displayError(result.error));
         }
     };
 
     return (
         <form
             className={styles.form}
-            aria-label={`Label ${label.name}`}
+            aria-label={m.desktop_label_named({ name: label.name })}
             onSubmit={event => {
                 event.preventDefault();
                 void save();
@@ -91,22 +93,24 @@ export function LabelForm({ label, carriers, onBack, isCreating = false, confirm
                     color="secondary"
                     size="sm"
                     iconOnly
-                    aria-label="Back to the labels"
+                    aria-label={m.desktop_workspace_back_to_the_labels()}
                     onPress={onBack}
                 >
                     <ChevronLeft aria-hidden="true" />
                 </Button>
-                <Text className={styles.title}>{isCreating ? 'Create label' : 'Edit label'}</Text>
+                <Text className={styles.title}>
+                    {isCreating ? m.desktop_workspace_create_label() : m.desktop_label_edit()}
+                </Text>
             </div>
 
             <div className={styles.content}>
                 <FormField layout="vertical" size="sm">
-                    <FormField.Label>Name</FormField.Label>
+                    <FormField.Label>{m.desktop_workspace_name()}</FormField.Label>
                     <Input
                         type="text"
                         size="sm"
                         variant="bordered"
-                        aria-label="Name"
+                        aria-label={m.desktop_workspace_name()}
                         value={name}
                         onChange={setName}
                         isDisabled={isBuiltIn}
@@ -114,12 +118,16 @@ export function LabelForm({ label, carriers, onBack, isCreating = false, confirm
                         maxLength={MAX_TASK_LABEL_NAME}
                         spellCheck={false}
                     />
-                    {isBuiltIn && <FormField.Description>The Blocked label cannot be renamed</FormField.Description>}
+                    {isBuiltIn && (
+                        <FormField.Description>
+                            {m.desktop_workspace_the_blocked_label_cannot_be_renamed()}
+                        </FormField.Description>
+                    )}
                 </FormField>
 
                 <div className={styles.field}>
                     <Text variant="sm" id={`label-color-${label.id}`}>
-                        Color
+                        {m.desktop_settings_copy_color()}
                     </Text>
                     <div className={styles.swatches} role="radiogroup" aria-labelledby={`label-color-${label.id}`}>
                         {swatchesFor(label.color).map(swatch => (
@@ -154,10 +162,10 @@ export function LabelForm({ label, carriers, onBack, isCreating = false, confirm
                             confirmColor="danger"
                             confirmVariant="filled"
                             isDisabled={isBuiltIn || isSaving}
-                            disabledReason="The Blocked label cannot be deleted"
+                            disabledReason={m.desktop_protected_blocked_label()}
                             onConfirm={remove}
                         >
-                            Delete
+                            {m.common_delete()}
                         </ConfirmButton>
                     )}
                     {!isCreating && confirmInDialog && (
@@ -166,20 +174,20 @@ export function LabelForm({ label, carriers, onBack, isCreating = false, confirm
                             color="danger"
                             size="sm"
                             isDisabled={isBuiltIn || isSaving}
-                            disabledReason="The Blocked label cannot be deleted"
+                            disabledReason={m.desktop_protected_blocked_label()}
                             onPress={() =>
                                 openConfirmModal({
                                     title: `Delete ${label.name}?`,
                                     message: `Delete this label from the Space? ${carriers} loaded ${carriers === 1 ? 'task carries' : 'tasks carry'} it.`,
                                     initialFocus: 'cancel',
                                     errorIn: 'dialog',
-                                    confirmLabel: 'Delete label',
+                                    confirmLabel: m.desktop_label_delete(),
                                     destructive: true,
                                     onConfirm: remove,
                                 })
                             }
                         >
-                            Delete
+                            {m.common_delete()}
                         </Button>
                     )}
                     <Button
@@ -189,7 +197,7 @@ export function LabelForm({ label, carriers, onBack, isCreating = false, confirm
                         isDisabled={(!changed && !isCreating) || trimmed === ''}
                         isPending={isSaving}
                     >
-                        {isCreating ? 'Create label' : 'Save'}
+                        {isCreating ? m.desktop_workspace_create_label() : m.common_save()}
                     </Button>
                 </div>
                 {!isBuiltIn && !isCreating && (

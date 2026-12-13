@@ -2,6 +2,7 @@ import { Button } from '@clowdy/components/Button';
 import { listBoxItemDataShow, Menu, MenuItem, MenuSection, MenuSeparator, MenuTrigger } from '@clowdy/components/List';
 import { Popover } from '@clowdy/components/Popover';
 import { Text } from '@clowdy/components/Text';
+import * as m from '@clowdy/i18n/messages';
 import { ChevronDown, Folder, HomeFilled, Sliders } from '@clowdy/icons/14';
 import { useEffect, useRef, useState } from 'react';
 
@@ -39,8 +40,8 @@ function SettingsButton({
             color="secondary"
             size="xs"
             iconOnly
-            aria-label={`${project.name} settings`}
-            tooltip="Space settings"
+            aria-label={m.desktop_settings_space_named_settings({ name: project.name })}
+            tooltip={m.desktop_settings_extra_space_settings()}
             excludeFromTabOrder
             data-show={listBoxItemDataShow.itemHover}
             onPressStart={() => void (held.current = true)}
@@ -81,9 +82,9 @@ export function ProjectSelect() {
         const activity = spaceActivity(project);
         const parts = [project.name];
 
-        if (activity?.working) parts.push('Agents working');
-        if (activity?.unread) parts.push('Unseen completed chats');
-        if (activity?.attention) parts.push('Waiting for you');
+        if (activity?.working) parts.push(m.desktop_settings_space_working());
+        if (activity?.unread) parts.push(m.desktop_settings_space_unseen());
+        if (activity?.attention) parts.push(m.desktop_settings_activity_waiting());
 
         return parts.join(', ');
     };
@@ -113,16 +114,16 @@ export function ProjectSelect() {
 
     return (
         <MenuTrigger isOpen={isOpen} onOpenChange={setIsOpen}>
-            <Button variant="filling" size="sm" className={styles.trigger} aria-label="Space">
+            <Button variant="filling" size="sm" className={styles.trigger} aria-label={m.desktop_settings_space_one()}>
                 {selected ? <ProjectIcon project={selected} /> : <Folder />}
                 <Text variant={SCREEN_TITLE} truncate>
-                    {selected?.name ?? 'No space'}
+                    {selected?.name ?? m.desktop_settings_space_none()}
                 </Text>
                 <ChevronDown />
             </Button>
             <Popover placement="bottom start" width={280}>
                 <Menu
-                    aria-label="Spaces"
+                    aria-label={m.desktop_settings_space_many()}
                     size="md"
                     onAction={key => {
                         // The press was the settings button's, which has done its own work.
@@ -140,7 +141,7 @@ export function ProjectSelect() {
                     }}
                 >
                     <MenuSection
-                        aria-label="Spaces"
+                        aria-label={m.desktop_settings_space_many()}
                         selectionMode="single"
                         selectedKeys={selected ? [selected.id] : []}
                         disallowEmptySelection
@@ -150,10 +151,7 @@ export function ProjectSelect() {
                                 id={personal.id}
                                 aria-label={label(personal)}
                                 text={personal.name}
-                                description="For personal work"
                                 icon={<HomeFilled />}
-                                stacked
-                                data-align="center"
                                 // The row shuts the menu itself (`onAction`): a press on the settings button inside it must not.
                                 shouldCloseOnSelect={false}
                                 endAffix={affix(personal)}
@@ -184,7 +182,7 @@ export function ProjectSelect() {
                         ))}
                     </MenuSection>
                     {root.navigationProjects.length > 0 && <MenuSeparator />}
-                    <MenuItem id={MANAGE} text="Manage spaces…" icon={<Sliders />} />
+                    <MenuItem id={MANAGE} text={m.desktop_settings_space_manage()} icon={<Sliders />} />
                 </Menu>
                 {cardRow && cardProject && (
                     <ProjectCard project={cardProject} slot={slotOfProject(root.projects, cardProject)} row={cardRow} />

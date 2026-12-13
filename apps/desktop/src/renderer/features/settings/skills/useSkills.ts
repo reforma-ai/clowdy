@@ -1,6 +1,7 @@
 import { toast } from '@clowdy/components/Toast';
 import { useCallback, useEffect, useState } from 'react';
 
+import { displayError } from '../../../shared/i18nDaemon';
 import { useRootStore } from '../../../stores';
 
 import type { Project, SkillCatalog } from '@clowdy/protocol';
@@ -61,9 +62,9 @@ export function useSkills(projects: readonly Project[]) {
             setPending(names => new Set(names).add(name));
             try {
                 const result = await root.command({ type: 'skills.setEnabled', name, enabled });
-                if (!result.ok) toast.error({ message: result.error.message });
+                if (!result.ok) toast.error({ message: displayError(result.error) });
             } catch (error) {
-                toast.error({ message: error instanceof Error ? error.message : String(error) });
+                toast.error({ message: displayError(error) });
             } finally {
                 setPending(names => {
                     const rest = new Set(names);

@@ -1,4 +1,5 @@
 import { type ToastContent, toast } from '@clowdy/components/Toast';
+import * as m from '@clowdy/i18n/messages';
 
 import { type UndoEntry, type UndoStack, undoStack } from '../../hotkeys/undo';
 import { sendEach } from './commands';
@@ -136,29 +137,29 @@ function stillHolds(task: Task | undefined, after: Fields): boolean {
 /** The change in a few words, for the offer to undo it. One action never mixes fields today; if one did, it is only "updated". */
 function describeChanges(project: ProjectState, changes: readonly Change[]): string {
     const [first] = changes;
-    const subject = changes.length === 1 ? first.key : `${changes.length} tasks`;
+    const subject = changes.length === 1 ? first.key : m.desktop_workspace_task_count({ count: changes.length });
     const fields = new Set(changes.flatMap(change => Object.keys(change.after) as Field[]));
 
-    if (fields.size !== 1) return `${subject} updated`;
+    if (fields.size !== 1) return m.desktop_task_undo_updated({ subject });
 
     const [field] = fields;
 
-    if (field === 'title') return `Renamed ${subject}`;
-    if (field === 'description') return `Description of ${subject} changed`;
-    if (field === 'dependsOn') return `Dependencies of ${subject} changed`;
-    if (field === 'parentId') return `Parent of ${subject} changed`;
-    if (field === 'references') return `References of ${subject} changed`;
-    if (field === 'labelIds') return `Labels of ${subject} changed`;
-    if (field === 'assigneeUserId') return `Assignee of ${subject} changed`;
-    if (field === 'priority') return `Priority of ${subject} changed`;
-    if (field === 'estimate') return `Estimate of ${subject} changed`;
+    if (field === 'title') return m.desktop_task_undo_renamed({ subject });
+    if (field === 'description') return m.desktop_task_undo_description({ subject });
+    if (field === 'dependsOn') return m.desktop_task_undo_dependencies({ subject });
+    if (field === 'parentId') return m.desktop_task_undo_parent({ subject });
+    if (field === 'references') return m.desktop_task_undo_references({ subject });
+    if (field === 'labelIds') return m.desktop_task_undo_labels({ subject });
+    if (field === 'assigneeUserId') return m.desktop_task_undo_assignee({ subject });
+    if (field === 'priority') return m.desktop_task_undo_priority({ subject });
+    if (field === 'estimate') return m.desktop_task_undo_estimate({ subject });
 
     // Every task moved to the same status, which is then worth naming. A selection that steps along the workflow ends in several.
     const targets = new Set(changes.map(change => change.after.statusId));
     const name =
         targets.size === 1 ? project.statuses.find(status => status.id === first.after.statusId)?.name : undefined;
 
-    return name ? `${subject} moved to ${name}` : `${subject} moved`;
+    return name ? m.desktop_task_undo_moved_to({ subject, name }) : m.desktop_task_undo_moved({ subject });
 }
 
 /** The key of the toast of the latest change, so the next one replaces it: five quick moves must not stack five toasts. */
@@ -174,17 +175,17 @@ function showToast(kind: 'show' | 'success', content: ToastContent): string {
 
 /** Says that a change was taken back, in the toast the offer to undo it gave way to. */
 export function showUndone(label: string): void {
-    showToast('success', { message: `Undone: ${label}` });
+    showToast('success', { message: m.desktop_task_undo_undone({ label }) });
 }
 
 function staleMessage(stale: readonly Change[], restoredAny: boolean): string {
-    const subject = stale.length === 1 ? stale[0].key : `${stale.length} tasks`;
+    const subject = stale.length === 1 ? stale[0].key : m.desktop_workspace_task_count({ count: stale.length });
 
-    if (!restoredAny) return `${subject} changed since, so this cannot be undone`;
+    if (!restoredAny) return m.desktop_task_undo_stale({ subject });
 
     return stale.length === 1
-        ? `${subject} changed since and was left as it is`
-        : `${subject} changed since and were left as they are`;
+        ? m.desktop_task_undo_stale_partial_one({ subject })
+        : m.desktop_task_undo_stale_partial_many({ subject });
 }
 
 /**
@@ -266,7 +267,15 @@ function offerUndo(stack: UndoStack, entry: UndoEntry, shortcutHint?: string): s
         type: 'info',
         ...(shortcutHint
             ? { title: entry.label, message: shortcutHint }
-            : { message: entry.label, action: { label: 'Undo', onPress: () => void stack.undoEntry(entry) } }),
+            : {
+                  message: entry.label,
+                  action: {
+                      get label() {
+                          return m.desktop_conversation_undo();
+                      },
+                      onPress: () => void stack.undoEntry(entry),
+                  },
+              }),
         timeout: UNDO_TOAST_MS,
     });
 }

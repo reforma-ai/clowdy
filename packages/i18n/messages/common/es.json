@@ -1,0 +1,285 @@
+{
+    "common_language": "Idioma",
+    "common_file_count": [
+        {
+            "declarations": ["input count", "local category = count: plural"],
+            "selectors": ["category"],
+            "match": {
+                "category=one": "{count} archivo",
+                "category=*": "{count} archivos"
+            }
+        }
+    ],
+    "common_show_more": "Mostrar más",
+    "common_retry": "Reintentar",
+    "common_remove": "Eliminar",
+    "common_image": "Imagen",
+    "common_attachment": "Archivo adjunto",
+    "common_loading": "Cargando",
+    "common_show_full_code": "Mostrar todo el código",
+    "common_show_fewer_lines": "Mostrar menos líneas",
+    "common_confirm": "Confirmar",
+    "common_couldn_t_copy": "No se pudo copiar",
+    "common_copied": "Copiado",
+    "common_copy": "Copiar",
+    "common_no_line_changes": "Ninguna línea modificada",
+    "common_hide_password": "Ocultar contraseña",
+    "common_show_password": "Mostrar contraseña",
+    "common_clear": "Borrar",
+    "common_images": "Imágenes",
+    "common_couldn_t_load_image": "No se pudo cargar la imagen",
+    "common_front_matter": "Metadatos iniciales",
+    "common_text": "Texto",
+    "common_bold": "Negrita",
+    "common_italic": "Cursiva",
+    "common_strikethrough": "Tachado",
+    "common_bulleted_list": "Lista con viñetas",
+    "common_numbered_list": "Lista numerada",
+    "common_task_list": "Lista de tareas",
+    "common_quote": "Cita",
+    "common_code_block": "Bloque de código",
+    "common_formatting": "Formato",
+    "common_text_style": "Estilo de texto",
+    "common_link": "Enlace",
+    "common_apply": "Aplicar",
+    "common_this_markdown_file_can_only_be_edited_in_source_mode": "Este archivo Markdown solo se puede editar en modo de código fuente",
+    "common_the_file_is_larger_than_256_kb": "El archivo supera los 256 KB",
+    "common_unsupported_diagram_configuration": "La configuración del diagrama no es compatible",
+    "common_invalid_diagram_image": "Imagen de diagrama no válida",
+    "common_show_source": "Mostrar código fuente",
+    "common_diagram_unavailable": "Diagrama no disponible",
+    "common_rendering_diagram": "Generando diagrama…",
+    "common_show_diagram": "Mostrar diagrama",
+    "common_copy_code": "Copiar código",
+    "common_mermaid_diagram": "Diagrama Mermaid",
+    "common_close": "Cerrar",
+    "common_suggestions": "Sugerencias",
+    "common_search": "Buscar…",
+    "common_nothing_found": "No se encontró nada",
+    "common_settings_sections": "Secciones de ajustes",
+    "common_unsaved_changes": "Cambios sin guardar",
+    "common_tags": "Etiquetas",
+    "common_progress": "Progreso",
+    "common_discard_them_or_go_back_and_save": "Descarta los cambios o vuelve para guardarlos",
+    "common_discard_changes": "Descartar cambios",
+    "common_go_back": "Volver",
+    "common_cancel": "Cancelar",
+    "common_something_went_wrong_please_try_again": "Algo salió mal. Inténtalo de nuevo.",
+    "common_couldn_t_find_files": "No se pudieron encontrar los archivos",
+    "common_couldn_t_list_the_folder": "No se pudo ver el contenido de la carpeta",
+    "common_couldn_t_read_the_clipboard": "No se pudo leer el portapapeles",
+    "common_nothing_to_paste": "No hay nada que pegar",
+    "common_couldn_t_list_files": "No se pudo ver la lista de archivos",
+    "common_enter_a_name": "Introduce un nombre",
+    "common_a_folder_can_t_move_into_itself": "No puedes mover una carpeta dentro de sí misma",
+    "common_items_with_the_same_name_can_t_move_into_one_folder": "No se pueden mover elementos con el mismo nombre a una misma carpeta",
+    "common_the_copied_items_no_longer_exist": "Los elementos copiados ya no existen",
+    "common_a_folder_can_t_be_copied_into_itself": "No puedes copiar una carpeta dentro de sí misma",
+    "common_filter_files": "Filtrar archivos",
+    "common_searching": "Buscando",
+    "common_file_tree": "Árbol de archivos",
+    "common_hide_the_file_tree": "Ocultar el árbol de archivos",
+    "common_show_the_file_tree": "Mostrar el árbol de archivos",
+    "common_resize_the_file_tree": "Ajustar el ancho del árbol de archivos",
+    "common_rich_text": "Texto con formato",
+    "common_preview": "Vista previa",
+    "common_view": "Vista",
+    "common_source": "Código fuente",
+    "common_changed_on_disk": "El archivo cambió fuera del editor",
+    "common_the_file_on_disk_is_newer_than_your_edits_reload_to_discard_your_edits_or_overwrite_the_file_with_them": "El archivo en disco tiene cambios más recientes. Vuelve a cargarlo para descartar tus cambios o sobrescríbelo para conservarlos.",
+    "common_reload": "Volver a cargar",
+    "common_overwrite": "Sobrescribir",
+    "common_shown_as_source": "Vista de código fuente",
+    "common_binary_file": "Archivo binario",
+    "common_this_file_isn_t_utf_8_text_so_it_can_t_be_edited_here": "El archivo no está en formato de texto UTF-8 y no se puede editar aquí",
+    "common_too_large_to_open": "Demasiado grande para abrir",
+    "common_couldn_t_open_this_file": "No se pudo abrir este archivo",
+    "common_open_file": "Abrir archivo",
+    "common_select_a_file_from_the_tree": "Selecciona un archivo del árbol",
+    "common_edit_in_source": "Editar código fuente",
+    "common_your_changes_are_lost_if_you_don_t_save_them": "Tus cambios se perderán si no los guardas",
+    "common_don_t_save": "No guardar",
+    "common_save": "Guardar",
+    "common_fold_line": "Contraer línea",
+    "common_unfold_line": "Expandir línea",
+    "common_delete": "Eliminar",
+    "common_replace": "Reemplazar",
+    "common_files": "Archivos",
+    "common_couldn_t_read_the_dropped_files": "No se pudieron leer los archivos arrastrados",
+    "common_no_matches": "Sin coincidencias",
+    "common_file_actions": "Acciones del archivo",
+    "common_new_file": "Nuevo archivo",
+    "common_new_folder": "Nueva carpeta",
+    "common_rename": "Cambiar nombre",
+    "common_paste": "Pegar",
+    "common_files_actions": "Acciones de archivos",
+    "common_show_hidden_files": "Mostrar archivos ocultos",
+    "common_retry_label": "Reintentar {label}",
+    "common_remove_label": "Eliminar {label}",
+    "common_heading": "Encabezado {level}",
+    "common_create_failed": "No se pudo crear {path}",
+    "common_rename_failed": "No se pudo cambiar el nombre de {path}",
+    "common_reload_failed": "No se pudo volver a cargar {path}",
+    "common_save_step_failed": "Falló una etapa al guardar {path}",
+    "common_save_failed": "No se pudo guardar {path}",
+    "common_changes_in": "Cambios en {name}",
+    "common_close_name": "Cerrar {name}",
+    "common_size_limit": "Los archivos de más de {size} MB no se abren aquí",
+    "common_save_prompt": "¿Guardar los cambios en {name}?",
+    "common_new_file_name": "Nombre del nuevo archivo",
+    "common_new_folder_name": "Nombre de la nueva carpeta",
+    "common_rename_name": "Cambiar el nombre de {name}",
+    "common_invalid_name": "«{name}» no es un nombre válido",
+    "common_is_file": "«{name}» es un archivo",
+    "common_inside_itself": "«{name}» no puede ir dentro de sí mismo",
+    "common_already_exists": "«{name}» ya existe",
+    "common_today": "Hoy",
+    "common_yesterday": "Ayer",
+    "common_just_now": "Ahora mismo",
+    "common_minutes_ago": "hace {count} min",
+    "common_hours_ago": "hace {count} h",
+    "common_days_ago": "hace {count} d",
+    "common_unknown_error": "Error desconocido",
+    "common_move_failed": "No se pudo mover {name}",
+    "common_move_items_failed": [
+        {
+            "declarations": ["input count", "local category = count: plural"],
+            "selectors": ["category"],
+            "match": {
+                "category=one": "No se pudo mover {count} elemento",
+                "category=*": "No se pudieron mover {count} elementos"
+            }
+        }
+    ],
+    "common_copy_failed": "No se pudo copiar {name}",
+    "common_copy_items_failed": [
+        {
+            "declarations": ["input count", "local category = count: plural"],
+            "selectors": ["category"],
+            "match": {
+                "category=one": "No se pudo copiar {count} elemento",
+                "category=*": "No se pudieron copiar {count} elementos"
+            }
+        }
+    ],
+    "common_upload_failed": "No se pudo subir {name}",
+    "common_upload_items_failed": [
+        {
+            "declarations": ["input count", "local category = count: plural"],
+            "selectors": ["category"],
+            "match": {
+                "category=one": "No se pudo subir {count} elemento",
+                "category=*": "No se pudieron subir {count} elementos"
+            }
+        }
+    ],
+    "common_paste_failed": "No se pudo pegar {name}",
+    "common_paste_items_failed": [
+        {
+            "declarations": ["input count", "local category = count: plural"],
+            "selectors": ["category"],
+            "match": {
+                "category=one": "No se pudo pegar {count} elemento",
+                "category=*": "No se pudieron pegar {count} elementos"
+            }
+        }
+    ],
+    "common_delete_failed": "No se pudo eliminar {name}",
+    "common_delete_items_failed": [
+        {
+            "declarations": ["input count", "local category = count: plural"],
+            "selectors": ["category"],
+            "match": {
+                "category=one": "No se pudo eliminar {count} elemento",
+                "category=*": "No se pudieron eliminar {count} elementos"
+            }
+        }
+    ],
+    "common_delete_items": [
+        {
+            "declarations": ["input count", "local category = count: plural"],
+            "selectors": ["category"],
+            "match": {
+                "category=one": "Eliminar {count} elemento",
+                "category=*": "Eliminar {count} elementos"
+            }
+        }
+    ],
+    "common_replace_items": [
+        {
+            "declarations": ["input count", "local category = count: plural"],
+            "selectors": ["category"],
+            "match": {
+                "category=one": "¿Reemplazar {count} elemento?",
+                "category=*": "¿Reemplazar {count} elementos?"
+            }
+        }
+    ],
+    "common_delete_folder": "Eliminar carpeta",
+    "common_delete_file": "Eliminar archivo",
+    "common_replace_name": "¿Reemplazar «{name}»?",
+    "common_delete_folder_undo": "¿Eliminar {name} y todo su contenido? Puedes deshacer esta acción.",
+    "common_delete_file_undo": "¿Eliminar {name}? Puedes deshacer esta acción.",
+    "common_delete_items_undo": [
+        {
+            "declarations": ["input count", "local category = count: plural"],
+            "selectors": ["category"],
+            "match": {
+                "category=one": "¿Eliminar {count} elemento? Puedes deshacer esta acción.",
+                "category=*": "¿Eliminar {count} elementos? Puedes deshacer esta acción."
+            }
+        }
+    ],
+    "common_replace_many_undo": "La carpeta ya contiene elementos llamados {names}. Puedes deshacer esta acción.",
+    "common_replace_one_undo": "La carpeta ya contiene un elemento con este nombre. Puedes deshacer esta acción.",
+    "common_delete_folder_permanent": "¿Eliminar {name} y todo su contenido? Esta acción no se puede deshacer.",
+    "common_delete_file_permanent": "¿Eliminar {name}? Esta acción no se puede deshacer.",
+    "common_delete_items_permanent": [
+        {
+            "declarations": ["input count", "local category = count: plural"],
+            "selectors": ["category"],
+            "match": {
+                "category=one": "¿Eliminar {count} elemento? Esta acción no se puede deshacer.",
+                "category=*": "¿Eliminar {count} elementos? Esta acción no se puede deshacer."
+            }
+        }
+    ],
+    "common_replace_many_permanent": "La carpeta ya contiene elementos llamados {names}. Esta acción no se puede deshacer.",
+    "common_replace_one_permanent": "La carpeta ya contiene un elemento con este nombre. Esta acción no se puede deshacer.",
+    "common_diff_added": "{count} añadidas",
+    "common_diff_removed": "{count} eliminadas",
+    "common_diff_both": "{added} añadidas, {removed} eliminadas",
+    "common_path_folder": "{path} es una carpeta",
+    "common_path_exists": "{path} ya existe",
+    "common_path_changed": "{path} ha cambiado en el disco",
+    "common_path_missing": "{path} no existe",
+    "common_path_not_file": "{path} no es un archivo",
+    "common_path_file": "{path} es un archivo",
+    "common_path_self": "{path} no se puede mover dentro de sí mismo",
+    "common_invalid_date": "Fecha no válida",
+    "common_items_processed": "{count} de {total} procesados",
+    "common_editor_find": "Buscar",
+    "common_editor_next": "siguiente",
+    "common_editor_previous": "anterior",
+    "common_editor_all": "todos",
+    "common_editor_match_case": "distinguir mayúsculas y minúsculas",
+    "common_editor_regexp": "expresión regular",
+    "common_editor_by_word": "palabras completas",
+    "common_editor_replace": "reemplazar",
+    "common_editor_replace_all": "reemplazar todo",
+    "common_editor_close": "cerrar",
+    "common_editor_go_to_line": "Ir a la línea",
+    "common_editor_go": "ir",
+    "common_editor_current_match": "coincidencia actual",
+    "common_editor_on_line": "en la línea",
+    "common_editor_replaced_on_line": "se reemplazó la coincidencia en la línea {line}",
+    "common_editor_replaced_matches": "coincidencias reemplazadas: {count}",
+    "common_editor_folded_code": "código contraído",
+    "common_editor_unfold": "expandir",
+    "common_editor_folded_lines": "Líneas contraídas",
+    "common_editor_unfolded_lines": "Líneas expandidas",
+    "common_editor_line_range_to": "a",
+    "common_editor_control_character": "Carácter de control",
+    "common_editor_unchanged_lines": "Líneas sin cambios: {count}",
+    "common_toast_source_connector": " en "
+}

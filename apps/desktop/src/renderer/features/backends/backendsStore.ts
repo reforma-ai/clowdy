@@ -1,4 +1,5 @@
-import { makeAutoObservable, runInAction } from 'mobx';
+import * as m from '@clowdy/i18n/messages';
+import { makeAutoObservable, observable, runInAction } from 'mobx';
 
 import { reasonOf } from '../remote/remoteActions';
 import { isConnected } from './backendsView';
@@ -32,10 +33,16 @@ export class BackendRequestError extends Error {
 export const NO_ACCESS = "You don't have access to that";
 
 const REFUSALS: Record<string, string> = {
-    unreachable: "Can't reach the backend",
-    unauthorized: 'The backend refused the credential',
+    get unreachable() {
+        return m.desktop_connections_can_t_reach_the_backend();
+    },
+    get unauthorized() {
+        return m.desktop_connections_the_backend_refused_the_credential();
+    },
     forbidden: NO_ACCESS,
-    not_found: 'The backend does not know it',
+    get not_found() {
+        return m.desktop_connections_the_backend_does_not_know_it();
+    },
 };
 
 /**
@@ -55,7 +62,7 @@ export class Backends {
     workerFailed = false;
     /** Whether the daemon's `/v1/backend-worker` state has been read once: `'ready'` after a read succeeds, `'failed'` when the first read fails. */
     workerStatus: 'loading' | 'ready' | 'failed' = 'loading';
-    directories = new Map<string, BackendDirectory>();
+    readonly directories = observable.map<string, BackendDirectory>({}, { deep: false });
     /** When the last read ended: relative times ("last seen") are counted from it. */
     now = Date.now();
     /** The number of the latest read of each directory, and of the daemon's state: an answer to an older read is dropped. */
@@ -63,7 +70,7 @@ export class Backends {
     #workerReads = 0;
 
     constructor() {
-        makeAutoObservable(this, { bridge: false, transport: false });
+        makeAutoObservable(this, { bridge: false, transport: false, directories: false });
     }
 
     get available(): boolean {
@@ -101,7 +108,7 @@ export class Backends {
         this.worker = EMPTY_WORKER;
         this.workerFailed = false;
         this.workerStatus = 'loading';
-        this.directories = new Map();
+        this.directories.clear();
 
         if (!bridge) return { stop: () => undefined, loaded: Promise.resolve() };
 
@@ -217,17 +224,16 @@ export class Backends {
             if (this.#directoryReads.get(connection.id) !== read || !this.#stillServes(connection)) return;
 
             const known = this.directories.get(connection.id);
-            const failure =
-                machines.status === 'rejected'
-                    ? `Couldn't read the machines: ${reasonOf(machines.reason)}`
-                    : teams.status === 'rejected'
-                      ? `Couldn't read the teams: ${reasonOf(teams.reason)}`
-                      : undefined;
-
             this.directories.set(connection.id, {
                 machines: machines.status === 'fulfilled' ? machines.value : (known?.machines ?? []),
                 teams: teams.status === 'fulfilled' ? teams.value : (known?.teams ?? []),
-                ...(failure && { error: failure }),
+                get error() {
+                    if (machines.status === 'rejected')
+                        return m.desktop_connections_couldnt_read_machines({ error: reasonOf(machines.reason) });
+                    if (teams.status === 'rejected')
+                        return m.desktop_connections_couldnt_read_teams({ error: reasonOf(teams.reason) });
+                    return undefined;
+                },
             });
         });
     }

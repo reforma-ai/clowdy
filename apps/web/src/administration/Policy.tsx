@@ -4,6 +4,7 @@ import { ListBoxItem } from '@clowdy/components/List';
 import { Select } from '@clowdy/components/Select';
 import { Switch } from '@clowdy/components/Switch';
 import { Text } from '@clowdy/components/Text';
+import * as m from '@clowdy/i18n/messages';
 import { ARCHIVE_RETENTION_DAYS, backendSettingsSchema, branchPrefixProblem } from '@clowdy/protocol';
 import { useEffect, useRef, useState } from 'react';
 
@@ -61,7 +62,7 @@ export function Policy({
                 }
             })
             .catch(() => {
-                if (generation === epoch.current) setError('Couldn’t load these settings');
+                if (generation === epoch.current) setError(m.web_couldn_t_load_these_settings());
             });
         return () => {
             ++epoch.current;
@@ -111,8 +112,8 @@ export function Policy({
                 setValues({});
                 setError(
                     cause instanceof AuthError && cause.status === 409
-                        ? 'These settings changed in another session. Refresh before editing.'
-                        : 'Couldn’t save these settings. Refresh to check your access.'
+                        ? m.web_these_settings_changed_in_another_session_refresh_before_editing()
+                        : m.web_couldn_t_save_these_settings_refresh_to_check_your_access()
                 );
             }
         } finally {
@@ -130,7 +131,7 @@ export function Policy({
                 </Text>
                 <div>
                     <Button variant="bordered" size="md" onPress={unavailable}>
-                        Refresh access
+                        {m.web_refresh_access()}
                     </Button>
                 </div>
             </div>
@@ -138,22 +139,22 @@ export function Policy({
     if (!document)
         return (
             <Text role="status" color="secondary">
-                Loading settings…
+                {m.web_loading_settings()}
             </Text>
         );
     // Nothing lies under personal preferences: unset there means the default.
-    const unset = personal ? 'Default' : 'Inherited';
+    const unset = personal ? m.web_default() : m.web_inherited();
     const scope = personal
-        ? 'Used wherever your Organization and Spaces set nothing'
+        ? m.web_used_wherever_your_organization_and_spaces_set_nothing()
         : spaceId
-          ? 'Used by everyone in this Space wherever the Organization sets nothing'
-          : 'Used in every Space of this Organization, ahead of Space and personal preferences';
+          ? m.web_used_by_everyone_in_this_space_wherever_the_organization_sets_nothing()
+          : m.web_used_in_every_space_of_this_organization_ahead_of_space_and_personal_preferences();
     return (
         <SettingsLayout.Page>
             {effective && (
                 <SettingsLayout.Section
-                    title="In effect"
-                    description="What this Space uses now, and which setting it comes from"
+                    title={m.web_in_effect()}
+                    description={m.web_what_this_space_uses_now_and_which_setting_it_comes_from()}
                 >
                     <SettingsLayout.Card divided>
                         {(Object.keys(settingNames) as (keyof BackendSettings)[])
@@ -162,7 +163,7 @@ export function Policy({
                                 <SettingsLayout.Row
                                     key={key}
                                     title={settingNames[key]}
-                                    description={SOURCES[effective.sources[key] ?? 'default'] ?? 'Default'}
+                                    description={SOURCES[effective.sources[key] ?? 'default'] ?? m.web_default()}
                                 >
                                     <Text variant="sm">{settingValue(key, effective.values[key])}</Text>
                                 </SettingsLayout.Row>
@@ -171,25 +172,31 @@ export function Policy({
                 </SettingsLayout.Section>
             )}
             <SettingsLayout.Section
-                title={personal ? 'Your preferences' : spaceId ? 'Space preferences' : 'Organization policy'}
+                title={
+                    personal
+                        ? m.web_your_preferences()
+                        : spaceId
+                          ? m.web_space_preferences()
+                          : m.web_organization_policy()
+                }
                 description={
                     archived
-                        ? 'Restore this Space to change its preferences'
+                        ? m.web_restore_this_space_to_change_its_preferences()
                         : admin
                           ? scope
-                          : `${scope}. Only Organization administrators can change them.`
+                          : m.web_policy_readonly({ scope })
                 }
             >
                 <SettingsLayout.Card divided>
                     <SettingsLayout.Row
-                        title="Branch prefix"
+                        title={m.web_branch_prefix()}
                         description={
                             branchPrefixProblem(values.branchPrefix ?? '') ??
                             (personal
-                                ? 'Default: clowdy'
+                                ? m.web_default_clowdy()
                                 : spaceId
-                                  ? 'Inherited: each person’s preference'
-                                  : 'Inherited: the Space or each person’s preference')
+                                  ? m.web_inherited_each_person_s_preference()
+                                  : m.web_inherited_the_space_or_each_person_s_preference())
                         }
                         controlWidth="14rem"
                     >
@@ -202,7 +209,11 @@ export function Policy({
                             onChange={value => change('branchPrefix', value || undefined)}
                         />
                     </SettingsLayout.Row>
-                    <SettingsLayout.Row title="Clowdy attribution" description="Default: On" controlWidth="14rem">
+                    <SettingsLayout.Row
+                        title={m.web_clowdy_attribution()}
+                        description={m.web_default_on()}
+                        controlWidth="14rem"
+                    >
                         <Choice
                             unset={unset}
                             disabled={disabled}
@@ -212,8 +223,18 @@ export function Policy({
                                     : String(values.pullRequestAttribution)
                             }
                             items={[
-                                { id: 'true', name: 'On' },
-                                { id: 'false', name: 'Off' },
+                                {
+                                    id: 'true',
+                                    get name() {
+                                        return m.web_on();
+                                    },
+                                },
+                                {
+                                    id: 'false',
+                                    get name() {
+                                        return m.web_off();
+                                    },
+                                },
                             ]}
                             change={key =>
                                 change('pullRequestAttribution', key === 'default' ? undefined : key === 'true')
@@ -221,8 +242,8 @@ export function Policy({
                         />
                     </SettingsLayout.Row>
                     <SettingsLayout.Row
-                        title="Delete archived chats"
-                        description="Default: 30 days"
+                        title={m.web_delete_archived_chats()}
+                        description={m.web_default_30_days()}
                         controlWidth="14rem"
                     >
                         <Choice
@@ -230,10 +251,15 @@ export function Policy({
                             disabled={disabled}
                             selected={String(values.archiveRetention ?? 'default')}
                             items={[
-                                { id: 'never', name: 'Never' },
+                                {
+                                    id: 'never',
+                                    get name() {
+                                        return m.web_never();
+                                    },
+                                },
                                 ...ARCHIVE_RETENTION_DAYS.map(days => ({
                                     id: String(days),
-                                    name: `${days} days`,
+                                    name: m.web_days({ count: days }),
                                 })),
                             ]}
                             change={key =>
@@ -249,28 +275,39 @@ export function Policy({
                         />
                     </SettingsLayout.Row>
                     <SettingsLayout.Row
-                        title="Delegation"
-                        description={`Default: ${delegationValue({})}`}
+                        title={m.web_delegation()}
+                        description={m.web_delegation_default({ value: delegationValue({}) })}
                         controlWidth="14rem"
                     >
                         <Choice
                             unset={unset}
                             disabled={disabled}
                             selected={delegation ? 'override' : 'default'}
-                            items={[{ id: 'override', name: 'Override' }]}
+                            items={[
+                                {
+                                    id: 'override',
+                                    get name() {
+                                        return m.web_override();
+                                    },
+                                },
+                            ]}
                             change={key => change('delegation', key === 'default' ? undefined : {})}
                         />
                     </SettingsLayout.Row>
                     {delegation && (
                         <>
-                            <SettingsLayout.Row title="Clowdy workflows">
+                            <SettingsLayout.Row title={m.web_clowdy_workflows()}>
                                 <Switch
                                     isDisabled={disabled}
                                     isSelected={delegation.clowdyWorkflows !== false}
                                     onChange={value => change('delegation', { ...delegation, clowdyWorkflows: value })}
                                 />
                             </SettingsLayout.Row>
-                            <SettingsLayout.Row title="Reduce usage at" controlWidth="14rem">
+                            <SettingsLayout.Row
+                                title={m.web_reduce_usage_at()}
+                                description={m.desktop_settings_copy_choose_models_less_often_as_their_provider_quota_fills_up()}
+                                controlWidth="14rem"
+                            >
                                 <Input
                                     type="number"
                                     suffix="%"
@@ -281,7 +318,11 @@ export function Policy({
                                     onChange={value => change('delegation', { ...delegation, reduceUsageAt: value })}
                                 />
                             </SettingsLayout.Row>
-                            <SettingsLayout.Row title="Stop usage at" controlWidth="14rem">
+                            <SettingsLayout.Row
+                                title={m.web_stop_usage_at()}
+                                description={m.desktop_settings_copy_do_not_choose_a_model_whose_provider_quota_reaches_this_level()}
+                                controlWidth="14rem"
+                            >
                                 <Input
                                     type="number"
                                     suffix="%"
@@ -300,8 +341,7 @@ export function Policy({
                 <div className={styles.state}>
                     {confirmation && (
                         <Text role="alert" color="danger">
-                            Archived chats and their files may be permanently deleted in affected Spaces. Worktrees and
-                            branches stay.
+                            {m.web_archived_chats_and_their_files_may_be_permanently_deleted_in_affected_spaces_worktrees_and_branches_stay()}
                         </Text>
                     )}
                     <div className={styles.actions}>
@@ -311,13 +351,13 @@ export function Policy({
                             isDisabled={pending || !backendSettingsSchema.safeParse(values).success}
                             onPress={() => void save()}
                         >
-                            {confirmation ? 'Confirm retention and save' : 'Save settings'}
+                            {confirmation ? m.web_confirm_retention_and_save() : m.web_save_settings()}
                         </Button>
-                        {confirmation && <Button onPress={() => setConfirmation(false)}>Cancel</Button>}
+                        {confirmation && <Button onPress={() => setConfirmation(false)}>{m.web_cancel()}</Button>}
                     </div>
                     {saved && (
                         <Text role="status" color="secondary">
-                            Settings saved
+                            {m.web_settings_saved()}
                         </Text>
                     )}
                 </div>
@@ -352,24 +392,44 @@ function Choice({
 }
 
 const SOURCES: Record<string, string> = {
-    team: 'Organization policy',
-    space: 'Space preference',
-    user: 'Your preference',
-    default: 'Default',
+    get team() {
+        return m.web_organization_policy();
+    },
+    get space() {
+        return m.web_space_preference();
+    },
+    get user() {
+        return m.web_your_preference();
+    },
+    get default() {
+        return m.web_default();
+    },
 };
 const settingNames = {
-    branchPrefix: 'Branch prefix',
-    pullRequestAttribution: 'Clowdy attribution',
-    archiveRetention: 'Delete archived chats',
-    delegation: 'Delegation',
+    get branchPrefix() {
+        return m.web_branch_prefix();
+    },
+    get pullRequestAttribution() {
+        return m.web_clowdy_attribution();
+    },
+    get archiveRetention() {
+        return m.web_delete_archived_chats();
+    },
+    get delegation() {
+        return m.web_delegation();
+    },
 };
 function settingValue(key: keyof BackendSettings, value: BackendSettings[keyof BackendSettings]) {
-    if (key === 'pullRequestAttribution') return value ? 'On' : 'Off';
-    if (key === 'archiveRetention') return value === 'never' ? 'Never' : `${value} days`;
+    if (key === 'pullRequestAttribution') return value ? m.web_on() : m.web_off();
+    if (key === 'archiveRetention') return value === 'never' ? m.web_never() : m.web_days({ count: Number(value) });
     if (typeof value === 'object') return delegationValue(value);
-    return String(value ?? 'Default');
+    return String(value ?? m.web_default());
 }
 /** Delegation in a line, in the words the desktop uses for it too: `Workflows on, reduce at 80%, stop at 100%`. */
 function delegationValue(value: NonNullable<BackendSettings['delegation']>) {
-    return `Workflows ${value.clowdyWorkflows === false ? 'off' : 'on'}, reduce at ${value.reduceUsageAt ?? 80}%, stop at ${value.stopUsageAt ?? 100}%`;
+    return m.web_delegation_value({
+        state: value.clowdyWorkflows === false ? m.web_off() : m.web_on(),
+        reduce: value.reduceUsageAt ?? 80,
+        stop: value.stopUsageAt ?? 100,
+    });
 }

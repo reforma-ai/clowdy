@@ -6,6 +6,7 @@ import { SettingsLayout } from '@clowdy/components/SettingsLayout';
 import { SortableList } from '@clowdy/components/SortableList';
 import { Switch } from '@clowdy/components/Switch';
 import { Text } from '@clowdy/components/Text';
+import * as m from '@clowdy/i18n/messages';
 
 import { PressesHotkey } from '../../hotkeys';
 import { alwaysShowInfo } from '../sidePanel/alwaysShowInfo';
@@ -20,14 +21,14 @@ export function PanelOrderSettings() {
     const alwaysShow = alwaysShowInfo.enabled;
 
     return (
-        <SettingsLayout.Section title="Side panel">
+        <SettingsLayout.Section title={m.desktop_settings_copy_side_panel()}>
             <SettingsLayout.Card divided>
                 <SettingsLayout.Row
-                    title="Remember right panel tab"
-                    description="Choose where Clowdy remembers which right panel tab is open"
+                    title={m.desktop_settings_copy_remember_right_panel_tab()}
+                    description={m.desktop_settings_copy_choose_where_clowdy_remembers_which_right_panel_tab_is_open()}
                 >
                     <Select
-                        aria-label="Remember right panel tab"
+                        aria-label={m.desktop_settings_copy_remember_right_panel_tab()}
                         size="sm"
                         items={PANEL_MEMORY_OPTIONS}
                         selectedKey={panelMemory.mode}
@@ -40,22 +41,22 @@ export function PanelOrderSettings() {
                     </Select>
                 </SettingsLayout.Row>
                 <SettingsLayout.Row
-                    title="Always show chat info"
-                    description="Show chat info when no other side panel is open"
+                    title={m.desktop_settings_copy_always_show_chat_info()}
+                    description={m.desktop_settings_copy_show_chat_info_when_no_other_side_panel_is_open()}
                 >
                     <Switch
-                        aria-label="Always show chat info"
+                        aria-label={m.desktop_settings_copy_always_show_chat_info()}
                         size="sm"
                         isSelected={alwaysShow}
                         onChange={enabled => alwaysShowInfo.setEnabled(enabled)}
                     />
                 </SettingsLayout.Row>
                 <SettingsLayout.Row
-                    title="Close panel with last tab"
-                    description="Close the side panel when you close its last file, terminal, browser tab or Ask chat"
+                    title={m.desktop_settings_copy_close_panel_with_last_tab()}
+                    description={m.desktop_settings_copy_close_the_side_panel_when_you_close_its_last_file_terminal_browser_tab_or_ask_chat()}
                 >
                     <Switch
-                        aria-label="Close panel with last tab"
+                        aria-label={m.desktop_settings_copy_close_panel_with_last_tab()}
                         size="sm"
                         isSelected={closeWithLastTab.enabled}
                         onChange={enabled => closeWithLastTab.setEnabled(enabled)}
@@ -63,10 +64,10 @@ export function PanelOrderSettings() {
                 </SettingsLayout.Row>
             </SettingsLayout.Card>
             <Text variant="sm" color="secondary">
-                Drag to reorder tabs and their shortcuts
+                {m.desktop_settings_panel_order_hint()}
             </Text>
             <SortableList
-                aria-label="Side panel order"
+                aria-label={m.desktop_settings_panel_order()}
                 items={panelOrder.order}
                 getKey={tab => tab}
                 getTextValue={tab => SIDE_PANEL_TAB_LABELS[tab]}
@@ -110,7 +111,7 @@ export function PanelOrderSettings() {
             </SortableList>
             <SettingsLayout.ListActions>
                 <Button variant="ghost" color="secondary" size="sm" onPress={() => panelOrder.reset()}>
-                    Reset order
+                    {m.desktop_settings_panel_order_reset()}
                 </Button>
             </SettingsLayout.ListActions>
         </SettingsLayout.Section>

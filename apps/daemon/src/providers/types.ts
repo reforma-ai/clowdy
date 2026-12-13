@@ -1,4 +1,11 @@
-import type { AgentAccount, AgentModels, AgentUsage, PermissionPresetId, SignInStatus } from '@clowdy/protocol';
+import type {
+    AgentAccount,
+    AgentModels,
+    AgentUsage,
+    MessageDescriptor,
+    PermissionPresetId,
+    SignInStatus,
+} from '@clowdy/protocol';
 import type { AgentSpec, SettingEffect } from '../engine/acp/catalog';
 import type { ComparisonInput } from './prDescription';
 import type { GenerateTarget, Recipe } from './recipe';
@@ -25,6 +32,7 @@ export interface ProbeContext {
 export interface SignInRead {
     status: SignInStatus;
     account?: AgentAccount;
+    detailMessage?: MessageDescriptor;
     detail?: string;
 }
 
@@ -52,7 +60,7 @@ export interface PermissionPlan {
  */
 export interface PermissionSupport {
     /** In menu order; each with this agent's own words for what the preset does. */
-    presets: readonly { id: PermissionPresetId; description: string }[];
+    presets: readonly { id: PermissionPresetId; descriptionMessage?: MessageDescriptor; description: string }[];
     apply(preset: PermissionPresetId): PermissionPlan;
 }
 
@@ -168,6 +176,7 @@ export interface Provider {
     ownModel?: true;
     /** What each run of the agent for text costs the person, in a phrase (`AgentInfo.textNote`): Copilot counts each as a premium request. Shown where they choose the agent. */
     textNote?: string;
+    textNoteMessage?: MessageDescriptor;
     pullRequest?:
         | {
               kind: 'repository';

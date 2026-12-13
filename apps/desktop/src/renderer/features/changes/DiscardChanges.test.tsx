@@ -1,5 +1,7 @@
 // @vitest-environment happy-dom
 import { toast } from '@clowdy/components/Toast';
+import { getLocale, setLocale } from '@clowdy/i18n';
+import * as m from '@clowdy/i18n/messages';
 import { commitScope } from '@clowdy/protocol';
 import { observer } from 'mobx-react-lite';
 import { act, useState } from 'react';
@@ -748,7 +750,7 @@ describe('the focus after a discard', () => {
     const discardThrough = async (button: HTMLButtonElement) => {
         await press(button);
         await settleDialog();
-        await press(dialogButton('Discard changes'));
+        await press(dialogButton(m.common_discard_changes()));
         await settleDialog();
         await settle();
         await untilClosed();
@@ -764,16 +766,25 @@ describe('the focus after a discard', () => {
         expect(document.activeElement).toBe(card('src/booking/price.test.ts').querySelector('button[aria-expanded]'));
     });
 
-    it('goes to the filter field above the cards when the card that went was the only one', async () => {
-        await start();
-        act(() => model().setFilter('src/limits.ts'));
-        await settle();
+    it.each(['en', 'es', 'ru'] as const)(
+        'goes to the %s filter field when the card that went was the only one',
+        async locale => {
+            const previous = getLocale();
+            try {
+                setLocale(locale);
+                await start();
+                act(() => model().setFilter('src/limits.ts'));
+                await settle();
 
-        await discardThrough(cardButton('src/limits.ts'));
+                await discardThrough(cardButton('src/limits.ts'));
 
-        expect(cardPaths()).toEqual([]);
-        expect(document.activeElement).toBe(container.querySelector('input[aria-label="Filter files"]'));
-    });
+                expect(cardPaths()).toEqual([]);
+                expect(document.activeElement).toBe(container.querySelector('[data-changes-filter] input'));
+            } finally {
+                act(() => setLocale(previous));
+            }
+        }
+    );
 
     it('returns focus to the surviving card when its discard button goes', async () => {
         await start();

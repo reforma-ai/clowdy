@@ -1,4 +1,5 @@
 import { Text } from '@clowdy/components/Text';
+import * as m from '@clowdy/i18n/messages';
 import { observer } from 'mobx-react-lite';
 import { useEffect, useState } from 'react';
 
@@ -16,7 +17,7 @@ export const LinkedPreferences = observer(function LinkedPreferences({ projectId
     if (!connection || !backends.connected.includes(connection))
         return (
             <Text variant="sm" color="secondary">
-                Shared preferences unavailable
+                {m.desktop_connections_shared_preferences_unavailable()}
             </Text>
         );
     return (
@@ -49,7 +50,7 @@ function LinkedSpace({ connection, spaceId }: { connection: BackendConnection; s
         <SharedPreferences choice={{ connection, space }} />
     ) : failed ? (
         <Text variant="sm" color="secondary" role="alert">
-            Shared preferences unavailable
+            {m.desktop_connections_shared_preferences_unavailable()}
         </Text>
     ) : (
         <Waiting />

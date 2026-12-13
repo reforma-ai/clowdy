@@ -41,41 +41,60 @@ interface RunRow {
     finished_at: number | null;
 }
 
+/** Derive the same descriptors for persisted runs and live status updates. */
+export function refreshRunMessages(run: Run): Run {
+    if (run.usageLimitUntil !== undefined) {
+        const delimiter = ' is at its usage limit; retrying at ';
+        const index = run.statusReason?.lastIndexOf(delimiter) ?? -1;
+        const engine = index > 0 ? run.statusReason!.slice(0, index) : run.engine;
+        run.statusReasonMessage = { key: 'daemon_usage_limit', values: { engine, until: run.usageLimitUntil } };
+    } else if (run.statusReason === 'Daemon restarted') {
+        run.statusReasonMessage = { key: 'daemon_restart_reason' };
+    } else {
+        delete run.statusReasonMessage;
+    }
+    if (run.error === 'The sub-agent failed') run.errorMessage = { key: 'daemon_subagent_failed' };
+    else delete run.errorMessage;
+    return run;
+}
+
 const toRun = (row: RunRow): Run =>
-    clean({
-        id: row.id,
-        projectId: row.project_id,
-        parentRunId: row.parent_run_id,
-        rootRunId: row.root_run_id,
-        chatId: row.chat_id,
-        role: row.role,
-        origin: row.origin,
-        parentToolCallId: row.parent_tool_call_id,
-        canStopAlone: row.can_stop_alone === 1 ? true : null,
-        awaitingUser: row.awaiting_user === 1 ? true : null,
-        name: row.name,
-        summary: row.summary,
-        status: row.status,
-        statusReason: row.status_reason,
-        usageLimitUntil: row.usage_limit_until,
-        engine: row.engine,
-        model: row.model,
-        effort: row.effort,
-        fast: row.fast === 1 ? true : null,
-        sessionId: row.session_id,
-        worktree: parseJson(row.worktree),
-        result: row.result,
-        error: row.error,
-        failureCode: row.failure_code,
-        usage: parseJson<RunUsage>(row.usage),
-        context: parseJson<RunContext>(row.context),
-        background: parseJson<BackgroundItem[]>(row.background),
-        archivedAt: row.archived_at,
-        createdAt: row.created_at,
-        startedAt: row.started_at,
-        activeSince: row.active_since,
-        finishedAt: row.finished_at,
-    }) as Run;
+    refreshRunMessages(
+        clean({
+            id: row.id,
+            projectId: row.project_id,
+            parentRunId: row.parent_run_id,
+            rootRunId: row.root_run_id,
+            chatId: row.chat_id,
+            role: row.role,
+            origin: row.origin,
+            parentToolCallId: row.parent_tool_call_id,
+            canStopAlone: row.can_stop_alone === 1 ? true : null,
+            awaitingUser: row.awaiting_user === 1 ? true : null,
+            name: row.name,
+            summary: row.summary,
+            status: row.status,
+            statusReason: row.status_reason,
+            usageLimitUntil: row.usage_limit_until,
+            engine: row.engine,
+            model: row.model,
+            effort: row.effort,
+            fast: row.fast === 1 ? true : null,
+            sessionId: row.session_id,
+            worktree: parseJson(row.worktree),
+            result: row.result,
+            error: row.error,
+            failureCode: row.failure_code,
+            usage: parseJson<RunUsage>(row.usage),
+            context: parseJson<RunContext>(row.context),
+            background: parseJson<BackgroundItem[]>(row.background),
+            archivedAt: row.archived_at,
+            createdAt: row.created_at,
+            startedAt: row.started_at,
+            activeSince: row.active_since,
+            finishedAt: row.finished_at,
+        }) as Run
+    );
 
 const ACTIVE = ACTIVE_RUN_STATUSES.map(status => `'${status}'`).join(', ');
 

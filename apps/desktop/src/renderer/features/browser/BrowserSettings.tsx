@@ -3,8 +3,9 @@ import { ListBoxItem } from '@clowdy/components/List';
 import { Select } from '@clowdy/components/Select';
 import { SettingsLayout } from '@clowdy/components/SettingsLayout';
 import { Spinner } from '@clowdy/components/Spinner';
-import { Text } from '@clowdy/components/Text';
+import { inlineLink, Text } from '@clowdy/components/Text';
 import { toast } from '@clowdy/components/Toast';
+import * as m from '@clowdy/i18n/messages';
 import { Globe } from '@clowdy/icons/14';
 import {
     BrowserArc,
@@ -34,33 +35,38 @@ import type { BrowserImportProfile, BrowserImportResult } from '../../../shared/
 
 function resultMessage(result: BrowserImportResult): string {
     if (result.ok) {
-        const cookies = `Imported ${result.imported} cookies${result.skipped ? `, skipped ${result.skipped}` : ''}`;
+        const imported = m.desktop_connections_import_cookies({ count: result.imported });
+        const cookies = result.skipped
+            ? m.desktop_connections_import_skipped({ summary: imported, count: result.skipped })
+            : imported;
         const storage = result.siteStorage;
         if (!storage) return cookies;
-        if (storage.status === 'closeTabs')
-            return `${cookies}. Close all browser tabs and popups, then import again to include site storage.`;
-        if (storage.status === 'failed') return `${cookies}. Couldn’t finish importing site storage.`;
-        const skipped =
-            storage.skipped || storage.skippedOrigins
-                ? `, skipping ${storage.skipped} entries and ${storage.skippedOrigins} sites`
-                : '';
-        return `${cookies}. Imported ${storage.imported} site-storage entries${skipped}.`;
+        if (storage.status === 'closeTabs') return m.desktop_connections_import_close_tabs({ summary: cookies });
+        if (storage.status === 'failed') return m.desktop_connections_import_storage_failed({ summary: cookies });
+        if (!storage.skipped && !storage.skippedOrigins)
+            return m.desktop_connections_import_storage_plain({ summary: cookies, count: storage.imported });
+        return m.desktop_connections_import_storage({
+            summary: cookies,
+            count: storage.imported,
+            skipped: storage.skipped,
+            sites: storage.skippedOrigins,
+        });
     }
     switch (result.reason) {
         case 'needsFullDiskAccess':
-            return 'Allow Clowdy Full Disk Access in macOS settings, then try again';
+            return m.desktop_connections_allow_clowdy_full_disk_access_in_macos_settings_then_try_again();
         case 'needsKeychainApproval':
-            return 'Allow access to the browser’s keychain when prompted, then try again';
+            return m.desktop_connections_allow_access_to_the_browser_s_keychain_when_prompted_then_try_again();
         case 'unsupportedPlatform':
-            return 'This browser cannot be imported on this system';
+            return m.desktop_connections_this_browser_cannot_be_imported_on_this_system();
         case 'unavailable':
-            return 'The selected browser profile is no longer available';
+            return m.desktop_connections_the_selected_browser_profile_is_no_longer_available();
         case 'saveFailed':
-            return `Imported ${result.imported} cookies, but couldn’t save them for the next launch`;
+            return m.desktop_connections_import_save_failed({ count: result.imported });
         case 'busy':
-            return 'Browser is busy, try again';
+            return m.desktop_connections_browser_is_busy_try_again();
         default:
-            return 'Couldn’t read browser data. Make sure the profile is available, then try again.';
+            return m.desktop_connections_couldn_t_read_browser_data_make_sure_the_profile_is_available_then_try_again();
     }
 }
 
@@ -84,20 +90,24 @@ const BrowserOptions = observer(function BrowserOptions() {
     const [selected, setSelected] = useState<Record<string, string>>({});
     const [pending, setPending] = useState<string | null>(null);
     const [imported, setImported] = useState<Set<string>>(() => new Set());
-    const [error, setError] = useState<string>();
+    const [loadFailed, setLoadFailed] = useState(false);
+    const importError = !bridge
+        ? m.desktop_connections_browser_import_is_available_in_the_desktop_app()
+        : loadFailed
+          ? m.desktop_connections_couldn_t_find_browser_profiles()
+          : undefined;
 
     useEffect(() => {
-        if (!bridge) {
-            setError('Browser import is available in the desktop app');
-            return;
-        }
+        if (!bridge) return;
         let active = true;
         void bridge.importSources().then(
             found => {
-                if (active) setProfiles(found);
+                if (!active) return;
+                setProfiles(found);
+                setLoadFailed(false);
             },
             () => {
-                if (active) setError('Couldn’t find browser profiles');
+                if (active) setLoadFailed(true);
             }
         );
         return () => {
@@ -113,24 +123,27 @@ const BrowserOptions = observer(function BrowserOptions() {
     }
 
     return (
-        <SettingsLayout.Page description="Choose where links and downloads go, and manage browser data">
+        <SettingsLayout.Page
+            description={m.desktop_connections_choose_where_links_and_downloads_go_and_manage_browser_data()}
+        >
             <BrowserEnabledCard />
             <BrowserSiteAccess />
             <BrowserLinksSettings />
             <BrowserDownloadsSettings />
             <BrowserDataSettings />
             <SettingsLayout.Section
-                title="Import browser data"
-                description="Import cookies and supported site storage on this computer. Close the source browser and all Clowdy browser tabs and popups first. Chromium site storage is limited to visited sites, and some data cannot be imported. Existing cookies may be replaced, and some sites may still ask you to sign in."
+                title={m.desktop_connections_import_browser_data()}
+                description={m.desktop_connections_browser_import_notice()}
             >
-                {error ? (
-                    <p role="status">{error}</p>
+                {importError ? (
+                    <p role="status">{importError}</p>
                 ) : profiles === null ? (
                     <div className={styles.loading} role="status">
-                        <Spinner size="sm" /> Finding browsers
+                        <Spinner size="sm" />
+                        {m.desktop_connections_finding_browsers()}
                     </div>
                 ) : profiles.length === 0 ? (
-                    <SettingsLayout.EmptyCard label="No supported browsers found" />
+                    <SettingsLayout.EmptyCard label={m.desktop_connections_no_supported_browsers_found()} />
                 ) : (
                     <SettingsLayout.Card divided>
                         {[...groups].map(([browser, options]) => {
@@ -157,7 +170,7 @@ const BrowserOptions = observer(function BrowserOptions() {
                                         {options.length > 1 && (
                                             <Select
                                                 size="sm"
-                                                aria-label={`${browser} profile`}
+                                                aria-label={m.desktop_settings_browser_profile({ browser })}
                                                 items={options}
                                                 selectedKey={profile}
                                                 isDisabled={pending !== null}
@@ -173,7 +186,11 @@ const BrowserOptions = observer(function BrowserOptions() {
                                             size="sm"
                                             variant="ghost"
                                             color="secondary"
-                                            aria-label={`${done ? 'Imported' : 'Import'} ${browser}`}
+                                            aria-label={
+                                                done
+                                                    ? m.desktop_settings_browser_imported({ browser })
+                                                    : m.desktop_settings_browser_import({ browser })
+                                            }
                                             isDisabled={!bridge || pending !== null || done}
                                             isPending={pending === profile}
                                             onPress={() => {
@@ -199,12 +216,15 @@ const BrowserOptions = observer(function BrowserOptions() {
                                                         else toast.error({ message: resultMessage(result) });
                                                     })
                                                     .catch(() =>
-                                                        toast.error({ message: 'Couldn’t import browser data' })
+                                                        toast.error({
+                                                            message:
+                                                                m.desktop_connections_couldn_t_import_browser_data(),
+                                                        })
                                                     )
                                                     .finally(() => setPending(null));
                                             }}
                                         >
-                                            {done ? 'Imported' : 'Import'}
+                                            {done ? m.desktop_connections_imported() : m.desktop_connections_import()}
                                         </Button>
                                     </div>
                                 </SettingsLayout.Row>
@@ -214,17 +234,17 @@ const BrowserOptions = observer(function BrowserOptions() {
                 )}
                 {window.desktop?.platform === 'darwin' && (
                     <Text variant="sm" color="secondary">
-                        If you have trouble importing, try granting Full Disk Access in{' '}
-                        <a
-                            className={styles.link}
+                        {m.desktop_connections_if_you_have_trouble_importing_try_granting_full_disk_access_in()}{' '}
+                        <Button
+                            variant="inline"
+                            size="sm"
+                            className={inlineLink}
                             href="#system-access"
-                            onClick={event => {
-                                event.preventDefault();
-                                ui.showSettingsPage('system-access');
-                            }}
+                            onPress={() => ui.showSettingsPage('system-access')}
+                            onClick={event => event.preventDefault()}
                         >
-                            System Access
-                        </a>
+                            {m.desktop_system_access()}
+                        </Button>
                     </Text>
                 )}
             </SettingsLayout.Section>
@@ -239,7 +259,9 @@ export const BrowserSettings = observer(function BrowserSettings() {
     if (browserSettings.enabled) return <BrowserOptions />;
 
     return (
-        <SettingsLayout.Page description="The built-in browser is off, so links open in your system browser">
+        <SettingsLayout.Page
+            description={m.desktop_connections_the_built_in_browser_is_off_so_links_open_in_your_system_browser()}
+        >
             <BrowserEnabledCard />
         </SettingsLayout.Page>
     );

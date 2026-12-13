@@ -79,6 +79,12 @@ export const SHELL_PATHS = [
     'apps/desktop/scripts/main-bundle.ts',
     'packages/protocol/src/paths.ts',
     'packages/constants/src/theme.ts',
+    // Main messages and their compiler/runtime are inlined into the installed shell.
+    'packages/i18n/messages/main',
+    'packages/i18n/src/index.ts',
+    'packages/i18n/src/locale.ts',
+    'packages/i18n/project.inlang',
+    'packages/i18n/package.json',
 ];
 
 const PROTOCOL_SOURCE = 'packages/protocol/src/api.ts';

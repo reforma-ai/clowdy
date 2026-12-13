@@ -1,4 +1,5 @@
 import { Button } from '@clowdy/components/Button';
+import * as m from '@clowdy/i18n/messages';
 import { Plus } from '@clowdy/icons/14';
 import { useLayoutEffect, useRef, useState } from 'react';
 
@@ -53,7 +54,7 @@ export function SpaceSwitcher({ vertical = false }: { vertical?: boolean }) {
         <nav
             ref={rail}
             className={vertical ? styles.rail : styles.tabs}
-            aria-label="Switch space"
+            aria-label={m.desktop_conversation_switch_space()}
             onPointerMove={event => {
                 if (vertical) setCardRow((event.target as Element).closest<HTMLElement>('[data-space-card-row]'));
             }}
@@ -75,9 +76,9 @@ export function SpaceSwitcher({ vertical = false }: { vertical?: boolean }) {
                     const name = shared ? `${project.name} — ${connectionName(shared.connection)}` : project.name;
                     const label = [
                         name,
-                        activity?.working && 'Agents working',
-                        activity?.unread && 'Unseen completed chats',
-                        activity?.attention && 'Waiting for you',
+                        activity?.working && m.desktop_conversation_agents_working(),
+                        activity?.unread && m.desktop_conversation_unseen_completed_chats(),
+                        activity?.attention && m.desktop_conversation_waiting_for_you(),
                     ]
                         .filter(Boolean)
                         .join(', ');
@@ -138,8 +139,8 @@ export function SpaceSwitcher({ vertical = false }: { vertical?: boolean }) {
                         variant="filling"
                         size="sm"
                         iconOnly
-                        aria-label="Manage spaces"
-                        tooltip="Manage spaces"
+                        aria-label={m.desktop_conversation_manage_spaces()}
+                        tooltip={m.desktop_conversation_manage_spaces()}
                         tooltipPlacement="bottom"
                         onPress={() => root.ui.openProjectSettings()}
                     >
@@ -148,13 +149,13 @@ export function SpaceSwitcher({ vertical = false }: { vertical?: boolean }) {
                 )}
                 {vertical && (
                     <RailItem
-                        label="Spaces"
+                        label={m.desktop_conversation_spaces()}
                         ariaLabel="Manage spaces"
                         icon={Plus}
                         size={14}
                         showLabel={railLabels.shown}
                         current={false}
-                        tooltip="Manage spaces"
+                        tooltip={m.desktop_conversation_manage_spaces()}
                         onPress={() => root.ui.openProjectSettings()}
                     />
                 )}

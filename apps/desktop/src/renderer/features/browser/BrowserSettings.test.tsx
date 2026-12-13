@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { inlineLink } from '@clowdy/components/Text';
 import { observable } from 'mobx';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
@@ -101,6 +102,8 @@ describe('browser import settings', () => {
         await render();
 
         const link = [...container.querySelectorAll('a')].find(item => item.textContent === 'System Access')!;
+        expect(link.dataset.variant).toBe('inline');
+        expect(link.classList.contains(inlineLink)).toBe(true);
         expect(button('Import Firefox').compareDocumentPosition(link) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
         await act(async () => link.click());
         expect(store.ui.showSettingsPage).toHaveBeenCalledWith('system-access');

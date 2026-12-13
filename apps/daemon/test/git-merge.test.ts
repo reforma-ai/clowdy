@@ -432,16 +432,21 @@ test.each(['--no-commit', '--squash'])(
     }
 );
 
-test('protects ignored files, refuses dirty targets, merges under a working chat, and keeps the source checkout', async () => {
+test('protects ignored files, allows unrelated unstaged target files, refuses staged targets, merges under a working chat, and keeps the source checkout', async () => {
     const path = makeRepo(tempDir('git-merge'));
     identify(path);
     const target = join(tempDir('git-merge'), 'next with spaces');
     git(path, 'worktree', 'add', '-q', '-b', 'next', target);
+    commitFile(target, 'bun.lock', 'base lock\n');
+    git(path, 'merge', '-q', '--ff-only', 'next');
     const initial = git(target, 'rev-parse', 'HEAD');
     const source = commitFile(path, 'protected.txt');
     writeFileSync(join(path, '.git', 'info', 'exclude'), 'protected.txt\n');
     writeFileSync(join(target, 'protected.txt'), 'Do not touch\n');
+    writeFileSync(join(target, 'bun.lock'), 'local lock edit\n');
     writeFileSync(join(target, 'dirty.txt'), 'Untracked\n');
+    writeFileSync(join(target, 'staged.txt'), 'Staged\n');
+    git(target, 'add', 'staged.txt');
     const gate = new GateEngine();
     const { h, project, folderId, call, result, preview, merge } = await open(path, { engines: gateEngines(gate) });
     const selection = { direction: 'into', branch: 'next', current: 'main' } as const;
@@ -449,9 +454,10 @@ test('protects ignored files, refuses dirty targets, merges under a working chat
     const dirty = await call(request);
 
     expect(dirty.status).toBe(409);
-    expect(await dirty.text()).toContain('Commit or discard the changes in next first');
+    expect(await dirty.text()).toContain('Commit or stash the staged changes in next first');
     expect(git(target, 'rev-parse', 'HEAD')).toBe(initial);
-    unlinkSync(join(target, 'dirty.txt'));
+    git(target, 'reset', '-q', 'HEAD', '--', 'staged.txt');
+    unlinkSync(join(target, 'staged.txt'));
 
     const ignored = await call(request);
 
@@ -467,9 +473,11 @@ test('protects ignored files, refuses dirty targets, merges under a working chat
     const { runId } = h.ok('chat.send', { chatId: chat.id, text: 'working in destination' });
     await waitFor(() => gate.isStarted('working in destination'), 'the run in next');
 
-    // A chat working in the destination does not stop the merge: the person decides, as they could with plain git.
+    // A chat working in the destination and unrelated unstaged/untracked files (such as bun.lock) do not stop the merge.
     expect(await result(request)).toMatchObject({ state: 'done', target: 'next', commit: source, canPush: false });
     expect(git(target, 'rev-parse', 'HEAD')).toBe(source);
+    expect(readFileSync(join(target, 'bun.lock'), 'utf8')).toBe('local lock edit\n');
+    expect(readFileSync(join(target, 'dirty.txt'), 'utf8')).toBe('Untracked\n');
     expect(h.run(runId).status).not.toBe('succeeded');
     gate.release('working in destination');
     await waitFor(() => h.run(runId).status === 'succeeded', 'the run in next to end');
@@ -517,9 +525,15 @@ test('blocks an outgoing conflict before changing files and allows the same merg
     const blocked = await outgoing.call(outgoing.merge(into, plan));
 
     expect(blocked.status).toBe(409);
-    const failure = await blocked.text();
-    expect(failure).toContain("Can't merge into next because the branches conflict");
-    expect(failure).toContain('In a chat on next, use Merge from branch to merge main');
+    expect(await blocked.json()).toMatchObject({
+        error: {
+            message: "Can't merge into next because the branches conflict",
+            details: {
+                hint: 'In a chat on next, use Merge from branch to merge main and resolve the conflicts',
+                mergeConflict: { source: 'main', target: 'next', strategy: 'merge' },
+            },
+        },
+    });
     expect(git(path, 'worktree', 'list', '--porcelain')).toBe(worktrees);
     expect(left(path)).toEqual([]);
     expect(left(target)).toEqual([]);
@@ -689,4 +703,44 @@ test('returns conflicts on source when auto-updating before an outgoing merge hi
     expect(git(target, 'rev-parse', 'HEAD')).toBe(targetTip);
     expect(left(target)).toEqual([]);
     expect(left(path)).toEqual(['AA shared.txt']);
+});
+
+test('auto-updates source with unrelated unstaged or untracked changes, while refusing staged or overlapping files', async () => {
+    const path = makeRepo(tempDir('git-merge'));
+    identify(path);
+    const target = join(tempDir('git-merge'), 'next');
+    git(path, 'worktree', 'add', '-q', '-b', 'next', target);
+    const { call, result, preview, merge } = await open(path);
+    const selection = { direction: 'into', branch: 'next', current: 'main' } as const;
+
+    commitFile(path, 'main-1.txt', 'v1\n');
+    const plan = await preview(selection);
+    const movedTarget = commitFile(target, 'next-1.txt', 'from next\n');
+
+    // Staged changes in source are refused so the merge commit cannot swallow them.
+    writeFileSync(join(path, 'staged.txt'), 'staged\n');
+    git(path, 'add', 'staged.txt');
+    const stagedResp = await call({ ...merge(selection, plan), recheck: true, autoUpdateSource: true });
+    expect(stagedResp.status).toBe(409);
+    expect(await stagedResp.text()).toContain('Commit or stash the staged changes in main first');
+    git(path, 'reset', '-q', 'HEAD', '--', 'staged.txt');
+    unlinkSync(join(path, 'staged.txt'));
+
+    // Overlapping unstaged local changes are refused cleanly before touching files.
+    writeFileSync(join(path, 'next-1.txt'), 'local untracked\n');
+    const overlapResp = await call({ ...merge(selection, plan), recheck: true, autoUpdateSource: true });
+    expect(overlapResp.status).toBe(409);
+    expect(await overlapResp.text()).toContain('would be overwritten by merge');
+    expect(readFileSync(join(path, 'next-1.txt'), 'utf8')).toBe('local untracked\n');
+    unlinkSync(join(path, 'next-1.txt'));
+
+    // Unrelated unstaged edits and untracked files stay intact through update and outgoing merge.
+    writeFileSync(join(path, 'main-1.txt'), 'v1\nlocal edit\n');
+    writeFileSync(join(path, 'notes.md'), 'untracked note\n');
+    const merged = await result({ ...merge(selection, plan), recheck: true, autoUpdateSource: true });
+    expect(merged).toMatchObject({ state: 'done', target: 'next', canPush: false });
+    expect(git(path, 'rev-parse', 'HEAD')).toBe(git(target, 'rev-parse', 'HEAD'));
+    expect(git(target, 'merge-base', '--is-ancestor', movedTarget, 'HEAD')).toBe('');
+    expect(readFileSync(join(path, 'main-1.txt'), 'utf8')).toBe('v1\nlocal edit\n');
+    expect(readFileSync(join(path, 'notes.md'), 'utf8')).toBe('untracked note\n');
 });

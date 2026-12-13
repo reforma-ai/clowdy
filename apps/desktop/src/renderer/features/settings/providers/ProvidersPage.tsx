@@ -2,8 +2,10 @@ import { Button } from '@clowdy/components/Button';
 import { PanelLoadingState } from '@clowdy/components/Panel';
 import { SettingsLayout } from '@clowdy/components/SettingsLayout';
 import { toast } from '@clowdy/components/Toast';
+import * as m from '@clowdy/i18n/messages';
 import { useEffect, useState } from 'react';
 
+import { displayError } from '../../../shared/i18nDaemon';
 import { useAgents, useRootStore } from '../../../stores';
 import { ReadFailed } from '../ReadFailed';
 import { PermissionsRow } from './PermissionsRow';
@@ -13,9 +15,6 @@ import { providerAgents } from './providerView';
 
 /** How often the page asks for the agents while it is open; the daemon reads again only what is older than its own freshness. */
 const POLL_MS = 60_000;
-
-const INTRO =
-    "The agents Clowdy can run. Each one uses the account you're already signed in with in the selected environment.";
 
 /** Settings > Providers: one card per provider, with its account, its usage and its settings. */
 export function ProvidersPage() {
@@ -31,6 +30,7 @@ export function ProvidersPage() {
             agent.maintenance?.state !== 'running'
     );
     const [updatingAll, setUpdatingAll] = useState(false);
+    const description = m.desktop_settings_providers_description();
 
     /** One `agent.maintain` for each provider with a newer version; they run side by side, each as its own job, and a refusal is a toast that names the provider. */
     const updateAll = async () => {
@@ -41,7 +41,7 @@ export function ProvidersPage() {
         );
 
         results.forEach((result, index) => {
-            if (!result.ok) toast.error({ message: `${updatable[index]!.name}: ${result.error.message}` });
+            if (!result.ok) toast.error({ message: `${updatable[index]!.name}: ${displayError(result.error)}` });
         });
 
         await root.refreshAgents();
@@ -63,40 +63,45 @@ export function ProvidersPage() {
 
     if (status === 'loading' && agents.length === 0) {
         return (
-            <SettingsLayout.Page description={INTRO}>
-                <PanelLoadingState label="Looking for agents…" />
+            <SettingsLayout.Page description={description}>
+                <PanelLoadingState label={m.desktop_providers_searching()} />
             </SettingsLayout.Page>
         );
     }
 
     if (status === 'failed' && agents.length === 0) {
         return (
-            <SettingsLayout.Page description={INTRO}>
-                <ReadFailed message={`The agents could not be loaded. ${error}`} onRetry={() => void refresh()} />
+            <SettingsLayout.Page description={description}>
+                <ReadFailed
+                    message={m.desktop_the_agents_could_not_be_loaded_error({ error })}
+                    onRetry={() => void refresh()}
+                />
             </SettingsLayout.Page>
         );
     }
 
     return (
-        <SettingsLayout.Page description={INTRO}>
+        <SettingsLayout.Page description={description}>
             {status === 'failed' && (
                 <ReadFailed
-                    message={`The agents could not be read again, so what is shown may be out of date. ${error}`}
+                    message={m.desktop_the_agents_could_not_be_read_again_so_what_is_shown_may_be_out_of_date_error({
+                        error,
+                    })}
                     onRetry={() => void refresh()}
                 />
             )}
-            <SettingsLayout.Section title="Permissions">
+            <SettingsLayout.Section title={m.desktop_settings_copy_permissions()}>
                 <SettingsLayout.Card>
                     <PermissionsRow agents={providers} isDisabled={status === 'loading'} />
                 </SettingsLayout.Card>
             </SettingsLayout.Section>
 
             <SettingsLayout.Section
-                title="Provider CLIs"
+                title={m.desktop_settings_copy_provider_clis()}
                 description={
                     updatable.length > 0
-                        ? `${updatable.length} ${updatable.length === 1 ? 'update is' : 'updates are'} available`
-                        : 'The command line tools behind the providers'
+                        ? m.desktop_settings_provider_update_count({ count: updatable.length })
+                        : m.desktop_settings_provider_cli_desc()
                 }
                 action={
                     updatable.length > 0 && (
@@ -108,7 +113,7 @@ export function ProvidersPage() {
                             isPending={updatingAll}
                             onPress={() => void updateAll()}
                         >
-                            Update all
+                            {m.desktop_providers_update_all()}
                         </Button>
                     )
                 }

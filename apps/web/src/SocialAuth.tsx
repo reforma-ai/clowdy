@@ -1,3 +1,5 @@
+import * as m from '@clowdy/i18n/messages';
+
 import github from '../../../packages/icons/src/logo/github.svg';
 import google from '../../../packages/icons/src/logo/google..svg';
 import { authStyles, AuthButton as Button } from './AuthCard';
@@ -10,17 +12,17 @@ const names = { google: 'Google', github: 'GitHub' };
 export function socialErrorMessage(code: string, provider: string | null | undefined) {
     const name = provider === 'google' || provider === 'github' ? names[provider] : 'provider';
     const messages: Record<string, string> = {
-        expired: 'This sign-in expired. Try again',
-        cancelled: `Sign-in with ${name} was cancelled`,
-        failed: `Couldn’t sign in with ${name}. Try again`,
-        no_account: `No account is connected to this ${name} account. Sign in another way`,
-        email_taken: `An account already uses this email. Sign in to it, then connect ${name} from your account`,
-        email_unverified: `Your ${name} account has no verified email`,
-        registration_closed: 'This server doesn’t create new accounts',
-        denied: 'This account is disabled',
-        identity_taken: `This ${name} account is connected to another account`,
-        already_linked: `Your account is already connected to another ${name} account`,
-        session_ended: 'You were signed out. Sign in and try again',
+        expired: m.web_this_sign_in_expired_try_again(),
+        cancelled: m.web_social_cancelled({ name }),
+        failed: m.web_social_failed({ name }),
+        no_account: m.web_social_no_account({ name }),
+        email_taken: m.web_social_email_taken({ name }),
+        email_unverified: m.web_social_email_unverified({ name }),
+        registration_closed: m.web_this_server_doesn_t_create_new_accounts(),
+        denied: m.web_this_account_is_disabled(),
+        identity_taken: m.web_social_identity_taken({ name }),
+        already_linked: m.web_social_already_linked({ name }),
+        session_ended: m.web_you_were_signed_out_sign_in_and_try_again(),
     };
     return Object.hasOwn(messages, code) ? messages[code]! : messages.failed!;
 }
@@ -72,7 +74,10 @@ export function SocialButtons({
                         src={provider === 'google' ? google : github}
                         alt=""
                     />
-                    {intent === 'register' ? 'Sign up' : 'Continue'} with {names[provider]}
+                    {m.web_social_button({
+                        action: intent === 'register' ? m.web_sign_up() : m.web_continue(),
+                        name: names[provider],
+                    })}
                 </Button>
             ))}
         </div>

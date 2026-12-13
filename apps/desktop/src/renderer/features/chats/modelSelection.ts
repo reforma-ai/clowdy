@@ -1,3 +1,5 @@
+import * as m from '@clowdy/i18n/messages';
+
 import { browserStorage, type KeyValueStorage, readStored, writeStored } from '../../stores/storage';
 
 import type { AgentModel } from '@clowdy/protocol';
@@ -112,7 +114,26 @@ export function remember(remembered: RememberedChoice, choice: ModelChoice): Rem
 
 /** The label of a reasoning level, from the agent's own spelling (`xhigh`, `extra-high`, `max`, `ultra`, `none`, `minimal`, anything it adds). */
 export function levelLabel(level: string): string {
-    if (level.toLowerCase() === 'xhigh') return 'Extra high';
+    const normalized = level.toLowerCase().replace(/[-_]/g, '');
+    switch (normalized) {
+        case 'none':
+            return m.desktop_reasoning_level_none();
+        case 'minimal':
+            return m.desktop_reasoning_level_minimal();
+        case 'low':
+            return m.desktop_reasoning_level_low();
+        case 'medium':
+            return m.desktop_reasoning_level_medium();
+        case 'high':
+            return m.desktop_reasoning_level_high();
+        case 'xhigh':
+        case 'extrahigh':
+            return m.desktop_reasoning_level_extra_high();
+        case 'max':
+            return m.desktop_reasoning_level_max();
+        case 'ultra':
+            return m.desktop_reasoning_level_ultra();
+    }
 
     const words = level.replace(/[-_]+/g, ' ').trim();
 

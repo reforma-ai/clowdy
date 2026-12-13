@@ -8,6 +8,7 @@ import { useModalContext } from '@clowdy/components/Modal';
 import { DialogLayout, openFormDialog } from '@clowdy/components/modals';
 import { Select } from '@clowdy/components/Select';
 import { Text } from '@clowdy/components/Text';
+import * as localizedMessages from '@clowdy/i18n/messages';
 import { AttentionCircle } from '@clowdy/icons/14';
 import { errorMessage } from '@clowdy/lib';
 import { type ReactNode, useEffect, useState } from 'react';
@@ -417,14 +418,15 @@ export function PublishAccessSteps({ details }: { details: unknown }) {
     return (
         <>
             <Text variant="sm">
-                Create {String(details.owner)}/{String(details.name)} empty on GitHub, then grant access and retry
-                publishing
+                {localizedMessages.desktop_settings_repo_publish_create_first({
+                    repo: `${String(details.owner)}/${String(details.name)}`,
+                })}
             </Text>
             <Button size="sm" variant="bordered" onPress={() => openEffects.openUrl(createUrl)}>
-                Create repository on GitHub
+                {localizedMessages.desktop_git_create_repository()}
             </Button>
             <Button size="sm" variant="bordered" onPress={() => openEffects.openUrl(installUrl)}>
-                Grant repository access
+                {localizedMessages.desktop_git_grant_repo_access()}
             </Button>
         </>
     );

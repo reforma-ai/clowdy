@@ -4,6 +4,7 @@ import { openConfirmModal } from '@clowdy/components/modals';
 import { Meter } from '@clowdy/components/ProgressBar';
 import { Text } from '@clowdy/components/Text';
 import { Tooltip } from '@clowdy/components/Tooltip';
+import * as m from '@clowdy/i18n/messages';
 import { Collapse, MergeInto } from '@clowdy/icons/14';
 
 import { usePlaceTransport } from '../../daemon/usePlaceTransport';
@@ -39,7 +40,7 @@ export function SummaryContext({ chat, run }: { chat: Chat; run: Run | undefined
 
     return (
         <SummaryGroup
-            title="Context usage"
+            title={m.desktop_conversation_context_usage()}
             summary={
                 <Button
                     size="xs"
@@ -47,7 +48,7 @@ export function SummaryContext({ chat, run }: { chat: Chat; run: Run | undefined
                     color="secondary"
                     iconOnly
                     className={styles.compact}
-                    aria-label="Compact context"
+                    aria-label={m.desktop_conversation_compact_context()}
                     tooltip={compacts.hint}
                     isDisabled={!compacts.available || compacts.queued}
                     isPending={isPending}
@@ -60,7 +61,10 @@ export function SummaryContext({ chat, run }: { chat: Chat; run: Run | undefined
             <SummaryRow
                 detail={
                     cache ? (
-                        <Tooltip content={`Cache hit rate: ${cache.label}`} nonInteractiveTrigger>
+                        <Tooltip
+                            content={`${m.desktop_conversation_cache_hit_rate()}: ${cache.label}`}
+                            nonInteractiveTrigger
+                        >
                             {/* biome-ignore lint/a11y/noNoninteractiveTabindex: The count has a keyboard-accessible tooltip. */}
                             <span tabIndex={0}>{tokens}</span>
                         </Tooltip>
@@ -72,7 +76,7 @@ export function SummaryContext({ chat, run }: { chat: Chat; run: Run | undefined
                     <div className={styles.context}>
                         <Meter
                             className={styles.meter}
-                            aria-label="Context used"
+                            aria-label={m.desktop_conversation_context_used()}
                             value={fill.percent}
                             valueLabel={fill.label}
                             tone={fill.tone === 'normal' ? 'primary' : fill.tone}
@@ -114,7 +118,6 @@ export function SummaryPullRequests({ git }: { git: SummaryGit }) {
     const closeSummary = useCloseSummary();
     const provider = facts?.provider;
     const forge = forgeWords(provider);
-    const words = { reading: `Reading ${forge.request}s`, unreadable: `Couldn't read ${forge.request}s` };
     let content: ReactNode;
 
     if (git.lookupBlock) {
@@ -145,7 +148,9 @@ export function SummaryPullRequests({ git }: { git: SummaryGit }) {
                         return;
                     }
                     openConfirmModal({
-                        title: 'GitHub repository access',
+                        get title() {
+                            return m.desktop_conversation_github_repository_access();
+                        },
                         message: (
                             <GitHubRepositoryAccess
                                 transport={transport}
@@ -162,20 +167,22 @@ export function SummaryPullRequests({ git }: { git: SummaryGit }) {
                 {hint}
             </ChangesNote>
         ) : !pullRequest.settled || git.pullRequestsReading ? (
-            <ChangesNote icon={<MergeInto />}>{words.reading}</ChangesNote>
+            <ChangesNote icon={<MergeInto />}>{m.desktop_git_requests_reading({ request: forge.request })}</ChangesNote>
         ) : (pullRequest.error !== undefined && pullRequest.value === undefined) || git.pullRequestsError ? (
-            <ChangesNote icon={<MergeInto />}>{words.unreadable}</ChangesNote>
+            <ChangesNote icon={<MergeInto />}>
+                {m.desktop_git_requests_read_failed({ request: forge.request })}
+            </ChangesNote>
         ) : null;
     }
 
     if (!content) return null;
 
     return (
-        <SummaryGroup title={`${forge.Request}s`}>
+        <SummaryGroup title={provider === 'gitlab' ? `${forge.Request}s` : m.desktop_git_github_create_pull_request()}>
             {pullRequests.length > 0 ? (
                 <div className={styles.pullRequests}>{content}</div>
             ) : (
-                <GridList size="sm" aria-label={`${forge.Request} status`}>
+                <GridList size="sm" aria-label={m.desktop_git_requests_status({ request: forge.Request })}>
                     {content}
                 </GridList>
             )}

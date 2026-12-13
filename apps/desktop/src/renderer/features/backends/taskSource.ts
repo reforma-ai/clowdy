@@ -1,3 +1,4 @@
+import * as m from '@clowdy/i18n/messages';
 import { makeAutoObservable, observable, reaction, runInAction } from 'mobx';
 
 import { BackendRequestError, type Backends } from './backendsStore';
@@ -62,19 +63,45 @@ const SUPPORTED: ReadonlySet<TaskCapability> = new Set([
 
 /** Why a capability is off, as a single phrase. */
 export const UNSUPPORTED_REASON: Record<TaskCapability, string> = {
-    create: 'Tasks of a shared Space cannot be made here',
-    update: 'Tasks of a shared Space cannot be changed here',
-    comment: 'Comments of a shared Space cannot be added here',
-    assignee: 'Assignees of a shared Space cannot be changed here',
-    archive: 'Tasks of a shared Space cannot be archived here',
-    delete: 'Tasks of a shared Space cannot be deleted here',
-    commentEdit: 'Comments of a shared Space cannot be edited here',
-    labelAdmin: 'Labels of a shared Space cannot be managed here',
-    location: 'Places of a shared Space are set by the machines that work on it',
-    chatTasks: 'The tasks of a chat of a shared Space cannot be read here',
-    external: 'Linear sync is not available for tasks of a shared Space',
-    start: 'Starting chats from tasks of a shared Space comes later',
-    referenceEdit: 'References of a shared Space cannot be edited here yet',
+    get create() {
+        return m.desktop_connections_tasks_of_a_shared_space_cannot_be_made_here();
+    },
+    get update() {
+        return m.desktop_connections_tasks_of_a_shared_space_cannot_be_changed_here();
+    },
+    get comment() {
+        return m.desktop_connections_comments_of_a_shared_space_cannot_be_added_here();
+    },
+    get assignee() {
+        return m.desktop_connections_assignees_of_a_shared_space_cannot_be_changed_here();
+    },
+    get archive() {
+        return m.desktop_connections_tasks_of_a_shared_space_cannot_be_archived_here();
+    },
+    get delete() {
+        return m.desktop_connections_tasks_of_a_shared_space_cannot_be_deleted_here();
+    },
+    get commentEdit() {
+        return m.desktop_connections_comments_of_a_shared_space_cannot_be_edited_here();
+    },
+    get labelAdmin() {
+        return m.desktop_connections_labels_of_a_shared_space_cannot_be_managed_here();
+    },
+    get location() {
+        return m.desktop_connections_places_of_a_shared_space_are_set_by_the_machines_that_work_on_it();
+    },
+    get chatTasks() {
+        return m.desktop_connections_the_tasks_of_a_chat_of_a_shared_space_cannot_be_read_here();
+    },
+    get external() {
+        return m.desktop_connections_linear_sync_is_not_available_for_tasks_of_a_shared_space();
+    },
+    get start() {
+        return m.desktop_connections_starting_chats_from_tasks_of_a_shared_space_comes_later();
+    },
+    get referenceEdit() {
+        return m.desktop_connections_references_of_a_shared_space_cannot_be_edited_here_yet();
+    },
 };
 
 /** The tasks a Space gets from a backend. Keyed by backend and Space; `uiProjectId` is only the id the window shows the Space under. */
@@ -175,7 +202,7 @@ export class BackendTaskSource {
     get unreachable(): string | undefined {
         const connection = this.connection;
 
-        if (!connection) return 'This computer is not connected to the backend of this Space';
+        if (!connection) return m.desktop_connections_this_computer_is_not_connected_to_the_backend_of_this_space();
 
         if (isConnected(connection)) return undefined;
 
@@ -183,11 +210,11 @@ export class BackendTaskSource {
 
         switch (connection.status) {
             case 'unauthorized':
-                return `${connection.name} refused the credential${detail}`;
+                return m.desktop_connections__v0_refused_the_credential_v1({ v0: connection.name, v1: detail });
             case 'starting':
-                return `Connecting to ${connection.name}`;
+                return m.desktop_connections_connecting_to_v0({ v0: connection.name });
             default:
-                return `Can't reach ${connection.name}${detail}`;
+                return m.desktop_connections_can_t_reach_v0_v1({ v0: connection.name, v1: detail });
         }
     }
 
@@ -217,7 +244,7 @@ export class BackendTaskSource {
         this.#stopPolling();
         this.host = undefined;
         this.loaded = false;
-        this.failure = 'Space unavailable';
+        this.failure = m.desktop_connections_space_unavailable();
         this.assignees = [];
         this.folderNames.clear();
         this.machineNames.clear();
@@ -229,7 +256,8 @@ export class BackendTaskSource {
         const reason = this.unreachable;
         const connection = this.connection;
 
-        if (reason !== undefined || !connection) throw new BackendRequestError(reason ?? 'Backend unavailable', 0);
+        if (reason !== undefined || !connection)
+            throw new BackendRequestError(reason ?? m.desktop_connections_backend_unavailable(), 0);
 
         const result = await this.backends.request<T>(
             connection.id,
@@ -457,7 +485,7 @@ export class BackendTaskSource {
         if (author.kind === 'agent') {
             const machine = this.machineNames.get(author.machineId);
 
-            return machine ? `Agent on ${machine}` : 'Agent';
+            return machine ? m.desktop_connections_agent_on_v0({ v0: machine }) : 'Agent';
         }
 
         if (author.userId === this.connection?.user?.id) return 'You';
@@ -530,7 +558,9 @@ export class BackendTaskSource {
 
     /** `ownConflict`: a 409 says what the backend says (a claim holds the task), not that the task moved on. */
     async #write(requestId: string, run: () => Promise<CommandResult>, ownConflict = false): Promise<CommandResult> {
-        const reason = this.unavailable ?? (this.target.connectionId && !this.loaded ? 'Tasks unavailable' : undefined);
+        const reason =
+            this.unavailable ??
+            (this.target.connectionId && !this.loaded ? m.desktop_connections_tasks_unavailable() : undefined);
 
         if (reason !== undefined) return refusal(requestId, 'unavailable', reason);
 
@@ -741,7 +771,11 @@ export class BackendTaskSource {
                 if (input.type.startsWith('task.location.'))
                     return refusal(requestId, 'unavailable', UNSUPPORTED_REASON.location);
 
-                return refusal(requestId, 'unavailable', 'This is not available in a shared Space yet');
+                return refusal(
+                    requestId,
+                    'unavailable',
+                    m.desktop_connections_this_is_not_available_in_a_shared_space_yet()
+                );
         }
     }
 }

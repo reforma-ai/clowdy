@@ -143,6 +143,8 @@ export const claude: Provider = {
             {
                 id: 'memory',
                 label: 'Memory',
+                labelMessage: { key: 'daemon_provider_memory' },
+                descriptionMessage: { key: 'daemon_claude_memory_desc' },
                 description: 'Let Claude Code read and write its own auto-memory in your runs',
                 default: false,
                 effect: on => ({ env: { CLAUDE_CODE_DISABLE_AUTO_MEMORY: on ? null : '1' } }),
@@ -150,6 +152,8 @@ export const claude: Provider = {
             {
                 id: 'connectors',
                 label: 'claude.ai connectors',
+                labelMessage: { key: 'daemon_claude_connectors' },
+                descriptionMessage: { key: 'daemon_claude_connectors_desc' },
                 description: 'Load the connectors set up on claude.ai (Drive, Docs and the like) into every run',
                 default: false,
                 effect: on => ({ env: { ENABLE_CLAUDEAI_MCP_SERVERS: on ? null : 'false' } }),
@@ -157,6 +161,8 @@ export const claude: Provider = {
             {
                 id: 'chrome',
                 label: 'Claude Code Chrome integration',
+                labelMessage: { key: 'daemon_claude_chrome' },
+                descriptionMessage: { key: 'daemon_claude_chrome_desc' },
                 description:
                     'Allow Claude Code to use its Chrome integration when enabled in Claude Code. Changes apply when a new session starts.',
                 default: true,
@@ -165,6 +171,8 @@ export const claude: Provider = {
             {
                 id: 'nativeWorkflows',
                 label: 'Native workflows',
+                labelMessage: { key: 'daemon_claude_native_workflows' },
+                descriptionMessage: { key: 'daemon_claude_native_workflows_desc' },
                 description: 'Allow Claude Code to start native workflows within a run',
                 default: false,
                 effect: on => (on ? {} : { providerData: { disallowedTools: ['Workflow'] } }),
@@ -172,6 +180,8 @@ export const claude: Provider = {
             {
                 id: 'subagents',
                 label: 'Enable sub-agents',
+                labelMessage: { key: 'daemon_provider_enable_subagents' },
+                descriptionMessage: { key: 'daemon_claude_subagents_desc' },
                 description: 'Let Claude Code start sub-agents inside a run. Off hides native sub-agent tools.',
                 default: true,
                 effect: on => (on ? {} : { providerData: { disallowedTools: ['Agent', 'Task', 'ListAgents'] } }),
@@ -179,6 +189,8 @@ export const claude: Provider = {
             {
                 id: 'longContext',
                 label: '1M-token context',
+                labelMessage: { key: 'daemon_claude_long_context' },
+                descriptionMessage: { key: 'daemon_claude_long_context_desc' },
                 description: 'Use the 1M-token context window where the plan has one',
                 default: true,
                 effect: on => ({ env: { CLAUDE_CODE_DISABLE_1M_CONTEXT: on ? null : '1' } }),
@@ -187,6 +199,8 @@ export const claude: Provider = {
                 // Stated both ways: Claude Code reads `0` as off (`artifact_env_off`), and a variable the person's own shell sets does not turn it on in a run that has it off.
                 id: 'artifacts',
                 label: 'Claude Artifacts',
+                labelMessage: { key: 'daemon_claude_artifacts' },
+                descriptionMessage: { key: 'daemon_claude_artifacts_desc' },
                 description:
                     'Let Claude Code publish pages such as reports and dashboards to your claude.ai account. They stay private until you share them, and Claude can publish without asking. Needs a claude.ai login on this machine.',
                 default: false,
@@ -196,6 +210,8 @@ export const claude: Provider = {
             {
                 id: 'promptSuggestions',
                 label: 'Suggest next messages',
+                labelMessage: { key: 'daemon_6e970fb33fb5' },
+                descriptionMessage: { key: 'daemon_claude_prompt_suggestions_desc' },
                 description: 'Let Claude Code predict your next message using its native suggestions',
                 default: true,
                 effect: on => ({ env: { CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION: on ? null : 'false' } }),
@@ -216,20 +232,33 @@ export const claude: Provider = {
     // The modes of `claude-agent-acp@0.107.0` (`session-mode.js`). `plan` is a way of working, not a permission, and stays out. `auto` is offered unless the
     // account or the model cannot use it; a start on one it does not offer is logged and left to the agent.
     permissions: modePermissions([
-        { id: 'ask', mode: 'default', description: 'Asks before every edit and command', effect: CLOWDY_COMMAND },
+        {
+            id: 'ask',
+            mode: 'default',
+            description: 'Asks before every edit and command',
+            descriptionMessage: { key: 'daemon_claude_permission_ask' },
+            effect: CLOWDY_COMMAND,
+        },
         {
             id: 'accept-edits',
             mode: 'acceptEdits',
             description: 'Applies file edits, asks before commands and anything else',
+            descriptionMessage: { key: 'daemon_claude_permission_edits' },
             effect: CLOWDY_COMMAND,
         },
         {
             id: 'auto',
             mode: 'auto',
             description: 'Approves what its own check finds safe, asks about the rest',
+            descriptionMessage: { key: 'daemon_claude_permission_auto' },
             effect: CLOWDY_COMMAND,
         },
-        { id: 'full', mode: 'bypassPermissions', description: 'Never asks, edits any file and runs any command' },
+        {
+            id: 'full',
+            mode: 'bypassPermissions',
+            description: 'Never asks, edits any file and runs any command',
+            descriptionMessage: { key: 'daemon_claude_permission_full' },
+        },
     ]),
 };
 

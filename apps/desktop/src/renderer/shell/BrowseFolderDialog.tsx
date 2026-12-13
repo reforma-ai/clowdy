@@ -4,6 +4,7 @@ import { ListBox, ListBoxItem } from '@clowdy/components/List';
 import { Modal, useModalContext } from '@clowdy/components/Modal';
 import { Spinner } from '@clowdy/components/Spinner';
 import { Text } from '@clowdy/components/Text';
+import * as m from '@clowdy/i18n/messages';
 import { ArrowUp, Folder, Home } from '@clowdy/icons/14';
 import { type FormEvent, useCallback, useEffect, useState } from 'react';
 
@@ -73,7 +74,7 @@ function BrowseFolderForm({ transport, onAdd }: { transport: Transport; onAdd: (
 
     return (
         <div className={styles.dialog}>
-            <Text variant="heading-3">Choose remote folder</Text>
+            <Text variant="heading-3">{m.desktop_settings_copy_choose_remote_folder()}</Text>
 
             <form className={styles.toolbar} onSubmit={go}>
                 <Button
@@ -82,8 +83,8 @@ function BrowseFolderForm({ transport, onAdd }: { transport: Transport; onAdd: (
                     color="secondary"
                     size="sm"
                     iconOnly
-                    aria-label="Parent folder"
-                    tooltip="Parent folder"
+                    aria-label={m.desktop_settings_copy_parent_folder()}
+                    tooltip={m.desktop_settings_copy_parent_folder()}
                     isDisabled={loading || !listing?.parent}
                     onPress={() => listing?.parent && void load(listing.parent)}
                 >
@@ -95,8 +96,8 @@ function BrowseFolderForm({ transport, onAdd }: { transport: Transport; onAdd: (
                     color="secondary"
                     size="sm"
                     iconOnly
-                    aria-label="Home folder"
-                    tooltip="Home folder"
+                    aria-label={m.desktop_settings_copy_home_folder()}
+                    tooltip={m.desktop_settings_copy_home_folder()}
                     isDisabled={loading || !listing?.home || listing.path === listing.home}
                     onPress={() => listing?.home && void load(listing.home)}
                 >
@@ -105,13 +106,13 @@ function BrowseFolderForm({ transport, onAdd }: { transport: Transport; onAdd: (
                 <Input
                     type="text"
                     className={styles.pathField}
-                    aria-label="Current remote path"
+                    aria-label={m.desktop_settings_copy_current_remote_path()}
                     value={pathInput}
                     onChange={setPathInput}
                     placeholder="/home/user"
                 />
                 <Button type="submit" variant="bordered" size="sm" isDisabled={loading || !pathInput.trim()}>
-                    Open
+                    {m.desktop_settings_copy_open()}
                 </Button>
             </form>
 
@@ -128,7 +129,7 @@ function BrowseFolderForm({ transport, onAdd }: { transport: Transport; onAdd: (
                     </div>
                 ) : listing && listing.entries.length > 0 ? (
                     <ListBox
-                        aria-label="Remote folders"
+                        aria-label={m.desktop_settings_copy_remote_folders()}
                         selectionMode="single"
                         selectedKeys={selectedPath ? [selectedPath] : []}
                         onSelectionChange={keys => {
@@ -144,7 +145,7 @@ function BrowseFolderForm({ transport, onAdd }: { transport: Transport; onAdd: (
                     </ListBox>
                 ) : (
                     <Text className={styles.empty} variant="sm" color="secondary">
-                        No subfolders here
+                        {m.desktop_settings_folder_browse_empty()}
                     </Text>
                 )}
             </div>

@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { getLocale, setLocale } from '@clowdy/i18n';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -34,14 +35,24 @@ afterEach(() => {
 });
 
 describe('AutopilotToggle', () => {
-    it('is a line with its icon, the word Autopilot and On or Off', async () => {
-        await draw('autopilot');
+    it.each([
+        ['en', 'Autopilot'],
+        ['es', 'Autopilot'],
+        ['ru', 'Автопилот'],
+    ] as const)('shows the feature name with On or Off in %s', async (locale, name) => {
+        const previous = getLocale();
+        try {
+            setLocale(locale);
+            await draw('autopilot');
+            const button = () => container.querySelector(`button[aria-label="${name}"]`);
+            expect(button()?.textContent).toBe(`${name}On`);
+            expect(button()?.querySelectorAll('svg')).toHaveLength(1);
 
-        expect(toggle().textContent).toBe('AutopilotOn');
-        expect(toggle().querySelectorAll('svg')).toHaveLength(1);
-
-        await draw('default');
-        expect(toggle().textContent).toBe('AutopilotOff');
+            await draw('default');
+            expect(button()?.textContent).toBe(`${name}Off`);
+        } finally {
+            act(() => setLocale(previous));
+        }
     });
 
     it('is pressed in autopilot and not in the other mode', async () => {

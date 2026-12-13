@@ -1,9 +1,11 @@
 import { Button } from '@clowdy/components/Button';
 import { Textarea } from '@clowdy/components/Textarea';
+import * as m from '@clowdy/i18n/messages';
 import { Comment, SendBold } from '@clowdy/icons/16';
 import { MAX_BROWSER_COMMENT_CHARS } from '@clowdy/protocol';
 import { useLayoutEffect, useRef, useState } from 'react';
 
+import { reasonOf } from '../remote/remoteActions';
 import styles from './BrowserAnnotations.module.css';
 
 import type { AnnotationSurfaceAction, AnnotationSurfaceModel } from '../../../shared/annotationSurface';
@@ -82,7 +84,14 @@ export function AnnotationComposerCard({
                     }
                 }}
             >
-                <div role="group" aria-label={model.editing ? 'Edit browser comment' : 'New browser comment'}>
+                <div
+                    role="group"
+                    aria-label={
+                        model.editing
+                            ? m.desktop_connections_edit_browser_comment()
+                            : m.desktop_connections_new_browser_comment()
+                    }
+                >
                     {model.status && <div role="status">{model.status}</div>}
                     <div ref={form} className={styles.form} data-multiline={multiline || undefined}>
                         <div className={styles.measureClip} aria-hidden="true">
@@ -91,13 +100,13 @@ export function AnnotationComposerCard({
                             </span>
                         </div>
                         <Textarea
-                            aria-label="Comment"
+                            aria-label={m.desktop_connections_comment()}
                             className={styles.field}
                             variant="inline"
                             size="md"
                             autoResize
                             autoFocus
-                            placeholder="Add a comment…"
+                            placeholder={m.desktop_connections_add_a_comment()}
                             rows={1}
                             value={model.text}
                             maxLength={MAX_BROWSER_COMMENT_CHARS}
@@ -117,11 +126,11 @@ export function AnnotationComposerCard({
                                     variant="filling"
                                     rounded
                                     className={styles.delete}
-                                    aria-label="Remove comment"
+                                    aria-label={m.desktop_connections_remove_comment()}
                                     isDisabled={model.pending}
                                     onPress={() => onAction({ type: 'delete' })}
                                 >
-                                    Remove
+                                    {m.common_remove()}
                                 </Button>
                             )}
                             {model.editing && (
@@ -133,7 +142,7 @@ export function AnnotationComposerCard({
                                     isDisabled={model.pending}
                                     onPress={() => onAction({ type: 'cancel' })}
                                 >
-                                    Cancel
+                                    {m.common_cancel()}
                                 </Button>
                             )}
                             <Button
@@ -142,17 +151,17 @@ export function AnnotationComposerCard({
                                 variant="filled"
                                 color="accent"
                                 iconOnly={!model.editing}
-                                aria-label="Save comment"
+                                aria-label={m.desktop_connections_save_comment()}
                                 isDisabled={!canSave}
                                 isPending={model.pending}
                                 onPress={() => onAction({ type: 'save' })}
                             >
-                                {model.editing ? 'Save' : <SendBold aria-hidden />}
+                                {model.editing ? m.common_save() : <SendBold aria-hidden />}
                             </Button>
                         </div>
                     </div>
                 </div>
-                {model.error && <div role="alert">{model.error}</div>}
+                {model.error && <div role="alert">{reasonOf(model.error)}</div>}
             </div>
         </div>
     );
@@ -179,10 +188,10 @@ export function AnnotationFooterCard({
     if (!footer || footer.count === 0) return null;
     return (
         <div className={styles.surface}>
-            <div className={styles.footer} aria-label="Browser comment actions">
+            <div className={styles.footer} aria-label={m.desktop_connections_browser_comment_actions()}>
                 <span>
                     <Comment aria-hidden />
-                    {footer.count} {footer.count === 1 ? 'comment' : 'comments'}
+                    {m.desktop_connections_comment_count({ count: footer.count })}
                 </span>
                 <Button
                     size="xs"
@@ -191,7 +200,7 @@ export function AnnotationFooterCard({
                     isDisabled={!footer.canDiscard}
                     onPress={() => onAction({ type: 'discard' })}
                 >
-                    Discard
+                    {m.desktop_workspace_discard()}
                 </Button>
                 <Button
                     size="xs"
@@ -200,7 +209,7 @@ export function AnnotationFooterCard({
                     isDisabled={!model.canSave}
                     onPress={() => onAction({ type: 'send' })}
                 >
-                    Send
+                    {m.desktop_conversation_send()}
                 </Button>
             </div>
         </div>

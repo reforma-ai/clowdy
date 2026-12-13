@@ -1,3 +1,5 @@
+import * as m from '@clowdy/i18n/messages';
+
 import { isUsableProvider, providerAgents } from '../settings/providers/providerView';
 
 import type { AgentInfo, Chat, EngineId, Run } from '@clowdy/protocol';
@@ -76,7 +78,7 @@ export function chatWritability(
         return {
             writable: false,
             reason: 'unknown',
-            message: `This chat ran on "${engine}", which Clowdy no longer has`,
+            message: m.desktop_this_chat_ran_on_engine_which_clowdy_no_longer_has({ engine }),
         };
     }
 
@@ -90,7 +92,11 @@ export function chatWritability(
     }
 
     if (agent.status === 'needs-runtime') {
-        return { writable: false, reason: 'needs-runtime', message: `${agent.name} needs Bun to start` };
+        return {
+            writable: false,
+            reason: 'needs-runtime',
+            message: m.desktop_name_needs_bun_to_start({ name: agent.name }),
+        };
     }
 
     // `unknown` and an account not read yet are no reason to hold the person back.

@@ -4,6 +4,8 @@ import { Modal } from '@clowdy/components/Modal';
 import { openConfirmModal } from '@clowdy/components/modals';
 import { docMentions, emptyComposerDoc, plainTextToDoc } from '@clowdy/components/RichInput';
 import { toast } from '@clowdy/components/Toast';
+import { getLocale, setLocale } from '@clowdy/i18n';
+import * as m from '@clowdy/i18n/messages';
 import { Message } from '@clowdy/icons/14';
 import { runInAction } from 'mobx';
 import { observer } from 'mobx-react-lite';
@@ -416,6 +418,25 @@ describe('the list', () => {
         expect(menuItem('Rename')).toBeDefined();
         expect(menuItem('Archive')).toBeDefined();
         expect(menuItem('Delete')).toBeDefined();
+    });
+
+    it.each([
+        ['es', 'Nuevo chat', 'Archivar'],
+        ['ru', 'Новый чат', 'Архивировать'],
+    ] as const)('renders the visible new-chat and archive controls in %s', async (locale, newChat, archive) => {
+        const previous = getLocale();
+        try {
+            await draw(() => setLocale(locale));
+            expect(buttonNamed(newChat)?.textContent?.trim()).toBe(newChat);
+            await press(
+                rowOf('c-5').querySelector<HTMLElement>(
+                    `button[aria-label="${m.desktop_conversation_chat_actions()}"]`
+                )!
+            );
+            expect(menuItem(archive)?.textContent?.trim()).toBe(archive);
+        } finally {
+            act(() => setLocale(previous));
+        }
     });
 
     it('restores an archived chat with the undo shortcut', async () => {
@@ -2615,7 +2636,7 @@ describe('a chat that works in a worktree', () => {
 
         const badge = (id: string) => rowOf(id).querySelector<HTMLElement>('[data-pr-state]');
         const openUrl = vi.spyOn(window, 'open').mockImplementation(() => null);
-        await vi.waitFor(() => expect(badge(first.id)?.getAttribute('aria-label')).toBe('Open pull request #11'));
+        await vi.waitFor(() => expect(badge(first.id)?.getAttribute('aria-label')).toBe('Open PR #11'));
         const selectedBefore = ui().chatId;
         await press(badge(first.id)!);
         expect(openUrl).toHaveBeenLastCalledWith('https://github.com/acme/car-rental/pull/11', '_blank', 'noopener');
@@ -2675,14 +2696,14 @@ describe('a chat that works in a worktree', () => {
                 pullRequests: [pr(8, 'merged'), pr(11, 'open'), pr(12, 'open'), pr(14, 'draft')],
             });
         });
-        expect(badge(first.id)?.getAttribute('aria-label')).toBe('2 open, 1 draft, open pull request #12');
+        expect(badge(first.id)?.getAttribute('aria-label')).toBe('2 open, 1 draft, open PR #12');
         expect(badge(first.id)?.getAttribute('data-pr-state')).toBe('open');
         await press(badge(first.id)!);
         expect(openUrl).toHaveBeenLastCalledWith('https://github.com/acme/car-rental/pull/12', '_blank', 'noopener');
         await act(async () => {
             fact.accept({ ...fact.value!, pullRequests: [pr(8, 'merged'), pr(14, 'draft')] });
         });
-        expect(badge(first.id)?.getAttribute('aria-label')).toBe('Draft pull request #14');
+        expect(badge(first.id)?.getAttribute('aria-label')).toBe('Draft PR #14');
         expect(badge(first.id)?.getAttribute('data-pr-state')).toBe('draft');
         await press(badge(first.id)!);
         expect(openUrl).toHaveBeenLastCalledWith('https://github.com/acme/car-rental/pull/14', '_blank', 'noopener');
@@ -2699,7 +2720,7 @@ describe('a chat that works in a worktree', () => {
             });
         });
         expect(badge(first.id)?.getAttribute('data-pr-state')).toBe('merged');
-        expect(badge(second.id)?.getAttribute('aria-label')).toBe('Merged pull request #10');
+        expect(badge(second.id)?.getAttribute('aria-label')).toBe('Merged PR #10');
         await press(badge(second.id)!);
         expect(openUrl).toHaveBeenLastCalledWith('https://github.com/acme/car-rental/pull/10', '_blank', 'noopener');
         openUrl.mockRestore();
@@ -4049,7 +4070,7 @@ describe('worktree cards', () => {
         );
         const badge = rowOf('c-6b').querySelector('[data-pr-state]')!;
         expect(badge.getAttribute('title')).toBeNull();
-        expect(badge.getAttribute('aria-label')).toBe('Thread works in a different worktree\nOpen pull request #42');
+        expect(badge.getAttribute('aria-label')).toBe('Thread works in a different worktree\nOpen PR #42');
         expect(rowOf('c-6b').closest('[data-worktree-card]')?.getAttribute('data-worktree-card')).toBe(workspaceKey());
     });
 

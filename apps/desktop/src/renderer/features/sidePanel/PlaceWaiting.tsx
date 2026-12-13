@@ -1,4 +1,5 @@
 import { PanelEmptyState, PanelHeader } from '@clowdy/components/Panel';
+import * as m from '@clowdy/i18n/messages';
 
 import { ClosePanelButton } from './ClosePanelButton';
 
@@ -16,8 +17,8 @@ export function PlaceWaiting() {
                 </PanelHeader.Actions>
             </PanelHeader>
             <PanelEmptyState
-                title="The worktree is not made yet"
-                description="Its files, changes, documents and terminals show here once the chat's first message has made it"
+                title={m.desktop_workspace_the_worktree_is_not_made_yet()}
+                description={m.desktop_workspace_its_files_changes_documents_and_terminals_show_here_once_the_chat_s_first_message_has_made_it()}
             />
         </>
     );

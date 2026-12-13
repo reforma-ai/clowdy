@@ -1,3 +1,4 @@
+import * as m from '@clowdy/i18n/messages';
 import { makeAutoObservable, runInAction } from 'mobx';
 
 import { reasonOf } from '../remote/remoteActions';
@@ -190,7 +191,7 @@ export class GitHubIdentity {
             if (!this.owner) return { kind: 'blocked', reason: NOT_OWNER };
             return { kind: 'personal', verify: () => this.verifyOwner() };
         }
-        if (!this.connection || !this.spaceId) return { kind: 'blocked', reason: 'Connect to the team backend first' };
+        if (!this.connection || !this.spaceId) return { kind: 'blocked', reason: m.desktop_git_team_connect_first() };
         if (this.folders.state === 'failed') {
             return { kind: 'blocked', reason: `Couldn't read the Space folder: ${this.folders.error}` };
         }
@@ -305,7 +306,7 @@ export class GitHubIdentity {
     async execute(operation: TeamGitHubOperation, pullRequest?: TeamPullRequest): Promise<void> {
         const { connection, spaceId, machineId, repository, folder } = this;
         if (!connection || !spaceId || !machineId || !repository || !folder)
-            throw new Error('Connect to the team backend first');
+            throw new Error(m.desktop_git_team_connect_first());
         try {
             await this.backends.request(
                 connection.id,

@@ -1,5 +1,6 @@
 import { ShimmerBlock } from '@clowdy/components/Shimmer';
 import { Text } from '@clowdy/components/Text';
+import * as localizedMessages from '@clowdy/i18n/messages';
 
 import styles from './ManageWorktrees.module.css';
 
@@ -18,7 +19,7 @@ export function WorktreesSkeleton() {
     return (
         <div className={styles.group} aria-busy="true">
             <span className={styles.visuallyHidden} role="status">
-                Loading worktrees…
+                {localizedMessages.desktop_worktree_loading()}
             </span>
             <Text as="h3" variant="heading-5" aria-hidden="true">
                 <ShimmerBlock className={styles.skeletonName} />

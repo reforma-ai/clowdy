@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { getLocale, setLocale } from '@clowdy/i18n';
 import { ArrowDown, ArrowUp, Commit, MergeInto } from '@clowdy/icons/14';
 import { runInAction } from 'mobx';
 import { observer } from 'mobx-react-lite';
@@ -705,6 +706,28 @@ describe('the side panel of the window', () => {
 });
 
 describe('the rail of the side panel', () => {
+    it('keeps the tool names in English in the Russian interface', async () => {
+        const previous = getLocale();
+        try {
+            act(() => setLocale('ru'));
+            await draw(<Frame />);
+            const buttons = [...rail()!.querySelectorAll('button')];
+            expect(buttons.map(button => button.lastElementChild?.textContent)).toEqual([
+                'Info',
+                'Files',
+                'Changes',
+                'Docs',
+                'Terminal',
+                'Tasks',
+                'Browser',
+            ]);
+            expect(container.querySelector('#side-chats-toggle')?.textContent).toBe('Ask');
+            expect(settingsItem()).toBeDefined();
+        } finally {
+            act(() => setLocale(previous));
+        }
+    });
+
     it('restores the previous tool when Ask are undocked and the panel reopens', async () => {
         const sideChats = sideChatsOf(store.selectedProjectId!);
         act(() => {
@@ -992,7 +1015,7 @@ describe('the Changes item of the rail', () => {
             await inWorktree(script, { clean: true });
 
             expect(dot()?.getAttribute('data-tone')).toBe('success');
-            expect(nameOf()).toMatch(/Changes, (Open|Draft) pull request #/);
+            expect(nameOf()).toMatch(/Changes, (Open|Draft) PR #/);
         }
     });
 
@@ -1038,7 +1061,7 @@ describe('the Changes item of the rail', () => {
         const tip = await tooltipText();
 
         expect(tip.startsWith('Changes')).toBe(true);
-        expect(tip).toMatch(/Draft pull request #\d+, checks are running2 commits to push3 uncommitted files$/);
+        expect(tip).toMatch(/Draft PR #\d+, checks are running2 commits to push3 uncommitted files$/);
     });
 
     it('says the pull request that merged, and the commits to merge from the base, in its tooltip', async () => {
@@ -1046,7 +1069,7 @@ describe('the Changes item of the rail', () => {
 
         const tip = await tooltipText();
 
-        expect(tip).toMatch(/Pull request #\d+ is merged2 commits to pull$/);
+        expect(tip).toMatch(/PR #\d+ is merged2 commits to pull$/);
     });
 
     it('has no dot on the other tabs', async () => {

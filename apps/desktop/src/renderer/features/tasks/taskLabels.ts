@@ -1,3 +1,4 @@
+import * as m from '@clowdy/i18n/messages';
 import { BLOCKED_LABEL_COLOR, labelKey, TASK_LABEL_COLORS } from '@clowdy/protocol';
 
 import type { Task, TaskLabel, TaskLabelId } from '@clowdy/protocol';
@@ -37,14 +38,30 @@ export function labelNamed(labels: readonly TaskLabel[], name: string): TaskLabe
 export const SWATCH_COLORS: readonly string[] = [BLOCKED_LABEL_COLOR, ...TASK_LABEL_COLORS];
 
 const COLOR_NAMES: Record<string, string> = {
-    [BLOCKED_LABEL_COLOR]: 'Red',
-    '#5e6ad2': 'Indigo',
-    '#26b5ce': 'Cyan',
-    '#4cb782': 'Green',
-    '#f2c94c': 'Yellow',
-    '#f2994a': 'Orange',
-    '#bb87fc': 'Purple',
-    '#bec2c8': 'Gray',
+    get [BLOCKED_LABEL_COLOR]() {
+        return m.desktop_workspace_red();
+    },
+    get '#5e6ad2'() {
+        return m.desktop_workspace_indigo();
+    },
+    get '#26b5ce'() {
+        return m.desktop_workspace_cyan();
+    },
+    get '#4cb782'() {
+        return m.desktop_workspace_green();
+    },
+    get '#f2c94c'() {
+        return m.desktop_workspace_yellow();
+    },
+    get '#f2994a'() {
+        return m.desktop_workspace_orange();
+    },
+    get '#bb87fc'() {
+        return m.desktop_workspace_purple();
+    },
+    get '#bec2c8'() {
+        return m.desktop_workspace_gray();
+    },
 };
 
 /** What a swatch is called to a screen reader: a color of the palette by its name, any other by its code. */

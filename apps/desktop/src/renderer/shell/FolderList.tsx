@@ -3,6 +3,7 @@ import { Input } from '@clowdy/components/Input';
 import { SettingsLayout } from '@clowdy/components/SettingsLayout';
 import { SortableList, type SortableListDropContext } from '@clowdy/components/SortableList';
 import { Text } from '@clowdy/components/Text';
+import * as m from '@clowdy/i18n/messages';
 import { Folder, Plus, Version } from '@clowdy/icons/14';
 import { type ReactNode, useEffect, useRef, useState } from 'react';
 
@@ -96,7 +97,7 @@ export function FolderList<T>({
         const row = rows[Math.min(index, rows.length - 1)];
 
         (
-            row?.querySelector<HTMLElement>('button[aria-label^="Remove"]') ??
+            row?.querySelector<HTMLElement>('[data-folder-remove]') ??
             card.current?.querySelector<HTMLElement>('[data-folder-adder] :is(button, input)')
         )?.focus();
     }, [keys]);
@@ -126,7 +127,7 @@ export function FolderList<T>({
 
     const rows = onReorder ? (
         <SortableList
-            aria-label="Folders"
+            aria-label={m.desktop_settings_copy_folders()}
             items={items as T[]}
             gap={separateCards ? 'md' : 'sm'}
             handle={separateCards}
@@ -166,7 +167,7 @@ export function FolderList<T>({
                                 size="sm"
                                 onPress={() => openAddFolderDialog(transport, onAdd)}
                             >
-                                <Plus /> Add to space…
+                                <Plus /> {m.desktop_settings_folder_add_to_space()}
                             </Button>
                         </SettingsLayout.ListActions>
                     ) : (
@@ -176,7 +177,7 @@ export function FolderList<T>({
                                 className={styles.add}
                                 onClick={() => openAddFolderDialog(transport, onAdd)}
                             >
-                                <Plus /> Add to space…
+                                <Plus /> {m.desktop_settings_folder_add_to_space()}
                             </button>
                         </div>
                     )
@@ -216,6 +217,7 @@ function FolderAdder({
         <button
             type="button"
             className={styles.add}
+            aria-label={m.desktop_settings_copy_clone_repository()}
             onClick={() =>
                 openCloneRepository({
                     transport,
@@ -224,7 +226,7 @@ function FolderAdder({
             }
         >
             <Version />
-            Clone repository…
+            {m.desktop_settings_folder_clone()}
         </button>
     );
 
@@ -237,7 +239,7 @@ function FolderAdder({
                     onClick={() => void choose().then(onAdd, () => undefined)}
                 >
                     <Plus />
-                    Add folders…
+                    {m.desktop_settings_folder_add_folders()}
                 </button>
                 {clone}
             </div>
@@ -256,7 +258,7 @@ function FolderAdder({
             <div className={styles.path}>
                 <Input
                     type="text"
-                    aria-label={remote ? 'Remote folder path' : 'Folder path'}
+                    aria-label={remote ? m.desktop_settings_folder_remote_path() : m.desktop_settings_folder_path()}
                     value={path}
                     onChange={setPath}
                     placeholder={remote ? '/home/you/code/my-app' : '/Users/you/code/my-app'}
@@ -269,13 +271,13 @@ function FolderAdder({
                     }}
                 />
                 <Button variant="bordered" isDisabled={!typedPath(path)} onPress={add}>
-                    Add folder
+                    {m.desktop_settings_folder_add()}
                 </Button>
             </div>
             {remote && transport?.listDirectories && (
                 <button type="button" className={styles.add} onClick={() => openBrowseFolderDialog(transport, onAdd)}>
                     <Folder />
-                    Browse remote folders…
+                    {m.desktop_settings_folder_browse_remote()}
                 </button>
             )}
             {clone}

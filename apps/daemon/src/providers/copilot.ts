@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { commitMessageSetting } from '../engine/acp/catalog';
-import { failedRead, openedSession } from './acp-options';
+import { failedRead, failedReadMessage, openedSession } from './acp-options';
 import { RpcError } from './appserver';
 import { copilotModels } from './copilot-models';
 import { copilotCommitRecipe, copilotTitleRecipe } from './copilot-text';
@@ -13,7 +13,7 @@ import type { AgentUsage } from '@clowdy/protocol';
 import type { ProbeContext, Provider, ProviderRead } from './types';
 
 /** What a run for text costs, as Copilot's own `result` event reports it (`premiumRequests: 1`). Said where the person chooses Copilot for text. */
-const TEXT_COST = 'Each commit message, pull request description and chat title counts as one premium request';
+const TEXT_COST = 'Each commit message, PR description and chat title counts as one premium request';
 
 /** What the card says when Copilot asked for authentication: its chats may still work (see `copilotRead`). */
 const NO_TEXT_LOGIN =
@@ -55,9 +55,19 @@ async function copilotRead(context: ProbeContext): Promise<ProviderRead> {
         return { signIn: { status: 'signed-in' }, usage };
     } catch (error) {
         if (error instanceof RpcError && error.code === AUTH_REQUIRED)
-            return { signIn: { status: 'unknown', detail: NO_TEXT_LOGIN }, usage };
+            return {
+                signIn: { status: 'unknown', detail: NO_TEXT_LOGIN, detailMessage: { key: 'daemon_copilot_no_login' } },
+                usage,
+            };
 
-        return { signIn: { status: 'unknown', detail: failedRead(error, 'Copilot') }, usage };
+        return {
+            signIn: {
+                status: 'unknown',
+                detail: failedRead(error, 'Copilot'),
+                detailMessage: failedReadMessage(error, 'Copilot'),
+            },
+            usage,
+        };
     } finally {
         await rm(folder, { recursive: true, force: true }).catch(() => undefined);
     }
@@ -109,6 +119,7 @@ export const copilot: Provider = {
     // Writes commit messages, pull request descriptions and chat titles with Copilot's own choice of model, in a home of its own, with no tool (`copilot-text.ts`).
     gitTextPriority: 6,
     textNote: TEXT_COST,
+    textNoteMessage: { key: 'daemon_copilot_text_cost' },
     commitMessage: { kind: 'process', recipe: copilotCommitRecipe },
     chatTitle: { kind: 'process', recipe: copilotTitleRecipe },
     pullRequest: pullRequestFrom(copilotCommitRecipe),
@@ -118,7 +129,12 @@ export const copilot: Provider = {
         programs: ['copilot'],
         launch: { kind: 'binary', args: ['--acp'] },
         login: 'copilot login',
-        settings: [commitMessageSetting('GitHub Copilot CLI', false, TEXT_COST)],
+        settings: [
+            {
+                ...commitMessageSetting('GitHub Copilot CLI', false, TEXT_COST),
+                descriptionMessage: { key: 'daemon_copilot_commit_message_desc' },
+            },
+        ],
         // Copilot treats every ACP client as automation unless it says otherwise (`copilot help acp`); Clowdy is driven by a person.
         clientMeta: { 'github.com/copilot': { interactive: true } },
         strictModelSelection: true,
@@ -139,13 +155,19 @@ export const copilot: Provider = {
                 id: 'ask',
                 description:
                     'Asks before editing files and running most commands; read-only ones such as wc run without asking',
+                descriptionMessage: { key: 'daemon_74abbed5480c' },
             },
             {
                 id: 'auto',
                 description:
                     'Copilot reviews each request and approves the ones it judges safe, and asks about the rest',
+                descriptionMessage: { key: 'daemon_e8fb70e95d16' },
             },
-            { id: 'full', description: 'Clowdy allows everything the agent asks permission for' },
+            {
+                id: 'full',
+                description: 'Clowdy allows everything the agent asks permission for',
+                descriptionMessage: { key: 'daemon_abef6f6de195' },
+            },
         ],
         apply: preset => ({
             mode: preset === 'ask' ? 'off' : preset === 'auto' ? 'auto' : 'on',

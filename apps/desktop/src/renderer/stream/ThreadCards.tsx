@@ -1,10 +1,12 @@
 import { Button } from '@clowdy/components/Button';
 import { Shimmer } from '@clowdy/components/Shimmer';
 import { Text } from '@clowdy/components/Text';
+import * as m from '@clowdy/i18n/messages';
 import { Robot2 } from '@clowdy/icons/14';
 import { ProgressLoader } from '@clowdy/icons/assets';
 import { use, useId } from 'react';
 
+import { i18nDaemon } from '../shared/i18nDaemon';
 import { Clamp } from './Clamp';
 import { Markdown } from './Markdown';
 import { OutcomeMark } from './OutcomeMark';
@@ -20,7 +22,6 @@ const REPORT_LINES = 4;
 /** The lines of a thread's message (a whole brief, often) that show until the person opens the rest, as many as of the person's own long messages. */
 const MESSAGE_LINES = 16;
 /** What opens the rest of a long text in a card, as it does on the person's own long messages. */
-const MORE_LABEL = 'Show full message';
 
 /** What opens a chat from a card that names it: nothing when the project no longer has that chat (or nothing opens chats here). */
 function useOpenChat(chatId: ChatId): (() => void) | undefined {
@@ -108,10 +109,10 @@ export function AgentCard({ name, outcome, activity, report, open = [], onOpen }
                 <div className={styles.report}>
                     {open.length > 0 && (
                         <Text variant="xs" color="secondary">
-                            Not the final result
+                            {m.desktop_not_final_result()}
                         </Text>
                     )}
-                    <Clamp lines={REPORT_LINES} moreLabel={MORE_LABEL} align="full">
+                    <Clamp lines={REPORT_LINES} moreLabel={m.desktop_conversation_show_full_message()} align="full">
                         <Markdown text={text} allowRecap />
                     </Clamp>
                 </div>
@@ -140,13 +141,13 @@ export function ThreadMessageCard({ chatId, title, text, turn }: ThreadMessageCa
             icon={<Robot2 />}
             title={
                 <>
-                    Message from <ChatName chatId={chatId} title={title} />
+                    {m.desktop_message_from()} <ChatName chatId={chatId} title={title} />
                 </>
             }
             turn={turn}
         >
             {text.trim() !== '' && (
-                <Clamp lines={MESSAGE_LINES} moreLabel={MORE_LABEL} align="full">
+                <Clamp lines={MESSAGE_LINES} moreLabel={m.desktop_conversation_show_full_message()} align="full">
                     <Markdown text={text} allowRecap />
                 </Clamp>
             )}
@@ -160,7 +161,13 @@ function NoticeCard({ notice }: { notice: ThreadNotice }) {
     const title = useChatTitle(notice.chatId, notice.title);
 
     return (
-        <AgentCard name={title} outcome={notice.outcome} report={notice.text} open={notice.background} onOpen={open} />
+        <AgentCard
+            name={title}
+            outcome={notice.outcome}
+            report={notice.text === undefined ? undefined : i18nDaemon(notice.text, notice.textMessage)}
+            open={notice.background}
+            onOpen={open}
+        />
     );
 }
 
@@ -174,7 +181,12 @@ export interface ThreadNoticeCardsProps {
 /** What a chat is told when threads below it stop: a card per thread, together as one group in the stream. */
 export function ThreadNoticeCards({ threads, turn }: ThreadNoticeCardsProps) {
     return (
-        <div role="group" aria-label="Threads that stopped" className={styles.group} data-turn={turn}>
+        <div
+            role="group"
+            aria-label={m.desktop_conversation_threads_that_stopped()}
+            className={styles.group}
+            data-turn={turn}
+        >
             {threads.map(notice => (
                 <NoticeCard key={notice.chatId} notice={notice} />
             ))}

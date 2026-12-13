@@ -440,6 +440,16 @@ export class RemoteConnection {
 
             tunnel.kill();
             await tunnel.exited;
+            await cancelControlForwards(
+                runner,
+                target,
+                paths,
+                localPort,
+                info.port,
+                relayPort !== undefined && reverseLocalPort !== undefined
+                    ? { remotePort: relayPort, localPort: reverseLocalPort }
+                    : undefined
+            );
 
             // The port was taken between looking and binding: another one.
             if (outcome.kind !== 'bind') throw outcome.error;

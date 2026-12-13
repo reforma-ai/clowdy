@@ -1,6 +1,7 @@
 import { Button } from '@clowdy/components/Button';
 import { Radio, RadioGroup } from '@clowdy/components/Radio';
 import { Text } from '@clowdy/components/Text';
+import * as m from '@clowdy/i18n/messages';
 import { ChevronLeft } from '@clowdy/icons/14';
 import { useLayoutEffect, useRef, useState } from 'react';
 
@@ -55,7 +56,7 @@ export function DirtyChoiceForm({
     };
     const creating = choice.create !== undefined;
     const from = source ?? 'this branch';
-    const action = creating ? 'Create branch' : 'Switch branch';
+    const action = creating ? m.desktop_workspace_create_branch() : 'Switch branch';
 
     const go = async () => {
         if (policy === undefined) return;
@@ -69,7 +70,7 @@ export function DirtyChoiceForm({
         <form
             ref={form}
             className={styles.form}
-            aria-label="Your changes"
+            aria-label={m.desktop_workspace_your_changes()}
             onSubmit={event => {
                 event.preventDefault();
                 void go();
@@ -81,7 +82,7 @@ export function DirtyChoiceForm({
                     color="secondary"
                     size="sm"
                     iconOnly
-                    aria-label="Back without switching"
+                    aria-label={m.desktop_workspace_back_without_switching()}
                     onPress={cancel}
                 >
                     <ChevronLeft aria-hidden="true" />
@@ -104,14 +105,14 @@ export function DirtyChoiceForm({
                 >
                     <Radio value="leave" className={styles.radio}>
                         <Choice
-                            label={`Leave my changes on ${from}`}
-                            description="They are saved as its stash, ready to restore when you come back"
+                            label={m.desktop_git_leave_changes({ name: from })}
+                            description={m.desktop_workspace_they_are_saved_as_its_stash_ready_to_restore_when_you_come_back()}
                         />
                     </Radio>
                     <Radio value="carry" className={styles.radio}>
                         <Choice
-                            label={`Bring my changes to ${choice.branch}`}
-                            description="They come along and stay uncommitted"
+                            label={m.desktop_git_bring_changes({ name: choice.branch })}
+                            description={m.desktop_workspace_they_come_along_and_stay_uncommitted()}
                         />
                     </Radio>
                 </RadioGroup>
@@ -122,7 +123,7 @@ export function DirtyChoiceForm({
                         color="primary"
                         size="sm"
                         isDisabled={policy === undefined || model.busy}
-                        disabledReason={policy === undefined ? 'Choose what happens to your changes' : undefined}
+                        disabledReason={policy === undefined ? m.desktop_git_changes_choice() : undefined}
                     >
                         {action}
                     </Button>

@@ -5,6 +5,7 @@ import { Menu, MenuItem, MenuSection, MenuSeparator, SubmenuTrigger } from '@clo
 import { PanelHeader } from '@clowdy/components/Panel';
 import { Popover, PopoverScroll, PopoverTrigger, type UseContextMenuResult } from '@clowdy/components/Popover';
 import { Show } from '@clowdy/components/Show';
+import * as m from '@clowdy/i18n/messages';
 import { ChevronRight } from '@clowdy/icons/8';
 import { Check, Copy, EditPen, Eye, Folder, More, Page, Paste, Trash } from '@clowdy/icons/14';
 import { observer } from 'mobx-react-lite';
@@ -78,7 +79,13 @@ function HostMenuItem({ item, onAction }: { item: FileMenuItem; onAction: (key: 
     );
 }
 
-function RowMenuContent({ targets, onClose }: { targets: readonly FileEntry[]; onClose: () => void }) {
+const RowMenuContent = observer(function RowMenuContent({
+    targets,
+    onClose,
+}: {
+    targets: readonly FileEntry[];
+    onClose: () => void;
+}) {
     const explorer = useExplorer();
     const { manager } = explorer;
     const single = targets.length === 1 ? targets[0] : undefined;
@@ -120,17 +127,17 @@ function RowMenuContent({ targets, onClose }: { targets: readonly FileEntry[]; o
 
     return (
         <PopoverScroll>
-            <Menu aria-label="File actions" size="sm" onAction={key => handleAction(String(key))}>
+            <Menu aria-label={m.common_file_actions()} size="sm" onAction={key => handleAction(String(key))}>
                 <For each={hostItems.filter(item => item.placement === 'first')}>
                     {item => <HostMenuItem key={item.id} item={item} onAction={handleAction} />}
                 </For>
                 <Show when={!manager.readonly && single?.kind === 'directory'}>
                     <MenuSection>
                         <MenuItem id="new-file" icon={<Page />}>
-                            New file
+                            {m.common_new_file()}
                         </MenuItem>
                         <MenuItem id="new-folder" icon={<Folder />}>
-                            New folder
+                            {m.common_new_folder()}
                         </MenuItem>
                     </MenuSection>
                     <MenuSeparator />
@@ -140,30 +147,30 @@ function RowMenuContent({ targets, onClose }: { targets: readonly FileEntry[]; o
                         <MenuItem
                             id="rename"
                             icon={<EditPen />}
-                            textValue="Rename"
+                            textValue={m.common_rename()}
                             endAffix={<Hotkey hotkey="enter" />}
                         >
-                            Rename
+                            {m.common_rename()}
                         </MenuItem>
                     </Show>
                     <Show when={manager.canCopy}>
                         <MenuItem
                             id="copy"
                             icon={<Copy />}
-                            textValue="Copy"
+                            textValue={m.common_copy()}
                             endAffix={<Hotkey hotkey={['mod', 'c']} />}
                         >
-                            Copy
+                            {m.common_copy()}
                         </MenuItem>
                     </Show>
                     <Show when={manager.canPaste && single}>
                         <MenuItem
                             id="paste"
                             icon={<Paste />}
-                            textValue="Paste"
+                            textValue={m.common_paste()}
                             endAffix={<Hotkey hotkey={['mod', 'v']} />}
                         >
-                            Paste
+                            {m.common_paste()}
                         </MenuItem>
                     </Show>
                     <For each={hostItems.filter(item => item.placement !== 'first')}>
@@ -176,18 +183,18 @@ function RowMenuContent({ targets, onClose }: { targets: readonly FileEntry[]; o
                         <MenuItem
                             id="delete"
                             icon={<Trash />}
-                            textValue="Delete"
+                            textValue={m.common_delete()}
                             isDanger
                             endAffix={<Hotkey hotkey="backspace" />}
                         >
-                            Delete
+                            {m.common_delete()}
                         </MenuItem>
                     </MenuSection>
                 </Show>
             </Menu>
         </PopoverScroll>
     );
-}
+});
 
 interface ExplorerMenuProps {
     node: NodeApi<ExplorerItem>;
@@ -197,7 +204,12 @@ interface ExplorerMenuProps {
 }
 
 /** A row's ⋯ menu and its right-click menu. Both act on the selection when the row is in it. */
-export function ExplorerMenu({ node, isOpen, onOpenChange, contextMenu }: ExplorerMenuProps) {
+export const ExplorerMenu = observer(function ExplorerMenu({
+    node,
+    isOpen,
+    onOpenChange,
+    contextMenu,
+}: ExplorerMenuProps) {
     return (
         <>
             <PopoverTrigger isOpen={isOpen} onOpenChange={onOpenChange}>
@@ -206,7 +218,7 @@ export function ExplorerMenu({ node, isOpen, onOpenChange, contextMenu }: Explor
                     color="secondary"
                     size="xs"
                     iconOnly
-                    aria-label="File actions"
+                    aria-label={m.common_file_actions()}
                     preventFocusOnPress
                 >
                     <More />
@@ -222,7 +234,7 @@ export function ExplorerMenu({ node, isOpen, onOpenChange, contextMenu }: Explor
             </Show>
         </>
     );
-}
+});
 
 /**
  * The right-click menu of the empty area below the rows, or of a label row: new items and Paste in a folder, which is the explorer's root for the area and the root a
@@ -255,22 +267,22 @@ export const ExplorerAreaMenu = observer(function ExplorerAreaMenu({
     return (
         <Popover {...contextMenu.popoverProps} placement="bottom start" spacing="xs">
             <PopoverScroll>
-                <Menu aria-label="Files actions" size="sm" onAction={key => handleAction(String(key))}>
+                <Menu aria-label={m.common_files_actions()} size="sm" onAction={key => handleAction(String(key))}>
                     <MenuSection>
                         <MenuItem id="new-file" icon={<Page />}>
-                            New file
+                            {m.common_new_file()}
                         </MenuItem>
                         <MenuItem id="new-folder" icon={<Folder />}>
-                            New folder
+                            {m.common_new_folder()}
                         </MenuItem>
                         <Show when={manager.canPaste}>
                             <MenuItem
                                 id="paste"
                                 icon={<Paste />}
-                                textValue="Paste"
+                                textValue={m.common_paste()}
                                 endAffix={<Hotkey hotkey={['mod', 'v']} />}
                             >
-                                Paste
+                                {m.common_paste()}
                             </MenuItem>
                         </Show>
                     </MenuSection>
@@ -282,7 +294,7 @@ export const ExplorerAreaMenu = observer(function ExplorerAreaMenu({
                                 icon={<Eye />}
                                 endAffix={manager.tree.showHidden ? <Check /> : undefined}
                             >
-                                Show hidden files
+                                {m.common_show_hidden_files()}
                             </MenuItem>
                         </MenuSection>
                     </Show>
@@ -331,28 +343,28 @@ export const ExplorerPanelMenu = observer(function ExplorerPanelMenu({
 
     return (
         <PopoverTrigger isOpen={isOpen} onOpenChange={setOpen}>
-            <PanelHeader.Button aria-label="Files actions" tooltip="Files actions">
+            <PanelHeader.Button aria-label={m.common_files_actions()} tooltip={m.common_files_actions()}>
                 <More />
             </PanelHeader.Button>
             <Popover placement="bottom end" spacing="xs">
                 <PopoverScroll>
-                    <Menu aria-label="Files actions" size="sm" onAction={key => handleAction(String(key))}>
+                    <Menu aria-label={m.common_files_actions()} size="sm" onAction={key => handleAction(String(key))}>
                         <Show when={!readonly}>
                             <MenuSection>
                                 <MenuItem id="new-file" icon={<Page />}>
-                                    New file
+                                    {m.common_new_file()}
                                 </MenuItem>
                                 <MenuItem id="new-folder" icon={<Folder />}>
-                                    New folder
+                                    {m.common_new_folder()}
                                 </MenuItem>
                                 <Show when={manager.canPaste}>
                                     <MenuItem
                                         id="paste"
                                         icon={<Paste />}
-                                        textValue="Paste"
+                                        textValue={m.common_paste()}
                                         endAffix={<Hotkey hotkey={['mod', 'v']} />}
                                     >
-                                        Paste
+                                        {m.common_paste()}
                                     </MenuItem>
                                 </Show>
                             </MenuSection>
@@ -362,10 +374,10 @@ export const ExplorerPanelMenu = observer(function ExplorerPanelMenu({
                             <MenuItem
                                 id="show-hidden"
                                 icon={<Eye />}
-                                textValue="Show hidden files"
+                                textValue={m.common_show_hidden_files()}
                                 endAffix={tree.showHidden ? <Check /> : undefined}
                             >
-                                Show hidden files
+                                {m.common_show_hidden_files()}
                             </MenuItem>
                         </MenuSection>
                     </Menu>

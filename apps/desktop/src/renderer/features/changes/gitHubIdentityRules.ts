@@ -1,3 +1,5 @@
+import * as m from '@clowdy/i18n/messages';
+
 import { browserStorage, type KeyValueStorage, readStored, writeStored } from '../../stores/storage';
 import { NO_ACCESS } from '../backends/backendsStore';
 
@@ -15,20 +17,30 @@ export type TeamGitHubOperation = Exclude<BackendGitHubOperation, 'clone'>;
 export const TEAM_OPERATIONS: readonly TeamGitHubOperation[] = ['fetch', 'push', 'create_pull_request'];
 
 export const TEAM_OPERATION_LABELS: Record<TeamGitHubOperation, string> = {
-    fetch: 'Fetch',
-    push: 'Push',
-    create_pull_request: 'Pull requests',
+    get fetch() {
+        return m.desktop_git_github_fetch();
+    },
+    get push() {
+        return m.desktop_git_github_push();
+    },
+    get create_pull_request() {
+        return m.desktop_git_github_create_pull_request();
+    },
 };
 
 export const IDENTITY_LABELS: Record<GitHubIdentityChoice, string> = {
-    personal: 'Your GitHub account',
-    team: 'Team GitHub App',
+    get personal() {
+        return m.desktop_git_github_personal();
+    },
+    get team() {
+        return m.desktop_git_github_team();
+    },
 };
 
 export const NOT_OWNER = 'Only the machine owner can use their own account';
 export const OWNER_UNCONFIRMED = "Couldn't confirm the machine owner";
 export const TEAM_UPSTREAM = "Upstream isn't tracked after a team push";
-export const TEAM_PR_STATUS = "Pull request status isn't available with the team app";
+export const TEAM_PR_STATUS = "PR status isn't available with the team app";
 export const CHOOSE_IDENTITY = 'Choose a GitHub identity';
 export const FOLDER_UNKNOWN = "Couldn't find the chat's Space folder";
 export const CHECKING_IDENTITY = 'Checking the GitHub identity';
@@ -83,7 +95,7 @@ export function teamOperationReason(
     if (!grant) return teamUnavailable(repository, grant);
     if (grant.operations.includes(operation)) return undefined;
     return operation === 'create_pull_request'
-        ? `Your team can't create pull requests in ${repository}`
+        ? `Your team can't create PRs in ${repository}`
         : `Your team has no ${operation} access to ${repository}`;
 }
 
@@ -97,10 +109,10 @@ export function teamRefusalWords(
     // The backend's own words for a refusal that is not the grant (a Git operation that failed) are shown as they are; the generic refusal means the grant.
     if (status === 403 && (!message || message === NO_ACCESS)) {
         return operation === 'create_pull_request'
-            ? `Your team can't create pull requests in ${repository}`
+            ? `Your team can't create PRs in ${repository}`
             : `Your team has no ${operation} access to ${repository}`;
     }
-    if (status === 0) return "Can't reach the backend";
+    if (status === 0) return m.desktop_connections_can_t_reach_the_backend();
     return message || 'The team GitHub App could not do it';
 }
 

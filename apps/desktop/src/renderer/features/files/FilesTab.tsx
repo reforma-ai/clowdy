@@ -1,4 +1,5 @@
 import { FileManagerView } from '@clowdy/file-manager/react';
+import * as m from '@clowdy/i18n/messages';
 import { Message } from '@clowdy/icons/14';
 import { observer } from 'mobx-react-lite';
 import { useEffect, useRef } from 'react';
@@ -87,15 +88,21 @@ const PlaceFiles = observer(function PlaceFiles({ place, variant }: { place: Pla
             manager={manager}
             displayPath={path => absolutePath(placePath(place), path)}
             scope={variant === 'docs' ? docsScopeOf(manager) : undefined}
-            filterPlaceholder={variant === 'docs' ? 'Filter documents' : undefined}
-            emptyText={variant === 'docs' ? 'No documents yet' : 'No files yet'}
+            filterPlaceholder={variant === 'docs' ? m.desktop_workspace_filter_documents_text() : undefined}
+            emptyText={
+                variant === 'docs'
+                    ? m.desktop_workspace_no_documents_yet_text()
+                    : m.desktop_workspace_no_files_yet_text()
+            }
             editorExtensions={addToChat}
             menuItems={targets => [
                 ...(canMentionFiles && targets.length > 0
                     ? [
                           {
                               id: 'add-to-chat',
-                              label: 'Add to chat',
+                              get label() {
+                                  return m.desktop_workspace_add_to_chat();
+                              },
                               placement: 'first' as const,
                               icon: <Message />,
                               onAction: () => {

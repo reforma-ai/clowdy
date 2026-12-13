@@ -11,6 +11,7 @@
             "!**/*.svg",
             "!!**/dist",
             "!!**/node_modules",
+            "!!packages/i18n/src/generated",
             "!!**/.turbo",
             "!!apps/desktop/app",
             "!!apps/desktop/bundle",
@@ -245,10 +246,12 @@
                                             "!@clowdy/components/**",
                                             "!@clowdy/icons",
                                             "!@clowdy/icons/**",
+                                            "!@clowdy/i18n",
+                                            "!@clowdy/i18n/**",
                                             "!@clowdy/lib",
                                             "!@clowdy/lib/**"
                                         ],
-                                        "message": "@clowdy/file-manager may import only @clowdy/components, @clowdy/icons and @clowdy/lib."
+                                        "message": "@clowdy/file-manager may import only @clowdy/components, @clowdy/icons, @clowdy/i18n and @clowdy/lib."
                                     }
                                 ]
                             }
@@ -273,10 +276,12 @@
                                             "!@clowdy/components/**",
                                             "!@clowdy/icons",
                                             "!@clowdy/icons/**",
+                                            "!@clowdy/i18n",
+                                            "!@clowdy/i18n/**",
                                             "!@clowdy/lib",
                                             "!@clowdy/lib/**"
                                         ],
-                                        "message": "@clowdy/file-manager may import only @clowdy/components, @clowdy/icons and @clowdy/lib."
+                                        "message": "@clowdy/file-manager may import only @clowdy/components, @clowdy/icons, @clowdy/i18n and @clowdy/lib."
                                     },
                                     {
                                         "group": [

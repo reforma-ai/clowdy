@@ -4,6 +4,7 @@ import { PanelEmptyState, PanelLoadingState } from '@clowdy/components/Panel';
 import { Popover, PopoverScroll } from '@clowdy/components/Popover';
 import { Spinner } from '@clowdy/components/Spinner';
 import { Tab, TabStrip } from '@clowdy/components/TabStrip';
+import * as m from '@clowdy/i18n/messages';
 import { Close, Message } from '@clowdy/icons/14';
 import { Dock, Plus, Undock } from '@clowdy/icons/16';
 import { useEffect, useRef } from 'react';
@@ -76,10 +77,10 @@ export function SideChatsView({
     return (
         <div ref={view} className={styles.view}>
             <TabStrip
-                aria-label="Ask"
+                aria-label={m.desktop_conversation_ask()}
                 afterTabs={
                     <div className={styles.afterTabs}>
-                        {store.pending > 0 && <Spinner size="xs" aria-label="Opening chat" />}
+                        {store.pending > 0 && <Spinner size="xs" aria-label={m.desktop_conversation_opening_chat()} />}
                         {(store.tabs.length > 0 || closed.length > 0) && (
                             <MenuTrigger>
                                 <Button
@@ -88,8 +89,8 @@ export function SideChatsView({
                                     color="secondary"
                                     size="sm"
                                     iconOnly
-                                    aria-label="New or reopen chat"
-                                    tooltip="New or reopen chat"
+                                    aria-label={m.desktop_conversation_new_or_reopen_chat()}
+                                    tooltip={m.desktop_conversation_new_or_reopen_chat()}
                                     tooltipPlacement="bottom"
                                 >
                                     <Plus />
@@ -97,7 +98,7 @@ export function SideChatsView({
                                 <Popover placement="bottom start" spacing="xs" width={240}>
                                     <PopoverScroll maxHeight={360}>
                                         <Menu
-                                            aria-label="Closed chats"
+                                            aria-label={m.desktop_conversation_closed_chats()}
                                             size="sm"
                                             onAction={key => {
                                                 if (key === 'new') {
@@ -109,7 +110,11 @@ export function SideChatsView({
                                             }}
                                         >
                                             {store.tabs.length > 0 && (
-                                                <MenuItem id="new" text="New chat" icon={<Plus />} />
+                                                <MenuItem
+                                                    id="new"
+                                                    text={m.desktop_conversation_new_chat()}
+                                                    icon={<Plus />}
+                                                />
                                             )}
                                             {closed.map(item => (
                                                 <MenuItem
@@ -144,8 +149,8 @@ export function SideChatsView({
                             color="secondary"
                             size="sm"
                             iconOnly
-                            aria-label="Close Ask"
-                            tooltip="Close Ask"
+                            aria-label={m.desktop_conversation_close_ask()}
+                            tooltip={m.desktop_conversation_close_ask()}
                             onPress={onClose}
                         >
                             <Close />
@@ -177,7 +182,10 @@ export function SideChatsView({
             ) : store.pending ? (
                 <PanelLoadingState />
             ) : store.selected ? (
-                <PanelEmptyState title="Chat unavailable" description="Close this tab to remove it from the list" />
+                <PanelEmptyState
+                    title={m.desktop_conversation_chat_unavailable()}
+                    description={m.desktop_conversation_close_this_tab_to_remove_it_from_the_list()}
+                />
             ) : (
                 <EmptyAsk key={project.id} />
             )}

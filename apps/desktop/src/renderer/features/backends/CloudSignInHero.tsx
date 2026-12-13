@@ -1,8 +1,10 @@
 import { Button, type ButtonProps } from '@clowdy/components/Button';
 import { Spinner } from '@clowdy/components/Spinner';
 import { Text } from '@clowdy/components/Text';
+import * as m from '@clowdy/i18n/messages';
 import { Cloud } from '@clowdy/icons/14';
 
+import { reasonOf } from '../remote/remoteActions';
 import styles from './Backends.module.css';
 import { SignInWaiting } from './SignInWaiting';
 
@@ -42,10 +44,10 @@ export function SignInButton({
 }) {
     if (signingIn) {
         const progressLabel = loopback
-            ? 'Continue in your browser'
+            ? m.desktop_connections_continue_in_your_browser()
             : verificationCode
-              ? 'Cancel sign-in'
-              : 'Opening your browser';
+              ? m.desktop_connections_cancel_sign_in()
+              : m.desktop_connections_opening_your_browser();
         return (
             <Button
                 variant="bordered"
@@ -54,8 +56,8 @@ export function SignInButton({
                 rounded={rounded}
                 fullWidth={fullWidth}
                 className={className}
-                aria-label="Cancel sign-in"
-                tooltip="Cancel sign-in"
+                aria-label={m.desktop_connections_cancel_sign_in()}
+                tooltip={m.desktop_connections_cancel_sign_in()}
                 onPress={onCancelSignIn}
             >
                 <Spinner size="xxs" className={styles.signInProgress} aria-hidden="true" />
@@ -89,7 +91,7 @@ export interface CloudSignInHeroProps {
     disabled?: boolean;
     verificationCode?: string;
     loopback?: boolean;
-    failure?: string;
+    failure?: string | Error;
     signInLabel: string;
     titleId?: string;
     onSignIn: () => void;
@@ -142,7 +144,7 @@ export function CloudSignInHero({
             {signingIn && verificationCode && !loopback && <SignInWaiting code={verificationCode} />}
             {failure && (
                 <Text variant="sm" color="danger" align="center" role="alert">
-                    {failure}
+                    {failure ? reasonOf(failure) : ''}
                 </Text>
             )}
         </div>

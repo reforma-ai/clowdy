@@ -6,6 +6,7 @@ import type { BrowserAnnotationCommand, BrowserAnnotationEvent, BrowserAnnotatio
 import type { DownloadNotice, DownloadPreferences } from './browserDownloads';
 import type { BrowsingDataChoice } from './browsingData';
 import type { LinkDestinations } from './linkDestinations';
+import type { LocaleChoice, LocaleSnapshot } from './locale';
 import type { RemoteBridge } from './remote';
 import type { SpeechBridge } from './speech';
 
@@ -42,6 +43,9 @@ export const IPC_CHANNELS = {
     browserImportSources: 'desktop:browser-import-sources',
     browserImport: 'desktop:browser-import',
     titlePointer: 'desktop:title-pointer',
+    getLocale: 'desktop:get-locale',
+    setLocale: 'desktop:set-locale',
+    localeChanged: 'desktop:locale-changed',
     setThemeSource: 'desktop:set-theme-source',
     showNotification: 'desktop:show-notification',
     notificationClicked: 'desktop:notification-clicked',
@@ -85,7 +89,7 @@ export const IPC_CHANNELS = {
     computerInfo: 'desktop:computer-info',
 } as const;
 
-/** Local hardware and OS specs shown in Settings > Machines. */
+/** Local hardware and OS specs shown in Settings > Connections. */
 export interface ComputerInfo {
     model?: string;
     chip?: string;
@@ -341,6 +345,9 @@ export interface DesktopBridge {
     /** True when the window draws vibrancy or Mica behind transparent page pixels. */
     material: boolean;
     /** Makes the window's native material follow the chosen appearance. */
+    getLocale?: () => Promise<LocaleSnapshot>;
+    setLocale?: (choice: LocaleChoice) => Promise<LocaleSnapshot>;
+    onLocaleChange?: (listener: (snapshot: LocaleSnapshot) => void) => () => void;
     setThemeSource: (theme: Theme) => Promise<void>;
     /** Optional when the renderer is running in an older shell. The system notification is silent. */
     showNotification?: (notification: DesktopNotification) => Promise<void>;

@@ -1,4 +1,7 @@
 // @vitest-environment happy-dom
+import { getLocale, setLocale } from '@clowdy/i18n';
+import * as m from '@clowdy/i18n/messages';
+import { LocaleProvider } from '@clowdy/i18n/react';
 import { act, useState } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, type Mock, vi } from 'vitest';
@@ -67,7 +70,13 @@ async function open(props: Parameters<typeof Owner>[0] = {}) {
     document.body.append(opener);
     opener.focus();
 
-    await act(async () => root.render(<Owner {...props} />));
+    await act(async () =>
+        root.render(
+            <LocaleProvider>
+                <Owner {...props} />
+            </LocaleProvider>
+        )
+    );
 
     // The popover places itself on the next frame, and the search field takes focus after 50 ms.
     await act(async () => {
@@ -108,6 +117,33 @@ afterEach(() => {
 });
 
 describe('PickerPopover', () => {
+    it('refreshes cached group headings and row details without closing the picker', async () => {
+        const previous = getLocale();
+        const options = [
+            {
+                id: 'main',
+                label: 'main',
+                group: 'Recent',
+                groupLabel: m.desktop_git_branch_recent,
+                get description() {
+                    return m.desktop_git_branch_default();
+                },
+            },
+        ];
+
+        try {
+            setLocale('en');
+            await open({ options });
+            await act(async () => setLocale('es'));
+            expect(document.querySelector('[role="listbox"]')?.textContent).toContain('Recientes');
+            expect(rows()[0]?.textContent).toContain('La rama predeterminada');
+            expect(rows()[0]?.dataset.key).toBe('main');
+            expect(closes).toBe(0);
+        } finally {
+            await act(async () => setLocale(previous));
+        }
+    });
+
     it('lists the options and puts the search field in focus', async () => {
         await open();
 

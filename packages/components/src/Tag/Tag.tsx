@@ -1,5 +1,7 @@
+import * as m from '@clowdy/i18n/messages';
 import { Close, CloseCompact } from '@clowdy/icons/12';
 import { cn } from '@clowdy/lib';
+import { observer } from 'mobx-react-lite';
 import { type ReactNode, use } from 'react';
 import {
     composeRenderProps,
@@ -66,7 +68,7 @@ const REMOVE_BUTTON_ICON: Record<TagSize, ReactNode> = {
 /** Slots inside `RACTag`: label/icon/count use default; dismiss control uses RAC `remove`. */
 const TAG_INNER_SLOT_CONTEXT = { slots: { [DEFAULT_SLOT]: {}, remove: {} } } as const;
 
-export function Tag({
+export const Tag = observer(function Tag({
     value,
     id,
     className,
@@ -79,6 +81,7 @@ export function Tag({
     ...props
 }: TagComponentProps) {
     const context = use(TagContext);
+    const removeLabel = m.common_remove();
     const { color, size, selectionMode, removePlacement, rounded: roundedFromGroup } = context ?? DEFAULT_TAG_CONTEXT;
     const resolvedSize = sizeProp ?? size;
     const resolvedColor = props.color ?? color;
@@ -129,7 +132,7 @@ export function Tag({
                                     color="inherit"
                                     iconOnly
                                     className={styles.removeButton}
-                                    aria-label="Remove"
+                                    aria-label={removeLabel}
                                 >
                                     {REMOVE_BUTTON_ICON[resolvedSize]}
                                 </Button>
@@ -151,7 +154,7 @@ export function Tag({
                             color="inherit"
                             iconOnly
                             className={styles.removeButton}
-                            aria-label="Remove"
+                            aria-label={removeLabel}
                         >
                             {REMOVE_BUTTON_ICON[resolvedSize]}
                         </Button>
@@ -162,4 +165,4 @@ export function Tag({
     );
 
     return tooltip ? <Tooltip content={tooltip}>{tag}</Tooltip> : tag;
-}
+});

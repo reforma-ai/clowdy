@@ -7,6 +7,7 @@ import { DialogLayout, openConfirmModal, openFormDialog } from '@clowdy/componen
 import { Select } from '@clowdy/components/Select';
 import { Text } from '@clowdy/components/Text';
 import { toast } from '@clowdy/components/Toast';
+import * as m from '@clowdy/i18n/messages';
 import { Sliders } from '@clowdy/icons/14';
 import { OsLinux, OsWindows } from '@clowdy/icons/assets';
 import { Apple } from '@clowdy/icons/logo';
@@ -55,11 +56,11 @@ export function MachineRow({ store, connection, machine, teams, isThisComputer, 
             marks={
                 <>
                     <Chip size="xs" shape="pill" tone={machine.online ? 'success' : 'neutral'}>
-                        {machine.online ? 'Online' : 'Offline'}
+                        {machine.online ? m.desktop_connections_online() : m.desktop_conversation_offline()}
                     </Chip>
                     {isThisComputer && !isRemoteDaemon(root?.transport) && (
                         <Chip size="xs" shape="pill" tone="accent">
-                            This computer
+                            {m.desktop_connections_this_computer()}
                         </Chip>
                     )}
                 </>
@@ -72,8 +73,8 @@ export function MachineRow({ store, connection, machine, teams, isThisComputer, 
                             color="secondary"
                             size="sm"
                             iconOnly
-                            aria-label={`Settings for ${machine.name}`}
-                            tooltip="Settings"
+                            aria-label={m.desktop_connections_settings_for_v0({ v0: machine.name })}
+                            tooltip={m.desktop_workspace_settings()}
                             onPress={() =>
                                 openFormDialog({
                                     width: 480,
@@ -98,8 +99,8 @@ export function MachineRow({ store, connection, machine, teams, isThisComputer, 
         >
             <Text variant="sm" color="secondary">
                 {machine.teamId === null
-                    ? 'Personal'
-                    : `Organization: ${teams.find(team => team.id === machine.teamId)?.name ?? 'Other team'}`}
+                    ? m.desktop_connections_personal()
+                    : `Organization: ${teams.find(team => team.id === machine.teamId)?.name ?? m.desktop_connections_other_team()}`}
                 {', '}
                 {/* The backend is the heading of the section the row is in: naming it again reads as one more attribute. */}
                 {machineDescription(machine, now)}
@@ -130,13 +131,16 @@ const MachineSettings = observer(function MachineSettings({
     const personalOnly =
         connection.kind === 'local' && machine.teamId === null && teams.length === 1 && teams[0]?.name === 'Personal';
     const choices = [
-        { id: PERSONAL, label: 'Personal' },
-        ...teams.map(team => ({ id: team.id, label: team.name === 'Personal' ? 'Personal (team)' : team.name })),
+        { id: PERSONAL, label: m.desktop_connections_personal() },
+        ...teams.map(team => ({
+            id: team.id,
+            label: team.name === 'Personal' ? m.desktop_connections_personal_team() : team.name,
+        })),
     ];
     // A machine shared with a team the person left still holds that team's id: it stays a choice, so the select never shows nothing.
     const items = choices.some(choice => choice.id === selected)
         ? choices
-        : [...choices, { id: selected, label: 'Other team' }];
+        : [...choices, { id: selected, label: m.desktop_connections_other_team() }];
 
     const share = async (key: string) => {
         setBusy(true);
@@ -152,37 +156,33 @@ const MachineSettings = observer(function MachineSettings({
 
     const unpair = () =>
         openConfirmModal({
-            title: `Unpair ${machine.name}?`,
+            title: m.desktop_connections_unpair_v0({ v0: machine.name }),
             message: isThisComputer
-                ? 'This computer stops working for this backend, and its Spaces go back to local tasks. The data stays on the backend.'
-                : 'The machine loses its access to this backend and its runs are stopped. Its data stays on the backend.',
-            confirmLabel: 'Unpair',
+                ? m.desktop_connections_this_computer_stops_working_for_this_backend_and_its_spaces_go_back_to_local_tasks_the_data_stays_on_the_backend()
+                : m.desktop_connections_the_machine_loses_its_access_to_this_backend_and_its_runs_are_stopped_its_data_stays_on_the_backend(),
+            confirmLabel: m.desktop_connections_unpair(),
             destructive: true,
             errorIn: 'dialog',
             onConfirm: async () => {
-                try {
-                    await unpairMachine(store, connection, machine);
-                    modal.cancel();
-                } catch (error) {
-                    throw new Error(reasonOf(error));
-                }
+                await unpairMachine(store, connection, machine);
+                modal.cancel();
             },
         });
 
     return (
-        <DialogLayout title={machine.name} description="Machine settings">
+        <DialogLayout title={machine.name} description={m.desktop_connections_machine_settings()}>
             <FormField layout="vertical">
-                <FormField.Label>Scoped sharing</FormField.Label>
+                <FormField.Label>{m.desktop_connections_scoped_sharing()}</FormField.Label>
                 <Text variant="sm" color="secondary">
-                    Organization and Space sharing allows scoped work and does not grant full workspace access
+                    {m.desktop_connections_organization_and_space_sharing_allows_scoped_work_and_does_not_grant_full_workspace_access()}
                 </Text>
                 {personalOnly || (items.length === 1 && selected === PERSONAL) ? (
                     <Text variant="sm" color="secondary">
-                        Only you
+                        {m.desktop_connections_only_you()}
                     </Text>
                 ) : (
                     <Select
-                        aria-label={`Share ${machine.name} with`}
+                        aria-label={m.desktop_connections_share_v0_with({ v0: machine.name })}
                         size="sm"
                         items={items}
                         selectedKey={selected}
@@ -199,7 +199,7 @@ const MachineSettings = observer(function MachineSettings({
                 <MachineWorkspaceAccess store={store} connection={connection} machine={current} />
             ) : (
                 <Text variant="sm" color="secondary">
-                    Machine access changed; reopen its settings
+                    {m.desktop_connections_machine_access_changed_reopen_its_settings()}
                 </Text>
             )}
             {canUnpair && (
@@ -207,10 +207,10 @@ const MachineSettings = observer(function MachineSettings({
                     variant="filled"
                     color="danger"
                     isDisabled={busy || !valid}
-                    aria-label={`Unpair ${machine.name}`}
+                    aria-label={m.desktop_connections_unpair_v0({ v0: machine.name })}
                     onPress={unpair}
                 >
-                    Unpair
+                    {m.desktop_connections_unpair()}
                 </Button>
             )}
         </DialogLayout>

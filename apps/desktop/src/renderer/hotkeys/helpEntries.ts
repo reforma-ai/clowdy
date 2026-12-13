@@ -1,3 +1,5 @@
+import * as m from '@clowdy/i18n/messages';
+
 import type { Command, HotkeyRegistry } from './registry';
 
 /** A command as the shortcuts page lists it. */
@@ -8,6 +10,8 @@ export interface HelpEntry {
 }
 
 export interface HelpGroup {
+    /** Stable group identifier, independent of the display label. */
+    id: string;
     name: string;
     entries: HelpEntry[];
 }
@@ -42,6 +46,34 @@ export function groupHelpEntries(entries: readonly HelpEntry[]): HelpGroup[] {
 
     // `sort` is stable, so groups of the same rank keep the order of their first command.
     return [...groups]
-        .map(([name, grouped]) => ({ name, entries: grouped }))
-        .sort((a, b) => rank(a.name) - rank(b.name));
+        .map(([id, grouped]) => ({
+            id,
+            get name() {
+                return groupLabel(id);
+            },
+            entries: grouped,
+        }))
+        .sort((a, b) => rank(a.id) - rank(b.id));
+}
+
+/** Translate known display groups while preserving extension groups and registry identifiers. */
+function groupLabel(id: string): string {
+    switch (id) {
+        case 'General':
+            return m.desktop_general();
+        case 'Navigation':
+            return m.desktop_connections_navigation();
+        case 'Chats':
+            return m.desktop_settings_copy_chats();
+        case 'Tasks':
+            return m.desktop_conversation_tasks();
+        case 'Agents':
+            return m.desktop_conversation_agents();
+        case 'Browser':
+            return m.desktop_browser();
+        case 'Files':
+            return m.common_files();
+        default:
+            return id;
+    }
 }

@@ -1,5 +1,6 @@
 import { Button } from '@clowdy/components/Button';
 import { Popover } from '@clowdy/components/Popover';
+import * as m from '@clowdy/i18n/messages';
 import { Microphone } from '@clowdy/icons/16';
 import { useEffect, useRef, useState } from 'react';
 import { Dialog } from 'react-aria-components';
@@ -52,12 +53,14 @@ export function DictationButton({ target, isDisabled = false }: { target: Dictat
                 color="secondary"
                 size="sm"
                 iconOnly
-                aria-label="Dictate"
+                aria-label={m.desktop_conversation_dictate()}
                 aria-haspopup="dialog"
                 aria-expanded={open || microphoneOpen}
-                tooltip="Dictate (right-click for microphone preferences)"
+                tooltip={m.desktop_conversation_dictate_right_click_for_microphone_preferences()}
                 isDisabled={elsewhere || isDisabled}
-                disabledReason={elsewhere ? 'Dictation is running in another message box' : undefined}
+                disabledReason={
+                    elsewhere ? m.desktop_conversation_dictation_is_running_in_another_message_box() : undefined
+                }
                 onPress={() => {
                     if (opensSetup) setOpen(true);
                     else target.begin();
@@ -68,7 +71,7 @@ export function DictationButton({ target, isDisabled = false }: { target: Dictat
             <MicrophonePopover anchor={button} open={microphoneOpen} onOpenChange={setMicrophoneOpen} />
             {open && (
                 <Popover triggerRef={button} isOpen onOpenChange={setOpen} placement="top" spacing="md" width={320}>
-                    <Dialog aria-label="Dictation" className={styles.dialog}>
+                    <Dialog aria-label={m.desktop_conversation_dictation()} className={styles.dialog}>
                         <DictationSetup
                             onDictate={() => {
                                 setOpen(false);

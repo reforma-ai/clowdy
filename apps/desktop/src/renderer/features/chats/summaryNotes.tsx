@@ -1,3 +1,5 @@
+import * as m from '@clowdy/i18n/messages';
+
 import { ChangesNote as SummaryNote } from './ChangesItem';
 import { type SummaryGit, summaryGitState } from './useSummaryGit';
 
@@ -11,8 +13,6 @@ export interface SummaryWords {
     unreadable: string;
 }
 
-export const NOT_A_REPOSITORY = 'Not a git repository';
-
 /** The note a block shows for a place that is not ready to be read, a read that has not ended, a read that failed with no kept answer, or a place that is no repository. */
 export function stateNote(git: SummaryGit, words: SummaryWords): ReactNode {
     const state = summaryGitState(git);
@@ -23,7 +23,7 @@ export function stateNote(git: SummaryGit, words: SummaryWords): ReactNode {
 
     if (state.kind === 'unreadable') return <SummaryNote>{words.unreadable}</SummaryNote>;
 
-    if (state.kind === 'none') return <SummaryNote>{NOT_A_REPOSITORY}</SummaryNote>;
+    if (state.kind === 'none') return <SummaryNote>{m.desktop_conversation_not_a_git_repository()}</SummaryNote>;
 
     return null;
 }

@@ -13,13 +13,23 @@ export async function ompModels(context: ProbeContext): Promise<AgentModels> {
         signal: context.signal,
     });
     if (run.error || run.timedOut || run.code !== 0) {
-        return { state: 'error', models: [], detail: 'omp could not list its models' };
+        return {
+            state: 'error',
+            models: [],
+            detail: 'omp could not list its models',
+            detailMessage: { key: 'daemon_0c1ae717674f' },
+        };
     }
     let data: unknown;
     try {
         data = JSON.parse(run.stdout);
     } catch {
-        return { state: 'error', models: [], detail: 'omp did not return a model list' };
+        return {
+            state: 'error',
+            models: [],
+            detail: 'omp did not return a model list',
+            detailMessage: { key: 'daemon_31107705b6e2' },
+        };
     }
     const rows: unknown[] =
         data && typeof data === 'object' && 'models' in data && Array.isArray(data.models) ? data.models : [];
@@ -40,7 +50,12 @@ export async function ompModels(context: ProbeContext): Promise<AgentModels> {
     }
     return models.size
         ? { state: 'ok', models: [...models.values()], fetchedAt: context.now() }
-        : { state: 'error', models: [], detail: 'omp listed no available models' };
+        : {
+              state: 'error',
+              models: [],
+              detail: 'omp listed no available models',
+              detailMessage: { key: 'daemon_a2eaa142d409' },
+          };
 }
 
 export const omp: Provider = {
@@ -62,8 +77,16 @@ export const omp: Provider = {
     models: ompModels,
     permissions: {
         presets: [
-            { id: 'ask', description: 'Shows requests from OMP, including shell commands, deletion and moves' },
-            { id: 'full', description: 'Allows the requests OMP sends to Clowdy' },
+            {
+                id: 'ask',
+                description: 'Shows requests from OMP, including shell commands, deletion and moves',
+                descriptionMessage: { key: 'daemon_5f2757a80e25' },
+            },
+            {
+                id: 'full',
+                description: 'Allows the requests OMP sends to Clowdy',
+                descriptionMessage: { key: 'daemon_af617243b0e2' },
+            },
         ],
         apply: preset => ({ answer: preset === 'full' ? 'allow' : 'ask' }),
     },

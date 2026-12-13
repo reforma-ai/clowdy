@@ -73,7 +73,7 @@ export function Autocomplete({
                         className={cn(styles.searchInput, inputClassName)}
                     >
                         <Search slot="prefix" aria-hidden size={14} />
-                        {isPending ? <Spinner slot="suffix" size="xs" aria-label="Loading" /> : null}
+                        {isPending ? <Spinner slot="suffix" size="xs" /> : null}
                     </Input>
 
                     <Separator spacing="xs" />

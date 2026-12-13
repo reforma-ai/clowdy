@@ -1,6 +1,7 @@
 import { Alert, AlertDescription, AlertIcon, AlertTitle } from '@clowdy/components/Alert';
 import { Button } from '@clowdy/components/Button';
 import { Text } from '@clowdy/components/Text';
+import * as m from '@clowdy/i18n/messages';
 import { AttentionCircle, AttentionTriangle } from '@clowdy/icons/14';
 
 import { CopyField } from './CopyField';
@@ -30,24 +31,26 @@ export function EnvironmentNotice({ environment, status, isBusy, onTrust, onCanc
                 <div className={styles.notice} data-notice="needs-trust">
                     <div className={styles.fieldGroup}>
                         <Text variant="xs" weight="medium" color="secondary">
-                            {`Server fingerprint (${status.keyType})`}
+                            {m.desktop_connections_server_fingerprint_v0({ v0: status.keyType })}
                         </Text>
-                        <CopyField label="Fingerprint" value={status.fingerprint} />
+                        <CopyField label={m.desktop_connections_fingerprint()} value={status.fingerprint} />
                     </div>
                     <div className={styles.fieldGroup}>
                         <Text variant="xs" color="secondary">
-                            To verify on the server, run this command
+                            {m.desktop_connections_to_verify_on_the_server_run_this_command()}
                         </Text>
-                        <CopyField label="Command" value={fingerprintCommand(status.keyType)} />
+                        <CopyField
+                            label={m.desktop_settings_copy_command()}
+                            value={fingerprintCommand(status.keyType)}
+                        />
                     </div>
                     <Alert color="warning">
                         <AlertIcon>
                             <AttentionCircle />
                         </AlertIcon>
-                        <AlertTitle>{`Trust ${environment.host}?`}</AlertTitle>
+                        <AlertTitle>{m.desktop_connections_trust_v0({ v0: environment.host })}</AlertTitle>
                         <AlertDescription>
-                            Compare the fingerprint with your server before trusting it; future connections fail if the
-                            key changes
+                            {m.desktop_connections_compare_the_fingerprint_with_your_server_before_trusting_it_future_connections_fail_if_the_key_changes()}
                         </AlertDescription>
                     </Alert>
                     <div className={styles.buttons}>
@@ -58,10 +61,10 @@ export function EnvironmentNotice({ environment, status, isBusy, onTrust, onCanc
                             isPending={isBusy}
                             onPress={() => onTrust(status.fingerprint)}
                         >
-                            Trust and connect
+                            {m.desktop_connections_trust_and_connect()}
                         </Button>
                         <Button variant="bordered" color="secondary" size="sm" isDisabled={isBusy} onPress={onCancel}>
-                            Cancel
+                            {m.common_cancel()}
                         </Button>
                     </div>
                 </div>
@@ -74,7 +77,7 @@ export function EnvironmentNotice({ environment, status, isBusy, onTrust, onCanc
                             <AttentionCircle />
                         </AlertIcon>
                         <AlertTitle>
-                            Reconnecting for <Elapsed since={status.since} />
+                            {m.desktop_connections_reconnecting_for()} <Elapsed since={status.since} />
                         </AlertTitle>
                         <AlertDescription>{status.reason}</AlertDescription>
                     </Alert>
@@ -92,7 +95,7 @@ export function EnvironmentNotice({ environment, status, isBusy, onTrust, onCanc
                         <AlertTitle>{advice.title}</AlertTitle>
                         <AlertDescription>{advice.body}</AlertDescription>
                     </Alert>
-                    {advice.command && <CopyField label="Command" value={advice.command} />}
+                    {advice.command && <CopyField label={m.desktop_settings_copy_command()} value={advice.command} />}
                     {status.message && (
                         <Text variant="sm" color="secondary" className={styles.detail}>
                             {status.message}
@@ -109,7 +112,7 @@ export function EnvironmentNotice({ environment, status, isBusy, onTrust, onCanc
                             <AlertIcon>
                                 <AttentionCircle />
                             </AlertIcon>
-                            <AlertTitle>The server restarted</AlertTitle>
+                            <AlertTitle>{m.desktop_connections_the_server_restarted()}</AlertTitle>
                             <AlertDescription>{status.notice}</AlertDescription>
                         </Alert>
                     )}

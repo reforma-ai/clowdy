@@ -3,8 +3,10 @@ import { Input } from '@clowdy/components/Input';
 import { SettingsLayout } from '@clowdy/components/SettingsLayout';
 import { Text } from '@clowdy/components/Text';
 import { toast } from '@clowdy/components/Toast';
+import * as m from '@clowdy/i18n/messages';
 import { useRef, useState } from 'react';
 
+import { displayError } from '../../../shared/i18nDaemon';
 import { useRootStore } from '../../../stores';
 import styles from './CustomAgent.module.css';
 import { formatCommandLine, parseCommandLine } from './commandLine';
@@ -39,8 +41,8 @@ export function CustomAgent({ agent }: { agent?: AgentInfo }) {
                 ) {
                     setDraft(current => (current === line ? undefined : current));
                 }
-                toast.success({ message: 'Command saved' });
-            } else toast.error({ message: result.error.message });
+                toast.success({ message: m.desktop_settings_provider_command_saved() });
+            } else toast.error({ message: displayError(result.error) });
         } finally {
             savingRef.current = false;
             setSaving(false);
@@ -52,8 +54,8 @@ export function CustomAgent({ agent }: { agent?: AgentInfo }) {
             <SettingsLayout.Row
                 stacked
                 inset={false}
-                title="Command"
-                description="Saving starts the agent to check its capabilities. The agent may run actions without asking."
+                title={m.desktop_settings_copy_command()}
+                description={m.desktop_settings_provider_custom_command_desc()}
             >
                 <div className={styles.inputs}>
                     <Input
@@ -61,7 +63,7 @@ export function CustomAgent({ agent }: { agent?: AgentInfo }) {
                         size="sm"
                         value={line}
                         onChange={value => setDraft(value === saved ? undefined : value)}
-                        aria-label="Custom agent command"
+                        aria-label={m.desktop_settings_copy_custom_agent_command()}
                         placeholder="hermes acp"
                         isInvalid={invalid}
                     />
@@ -72,12 +74,12 @@ export function CustomAgent({ agent }: { agent?: AgentInfo }) {
                         isPending={saving}
                         onPress={() => void save()}
                     >
-                        Save
+                        {m.common_save()}
                     </Button>
                 </div>
                 {invalid && (
                     <Text variant="xs" color="danger" role="alert">
-                        Close the quotation mark
+                        {m.desktop_settings_provider_close_quote()}
                     </Text>
                 )}
             </SettingsLayout.Row>

@@ -1,8 +1,10 @@
+import * as m from '@clowdy/i18n/messages';
 import { errorMessage } from '@clowdy/lib';
 import { makeAutoObservable, observable, runInAction } from 'mobx';
 
 import { type Transport, TransportError } from '../../daemon/transport';
 import { type RemoteActionId, remoteNotice, syncBlock } from './changesActions';
+import { forgeWords } from './forgeWords';
 import { type PlaceFacts, placeRef } from './gitFacts';
 import { issuingChat, withIssuingChat } from './gitHubIdentityGate';
 import { enqueueRepoAction } from './repoQueue';
@@ -175,7 +177,7 @@ export class RemoteActions {
         if (!target) {
             if (report) {
                 runInAction(() => {
-                    this.failure = { action: 'sync', message: "Updated locally. Couldn't verify the branch for sync" };
+                    this.failure = { action: 'sync', message: m.desktop_git_updated_sync_verify_failed() };
                 });
             }
             return outcome;
@@ -197,7 +199,7 @@ export class RemoteActions {
                 this.failure = {
                     ...synced.failure,
                     syncBranch: target.branch,
-                    message: `Updated locally, sync failed: ${synced.failure.message}`,
+                    message: m.desktop_git_updated_sync_failed({ reason: synced.failure.message }),
                     ...(hint && { hint }),
                 };
             });
@@ -242,8 +244,8 @@ export class RemoteActions {
             failure: {
                 action,
                 message: this.facts.creatingPullRequest
-                    ? 'A pull request is being created'
-                    : 'The branch is being changed',
+                    ? m.desktop_git_request_creating({ request: forgeWords(this.facts.provider).request })
+                    : m.desktop_workspace_the_branch_is_being_changed_text(),
             },
         };
     }

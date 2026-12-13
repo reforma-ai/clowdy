@@ -1,4 +1,5 @@
 import { toast } from '@clowdy/components/Toast';
+import * as m from '@clowdy/i18n/messages';
 import { useEffect, useRef, useState } from 'react';
 import { UNSAFE_PortalProvider } from 'react-aria/PortalProvider';
 import { createPortal } from 'react-dom';
@@ -37,7 +38,7 @@ export function FloatingSideChats() {
     const child = useNativeAskOverlay(native, anchor, store?.width ?? 0, store?.height ?? 0, () => {
         if (!store?.visible || store.docked) return;
         store.toggle();
-        toast.error({ message: 'Couldn’t open Ask' });
+        toast.error({ message: m.desktop_conversation_couldn_t_open_ask() });
     });
     useEffect(() => {
         if (open && projectId) {
@@ -205,7 +206,7 @@ export function FloatingSideChats() {
             <div
                 className={styles.top}
                 role="separator"
-                aria-label="Resize Ask vertically"
+                aria-label={m.desktop_conversation_resize_ask_vertically()}
                 aria-orientation="horizontal"
                 aria-valuenow={store.height}
                 aria-valuemin={360}
@@ -225,7 +226,7 @@ export function FloatingSideChats() {
             <div
                 className={styles.left}
                 role="separator"
-                aria-label="Resize Ask horizontally"
+                aria-label={m.desktop_conversation_resize_ask_horizontally()}
                 aria-orientation="vertical"
                 aria-valuenow={store.width}
                 aria-valuemin={360}

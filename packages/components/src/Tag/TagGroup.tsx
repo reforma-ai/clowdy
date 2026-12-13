@@ -1,4 +1,6 @@
+import * as m from '@clowdy/i18n/messages';
 import { cn, type SelectionInput, toSet } from '@clowdy/lib';
+import { observer } from 'mobx-react-lite';
 import { type ReactNode, useMemo } from 'react';
 import {
     type Key,
@@ -60,7 +62,7 @@ export interface TagGroupProps
     removePlacement?: TagRemovePlacement;
 }
 
-export function TagGroup({
+export const TagGroup = observer(function TagGroup({
     color = 'secondary',
     size = 'md',
     rounded,
@@ -92,7 +94,7 @@ export function TagGroup({
     );
 
     /** `TagGroup` must have an accessible name (RAC). Default when `aria-label` / `aria-labelledby` omitted. */
-    const accessibilityLabel = ariaLabel ?? (ariaLabelledby != null ? undefined : 'Tags');
+    const accessibilityLabel = ariaLabel ?? (ariaLabelledby != null ? undefined : m.common_tags());
 
     return (
         <TagContext value={contextValue}>
@@ -129,7 +131,7 @@ export function TagGroup({
             </RACTagGroup>
         </TagContext>
     );
-}
+});
 
 TagGroup.displayName = 'TagGroup';
 

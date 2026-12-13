@@ -138,7 +138,7 @@ describe('AboutPage', () => {
 
         expect(rows().some(text => text?.includes('Clowdy app') && text.includes('0.1.2 (bundle 250)'))).toBe(true);
         expect(container.textContent).not.toContain('Update ready');
-        expect(container.textContent).not.toContain('Daemon update');
+        expect(container.textContent).not.toContain('Background service update');
     });
 
     it('shows no app row outside the app, and no update either', async () => {
@@ -163,7 +163,7 @@ describe('AboutPage', () => {
         await change({ ...STATUS, ready: 251 });
 
         expect(container.textContent).toContain('Update ready');
-        expect(container.textContent).toContain('Starts the next time Clowdy opens');
+        expect(container.textContent).toContain('Applies the next time Clowdy opens');
 
         await press('Restart');
 
@@ -175,7 +175,7 @@ describe('AboutPage', () => {
 
         await draw();
 
-        expect(container.textContent).toContain('Daemon update');
+        expect(container.textContent).toContain('Background service update');
 
         await press('Restart now');
 
@@ -183,7 +183,7 @@ describe('AboutPage', () => {
 
         await change({ ...STATUS, daemonWaiting: false });
 
-        expect(container.textContent).not.toContain('Daemon update');
+        expect(container.textContent).not.toContain('Background service update');
     });
 
     it('takes a change that arrives before the first answer as the newer one', async () => {

@@ -2,6 +2,7 @@ import { Button } from '@clowdy/components/Button';
 import { Marker, MarkerContent } from '@clowdy/components/Marker';
 import { Show } from '@clowdy/components/Show';
 import { inlineLink } from '@clowdy/components/Text';
+import * as localizedMessages from '@clowdy/i18n/messages';
 import { cn } from '@clowdy/lib';
 
 import styles from './ForkDivider.module.css';
@@ -25,7 +26,7 @@ export function ForkDivider({ title, onOpen }: Omit<ForkOrigin, 'atSeq'>) {
         <Marker variant="separator" data-slot="fork-divider">
             <MarkerContent className={styles.words}>
                 <Show when={title !== undefined} fallback="Forked">
-                    Forked from
+                    {localizedMessages.desktop_forked_from()}
                     {/* Read as words; the title is a button when it opens the chat. */}{' '}
                     <Show when={onOpen} fallback={<span>{title}</span>}>
                         {open => (

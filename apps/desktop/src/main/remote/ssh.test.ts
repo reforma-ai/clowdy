@@ -28,6 +28,7 @@ import {
     sshEnvironment,
     sshPathOption,
     sshPaths,
+    TUNNEL_HOLD_COMMAND,
     tunnelArguments,
 } from './ssh';
 
@@ -134,6 +135,12 @@ describe('the arguments of every ssh run', () => {
         expect(() =>
             tunnelArguments(TARGET, PATHS, 51000, 4310, { remotePort: Number.NaN, localPort: 6200 })
         ).toThrow();
+
+        const muxPaths = sshPaths('/Users/me/known_hosts', 'darwin', '/tmp/clowdy-ssh-501');
+        const muxTunnel = tunnelArguments(TARGET, muxPaths, 51000, 4310);
+        expect(muxTunnel).not.toContain('-N');
+        expect(muxTunnel).toContain('-T');
+        expect(muxTunnel.slice(-3)).toEqual(['--', 'build.example.com', TUNNEL_HOLD_COMMAND]);
     });
 
     test('hold no token: the discovery gets the folder on its standard input, not in the command', () => {

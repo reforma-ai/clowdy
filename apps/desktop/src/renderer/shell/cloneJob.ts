@@ -1,4 +1,5 @@
 import { toast } from '@clowdy/components/Toast';
+import * as m from '@clowdy/i18n/messages';
 
 import { type Transport, TransportError } from '../daemon/transport';
 import { showGitFailure } from '../features/changes/GitFailureDialog';
@@ -13,7 +14,7 @@ export interface CloneFailure {
 
 export const reasonOf = (error: unknown): CloneFailure => ({
     details: error instanceof TransportError ? error.details : undefined,
-    message: error instanceof Error && error.message ? error.message : "Couldn't clone the repository",
+    message: error instanceof Error && error.message ? error.message : m.desktop_settings_clone_failed(),
     ...(error instanceof TransportError && error.hint && { hint: error.hint }),
 });
 
@@ -39,7 +40,11 @@ export class CloneJob {
     readonly result: Promise<string | undefined>;
     readonly #controller = new AbortController();
     readonly #listeners = new Set<() => void>();
-    #progress: CloneProgress = { label: 'Starting the clone' };
+    #progress: CloneProgress = {
+        get label() {
+            return m.desktop_settings_clone_started();
+        },
+    };
 
     constructor(transport: Transport, { url, path }: { url: string; path: string }) {
         this.url = url;
@@ -64,7 +69,7 @@ export class CloneJob {
     async #run(transport: Transport): Promise<string | undefined> {
         const controller = this.#controller;
         const progress = toast.progress({
-            title: 'Cloning repository',
+            title: m.desktop_settings_clone_pending(),
             total: 100,
             initialValue: null,
             format: () => {
@@ -72,7 +77,7 @@ export class CloneJob {
 
                 return percent === undefined ? label : `${label} ${percent}%`;
             },
-            cancel: { label: 'Cancel', onPress: () => controller.abort() },
+            cancel: { label: m.common_cancel(), onPress: () => controller.abort() },
         });
 
         try {
@@ -92,7 +97,7 @@ export class CloneJob {
 
             if (controller.signal.aborted) return undefined;
 
-            toast.success({ title: 'Repository cloned', message: made, timeout: 0 });
+            toast.success({ title: m.desktop_settings_clone_succeeded(), message: made, timeout: 0 });
 
             return made;
         } catch (error) {
@@ -100,10 +105,10 @@ export class CloneJob {
                 const failure = reasonOf(error);
 
                 if (gitHubAccessDetails(failure.details)) {
-                    showGitFailure("Couldn't clone the repository", failure, undefined, transport);
+                    showGitFailure(m.desktop_settings_clone_failed(), failure, undefined, transport);
                 } else {
                     toast.error({
-                        title: "Couldn't clone the repository",
+                        title: m.desktop_settings_clone_failed(),
                         message: [failure.message, failure.hint].filter(Boolean).join(' — '),
                         timeout: 10000,
                     });

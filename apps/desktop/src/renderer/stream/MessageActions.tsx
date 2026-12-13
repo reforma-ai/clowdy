@@ -1,6 +1,7 @@
 import { Button } from '@clowdy/components/Button';
 import { CopyButton } from '@clowdy/components/CopyButton';
 import { Show } from '@clowdy/components/Show';
+import * as m from '@clowdy/i18n/messages';
 import { EditPen, NewChat, Reply, Split } from '@clowdy/icons/14';
 
 import { formatFullTime, formatMessageTime } from '../shared/time';
@@ -77,9 +78,9 @@ export function MessageActions({ text, at, align, actions }: MessageActionsProps
                             value={text}
                             variant="filling"
                             size="xs"
-                            tooltip="Copy message"
+                            tooltip={m.desktop_conversation_copy_message()}
                             tooltipPlacement="bottom"
-                            aria-label="Copy message"
+                            aria-label={m.desktop_conversation_copy_message()}
                         />
                     </Show>
                     <Show when={hasText && onReply}>
@@ -88,9 +89,9 @@ export function MessageActions({ text, at, align, actions }: MessageActionsProps
                                 variant="filling"
                                 size="xs"
                                 iconOnly
-                                tooltip="Reply"
+                                tooltip={m.desktop_conversation_reply()}
                                 tooltipPlacement="bottom"
-                                aria-label="Reply"
+                                aria-label={m.desktop_conversation_reply()}
                                 onPress={() => reply(text)}
                             >
                                 <Reply />
@@ -103,9 +104,9 @@ export function MessageActions({ text, at, align, actions }: MessageActionsProps
                                 variant="filling"
                                 size="xs"
                                 iconOnly
-                                tooltip="Ask in a side chat"
+                                tooltip={m.desktop_open_in_ask()}
                                 tooltipPlacement="bottom"
-                                aria-label="Ask in a side chat"
+                                aria-label={m.desktop_open_in_ask()}
                                 onPress={open}
                             >
                                 <NewChat />
@@ -118,9 +119,10 @@ export function MessageActions({ text, at, align, actions }: MessageActionsProps
                                 variant="filling"
                                 size="xs"
                                 iconOnly
-                                tooltip="Edit message"
+                                tooltip={m.desktop_conversation_edit_message()}
                                 tooltipPlacement="bottom"
-                                aria-label="Edit message"
+                                data-edit-message
+                                aria-label={m.desktop_conversation_edit_message()}
                                 onPress={edit}
                             >
                                 <EditPen />
@@ -136,9 +138,9 @@ export function MessageActions({ text, at, align, actions }: MessageActionsProps
                                 variant="filling"
                                 size="xs"
                                 iconOnly
-                                tooltip="Hand off to a new chat"
+                                tooltip={m.desktop_conversation_hand_off_to_a_new_chat()}
                                 tooltipPlacement="bottom"
-                                aria-label="Hand off to a new chat"
+                                aria-label={m.desktop_conversation_hand_off_to_a_new_chat()}
                                 onPress={handoff}
                             >
                                 <Split />

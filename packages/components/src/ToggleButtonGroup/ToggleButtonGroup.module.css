@@ -110,6 +110,11 @@
         transition-timing-function: var(--ease-in-out);
     }
 
+    .group[data-full-width] .item {
+        flex: 1 1 0;
+        min-width: 0;
+    }
+
     .item:not([data-disabled]):hover {
         opacity: var(--clowdy-toggle-opacity--hover);
     }

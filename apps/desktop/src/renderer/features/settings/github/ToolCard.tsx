@@ -2,6 +2,7 @@ import { Alert, AlertAction, AlertDescription, AlertIcon } from '@clowdy/compone
 import { Button } from '@clowdy/components/Button';
 import { SettingsLayout } from '@clowdy/components/SettingsLayout';
 import { Text } from '@clowdy/components/Text';
+import * as localizedMessages from '@clowdy/i18n/messages';
 import { AttentionCircle } from '@clowdy/icons/14';
 import { observer } from 'mobx-react-lite';
 
@@ -99,8 +100,8 @@ export function GitHubToolLoadingCard({
             <SettingsLayout.Block className={providerStyles.identity} role="status">
                 <ToolIdentity
                     tool={tool}
-                    versionLabel="Checking version"
-                    line={{ text: 'Checking sign-in status', tone: 'muted' }}
+                    versionLabel={localizedMessages.desktop_settings_git_checking_version()}
+                    line={{ text: localizedMessages.desktop_settings_git_checking_sign_in(), tone: 'muted' }}
                 />
             </SettingsLayout.Block>
         </SettingsLayout.Card>
@@ -153,8 +154,10 @@ export const ToolCard = observer(function ToolCard({
                             isPending={commands.pending.has(`install:${tool.id}`)}
                             isChecking={checking}
                             isDisabled={isWaiting}
-                            fallbackTooltip={`Installs ${tool.name}`}
-                            commandTooltip={command => `Runs ${command}`}
+                            fallbackTooltip={localizedMessages.desktop_settings_git_install_tool({ name: tool.name })}
+                            commandTooltip={command =>
+                                localizedMessages.desktop_settings_git_run_install_command({ command })
+                            }
                             onInstall={() => void operation.start('install', () => commands.install(tool.id))}
                             onCheckAgain={() => void commands.check()}
                         />
@@ -165,7 +168,7 @@ export const ToolCard = observer(function ToolCard({
                 {!tool.installed && installing && (
                     <Text as="div" variant="xs" color="secondary" className={providerStyles.signIn} role="status">
                         <Button variant="inline" onPress={operation.open}>
-                            Installing
+                            {localizedMessages.desktop_installing()}
                         </Button>
                     </Text>
                 )}
@@ -183,7 +186,7 @@ export const ToolCard = observer(function ToolCard({
                         {(failed.terminal || failed.log) && (
                             <AlertAction>
                                 <Button variant="bordered" size="sm" onPress={operation.open}>
-                                    Show output
+                                    {localizedMessages.desktop_workspace_show_output()}
                                 </Button>
                             </AlertAction>
                         )}
@@ -194,7 +197,7 @@ export const ToolCard = observer(function ToolCard({
             {rows}
             <OperationDialog
                 name={`${tool.id === 'glab' ? 'gitlab' : 'github'}-install-${tool.id}`}
-                title={`Install ${tool.name}`}
+                title={localizedMessages.desktop_install_name({ name: tool.name })}
                 running={!fresh || maintenance?.state === 'running'}
                 isOpen={showUpdate}
                 onOpenChange={operation.changeOpen}

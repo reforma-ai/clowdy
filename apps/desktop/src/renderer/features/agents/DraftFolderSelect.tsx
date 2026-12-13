@@ -1,5 +1,6 @@
 import { Menu, MenuItem, MenuTrigger } from '@clowdy/components/List';
 import { Popover } from '@clowdy/components/Popover';
+import * as m from '@clowdy/i18n/messages';
 import { Check, Folder } from '@clowdy/icons/14';
 import { folderNames } from '@clowdy/protocol';
 
@@ -56,7 +57,7 @@ export function DraftFolderSelect({
             {trigger}
             <Popover placement="bottom start" spacing="xs" width={240}>
                 <Menu
-                    aria-label="Folders"
+                    aria-label={m.desktop_conversation_folders()}
                     size="md"
                     selectionMode="single"
                     selectedKeys={[folders[selected]?.id ?? '']}
@@ -77,7 +78,9 @@ export function DraftFolderSelect({
                             endAffix={folder.id === folders[selected]?.id ? <Check aria-hidden="true" /> : undefined}
                             // The name is all the list says, except why a folder cannot be picked.
                             {...(missing.has(folder.id) && {
-                                description: 'This folder no longer exists',
+                                get description() {
+                                    return m.desktop_conversation_this_folder_no_longer_exists();
+                                },
                                 stacked: true,
                                 'data-align': 'center',
                             })}

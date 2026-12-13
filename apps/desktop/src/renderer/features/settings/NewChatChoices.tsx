@@ -1,6 +1,7 @@
 import { ListBoxItem } from '@clowdy/components/List';
 import { Select } from '@clowdy/components/Select';
 import { SettingsLayout } from '@clowdy/components/SettingsLayout';
+import * as m from '@clowdy/i18n/messages';
 import { LAST_USED } from '@clowdy/protocol';
 
 import { useAgents } from '../../stores';
@@ -32,26 +33,32 @@ export function NewChatChoices({ engine, mode, onEngineChange, onModeChange, chi
     const { agents } = useAgents();
     const providers = providerAgents(agents);
     const agentChoices = [
-        { id: LAST_USED, label: 'Last used' },
+        { id: LAST_USED, label: m.desktop_last_used() },
         ...providers.filter(isUsableProvider).map(agent => ({ id: agent.id, label: agent.name })),
     ];
     const selected = agentChoices.some(choice => choice.id === engine);
     const unavailableName = providers.find(agent => agent.id === engine)?.name ?? engine;
-    const modeChoices = [{ id: LAST_USED, label: 'Last used' }, ...MODES];
+    const modeChoices = [
+        { id: LAST_USED, label: m.desktop_last_used() },
+        ...MODES.map(choice => ({
+            ...choice,
+            label: choice.id === 'autopilot' ? m.desktop_conversation_on() : m.desktop_conversation_off(),
+        })),
+    ];
 
     return (
-        <SettingsLayout.Section title="New chats">
+        <SettingsLayout.Section title={m.desktop_settings_extra_new_chats()}>
             <SettingsLayout.Card divided>
                 <SettingsLayout.Row
-                    title="Agent"
-                    description="The agent a new chat starts with. Last used keeps the one you picked in your previous chat."
+                    title={m.desktop_settings_extra_agent()}
+                    description={m.desktop_settings_extra_the_agent_a_new_chat_starts_with_last_used_keeps_the_one_you_picked_in_your_previous_chat()}
                 >
                     <Select
-                        aria-label="Agent"
+                        aria-label={m.desktop_settings_extra_agent()}
                         size="sm"
                         items={agentChoices}
                         selectedKey={selected ? engine : null}
-                        placeholder={selected ? undefined : `${unavailableName} (unavailable)`}
+                        placeholder={selected ? undefined : m.desktop_name_unavailable({ name: unavailableName })}
                         onSelectionChange={(key: unknown) => {
                             if (typeof key === 'string' && key !== engine) onEngineChange(key);
                         }}
@@ -61,11 +68,11 @@ export function NewChatChoices({ engine, mode, onEngineChange, onModeChange, chi
                 </SettingsLayout.Row>
 
                 <SettingsLayout.Row
-                    title="Autopilot"
-                    description="Whether a new chat decides on its own. Last used keeps the choice of your previous chat."
+                    title={m.desktop_conversation_autopilot()}
+                    description={m.desktop_settings_extra_whether_a_new_chat_decides_on_its_own_last_used_keeps_the_choice_of_your_previous_chat()}
                 >
                     <Select
-                        aria-label="Autopilot"
+                        aria-label={m.desktop_conversation_autopilot()}
                         size="sm"
                         items={modeChoices}
                         selectedKey={mode}

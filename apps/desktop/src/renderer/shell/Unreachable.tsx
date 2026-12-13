@@ -1,5 +1,6 @@
 import { Button } from '@clowdy/components/Button';
 import { Text } from '@clowdy/components/Text';
+import * as m from '@clowdy/i18n/messages';
 
 import { thisComputerName } from '../features/remote/remoteView';
 import styles from './Message.module.css';
@@ -18,11 +19,8 @@ export interface UnreachableProps {
 export function Unreachable({ message, onRetry, onUseLocal }: UnreachableProps) {
     return (
         <div className={styles.message}>
-            <Text variant="heading-2">Cannot reach the daemon</Text>
-            <Text color="secondary">
-                Clowdy keeps your spaces, chats and agents in a background daemon. Check that it is running, then try
-                again.
-            </Text>
+            <Text variant="heading-2">{m.desktop_unreachable()}</Text>
+            <Text color="secondary">{m.desktop_daemon_help()}</Text>
             {message && (
                 <Text variant="code" color="secondary">
                     {message}
@@ -30,11 +28,11 @@ export function Unreachable({ message, onRetry, onUseLocal }: UnreachableProps) 
             )}
             <div className={styles.actions}>
                 <Button color="contrast" onPress={onRetry}>
-                    Retry
+                    {m.desktop_retry()}
                 </Button>
                 {onUseLocal && (
                     <Button variant="bordered" onPress={onUseLocal}>
-                        {`Use ${thisComputerName()}`}
+                        {m.desktop_use_computer({ name: thisComputerName() })}
                     </Button>
                 )}
             </div>

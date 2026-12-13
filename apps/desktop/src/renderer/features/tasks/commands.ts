@@ -1,6 +1,9 @@
 import { copyWithFeedback } from '@clowdy/components/CopyButton';
 import { type ComposerDoc, mentionNodes } from '@clowdy/components/RichInput';
 import { toast } from '@clowdy/components/Toast';
+import * as m from '@clowdy/i18n/messages';
+
+import { displayError } from '../../shared/i18nDaemon';
 
 import type { CommandResult, Task, TaskId } from '@clowdy/protocol';
 import type { CommandInput } from '../../daemon/transport';
@@ -14,7 +17,7 @@ export async function sendCommand(
 ): Promise<CommandResult> {
     const result = project ? await root.commandForProject(project, input) : await root.command(input);
 
-    if (!result.ok) toast.error({ message: result.error.message });
+    if (!result.ok) toast.error({ message: displayError(result.error) });
 
     return result;
 }
@@ -34,7 +37,7 @@ export async function sendEach(
     for (const input of inputs)
         results.push(project ? await root.commandForProject(project, input) : await root.command(input));
 
-    const refused = results.flatMap(result => (result.ok ? [] : [result.error.message]));
+    const refused = results.flatMap(result => (result.ok ? [] : [displayError(result.error)]));
 
     if (refused.length > 0) {
         toast.error({
@@ -76,7 +79,7 @@ export function startTask(
 
     if (project.source) {
         if (!project.source.supports('start')) {
-            toast.error({ message: project.source.whyNot('start') ?? 'Chat creation is unavailable for this Space' });
+            toast.error({ message: project.source.whyNot('start') ?? m.desktop_space_chat_unavailable() });
             return false;
         }
         const backendId = project.source.target?.backendId;
@@ -84,7 +87,7 @@ export function startTask(
             backendId && root?.backends?.connections.some(c => c.backendId === backendId && Boolean(c.user))
         );
         if (!signedIn) {
-            toast.error({ message: 'Sign in to the backend of this Space to start its chats' });
+            toast.error({ message: m.desktop_space_chat_sign_in() });
             return false;
         }
         if (project.backendOnly) {
@@ -108,7 +111,11 @@ export function startTask(
                 choices.find(choice => isSelectable(choice) && Boolean(choice.binding?.state)) ??
                 choices.find(isSelectable);
             if (!ready) {
-                toast.error({ message: 'No machine is available for this Space yet' });
+                toast.error({
+                    get message() {
+                        return m.desktop_conversation_no_machine_is_available_for_this_space_yet();
+                    },
+                });
                 return false;
             }
             ui.openTaskDraft(task.id, taskDraftDoc(task), { mode: 'new' }, ready.isLocal ? null : ready.daemonId);

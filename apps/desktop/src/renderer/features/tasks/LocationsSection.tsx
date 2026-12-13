@@ -1,6 +1,7 @@
 import { Button } from '@clowdy/components/Button';
 import { GridList, GridListItem, RowControls } from '@clowdy/components/List';
 import { Text } from '@clowdy/components/Text';
+import * as m from '@clowdy/i18n/messages';
 import { useEffect, useState } from 'react';
 
 import { useProjectState, useProjectUi, useRootStore } from '../../stores';
@@ -61,9 +62,9 @@ export function LocationsSection({ task }: { task: Task }) {
     if (locations.length === 0) return null;
 
     return (
-        <Section title="Work locations" count={locations.length}>
+        <Section title={m.desktop_workspace_work_locations()} count={locations.length}>
             {
-                <GridList aria-label="Work locations" className={styles.locations}>
+                <GridList aria-label={m.desktop_workspace_work_locations()} className={styles.locations}>
                     {locations.map(location => {
                         const state = states.find(item => item.id === location.id && item.path === location.path);
                         const chat = project.chats.get(location.chatId);
@@ -94,7 +95,7 @@ export function LocationsSection({ task }: { task: Task }) {
                                                 {chat.title}
                                             </Button>
                                         ) : (
-                                            <Text color="secondary">Chat unavailable</Text>
+                                            <Text color="secondary">{m.desktop_workspace_chat_unavailable()}</Text>
                                         )}
                                         {url && (
                                             <Button
@@ -104,11 +105,13 @@ export function LocationsSection({ task }: { task: Task }) {
                                                 target="_blank"
                                                 rel="noreferrer"
                                             >
-                                                Open pull request
+                                                {m.desktop_task_open_pull_request()}
                                             </Button>
                                         )}
                                         {location.prUrl && !url && (
-                                            <Text color="secondary">Pull request link unavailable</Text>
+                                            <Text color="secondary">
+                                                {m.desktop_workspace_pull_request_link_unavailable()}
+                                            </Text>
                                         )}
                                     </RowControls>
                                     <div className={styles.path}>

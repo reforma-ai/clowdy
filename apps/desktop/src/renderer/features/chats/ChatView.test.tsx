@@ -1030,7 +1030,7 @@ describe('Fork in a chat', () => {
         expect([...row.querySelectorAll('button')].map(node => node.getAttribute('aria-label'))).toEqual([
             'Copy message',
             'Reply',
-            'Ask in a side chat',
+            'Open in Ask',
             'Fork',
         ]);
     });

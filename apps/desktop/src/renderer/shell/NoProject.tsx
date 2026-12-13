@@ -1,5 +1,6 @@
 import { Button } from '@clowdy/components/Button';
 import { Text } from '@clowdy/components/Text';
+import * as m from '@clowdy/i18n/messages';
 
 import { useRootStore } from '../stores';
 import styles from './Message.module.css';
@@ -11,14 +12,11 @@ export function NoProject() {
 
     return (
         <div className={styles.message}>
-            <Text variant="heading-2">Add a space</Text>
-            <Text color="secondary">
-                A space is one or more folders with your code, or a new folder to start in. Its chats, tasks and agents
-                live here, and the agents make their changes directly in those folders.
-            </Text>
+            <Text variant="heading-2">{m.desktop_add_space()}</Text>
+            <Text color="secondary">{m.desktop_space_empty()}</Text>
             <div className={styles.actions}>
                 <Button color="primary" onPress={() => openAddProject(root)}>
-                    Add space…
+                    {m.desktop_add_space_action()}
                 </Button>
             </div>
         </div>

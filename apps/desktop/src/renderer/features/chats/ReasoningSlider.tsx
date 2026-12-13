@@ -1,4 +1,5 @@
 import { For } from '@clowdy/components/For';
+import * as m from '@clowdy/i18n/messages';
 import { type CSSProperties, type KeyboardEvent, type PointerEvent, useRef, useState } from 'react';
 
 import { levelLabel } from './modelSelection';
@@ -102,7 +103,7 @@ export function ReasoningSlider({ levels, value, onChange, disabled = false }: R
             data-dragging={dragging || undefined}
             role="slider"
             tabIndex={disabled ? -1 : 0}
-            aria-label="Reasoning effort"
+            aria-label={m.desktop_conversation_reasoning_effort()}
             aria-disabled={disabled || undefined}
             aria-valuemin={0}
             aria-valuemax={last}

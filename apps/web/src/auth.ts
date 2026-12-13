@@ -1,3 +1,17 @@
+import { getLocale } from '@clowdy/i18n';
+import {
+    daemon_0a1dcc128ffb,
+    daemon_4fe4e97f0f01,
+    daemon_11d3a0f80250,
+    daemon_4015ed59f45b,
+    daemon_ccb646c87b14,
+    daemon_d4eea2f86f57,
+    daemon_dcc89f5c24e1,
+    daemon_e7f28c02db42,
+    m,
+} from '@clowdy/i18n/messages';
+import { messageDescriptorSchema, translateMessage } from '@clowdy/protocol';
+
 /** Browser-only contract: native /v1 and desktop polling are deliberately excluded. */
 export interface Session {
     backendId: string;
@@ -85,19 +99,30 @@ export class AuthError extends Error {
         super(
             message ??
                 (status === 403
-                    ? 'Session changed or request denied. Refresh your session and try again.'
+                    ? m.web_session_changed_or_request_denied_refresh_your_session_and_try_again()
                     : status === 401
-                      ? 'Not signed in or credentials were rejected'
+                      ? m.web_not_signed_in_or_credentials_were_rejected()
                       : status === 429
-                        ? 'Too many attempts. Wait before trying again.'
-                        : 'Couldn’t complete the request. Check your connection and try again.')
+                        ? m.web_too_many_attempts_wait_before_trying_again()
+                        : m.web_couldn_t_complete_the_request_check_your_connection_and_try_again())
         );
     }
 }
 // Cookies are shared by every backend on the same host, so the session also needs this origin-scoped proof.
 const PROOF = 'clowdy-session-proof';
 const proof = () => window.localStorage.getItem(PROOF) ?? '';
+const authMessages = {
+    daemon_0a1dcc128ffb,
+    daemon_11d3a0f80250,
+    daemon_4015ed59f45b,
+    daemon_4fe4e97f0f01,
+    daemon_ccb646c87b14,
+    daemon_d4eea2f86f57,
+    daemon_dcc89f5c24e1,
+    daemon_e7f28c02db42,
+};
 export async function auth<T>(path: string, body?: object, csrf?: string): Promise<T> {
+    const locale = getLocale();
     const response = await fetch(`/auth/${path}`, {
         method: body ? 'POST' : 'GET',
         credentials: 'same-origin',
@@ -107,9 +132,18 @@ export async function auth<T>(path: string, body?: object, csrf?: string): Promi
         signal: AbortSignal.timeout(15000),
         headers: {
             'x-clowdy-proof': proof(),
+            'Accept-Language': locale,
             ...(body ? { 'Content-Type': 'application/json', ...(csrf ? { 'x-clowdy-csrf': csrf } : {}) } : {}),
         },
-        body: body ? JSON.stringify(body) : undefined,
+        body: body
+            ? JSON.stringify(
+                  /^(register(?:\/(?:start|resend|verify|complete))?|recover|reset|email(?:\/confirm)?|login)$/.test(
+                      path
+                  )
+                      ? { ...body, locale }
+                      : body
+              )
+            : undefined,
     });
     if (!response.ok) {
         // Only the session check says the session is gone: a refused write (a wrong desktop code) keeps the proof.
@@ -117,7 +151,13 @@ export async function auth<T>(path: string, body?: object, csrf?: string): Promi
         let message: string | undefined;
         try {
             const error = await response.json();
-            if (typeof error.message === 'string' && error.message.length <= 1000) message = error.message;
+            if (typeof error.message === 'string' && error.message.length <= 1000) {
+                const descriptor = messageDescriptorSchema.safeParse(error.messageDescriptor);
+                message = translateMessage(error.message, descriptor.success ? descriptor.data : undefined, key => {
+                    if (!Object.hasOwn(authMessages, key)) return undefined;
+                    return authMessages[key as keyof typeof authMessages]({}, { locale: getLocale() });
+                });
+            }
         } catch {
             /* A non-JSON response must not replace the safe fallback */
         }

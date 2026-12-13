@@ -43,7 +43,7 @@ On Windows, run in PowerShell:
 irm https://reforma-ai.github.io/clowdy/install.ps1 | iex
 ```
 
-The installer downloads the latest release and checks its checksum. You can also use the download links above or browse [GitHub Releases](https://github.com/reforma-ai/clowdy/releases/latest).
+The installer downloads the latest release and checks its checksum. You can also use the download links above, browse [GitHub Releases](https://github.com/reforma-ai/clowdy/releases/latest), or follow the [installation guide](./INSTALL.md) for macOS, Windows, Linux servers, and building from source.
 
 Open Clowdy, install or sign in to a supported agent, add a Space with your project folders, and start a chat. Choose a worktree and turn Autopilot on or off in the composer.
 
@@ -130,6 +130,8 @@ Rather than turning every tool into another top-level tab, your conversation has
 
 Make Clowdy yours: customize the Space switcher, side rails, panel sizes, theme, animated mascot, chat layout, agent permissions, notification sounds and default behavior.
 
+**Interface language (preview).** Choose English, Español or Русский in Desktop Settings → Appearance or in your Web profile. You can also follow your device’s language. Your signed-in Web profile can save a language for future account emails.
+
 **Know when your attention is needed.** See working agents, new replies and questions across Spaces. Jump straight to a chat from the activity list or native macOS menu bar. Monitor subscription reset times, context usage and prompt cache hit rates where supported. Clowdy also bundles RTK to reduce unnecessary terminal output in agent context.
 
 ![Demo of the Space switcher, opening a worktree file beside the conversation and returning to the chat layout](./assets/readme-workspace-layout.gif)
@@ -153,7 +155,7 @@ Connect Clowdy to a remote Linux machine over managed SSH, or pair execution mac
 
 The backend tunnels requests from authorized desktop clients directly to an enrolled machine's native daemon API (`POST /v1/machines/:id/daemon/v1/*`), so standard chats, worktrees, Files, Docs, Terminal, Changes, search, and dev server controls work across machines from one window. Machine workspace access is private by default. An explicit grant gives another member access as the machine’s OS account, scoped to their own chats on shared Spaces.
 
-Hosted backends can opt into public account registration, verified email, password recovery, Google and GitHub sign-in, and self-service Organizations. Each backend keeps its own accounts. Verified public accounts receive a Personal organization, and browser profile settings cover names, avatars, appearance and account security. Clowdy Cloud sign-in, remote device pairing, remote execution and team collaboration are in preview; end-to-end cross-device workflows are not yet fully verified. Persistent interactive connections support incremental chat recovery after reconnect. See the [Linux server guide](./apps/daemon/server/README.md).
+Hosted backends can opt into public account registration, verified email, password recovery, Google and GitHub sign-in, and self-service Organizations. Each backend keeps its own accounts. Verified public accounts receive a Personal organization, and browser profile settings cover names, avatars, appearance and account security. Clowdy Cloud sign-in, remote device pairing, remote execution and team collaboration are in preview; end-to-end cross-device workflows are not yet fully verified. Persistent interactive connections support incremental chat recovery after reconnect. See the [installation guide](./INSTALL.md#linux) and [server reference](./apps/daemon/server/README.md).
 
 ### No tracking. Your agents, your accounts.
 
@@ -216,7 +218,7 @@ Clowdy does not collect product analytics or route prompts through its own AI se
 
 **Can I run agents on another machine?**
 
-Remote Linux execution and self-hosted collaboration are available in preview. See the [server guide](./apps/daemon/server/README.md) for setup.
+Remote Linux execution and self-hosted collaboration are available in preview. See the [Linux installation guide](./INSTALL.md#linux) and [server reference](./apps/daemon/server/README.md) for setup.
 
 **Is Clowdy open source? Can I contribute?**
 

@@ -1,23 +1,36 @@
 import { Button } from '@clowdy/components/Button';
 import { ProgressBar } from '@clowdy/components/ProgressBar';
 import { Text } from '@clowdy/components/Text';
+import { getLocale } from '@clowdy/i18n';
+import * as m from '@clowdy/i18n/messages';
 import { Refresh } from '@clowdy/icons/14';
 import { cn } from '@clowdy/lib';
 
 import { formatRemaining } from '../../../shared';
+import { i18nDaemon } from '../../../shared/i18nDaemon';
 import { InlineCode } from './InlineCode';
 import { usageTone, windowPercent } from './providerView';
 import styles from './UsageRows.module.css';
 
 import type { AgentUsage, AgentUsageWindow } from '@clowdy/protocol';
 
+/** Older daemons and fixtures send only English labels for their built-in quota windows. */
+const LEGACY_USAGE_LABELS: Readonly<Record<string, string>> = {
+    Session: 'daemon_6959b4159575',
+    Week: 'daemon_e78041ab51a8',
+    Day: 'daemon_usage_day',
+    Month: 'daemon_usage_month',
+    'Plan usage': 'daemon_usage_plan',
+    'On-demand': 'daemon_usage_on_demand',
+    'Pay as you go': 'daemon_usage_pay_as_you_go',
+};
+
 /** `Resets in 11m`, or `Resets now` for a window whose time has come (`formatRemaining` says `now` for under a minute). */
 function resetText(window: AgentUsageWindow, now: number): string | undefined {
     if (window.resetsAt === undefined) return undefined;
 
-    const remaining = formatRemaining(window.resetsAt - now);
-
-    return remaining === 'now' ? 'Resets now' : `Resets in ${remaining}`;
+    const remaining = window.resetsAt - now;
+    return remaining < 60000 ? m.desktop_reset_now() : m.desktop_reset_in({ remaining: formatRemaining(remaining) });
 }
 
 /**
@@ -26,22 +39,32 @@ function resetText(window: AgentUsageWindow, now: number): string | undefined {
  */
 function UsageRow({ window, now }: { window: AgentUsageWindow; now: number }) {
     const percent = windowPercent(window);
+    const formattedPercent = new Intl.NumberFormat(getLocale(), { style: 'percent', maximumFractionDigits: 0 }).format(
+        percent / 100
+    );
+    const legacyKey =
+        window.kind !== 'scoped' && Object.hasOwn(LEGACY_USAGE_LABELS, window.label)
+            ? LEGACY_USAGE_LABELS[window.label]
+            : undefined;
+    const label = i18nDaemon(window.label, window.labelMessage ?? (legacyKey ? { key: legacyKey } : undefined));
     const tone = usageTone(percent);
     const reset = resetText(window, now);
 
     return (
         <li className={styles.row}>
             <div className={styles.details}>
-                <Text variant="sm" weight="medium" truncate className={styles.label} title={window.label}>
-                    {window.label}
+                <Text variant="sm" weight="medium" truncate className={styles.label} title={label}>
+                    {label}
                 </Text>
-                <Text variant="sm" color="secondary" className={styles.figure}>{`${percent}% used`}</Text>
+                <Text variant="sm" color="secondary" className={styles.figure}>
+                    {m.desktop_percent_used({ percent: formattedPercent })}
+                </Text>
                 {reset && (
                     <Text
                         variant="sm"
                         color="secondary"
                         className={cn(styles.figure, styles.reset)}
-                        title="Time until the window resets"
+                        title={m.desktop_window_reset()}
                     >
                         {reset}
                     </Text>
@@ -49,9 +72,9 @@ function UsageRow({ window, now }: { window: AgentUsageWindow; now: number }) {
             </div>
             {/* A progressbar, as before: the header's popover and its tests read these bars by that role. */}
             <ProgressBar
-                aria-label={`${window.label} used`}
+                aria-label={m.desktop_usage_label({ name: label })}
                 value={percent}
-                valueLabel={`${percent}%`}
+                valueLabel={formattedPercent}
                 tone={tone === 'normal' ? 'primary' : tone}
             />
         </li>
@@ -75,8 +98,8 @@ export function RefreshUsageButton({ isRefreshing, onRefresh, size = 'xs', class
             color="secondary"
             size={size}
             iconOnly
-            aria-label="Refresh usage"
-            tooltip="Refresh usage"
+            aria-label={m.desktop_settings_copy_refresh_usage()}
+            tooltip={m.desktop_settings_copy_refresh_usage()}
             isPending={isRefreshing}
             spinnerPlacement="none"
             className={className}
@@ -99,7 +122,7 @@ function UsageNote({ usage }: { usage: AgentUsage }) {
     if (state !== 'ok' && detail) {
         return (
             <Text variant="sm" color={state === 'error' ? 'danger' : 'secondary'}>
-                <InlineCode text={detail} />
+                <InlineCode text={i18nDaemon(detail, usage.detailMessage)} />
             </Text>
         );
     }
@@ -107,14 +130,14 @@ function UsageNote({ usage }: { usage: AgentUsage }) {
     if (state === 'error')
         return (
             <Text variant="sm" color="danger">
-                Couldn't read the usage
+                {m.desktop_settings_provider_usage_failed()}
             </Text>
         );
 
     // The daemon sends no windows and no words of its own when nobody is signed in.
     return windows.length === 0 ? (
         <Text variant="sm" color="secondary">
-            Sign in to see your limits
+            {m.desktop_settings_provider_usage_sign_in()}
         </Text>
     ) : null;
 }

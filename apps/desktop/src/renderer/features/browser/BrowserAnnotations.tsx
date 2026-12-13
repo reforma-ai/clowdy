@@ -2,6 +2,7 @@ import { Button } from '@clowdy/components/Button';
 import { Menu, MenuItem, MenuTrigger } from '@clowdy/components/List';
 import { Popover } from '@clowdy/components/Popover';
 import { toast } from '@clowdy/components/Toast';
+import * as m from '@clowdy/i18n/messages';
 import { Comment, Editor } from '@clowdy/icons/16';
 import { browserAnnotationSchema, MAX_BROWSER_COMMENTS } from '@clowdy/protocol';
 import { useEffect, useRef, useState } from 'react';
@@ -23,6 +24,7 @@ import {
 } from '../chats/composerAnnotations';
 import { useDraftSender } from '../chats/composerBridge';
 import { useDraftSending } from '../chats/draftSending';
+import { reasonOf } from '../remote/remoteActions';
 import { AnnotationSurface } from './AnnotationSurface';
 import styles from './BrowserAnnotations.module.css';
 import { annotationComposerDock } from './browserAnnotationDock';
@@ -259,7 +261,9 @@ export function useBrowserAnnotations(
     async function openExisting(bound: Scope, id: string) {
         if (!transport || mutation.current || opening.current) return;
         if (pendingByOwner.has(bound.owner)) {
-            toast.error({ message: 'Finish or cancel the previous comment before editing a saved marker' });
+            toast.error({
+                message: m.desktop_connections_finish_or_cancel_the_previous_comment_before_editing_a_saved_marker(),
+            });
             return;
         }
         const epoch = activeSession.current;
@@ -287,7 +291,7 @@ export function useBrowserAnnotations(
         } catch {
             if (isActive(bound) && activeSession.current === epoch) {
                 await command({ type: 'dismiss', owner: bound.owner, tabId: bound.tabId }).catch(() => undefined);
-                toast.error({ message: 'Could not load the browser comment' });
+                toast.error({ message: m.desktop_connections_could_not_load_the_browser_comment() });
             }
         } finally {
             if (opening.current === attempt) opening.current = undefined;
@@ -311,7 +315,7 @@ export function useBrowserAnnotations(
                 if (alive) setDisplayed(state);
             })
             .catch(() => {
-                if (alive) toast.error({ message: 'Could not load browser comments' });
+                if (alive) toast.error({ message: m.desktop_connections_could_not_load_browser_comments() });
             });
         return () => {
             alive = false;
@@ -368,7 +372,10 @@ export function useBrowserAnnotations(
         if (!edit.id) {
             // The capture pin of a save in progress names the earlier screenshot.
             if (!pendingItem || annotationDraftOf(bound.owner).annotationCaptures?.includes(id)) {
-                toast.error({ message: 'Finish saving or cancel the previous comment before selecting again' });
+                toast.error({
+                    message:
+                        m.desktop_connections_finish_saving_or_cancel_the_previous_comment_before_selecting_again(),
+                });
                 await refuse();
                 return;
             }
@@ -427,7 +434,10 @@ export function useBrowserAnnotations(
             // while the user is retrying a previous uncertain save.
             if (existing && draft.annotationCaptures?.includes(existing.id)) {
                 if (active())
-                    toast.error({ message: 'Finish saving or cancel the previous comment before selecting again' });
+                    toast.error({
+                        message:
+                            m.desktop_connections_finish_saving_or_cancel_the_previous_comment_before_selecting_again(),
+                    });
                 return;
             }
             const editingSaved =
@@ -510,7 +520,7 @@ export function useBrowserAnnotations(
                         : undefined;
         if (message) {
             if (current.current.editor?.owner === bound.owner && result.active !== false) setError(message);
-            else toast.error({ message });
+            else toast.error({ message: reasonOf(message) });
         }
         if (result.active === false) {
             setMode(false);
@@ -537,7 +547,7 @@ export function useBrowserAnnotations(
             const bound = knownScopes.current.get(scopeKey(event));
             if (!bound) return;
             void receive.current(bound, event.result).catch(() => {
-                if (isActive(bound)) toast.error({ message: 'Could not save the comment draft' });
+                if (isActive(bound)) toast.error({ message: m.desktop_connections_could_not_save_the_comment_draft() });
             });
         });
     }, [subscribe]);
@@ -581,16 +591,18 @@ export function useBrowserAnnotations(
                         message.includes('marked screenshot is too large') ||
                         message.includes('Annotation image is too large')
                     ) {
-                        toast.error({ message: 'The screenshot is too large. Try a smaller viewport' });
+                        toast.error({
+                            message: m.desktop_connections_the_screenshot_is_too_large_try_a_smaller_viewport(),
+                        });
                         timer = setTimeout(run, 150);
                     } else if (
                         message.includes('Selection changed') ||
                         message.includes('Page changed during capture')
                     ) {
-                        toast.error({ message: 'The selected area changed. Select it again' });
+                        toast.error({ message: m.desktop_connections_the_selected_area_changed_select_it_again() });
                         timer = setTimeout(run, 150);
                     } else {
-                        toast.error({ message: 'Browser comments are unavailable on this page' });
+                        toast.error({ message: m.desktop_connections_browser_comments_are_unavailable_on_this_page() });
                         setMode(false);
                     }
                 }
@@ -600,7 +612,7 @@ export function useBrowserAnnotations(
             .then(result => {
                 if (!alive) return;
                 if (result.active === false) {
-                    toast.error({ message: 'Could not start browser comments' });
+                    toast.error({ message: m.desktop_connections_could_not_start_browser_comments() });
                     setMode(false);
                     return;
                 }
@@ -613,7 +625,7 @@ export function useBrowserAnnotations(
             })
             .catch(() => {
                 if (alive) {
-                    toast.error({ message: 'Could not start browser comments' });
+                    toast.error({ message: m.desktop_connections_could_not_start_browser_comments() });
                     setMode(false);
                 }
             });
@@ -775,7 +787,9 @@ export function useBrowserAnnotations(
             const next = await refreshAnnotationDraft(transport, bound.projectId, bound.owner);
             if (current.current.scope?.owner === bound.owner) setDisplayed(next);
         } catch {
-            toast.error({ message: 'Could not update browser comment. Your draft is still available' });
+            toast.error({
+                message: m.desktop_connections_could_not_update_browser_comment_your_draft_is_still_available(),
+            });
             if (current.current.scope?.owner === bound.owner) setError('Could not update the comment. Try again');
         } finally {
             mutation.current = undefined;
@@ -793,7 +807,7 @@ export function useBrowserAnnotations(
             const next = await replaceDraftAnnotations(transport, bound.projectId, bound.owner, displayed.revision, []);
             if (current.current.scope?.owner === bound.owner) setDisplayed(next);
         } catch {
-            toast.error({ message: 'Could not discard browser comments. Try again' });
+            toast.error({ message: m.desktop_connections_could_not_discard_browser_comments_try_again() });
             if (current.current.scope?.owner === bound.owner) {
                 await refreshAnnotationDraft(transport, bound.projectId, bound.owner)
                     .then(setDisplayed)
@@ -861,12 +875,12 @@ export function useBrowserAnnotations(
                     className={styles.activeToggle}
                     size="sm"
                     iconOnly
-                    aria-label="Browser comments"
+                    aria-label={m.desktop_connections_browser_comments()}
                     aria-pressed={enabled}
                     tooltip={
                         enabled
-                            ? 'Click to comment or drag to select. Hold Space before selecting to use the page'
-                            : 'Point at elements to add comments'
+                            ? m.desktop_connections_click_to_comment_or_drag_to_select_hold_space_before_selecting_to_use_the_page()
+                            : m.desktop_connections_point_at_elements_to_add_comments()
                     }
                     tooltipPlacement="bottom"
                     isDisabled={pending || (!valid && !createDraft)}
@@ -885,14 +899,14 @@ export function useBrowserAnnotations(
                             color="secondary"
                             size="sm"
                             iconOnly
-                            aria-label="Browser comment drafts"
-                            tooltip="Browser comment drafts"
+                            aria-label={m.desktop_connections_browser_comment_drafts()}
+                            tooltip={m.desktop_connections_browser_comment_drafts()}
                         >
                             <Comment aria-hidden />
                         </Button>
                         <Popover placement="bottom end" spacing="xs" width={280}>
                             <Menu
-                                aria-label="Browser comment drafts"
+                                aria-label={m.desktop_connections_browser_comment_drafts()}
                                 onAction={id => {
                                     if (!scope) return;
                                     setMarkerAnchor(undefined);
@@ -958,9 +972,9 @@ export function useBrowserAnnotations(
                         canSave: !!edit.id || (!!capture && annotations.length < MAX_BROWSER_COMMENTS),
                         status:
                             !edit.id && !capture
-                                ? 'Select the page again to attach a screenshot to this comment'
+                                ? m.desktop_connections_select_the_page_again_to_attach_a_screenshot_to_this_comment()
                                 : !edit.id && annotations.length >= MAX_BROWSER_COMMENTS
-                                  ? 'Delete a comment before adding another'
+                                  ? m.desktop_connections_delete_a_comment_before_adding_another()
                                   : undefined,
                         error: error || undefined,
                         dark: document.documentElement.classList.contains('dark'),

@@ -9,6 +9,7 @@ import { Lightbox, type LightboxImage } from '@clowdy/components/Lightbox';
 import { Shimmer } from '@clowdy/components/Shimmer';
 import { Text } from '@clowdy/components/Text';
 import { Tooltip } from '@clowdy/components/Tooltip';
+import * as m from '@clowdy/i18n/messages';
 import { ChevronDown } from '@clowdy/icons/8';
 import {
     AttentionTriangle,
@@ -41,6 +42,7 @@ import { cn } from '@clowdy/lib';
 import { Fragment, use, useCallback, useEffect, useState } from 'react';
 
 import { usePlaceTransport } from '../daemon/usePlaceTransport';
+import { i18nDaemon } from '../shared/i18nDaemon';
 import { NativeSurface } from '../shared/NativeSurface';
 import { browserNavigationUrl, isVisualAction } from './browserTool';
 import { type ClowdyActivity, type ClowdyCommand, clowdyActivity, clowdyCommand } from './clowdyActivity';
@@ -206,7 +208,7 @@ function Title({
 
     if (state === 'error') {
         return (
-            <Tooltip content={reason?.trim() || 'This action failed'} wrapTrigger>
+            <Tooltip content={reason?.trim() || m.desktop_conversation_this_action_failed()} wrapTrigger>
                 <Text className={styles.label} tabIndex={focusable ? 0 : undefined}>
                     {verb}
                 </Text>
@@ -235,7 +237,12 @@ function Header({ call, hasBody }: { call: ToolBody; hasBody: boolean }) {
             </span>
             {(verb || target) && (
                 <span className={styles.headerText}>
-                    <Title verb={verb} state={call.state} reason={call.error} focusable={!expandable} />
+                    <Title
+                        verb={verb}
+                        state={call.state}
+                        reason={call.error === undefined ? undefined : i18nDaemon(call.error, call.errorMessage)}
+                        focusable={!expandable}
+                    />
                     {target && <code className={styles.chip}>{target}</code>}
                 </span>
             )}
@@ -350,11 +357,16 @@ export function ToolImage({
         return () => onSourceChange?.(sourceKey);
     }, [src, failed, sourceKey, onSourceChange]);
 
-    if (machineContentUnavailable) return <span role="status">Image {index + 1} unavailable</span>;
+    if (machineContentUnavailable)
+        return <span role="status">{m.desktop_image_unavailable({ number: index + 1 })}</span>;
 
     if (failed && plain)
         return (
-            <span className={styles.imagePlaceholder} role="img" aria-label={`Screenshot ${index + 1} unavailable`}>
+            <span
+                className={styles.imagePlaceholder}
+                role="img"
+                aria-label={m.desktop_screenshot_unavailable({ number: index + 1 })}
+            >
                 <Globe aria-hidden />
             </span>
         );
@@ -363,7 +375,7 @@ export function ToolImage({
             <button
                 type="button"
                 className={styles.thumbnail}
-                aria-label={`Retry image ${index + 1}`}
+                aria-label={m.desktop_image_retry({ number: index + 1 })}
                 onClick={() => setAttempt(value => value + 1)}
             >
                 <AttentionTriangle className={styles.thumbnailError} size={16} aria-hidden />
@@ -372,24 +384,28 @@ export function ToolImage({
     if (failed)
         return (
             <span role="status">
-                Couldn't display image {index + 1}{' '}
+                {m.desktop_image_display_failed({ number: index + 1 })}{' '}
                 <button type="button" className={styles.retry} onClick={() => setAttempt(value => value + 1)}>
-                    Retry
+                    {m.common_retry()}
                 </button>
             </span>
         );
     if (!src && thumbnail)
         return (
-            <span className={styles.imagePlaceholder} role="status" aria-label={`Loading image ${index + 1}`}>
+            <span
+                className={styles.imagePlaceholder}
+                role="status"
+                aria-label={m.desktop_image_loading({ number: index + 1 })}
+            >
                 <ProgressLoader size={14} aria-hidden />
             </span>
         );
-    if (!src) return <span role="status">Loading image {index + 1}</span>;
+    if (!src) return <span role="status">{m.desktop_image_loading({ number: index + 1 })}</span>;
 
     if (plain) return <img className={styles.plain} src={src} alt="" onError={() => setFailed(true)} />;
 
     if (preview) {
-        const label = `Action screenshot ${index + 1}`;
+        const label = m.desktop_action_screenshot({ number: index + 1 });
         return (
             <Lightbox src={src} alt={label} gallery={gallery}>
                 {open => (
@@ -397,7 +413,7 @@ export function ToolImage({
                         type="button"
                         className={styles.preview}
                         onClick={open}
-                        aria-label={`View ${label.toLowerCase()}`}
+                        aria-label={m.desktop_image_view_label({ image: label.toLowerCase() })}
                     >
                         <img src={src} alt="" onError={() => setFailed(true)} />
                     </button>
@@ -437,7 +453,11 @@ export function ToolImageThumbnail({
     gallery?: readonly LightboxImage[];
     onError?: () => void;
 }) {
-    const label = action ? `Action screenshot ${index + 1}` : `${viewed ? 'Viewed' : 'Generated'} image ${index + 1}`;
+    const label = action
+        ? m.desktop_action_screenshot({ number: index + 1 })
+        : viewed
+          ? m.desktop_viewed_image({ number: index + 1 })
+          : m.desktop_generated_image({ number: index + 1 });
     return (
         <Lightbox src={src} alt={label} gallery={gallery}>
             {open => {
@@ -446,7 +466,7 @@ export function ToolImageThumbnail({
                         type="button"
                         className={styles.thumbnail}
                         onClick={open}
-                        aria-label={`View ${label.toLowerCase()}`}
+                        aria-label={m.desktop_image_view_label({ image: label.toLowerCase() })}
                     >
                         <img src={src} alt="" onError={onError} />
                     </button>
@@ -497,14 +517,14 @@ function ImageGenerationCard({ call, item }: { call: ToolBody; item: StreamItem 
         return src ? [{ src, alt: `Generated image ${index + 1}` }] : [];
     });
     const title = running
-        ? 'Generating image'
+        ? m.desktop_conversation_generating_image()
         : failed
           ? "Couldn't generate image"
           : images.length > 1
             ? `Generated ${images.length} images`
             : images.length
-              ? 'Generated image'
-              : 'No images returned';
+              ? m.desktop_conversation_generated_image()
+              : m.desktop_conversation_no_images_returned();
 
     return (
         <div className={styles.imageCard} data-state={call.state} aria-busy={running}>
@@ -558,14 +578,16 @@ function ImageGenerationCard({ call, item }: { call: ToolBody; item: StreamItem 
                                     aria-expanded={expanded}
                                     onClick={() => setExpanded(value => !value)}
                                 >
-                                    {expanded ? 'Show less' : 'Show full prompt'}
+                                    {expanded
+                                        ? m.desktop_conversation_show_less()
+                                        : m.desktop_conversation_show_full_prompt()}
                                 </button>
                             )}
                         </>
                     )}
                     {(call.imageError || call.error) && (
                         <span className={styles.imageError} role="status">
-                            {call.imageError || call.error}
+                            {call.imageError || (call.error && i18nDaemon(call.error, call.errorMessage))}
                         </span>
                     )}
                 </div>
@@ -652,7 +674,7 @@ function ActivityDisclosure({ activity }: { activity: ClowdyActivity }) {
             as="button"
             asChild={false}
             className={styles.disclosure}
-            aria-label={`${state.isExpanded ? 'Hide' : 'Show'} details: ${activity.before}${activity.task ? ` ${activity.task}` : ''}${activity.after ? ` ${activity.after}` : ''}`}
+            aria-label={`${state.isExpanded ? m.desktop_conversation_hide() : m.desktop_conversation_show()} details: ${activity.before}${activity.task ? ` ${activity.task}` : ''}${activity.after ? ` ${activity.after}` : ''}`}
         >
             {null}
         </CollapsibleTrigger>
@@ -735,7 +757,8 @@ export function ToolCard({ call, item, hideImages = false }: ToolCardProps) {
         (commandActivity?.group === 'board' && commandActivity.operation === 'post');
     const command = icon === 'terminal' && !hidesCommand ? commandOf(call.input) : undefined;
     const commandOutput = command !== undefined && hasOutput ? payloadText(call.output) : '';
-    const commandError = call.error && !commandOutput.includes(call.error) ? payloadText(call.error) : '';
+    const commandError =
+        call.error && !commandOutput.includes(call.error) ? payloadText(i18nDaemon(call.error, call.errorMessage)) : '';
     const oldText = icon === 'edit' && input && input.old_string;
     const newText = icon === 'edit' && input && (input.new_string ?? input.content);
     const args = icon === 'skill' ? firstString(input, ['args', 'arguments']) : undefined;
@@ -745,15 +768,35 @@ export function ToolCard({ call, item, hideImages = false }: ToolCardProps) {
     const visual = !hideImages && isVisualAction(call) && (call.images?.length ?? 0) > 0;
     // The pictures of a browser call are shown small beside its title and in full when it is opened.
     const shots = browser && item && !hideImages ? (call.images ?? []) : [];
-    const blocks: { label: string; text?: string; items?: readonly [string, unknown][]; danger?: boolean }[] = [];
+    const blocks: {
+        label: string;
+        text?: string;
+        items?: readonly [string, unknown][];
+        danger?: boolean;
+        hideLabelWhenAlone?: boolean;
+    }[] = [];
 
     if (command === undefined) {
         const edited = typeof oldText === 'string' || typeof newText === 'string';
 
-        if (typeof oldText === 'string') blocks.push({ label: 'Original text', text: payloadText(oldText) });
-        if (typeof newText === 'string') blocks.push({ label: 'Requested text', text: payloadText(newText) });
-        if (args) blocks.push({ label: 'Arguments', text: payloadText(args) });
-        if (mcpArgs && mcpArgs.length > 0) blocks.push({ label: 'Arguments', items: mcpArgs });
+        if (typeof oldText === 'string')
+            blocks.push({ label: m.desktop_tool_original_text(), text: payloadText(oldText) });
+        if (typeof newText === 'string')
+            blocks.push({ label: m.desktop_tool_requested_text(), text: payloadText(newText) });
+        if (args)
+            blocks.push({
+                get label() {
+                    return m.desktop_conversation_arguments();
+                },
+                text: payloadText(args),
+            });
+        if (mcpArgs && mcpArgs.length > 0)
+            blocks.push({
+                get label() {
+                    return m.desktop_conversation_arguments();
+                },
+                items: mcpArgs,
+            });
 
         // A browser call shows its code alone: its title is the header, and the rest of its input is the daemon's own bookkeeping.
         const body = browser
@@ -764,9 +807,25 @@ export function ToolCard({ call, item, hideImages = false }: ToolCardProps) {
                 ? inputText(call.input, shownKeys)
                 : undefined;
 
-        if (body) blocks.push({ label: browser ? 'Code' : 'Input', text: payloadText(body) });
-        if (hasOutput) blocks.push({ label: log ? 'Log' : 'Output', text: payloadText(call.output) });
-        if (call.error) blocks.push({ label: 'Error', text: call.error, danger: true });
+        if (body)
+            blocks.push({
+                label: browser ? m.desktop_conversation_code() : m.desktop_conversation_input(),
+                hideLabelWhenAlone: true,
+                text: payloadText(body),
+            });
+        if (hasOutput)
+            blocks.push({
+                label: log ? m.desktop_conversation_log() : m.desktop_conversation_output(),
+                text: payloadText(call.output),
+            });
+        if (call.error)
+            blocks.push({
+                get label() {
+                    return m.desktop_conversation_error();
+                },
+                text: i18nDaemon(call.error, call.errorMessage),
+                danger: true,
+            });
     }
 
     const hasBody = command !== undefined || blocks.length > 0 || shots.length > 0;
@@ -803,9 +862,7 @@ export function ToolCard({ call, item, hideImages = false }: ToolCardProps) {
                                     <Section
                                         key={block.label}
                                         label={
-                                            blocks.length === 1 && ['Input', 'Code'].includes(block.label)
-                                                ? undefined
-                                                : block.label
+                                            blocks.length === 1 && block.hideLabelWhenAlone ? undefined : block.label
                                         }
                                         text={block.text}
                                         items={block.items}

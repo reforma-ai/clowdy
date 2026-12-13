@@ -1,3 +1,5 @@
+import * as m from '@clowdy/i18n/messages';
+
 import { canCompactChat } from './chatProvider';
 
 import type { AgentInfo, Chat, Run } from '@clowdy/protocol';
@@ -14,16 +16,16 @@ export interface CompactState {
     reason?: string;
 }
 
-export const COMPACT_HINT = 'Click to summarize';
-export const COMPACT_QUEUED_HINT = 'Summary queued';
-export const COMPACT_OFF_REASON = "This agent can't summarize the context";
-
 /** Whether Compact is available for the chat and what it says, the one answer the ring and the summary's Context row go by. */
 export function compactState(chat: Chat, run: Run | undefined, agents: readonly AgentInfo[]): CompactState {
     const available = canCompactChat(chat, run, agents);
     const queued = chat.queue?.some(item => item.command === 'compact') === true;
 
     return available
-        ? { available, queued, hint: queued ? COMPACT_QUEUED_HINT : COMPACT_HINT }
-        : { available, queued, reason: COMPACT_OFF_REASON };
+        ? {
+              available,
+              queued,
+              hint: queued ? m.desktop_conversation_summary_queued() : m.desktop_conversation_summarize(),
+          }
+        : { available, queued, reason: m.desktop_conversation_compaction_unavailable() };
 }

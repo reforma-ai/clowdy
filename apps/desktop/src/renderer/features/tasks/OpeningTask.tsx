@@ -1,6 +1,7 @@
 import { Alert, AlertAction, AlertDescription, AlertIcon } from '@clowdy/components/Alert';
 import { Button } from '@clowdy/components/Button';
 import { PanelLoadingState } from '@clowdy/components/Panel';
+import * as m from '@clowdy/i18n/messages';
 import { AttentionCircle, Close } from '@clowdy/icons/14';
 import { type ReactNode, useEffect, useState } from 'react';
 
@@ -36,17 +37,28 @@ export function OpeningTask({ reading, onRetry, onClose, crumbs }: OpeningTaskPr
     if (reading.status === 'loading' && !isLate) return null;
 
     return (
-        <aside className={panelStyles.panel} aria-label="Task" aria-busy={reading.status === 'loading'}>
+        <aside
+            className={panelStyles.panel}
+            aria-label={m.desktop_workspace_task()}
+            aria-busy={reading.status === 'loading'}
+        >
             <div className={panelStyles.head}>
                 <div className={panelStyles.crumbs}>{crumbs}</div>
-                <Button iconOnly size="sm" variant="filling" aria-label="Close" tooltip="Close" onPress={onClose}>
+                <Button
+                    iconOnly
+                    size="sm"
+                    variant="filling"
+                    aria-label={m.common_close()}
+                    tooltip={m.common_close()}
+                    onPress={onClose}
+                >
                     <Close />
                 </Button>
             </div>
 
             <div className={styles.body}>
                 {reading.status === 'loading' ? (
-                    <PanelLoadingState label="Loading the task…" />
+                    <PanelLoadingState label={m.desktop_workspace_loading_the_task()} />
                 ) : (
                     <Alert color="danger">
                         <AlertIcon>
@@ -55,7 +67,7 @@ export function OpeningTask({ reading, onRetry, onClose, crumbs }: OpeningTaskPr
                         <AlertDescription>{`The task could not be loaded. ${reading.message}`}</AlertDescription>
                         <AlertAction>
                             <Button size="sm" variant="bordered" onPress={onRetry}>
-                                Retry
+                                {m.common_retry()}
                             </Button>
                         </AlertAction>
                     </Alert>

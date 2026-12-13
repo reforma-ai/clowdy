@@ -1,4 +1,6 @@
 // @vitest-environment happy-dom
+import { setLocale } from '@clowdy/i18n';
+import * as m from '@clowdy/i18n/messages';
 import { commitMessageAgent } from '@clowdy/protocol';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
@@ -38,7 +40,10 @@ beforeEach(async () => {
 });
 
 afterEach(() => {
-    act(() => root.unmount());
+    act(() => {
+        root.unmount();
+        setLocale('en');
+    });
     container.remove();
     store.dispose();
 });
@@ -79,7 +84,7 @@ describe('Settings', () => {
             'Spaces',
             'Worktrees',
             'Clowdy Cloud',
-            'Machines',
+            'Connections',
             'Providers',
             'Delegation',
             'Skills',
@@ -226,17 +231,17 @@ describe('Settings', () => {
             title: document.getElementById(section.getAttribute('aria-labelledby')!)?.textContent,
         }));
         const titles = sections.map(item => item.title);
-        const group = sections.find(item => item.title === 'Commit messages and pull requests')?.section;
+        const group = sections.find(item => item.title === 'Commit messages and PRs')?.section;
         const toggle = named<HTMLInputElement>(container, 'input', 'Clowdy attribution');
 
         // The page's groups, in order: the sidebar's own headings come before them and are not part of it.
-        expect(titles.slice(titles.indexOf('Commit messages and pull requests'), titles.indexOf('Sync'))).toEqual([
-            'Commit messages and pull requests',
+        expect(titles.slice(titles.indexOf('Commit messages and PRs'), titles.indexOf('Sync'))).toEqual([
+            'Commit messages and PRs',
         ]);
-        expect(titles).not.toContain('Pull requests');
+        expect(titles).not.toContain('PRs');
         expect(group?.textContent).toContain('Git text provider');
-        expect(group?.textContent).toContain('Credit Clowdy on commits and pull requests');
-        expect(group?.textContent).not.toContain('Credit Clowdy on commits and pull requests.');
+        expect(group?.textContent).toContain('Credit Clowdy on commits and PRs');
+        expect(group?.textContent).not.toContain('Credit Clowdy on commits and PRs.');
         expect(group?.contains(toggle)).toBe(true);
         expect(container.textContent!.split('Clowdy attribution')).toHaveLength(2);
     });
@@ -419,4 +424,14 @@ describe('Settings', () => {
         expect(store.ui.settingsPage).toBe('projects');
         expect(titleOf()).toBe('Spaces');
     });
+});
+
+it('switches the open settings navigation live without remounting', async () => {
+    await draw();
+    expect(container.textContent).toContain(m.desktop_appearance({}, { locale: 'en' }));
+    for (const locale of ['es', 'ru'] as const) {
+        await act(async () => setLocale(locale));
+        expect(named(container, '[role="listbox"]', m.desktop_settings_pages({}, { locale }))).not.toBeNull();
+        expect(container.textContent).toContain(m.desktop_appearance({}, { locale }));
+    }
 });

@@ -7,7 +7,7 @@ import { conflict, invalid, unavailable } from '../errors';
 import { disconnectedTransport } from '../github/gitTransport';
 import { writeLine } from './commit';
 import { checkGitWrite, runGitWrite } from './remote';
-import { checkoutOf, countChanges, workingTreeRoot } from './state';
+import { checkoutOf, workingTreeRoot } from './state';
 import { parseCommits } from './status';
 import { operationUnderWay, switchRepositoryKey } from './switch';
 import { WriteEnvironment } from './writeEnv';
@@ -17,6 +17,7 @@ import type {
     GitBranchMergeRequest,
     GitBranchMergeResult,
     GitBranchMergeSelection,
+    GitErrorDetails,
 } from '@clowdy/protocol';
 import type { Place } from '../domain/places';
 import type { GitNetwork } from '../github/gitTransport';
@@ -28,16 +29,11 @@ const REMOTE_HEADS = `refs/remotes/${ORIGIN}/`;
 
 type MergeCheck = { state: 'clean'; tree: string } | { state: 'conflicts' | 'unchanged' };
 
-function outgoingConflict({ source, target }: GitBranchMergePreview) {
-    return conflict(`Can't merge into ${target} because the branches conflict`, {
+function mergeConflict({ source, target }: GitBranchMergePreview, strategy: 'merge' | 'squash') {
+    return conflict(`Can't ${strategy} into ${target} because the branches conflict`, {
         hint: `In a chat on ${target}, use Merge from branch to merge ${source} and resolve the conflicts`,
-    });
-}
-
-function squashConflict({ source, target }: GitBranchMergePreview) {
-    return conflict(`Can't squash into ${target} because the branches conflict`, {
-        hint: `In a chat on ${target}, use Merge from branch to merge ${source} and resolve the conflicts`,
-    });
+        mergeConflict: { source, target, strategy },
+    } satisfies GitErrorDetails);
 }
 
 /** Resolve an exact full ref, so a tag, revision expression or alternate remote can never substitute for it. */
@@ -284,6 +280,19 @@ async function protectLocalFilesForRebase(path: string, destination: string, rep
 }
 
 /** Branch-to-branch merges with a preview pinned to both commits. All writes run in the destination checkout. */
+async function readIndexCheck(cwd: string): Promise<{ operation?: string; hasStaged: boolean }> {
+    const [operation, staged] = await Promise.all([
+        operationUnderWay(cwd),
+        gitRead(cwd, ['diff', '--cached', '--name-only', '-z', '--no-ext-diff', '--ignore-submodules=none', '--'], {
+            parsed: true,
+        }),
+    ]);
+
+    if (!staged.ok) throw unavailable("Couldn't read the staging area");
+
+    return { operation, hasStaged: staged.stdout.length > 0 };
+}
+
 export class GitBranchMerge {
     readonly #stopper = new AbortController();
     readonly #store: GitWritesOptions['store'];
@@ -498,10 +507,9 @@ export class GitBranchMerge {
 
         if ((await checkoutOf(cwd, target)) === undefined) throw conflict(`Check out ${target} before merging into it`);
 
-        const [operation, changes] = await Promise.all([operationUnderWay(cwd), countChanges(cwd)]);
+        const { operation, hasStaged } = await readIndexCheck(cwd);
         if (operation !== undefined) throw conflict(`${operation} is in progress in ${source}`);
-        if (changes === undefined) throw unavailable('git did not answer');
-        if (changes !== 0) throw conflict(`Commit or discard the changes in ${source} first`);
+        if (hasStaged) throw conflict(`Commit or stash the staged changes in ${source} first`);
 
         await this.#expectTarget(cwd, repo, source, sourceCommit);
 
@@ -575,10 +583,10 @@ export class GitBranchMerge {
         const currentMode = checked?.state === 'unchanged' ? 'up-to-date' : mode;
         if (!allowMoved && !updatedSource && request.expectedMode !== undefined && currentMode !== request.expectedMode)
             throw conflict('The merge result changed since the preview. Select the branch again to review the merge');
-        if (checked?.state === 'conflicts') throw mode === 'squash' ? squashConflict(plan) : outgoingConflict(plan);
+        if (checked?.state === 'conflicts') throw mergeConflict(plan, mode === 'squash' ? 'squash' : 'merge');
         if (checked?.state === 'unchanged') return { state: 'done', target, commit: targetCommit, canPush: false };
 
-        const [operation, changes] = await Promise.all([operationUnderWay(path), countChanges(path)]);
+        const { operation, hasStaged } = await readIndexCheck(path);
 
         if (request.direction === 'from' && operation === 'A merge' && (await mergeHead(path)) === sourceCommit) {
             if (mode === 'squash' || mode === 'rebase') throw conflict(`A merge is in progress in ${target}`);
@@ -588,8 +596,7 @@ export class GitBranchMerge {
         }
 
         if (operation !== undefined) throw conflict(`${operation} is in progress in ${target}`);
-        if (changes === undefined) throw unavailable('git did not answer');
-        if (changes !== 0) throw conflict(`Commit or discard the changes in ${target} first`);
+        if (hasStaged) throw conflict(`Commit or stash the staged changes in ${target} first`);
 
         if (mode === 'rebase' && plan.replayCommits) {
             await protectLocalFilesForRebase(path, sourceCommit, targetCommit);
@@ -649,7 +656,7 @@ export class GitBranchMerge {
                     this.#stopper.signal
                 );
                 checkGitWrite(rollback, this.#environment, 'reset', 'roll back the squash');
-                throw squashConflict(plan);
+                throw mergeConflict(plan, 'squash');
             }
             checkGitWrite(run, this.#environment, 'merge', 'squash the branches');
 
@@ -706,7 +713,7 @@ export class GitBranchMerge {
 
             if (abort.code !== 0) return outcome;
 
-            throw outgoingConflict(plan);
+            throw mergeConflict(plan, 'merge');
         }
 
         checkGitWrite(run, this.#environment, 'merge', 'merge the branches');

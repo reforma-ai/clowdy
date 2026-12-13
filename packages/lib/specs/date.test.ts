@@ -1,6 +1,13 @@
 import { describe, expect, it } from 'vitest';
 
-import { calendarDayDiff, DEFAULT_DATETIME_MASK, formatChatDayLabel, formatDate, toDate } from '../src/date';
+import {
+    calendarDayDiff,
+    DEFAULT_DATETIME_MASK,
+    formatChatDayLabel,
+    formatDate,
+    formatRelativeDate,
+    toDate,
+} from '../src/date';
 
 describe('formatDate', () => {
     const date = new Date(2026, 5, 17, 10, 0, 0);
@@ -50,6 +57,10 @@ describe('formatChatDayLabel', () => {
     it('returns null for invalid values', () => {
         expect(formatChatDayLabel('not-a-date')).toBeNull();
     });
+});
+
+it('keeps an invalid relative date label printable', () => {
+    expect(formatRelativeDate('not-a-date')).toBe('Invalid Date');
 });
 
 describe('toDate', () => {

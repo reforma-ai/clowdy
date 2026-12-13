@@ -4,6 +4,7 @@ import { openConfirmModal } from '@clowdy/components/modals';
 import { SettingsLayout } from '@clowdy/components/SettingsLayout';
 import { inlineLink, Text } from '@clowdy/components/Text';
 import { toast } from '@clowdy/components/Toast';
+import * as m from '@clowdy/i18n/messages';
 import { ArrowUpRight, Cloud, EditPen, Laptop, Plus, Server, Trash } from '@clowdy/icons/14';
 import { useRef, useState } from 'react';
 
@@ -26,14 +27,12 @@ import { UserAvatar } from './UserAvatar';
 import { useSignInPending } from './useSignInPending';
 import { Waiting } from './Waiting';
 
-const DESCRIPTION = 'Sync your Spaces and access your machines from anywhere';
-
 /** Opens the dialog to add a self-hosted collaboration server. */
 function AddServerButton({ bridge }: { bridge: BackendsBridge }) {
     return (
         <Button variant="bordered" color="secondary" size="sm" onPress={() => openAddBackendDialog(bridge)}>
             <Plus aria-hidden="true" />
-            Add server
+            {m.desktop_connections_add_server()}
         </Button>
     );
 }
@@ -76,17 +75,14 @@ function useConnectionSignIn(bridge: BackendsBridge, connectionId: string) {
 /** Asks, then forgets the connection and its credential on this computer; the server and its data stay. */
 function removeBackend(bridge: BackendsBridge, connection: BackendConnection): void {
     openConfirmModal({
-        title: `Remove ${connection.name}?`,
-        message: 'Clowdy forgets this server and its credential on this computer. Its data stays on the server.',
-        confirmLabel: 'Remove server',
+        title: m.desktop_connections_confirm_remove({ v0: connection.name }),
+        message:
+            m.desktop_connections_clowdy_forgets_this_server_and_its_credential_on_this_computer_its_data_stays_on_the_server(),
+        confirmLabel: m.desktop_connections_remove_server(),
         destructive: true,
         errorIn: 'dialog',
         onConfirm: async () => {
-            try {
-                await bridge.remove(connection.id);
-            } catch (error) {
-                throw new Error(reasonOf(error));
-            }
+            await bridge.remove(connection.id);
         },
     });
 }
@@ -96,19 +92,15 @@ function signOut(bridge: BackendsBridge, connection: BackendConnection): void {
     const isCloud = connection.id === CLOUD_BACKEND_CONNECTION_ID;
 
     openConfirmModal({
-        title: `Sign out of ${connection.name}?`,
+        title: m.desktop_connections_sign_out_of_v0({ v0: connection.name }),
         message: isCloud
-            ? 'Clowdy revokes this sign-in on Clowdy Cloud and removes its credential from this computer. Machine enrollment is kept.'
-            : 'Clowdy revokes this sign-in on the server and removes its credential from this computer. Machine enrollment is kept.',
-        confirmLabel: 'Sign out',
+            ? m.desktop_connections_clowdy_revokes_this_sign_in_on_clowdy_cloud_and_removes_its_credential_from_this_computer_machine_enrollment_is_kept()
+            : m.desktop_connections_clowdy_revokes_this_sign_in_on_the_server_and_removes_its_credential_from_this_computer_machine_enrollment_is_kept(),
+        confirmLabel: m.desktop_connections_sign_out(),
         confirmColor: 'contrast',
         errorIn: 'dialog',
         onConfirm: async () => {
-            try {
-                await bridge.signOut(connection.id);
-            } catch (error) {
-                throw new Error(reasonOf(error));
-            }
+            await bridge.signOut(connection.id);
         },
     });
 }
@@ -121,12 +113,12 @@ function CloudSignInCard({ bridge, connection }: { bridge: BackendsBridge; conne
     return (
         <SettingsLayout.Card as="section" aria-label={name}>
             <CloudSignInHero
-                title="Connect to Clowdy Cloud"
-                description="Connect your devices and keep your Spaces and tasks in sync"
+                title={m.desktop_connections_connect_to_clowdy_cloud()}
+                description={m.desktop_connections_connect_your_devices_and_keep_your_spaces_and_tasks_in_sync()}
                 signingIn={signingIn}
                 verificationCode={verificationCode}
                 loopback={loopback}
-                signInLabel="Sign in"
+                signInLabel={m.desktop_connections_sign_in()}
                 onSignIn={() => void signIn()}
                 onCancelSignIn={() => void cancelSignIn()}
             />
@@ -198,7 +190,7 @@ function CloudAccountCard({ bridge, connection }: { bridge: BackendsBridge; conn
                         <ManageAdministration
                             bridge={bridge}
                             connectionId={connection.id}
-                            label="Manage account"
+                            label={m.desktop_connections_manage_account()}
                             iconRight={<ArrowUpRight aria-hidden="true" />}
                             rounded
                         />
@@ -208,7 +200,7 @@ function CloudAccountCard({ bridge, connection }: { bridge: BackendsBridge; conn
                             signingIn={signingIn}
                             verificationCode={verificationCode}
                             loopback={loopback}
-                            label="Sign in"
+                            label={m.desktop_connections_sign_in()}
                             variant="filled"
                             color="contrast"
                             size="sm"
@@ -226,7 +218,7 @@ function CloudAccountCard({ bridge, connection }: { bridge: BackendsBridge; conn
                             isPending={retrying}
                             onPress={() => void retry()}
                         >
-                            Retry
+                            {m.common_retry()}
                         </Button>
                     )}
                 </div>
@@ -238,7 +230,7 @@ function CloudAccountCard({ bridge, connection }: { bridge: BackendsBridge; conn
                         rounded
                         onPress={() => signOut(bridge, connection)}
                     >
-                        Sign out
+                        {m.desktop_connections_sign_out()}
                     </Button>
                 )}
             </SettingsLayout.Block>
@@ -266,9 +258,9 @@ function BackendRow({
         ? connection.user
             ? local
                 ? connection.user.name
-                : `Signed in as ${connection.user.name}`
+                : m.desktop_connections_signed_in_as_v0({ v0: connection.user.name })
             : ''
-        : `${connection.url}${connection.ssh ? ` via SSH ${connection.ssh.host}` : ''}${connection.user ? ` as ${connection.user.name}` : ''}`;
+        : `${connection.url}${connection.ssh ? m.desktop_connections__via_ssh_v0({ v0: connection.ssh.host }) : ''}${connection.user ? m.desktop_connections__as_v0({ v0: connection.user.name }) : ''}`;
     const retry = async () => {
         setRetrying(true);
 
@@ -325,8 +317,12 @@ function BackendRow({
                             color="secondary"
                             size="sm"
                             iconOnly
-                            aria-label={ssh ? `Edit ${connection.name}` : `Rename ${connection.name}`}
-                            tooltip={ssh ? 'Edit' : 'Rename'}
+                            aria-label={
+                                ssh
+                                    ? m.desktop_connections_edit_v0({ v0: connection.name })
+                                    : m.desktop_connections_rename_v0({ v0: connection.name })
+                            }
+                            tooltip={ssh ? m.desktop_settings_copy_edit() : 'Rename'}
                             onPress={() => openRenameBackendDialog(bridge, connection)}
                         >
                             <EditPen aria-hidden="true" />
@@ -336,8 +332,8 @@ function BackendRow({
                             color="danger"
                             size="sm"
                             iconOnly
-                            aria-label={`Remove ${connection.name}`}
-                            tooltip="Remove"
+                            aria-label={m.desktop_connections_remove_v0({ v0: connection.name })}
+                            tooltip={m.common_remove()}
                             onPress={() => removeBackend(bridge, connection)}
                         >
                             <Trash aria-hidden="true" />
@@ -349,7 +345,7 @@ function BackendRow({
                     <ManageAdministration
                         bridge={bridge}
                         connectionId={connection.id}
-                        label={isCloud ? 'Manage account' : 'Manage server'}
+                        label={isCloud ? m.desktop_connections_manage_account() : m.desktop_connections_manage_server()}
                     />
                 )}
                 {needsSignIn && !ssh && (
@@ -357,7 +353,7 @@ function BackendRow({
                         signingIn={signingIn}
                         verificationCode={verificationCode}
                         loopback={loopback}
-                        label="Sign in"
+                        label={m.desktop_connections_sign_in()}
                         variant={isCloud ? 'filled' : 'bordered'}
                         color={isCloud ? 'contrast' : 'secondary'}
                         size="sm"
@@ -372,12 +368,12 @@ function BackendRow({
                         size="sm"
                         onPress={() => openRenameBackendDialog(bridge, connection, 'credential')}
                     >
-                        Enter credential
+                        {m.desktop_connections_enter_credential()}
                     </Button>
                 )}
                 {!local && !signedOut && !signingIn && (
                     <Button variant="bordered" color="secondary" size="sm" onPress={() => signOut(bridge, connection)}>
-                        Sign out
+                        {m.desktop_connections_sign_out()}
                     </Button>
                 )}
                 {!signedOut &&
@@ -391,7 +387,7 @@ function BackendRow({
                             isPending={retrying}
                             onPress={() => void retry()}
                         >
-                            Retry
+                            {m.common_retry()}
                         </Button>
                     )}
             </div>
@@ -408,11 +404,13 @@ export function BackendsPage() {
 
     if (!bridge) {
         return (
-            <SettingsLayout.Page description={DESCRIPTION}>
+            <SettingsLayout.Page
+                description={m.desktop_connections_sync_your_spaces_and_access_your_machines_from_anywhere()}
+            >
                 <SettingsLayout.Card>
                     <SettingsLayout.Row
-                        title="Clowdy Cloud is unavailable"
-                        description="This version of Clowdy can't connect to Clowdy Cloud or self-hosted servers"
+                        title={m.desktop_connections_clowdy_cloud_is_unavailable()}
+                        description={m.desktop_connections_this_version_of_clowdy_can_t_connect_to_clowdy_cloud_or_self_hosted_servers()}
                     />
                 </SettingsLayout.Card>
             </SettingsLayout.Page>
@@ -421,10 +419,12 @@ export function BackendsPage() {
 
     if (!loaded) {
         return (
-            <SettingsLayout.Page description={DESCRIPTION}>
+            <SettingsLayout.Page
+                description={m.desktop_connections_sync_your_spaces_and_access_your_machines_from_anywhere()}
+            >
                 {readFailed ? (
                     <Text variant="sm" color="danger" role="alert">
-                        Couldn't read your connections
+                        {m.desktop_connections_couldn_t_read_your_connections()}
                     </Text>
                 ) : (
                     <Waiting />
@@ -438,7 +438,9 @@ export function BackendsPage() {
     const selfHosted = visible.filter(connection => connection.id !== CLOUD_BACKEND_CONNECTION_ID);
 
     return (
-        <SettingsLayout.Page description={DESCRIPTION}>
+        <SettingsLayout.Page
+            description={m.desktop_connections_sync_your_spaces_and_access_your_machines_from_anywhere()}
+        >
             {cloud &&
                 (cloud.status === 'signedOut' ? (
                     <CloudSignInCard bridge={bridge} connection={cloud} />
@@ -454,14 +456,14 @@ export function BackendsPage() {
                             className={inlineLink}
                             onPress={() => openAddBackendDialog(bridge)}
                         >
-                            Connect to a self-hosted server
+                            {m.desktop_connections_connect_to_a_self_hosted_server()}
                         </Button>
                     </Text>
                 </div>
             ) : (
                 <SettingsLayout.Section
-                    title="Self-hosted"
-                    description="Connect your own collaboration servers over HTTPS or SSH"
+                    title={m.desktop_connections_self_hosted()}
+                    description={m.desktop_connections_connect_your_own_collaboration_servers_over_https_or_ssh()}
                 >
                     <SettingsLayout.Card as="ul" divided>
                         {selfHosted.map(connection => (

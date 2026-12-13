@@ -1,3 +1,5 @@
+import * as m from '@clowdy/i18n/messages';
+import { observer } from 'mobx-react-lite';
 import { type ReactNode, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 
 import { Box } from '../Box';
@@ -45,7 +47,7 @@ const LONG_IMAGE_SCROLL_STEP = 80;
  * With a `gallery` it lists thumbnails beside the image and steps between images by click and arrow keys.
  * A very tall image scrolls with the overlay; up and down then scroll it instead of stepping.
  */
-export function Lightbox({
+export const Lightbox = observer(function Lightbox({
     src,
     alt,
     label,
@@ -148,7 +150,7 @@ export function Lightbox({
             >
                 <div ref={viewerRef} className={styles.viewer}>
                     <Show when={images.length > 1}>
-                        <Box className={styles.thumbs} role="group" aria-label="Images">
+                        <Box className={styles.thumbs} role="group" aria-label={m.common_images()}>
                             <For each={images}>
                                 {(image, position) => (
                                     <button
@@ -190,7 +192,7 @@ export function Lightbox({
             </Dialog>
         </>
     );
-}
+});
 
 Lightbox.displayName = 'Lightbox';
 
@@ -204,7 +206,7 @@ function longImage(viewer: HTMLElement | null): HTMLElement | null {
  * An image already complete when it mounts (cached) settles at once: React's replayed `load`
  * misses it in some browsers.
  */
-function LightboxStage({ src, alt }: { src: string; alt: string }) {
+const LightboxStage = observer(function LightboxStage({ src, alt }: { src: string; alt: string }) {
     const [status, setStatus] = useState<'loading' | 'loaded' | 'error'>('loading');
     const [isSmall, setIsSmall] = useState(false);
     const [isLong, setIsLong] = useState(false);
@@ -246,9 +248,9 @@ function LightboxStage({ src, alt }: { src: string; alt: string }) {
             </Show>
             <Show when={status === 'error'}>
                 <Text role="alert" color="secondary" className={styles.status}>
-                    Couldn’t load image
+                    {m.common_couldn_t_load_image()}
                 </Text>
             </Show>
         </Box>
     );
-}
+});

@@ -1,6 +1,7 @@
 import { Chip } from '@clowdy/components/Chip';
 import { SettingsLayout } from '@clowdy/components/SettingsLayout';
 import { Text } from '@clowdy/components/Text';
+import * as localizedMessages from '@clowdy/i18n/messages';
 
 import { ProviderIcon } from '../providers/ProviderIcon';
 import { ConfigPathLink } from './ConfigPathLink';
@@ -30,7 +31,12 @@ function serverTooltip(server: McpProviderServer): string | undefined {
 
 /** One provider's native MCP config file with its clickable path link and configured servers. */
 export function McpProviderConfigRow({ config, canOpen, isPending, onOpen, onCopy }: McpProviderConfigRowProps) {
-    const label = canOpen ? (config.exists ? 'Open' : 'Create & open') : 'Copy path';
+    const values = { provider: config.providerName };
+    const label = canOpen
+        ? config.exists
+            ? localizedMessages.desktop_settings_mcp_open_provider_config(values)
+            : localizedMessages.desktop_settings_mcp_create_provider_config(values)
+        : localizedMessages.desktop_settings_mcp_copy_provider_config_path(values);
 
     return (
         <SettingsLayout.Block as="li" className={styles.row}>
@@ -46,7 +52,7 @@ export function McpProviderConfigRow({ config, canOpen, isPending, onOpen, onCop
                 </div>
                 <ConfigPathLink
                     path={config.path}
-                    label={`${label} ${config.providerName} config`}
+                    label={label}
                     isPending={isPending}
                     onPress={canOpen ? onOpen : onCopy}
                 />
@@ -66,7 +72,7 @@ export function McpProviderConfigRow({ config, canOpen, isPending, onOpen, onCop
                 </div>
             ) : (
                 <Text variant="xs" color="secondary" whitespace="nowrap">
-                    No MCPs
+                    {localizedMessages.desktop_mcp_empty()}
                 </Text>
             )}
         </SettingsLayout.Block>

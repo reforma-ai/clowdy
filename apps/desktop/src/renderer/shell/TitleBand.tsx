@@ -1,5 +1,6 @@
 import { Button } from '@clowdy/components/Button';
 import { Separator } from '@clowdy/components/Separator';
+import * as m from '@clowdy/i18n/messages';
 import { ChevronLeft, ChevronRight } from '@clowdy/icons/16';
 
 import { SpaceSwitcher } from '../features/agents/SpaceSwitcher';
@@ -30,7 +31,7 @@ export function TitleBand() {
                             variant="filling"
                             size="sm"
                             iconOnly
-                            aria-label="Back"
+                            aria-label={m.desktop_settings_copy_back()}
                             tooltip={commandTooltip('Back', 'nav.back') ?? 'Back'}
                             tooltipPlacement="bottom"
                             isDisabled={!history.canGoBack}
@@ -42,7 +43,7 @@ export function TitleBand() {
                             variant="filling"
                             size="sm"
                             iconOnly
-                            aria-label="Forward"
+                            aria-label={m.desktop_settings_copy_forward()}
                             tooltip={commandTooltip('Forward', 'nav.forward') ?? 'Forward'}
                             tooltipPlacement="bottom"
                             isDisabled={!history.canGoForward}

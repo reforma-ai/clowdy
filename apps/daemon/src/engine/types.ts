@@ -4,6 +4,7 @@ import type {
     BackgroundItem,
     EngineId,
     McpServerConfig,
+    MessageDescriptor,
     RunUsage,
     ToolImageData,
     ToolState,
@@ -257,6 +258,7 @@ export type EngineEvent =
           state: ToolState;
           output?: unknown;
           error?: string;
+          errorMessage?: MessageDescriptor;
           images?: ToolImageData[];
           imageError?: string;
           agentId?: string;

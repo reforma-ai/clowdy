@@ -1,3 +1,4 @@
+import * as m from '@clowdy/i18n/messages';
 import { Minimatch } from 'minimatch';
 
 import { decodeUtf8, dirname, isPathWithin, normalizePath } from '../paths';
@@ -122,15 +123,15 @@ export class MemoryFileSystem implements FileSystemProvider {
         const existing = this.#nodes.get(target);
 
         if (existing?.kind === 'directory') {
-            throw new FileSystemError('Exists', `${target} is a folder`, { path: target });
+            throw new FileSystemError('Exists', m.common_path_folder({ path: target }), { path: target });
         }
 
         if (expectedVersion === null && existing) {
-            throw new FileSystemError('Exists', `${target} already exists`, { path: target });
+            throw new FileSystemError('Exists', m.common_path_exists({ path: target }), { path: target });
         }
 
         if (typeof expectedVersion === 'string' && existing?.version !== expectedVersion) {
-            throw new FileSystemError('Conflict', `${target} changed on disk`, {
+            throw new FileSystemError('Conflict', m.common_path_changed({ path: target }), {
                 path: target,
                 currentVersion: existing?.version ?? null,
             });
@@ -155,7 +156,7 @@ export class MemoryFileSystem implements FileSystemProvider {
         const target = normalizePath(path);
 
         if (this.#nodes.has(target)) {
-            throw new FileSystemError('Exists', `${target} already exists`, { path: target });
+            throw new FileSystemError('Exists', m.common_path_exists({ path: target }), { path: target });
         }
 
         const changes = this.#createParents(target);
@@ -191,7 +192,7 @@ export class MemoryFileSystem implements FileSystemProvider {
 
         for (const path of targets) {
             if (!this.#nodes.has(path)) {
-                throw new FileSystemError('NotFound', `${path} does not exist`, { path });
+                throw new FileSystemError('NotFound', m.common_path_missing({ path: path }), { path });
             }
         }
 
@@ -217,7 +218,7 @@ export class MemoryFileSystem implements FileSystemProvider {
         const node = this.#nodes.get(path);
 
         if (node?.kind !== 'file') {
-            throw new FileSystemError('NotFound', `${path} is not a file`, { path });
+            throw new FileSystemError('NotFound', m.common_path_not_file({ path: path }), { path });
         }
 
         return node;
@@ -237,7 +238,7 @@ export class MemoryFileSystem implements FileSystemProvider {
             const node = this.#nodes.get(dir);
 
             if (node?.kind === 'file') {
-                throw new FileSystemError('Exists', `${dir} is a file`, { path: dir });
+                throw new FileSystemError('Exists', m.common_path_file({ path: dir }), { path: dir });
             }
 
             if (!node) {
@@ -254,15 +255,15 @@ export class MemoryFileSystem implements FileSystemProvider {
 
     #checkTransfer(from: string, to: string, overwrite: boolean): void {
         if (!this.#nodes.has(from)) {
-            throw new FileSystemError('NotFound', `${from} does not exist`, { path: from });
+            throw new FileSystemError('NotFound', m.common_path_missing({ path: from }), { path: from });
         }
 
         if (isPathWithin(to, from)) {
-            throw new FileSystemError('Conflict', `${from} can't move into itself`, { path: to });
+            throw new FileSystemError('Conflict', m.common_path_self({ path: from }), { path: to });
         }
 
         if (this.#nodes.has(to) && !overwrite) {
-            throw new FileSystemError('Exists', `${to} already exists`, { path: to });
+            throw new FileSystemError('Exists', m.common_path_exists({ path: to }), { path: to });
         }
     }
 

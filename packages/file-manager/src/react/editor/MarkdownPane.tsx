@@ -1,6 +1,7 @@
 import { Box } from '@clowdy/components/Box';
 import { Button } from '@clowdy/components/Button';
 import { PanelLoadingState } from '@clowdy/components/Panel';
+import * as m from '@clowdy/i18n/messages';
 import { history, historyField } from '@codemirror/commands';
 import { observer } from 'mobx-react-lite';
 import { lazy, Suspense, useEffect, useMemo } from 'react';
@@ -90,7 +91,7 @@ export const MarkdownPane = observer(function MarkdownPane({
                 onUnsupported={reason => document.blockRichText(reason)}
                 unsupportedAction={
                     <Button variant="bordered" size="sm" onPress={() => document.setView('source')}>
-                        Edit in source
+                        {m.common_edit_in_source()}
                     </Button>
                 }
             />

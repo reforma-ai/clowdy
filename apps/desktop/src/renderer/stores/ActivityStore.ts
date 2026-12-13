@@ -1,3 +1,4 @@
+import * as m from '@clowdy/i18n/messages';
 import { isTerminalRunStatus, shownRunStatus } from '@clowdy/protocol';
 import { makeAutoObservable, observable, runInAction } from 'mobx';
 
@@ -569,7 +570,10 @@ export class ActivityStore {
                     id: `draft:${draft.id}`,
                     chatId: draft.createdChat?.id ?? '',
                     newDraftId: draft.id,
-                    title: draft.createdChat?.title || messageOf(draft.doc).split('\n')[0] || 'New chat',
+                    title:
+                        draft.createdChat?.title ||
+                        messageOf(draft.doc).split('\n')[0] ||
+                        m.desktop_workspace_new_chat(),
                     kind: 'chat',
                     draft: true,
                     draftOnly: true,

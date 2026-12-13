@@ -1,3 +1,5 @@
+import * as m from '@clowdy/i18n/messages';
+import { observer } from 'mobx-react-lite';
 import { type ReactNode, useEffect, useRef, useState } from 'react';
 
 import { Button, type ButtonColor, type ButtonProps, type ButtonVariant } from '../Button';
@@ -13,13 +15,13 @@ export interface ConfirmButtonProps extends Omit<ButtonProps, 'href' | 'target' 
     confirmVariant?: ButtonVariant;
 }
 
-export function ConfirmButton({
+export const ConfirmButton = observer(function ConfirmButton({
     children,
     color,
     variant,
     confirmColor,
     confirmVariant,
-    confirmLabel = 'Confirm',
+    confirmLabel = m.common_confirm(),
     onConfirm,
     isPending: isPendingProp,
     isDisabled,
@@ -148,6 +150,6 @@ export function ConfirmButton({
             </span>
         </Button>
     );
-}
+});
 
 ConfirmButton.displayName = 'ConfirmButton';

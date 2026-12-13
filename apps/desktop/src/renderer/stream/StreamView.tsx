@@ -5,6 +5,8 @@ import { ContentColumn } from '@clowdy/components/ContentColumn';
 import { useStickToBottom } from '@clowdy/components/hooks';
 import { Marker, MarkerContent } from '@clowdy/components/Marker';
 import { Show } from '@clowdy/components/Show';
+import { getLocale } from '@clowdy/i18n';
+import * as m from '@clowdy/i18n/messages';
 import { ArrowDown } from '@clowdy/icons/14';
 import { observer } from 'mobx-react-lite';
 import {
@@ -427,7 +429,7 @@ export const StreamView = observer(function StreamView({
 
         [...(scroller.current?.querySelectorAll<HTMLElement>('[data-turn]') ?? [])]
             .find(row => row.dataset.turn === was)
-            ?.querySelector<HTMLElement>('[aria-label="Edit message"]')
+            ?.querySelector<HTMLElement>('[data-edit-message]')
             ?.focus();
     }, [editedId]);
 
@@ -486,7 +488,7 @@ export const StreamView = observer(function StreamView({
                                                     void history.load();
                                                 }}
                                             >
-                                                Load older messages
+                                                {m.desktop_load_older_messages()}
                                             </Button>
                                         </MarkerContent>
                                     </Marker>
@@ -501,7 +503,7 @@ export const StreamView = observer(function StreamView({
                                 <Marker variant="separator">
                                     <MarkerContent>
                                         <Button variant="inline" onPress={() => setExpandedBoundary(boundary)}>
-                                            Show older messages
+                                            {m.desktop_show_older_messages()}
                                         </Button>
                                     </MarkerContent>
                                 </Marker>
@@ -584,8 +586,8 @@ export const StreamView = observer(function StreamView({
                         rounded
                         className={styles.toLatest}
                         data-hidden={isAtBottom || hasOpenQuestion || undefined}
-                        tooltip="Scroll to latest messages"
-                        aria-label="Scroll to latest messages"
+                        tooltip={m.desktop_conversation_scroll_to_latest_messages()}
+                        aria-label={m.desktop_conversation_scroll_to_latest_messages()}
                         onPress={() => scrollToBottom()}
                     >
                         <ArrowDown />
@@ -609,15 +611,24 @@ function WaitingNotice({ message, until }: { message: string; until?: number }) 
     }, [until]);
 
     const minutes = until !== undefined && Number.isFinite(until) ? Math.ceil((until - now) / 60_000) : undefined;
-    const remaining = minutes !== undefined && minutes > 0 ? `${minutes.toLocaleString()}m` : undefined;
+    const remaining =
+        minutes !== undefined && minutes > 0
+            ? new Intl.NumberFormat(getLocale(), { style: 'unit', unit: 'minute', unitDisplay: 'narrow' }).format(
+                  minutes
+              )
+            : undefined;
     const elapsed = minutes !== undefined && minutes <= 0;
 
     return (
         <Alert color="warning" role="status" className={styles.waitingNotice}>
-            <AlertDescription>{elapsed ? 'Usage limit reached, waiting to continue' : message}</AlertDescription>
+            <AlertDescription>
+                {elapsed ? m.desktop_conversation_usage_limit_reached_waiting_to_continue() : message}
+            </AlertDescription>
             {remaining && (
                 <AlertAction className={styles.countdown} aria-live="off">
-                    <Chip shape="pill" size="sm">{`Retry in ${remaining}`}</Chip>
+                    <Chip shape="pill" size="sm">
+                        {m.desktop_conversation_retry_in({ remaining })}
+                    </Chip>
                 </AlertAction>
             )}
         </Alert>

@@ -1,3 +1,5 @@
+import * as m from '@clowdy/i18n/messages';
+import { observer } from 'mobx-react-lite';
 import { type ReactNode, useEffect, useLayoutEffect, useState } from 'react';
 
 import { Button } from '../Button';
@@ -10,7 +12,7 @@ let queue = Promise.resolve();
 function renderDiagram(source: string, dark: boolean, signal: AbortSignal): Promise<string> {
     // Do not let document-supplied settings override the application's render policy.
     if (source.length > 20_000 || /%%\s*\{|^\s*---\s*$/m.test(source)) {
-        return Promise.reject(new Error('Unsupported diagram configuration'));
+        return Promise.reject(new Error(m.common_unsupported_diagram_configuration()));
     }
 
     const result = queue.then(async () => {
@@ -31,7 +33,7 @@ function renderDiagram(source: string, dark: boolean, signal: AbortSignal): Prom
         const image = new DOMParser().parseFromString(svg, 'image/svg+xml');
         const root = image.documentElement;
         if (root.localName !== 'svg') {
-            throw new Error('Invalid diagram image');
+            throw new Error(m.common_invalid_diagram_image());
         }
         const [, , width, height] = (root.getAttribute('viewBox') ?? '').split(/\s+/).map(Number);
         if (Number.isFinite(width) && width > 0 && Number.isFinite(height) && height > 0) {
@@ -61,7 +63,7 @@ function useDarkTheme() {
     return dark;
 }
 
-export function MermaidDiagram({
+export const MermaidDiagram = observer(function MermaidDiagram({
     source,
     children,
     forceSource = false,
@@ -106,20 +108,26 @@ export function MermaidDiagram({
             <div className={styles.toolbar} contentEditable={false}>
                 <Button size="xs" variant="ghost" onPress={() => setShowSource(visible)} isDisabled={!current?.url}>
                     {visible
-                        ? 'Show source'
+                        ? m.common_show_source()
                         : current && !current.url
-                          ? 'Diagram unavailable'
+                          ? m.common_diagram_unavailable()
                           : !current
-                            ? 'Rendering diagram…'
-                            : 'Show diagram'}
+                            ? m.common_rendering_diagram()
+                            : m.common_show_diagram()}
                 </Button>
-                <CopyButton value={source} size="xs" variant="ghost" tooltip="Copy code" aria-label="Copy code" />
+                <CopyButton
+                    value={source}
+                    size="xs"
+                    variant="ghost"
+                    tooltip={m.common_copy_code()}
+                    aria-label={m.common_copy_code()}
+                />
             </div>
             {visible && (
                 <img
                     className={styles.image}
                     src={current.url}
-                    alt="Mermaid diagram"
+                    alt={m.common_mermaid_diagram()}
                     contentEditable={false}
                     onError={() => setResult({ source, dark })}
                 />
@@ -127,4 +135,4 @@ export function MermaidDiagram({
             {children && <div hidden={visible}>{children}</div>}
         </div>
     );
-}
+});

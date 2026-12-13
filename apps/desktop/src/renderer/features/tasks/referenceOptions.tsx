@@ -1,4 +1,5 @@
 import { FileIcon } from '@clowdy/components/FileIcon';
+import * as m from '@clowdy/i18n/messages';
 
 import { referenceOf, sameReference } from './taskReferences';
 
@@ -64,9 +65,9 @@ export function referenceOptions(
             id: reference.path,
             label: labelOf(relative),
             icon: <FileIcon path={relative} kind={isFolder ? 'directory' : 'file'} />,
-            description: isTaken ? 'Added' : undefined,
+            description: isTaken ? m.desktop_workspace_added() : undefined,
             isDisabled: isTaken,
-            group: isGrouped ? (isFolder ? 'Folders' : 'Files') : undefined,
+            group: isGrouped ? (isFolder ? m.desktop_workspace_folders() : m.common_files()) : undefined,
         };
     };
 

@@ -1,3 +1,5 @@
+import * as m from '@clowdy/i18n/messages';
+
 import { isBrowsableFile } from '../../../shared/browser';
 import { remoteLink } from '../settings/projects/projectView';
 
@@ -198,22 +200,31 @@ export function openActions({
         isDisabled = missing
     ) => actions.push({ id, label, group, program, isDisabled, run });
 
-    if (inFiles) add('inside', 'files', 'Open in Files', inFiles);
+    if (inFiles) add('inside', 'files', m.desktop_connections_open_in_files(), inFiles);
 
-    if (inBrowser && kind === 'file' && isBrowsableFile(path)) add('inside', 'browser', 'Open in Browser', inBrowser);
+    if (inBrowser && kind === 'file' && isBrowsableFile(path))
+        add('inside', 'browser', m.desktop_conversation_open_in_browser(), inBrowser);
 
-    if (inTerminal && kind === 'directory') add('inside', 'terminal', 'Open in Terminal', inTerminal);
+    if (inTerminal && kind === 'directory')
+        add('inside', 'terminal', m.desktop_connections_open_in_terminal(), inTerminal);
 
-    add('copy', 'copyPath', 'Copy path', () => effects.copy(path), undefined, false);
+    add('copy', 'copyPath', m.desktop_workspace_copy_path(), () => effects.copy(path), undefined, false);
 
     if (relative !== '')
-        add('copy', 'copyRelative', 'Copy relative path', () => effects.copy(relative), undefined, false);
+        add(
+            'copy',
+            'copyRelative',
+            m.desktop_connections_copy_relative_path(),
+            () => effects.copy(relative),
+            undefined,
+            false
+        );
 
     if (programs.editor)
         add(
             'outside',
             'editor',
-            `Open in ${programs.editor.name}`,
+            m.desktop_connections_open_in_v0({ v0: programs.editor.name }),
             () => effects.openPath(path, 'editor', programs.editor!),
             { app: programs.editor, kind: 'editor' }
         );
@@ -224,7 +235,9 @@ export function openActions({
         add(
             'outside',
             'fileManager',
-            `${kind === 'file' ? 'Show' : 'Open'} in ${manager.name}`,
+            kind === 'file'
+                ? m.desktop_connections_show_in_program({ program: manager.name })
+                : m.desktop_connections_open_in_v0({ v0: manager.name }),
             () => effects.openPath(path, 'fileManager', manager),
             { app: manager, kind: 'fileManager' }
         );
@@ -234,20 +247,28 @@ export function openActions({
         add(
             'outside',
             'terminalApp',
-            `Open in ${programs.terminal.name}`,
+            m.desktop_connections_open_in_v0({ v0: programs.terminal.name }),
             () => effects.openPath(path, 'terminal', programs.terminal!),
             { app: programs.terminal, kind: 'terminal' }
         );
 
     const link = githubLink(git, target);
 
-    if (link) add('outside', 'github', 'Open in GitHub', () => effects.openUrl(link), undefined, false);
+    if (link)
+        add('outside', 'github', m.desktop_connections_open_in_github(), () => effects.openUrl(link), undefined, false);
 
     // The shared parser handles credentials and SSH conversion; reject ambiguous SCP-style results before opening them.
     const repository = !link && relative === '' && kind === 'directory' ? repositoryLink(git) : undefined;
 
     if (repository)
-        add('outside', 'repository', 'Open repository in browser', () => effects.openUrl(repository), undefined, false);
+        add(
+            'outside',
+            'repository',
+            m.desktop_connections_open_repository_in_browser(),
+            () => effects.openUrl(repository),
+            undefined,
+            false
+        );
 
     return actions;
 }

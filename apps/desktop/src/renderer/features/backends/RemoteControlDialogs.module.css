@@ -1,7 +1,30 @@
 @reference '@clowdy/styles/rulesets';
 
 .form {
-    gap: var(--spacing-lg);
+    display: flex;
+    flex-direction: column;
+    gap: var(--spacing-xl);
+}
+
+.codeSection {
+    display: flex;
+    flex-direction: column;
+    gap: var(--spacing-md);
+}
+
+.waitingBar {
+    display: flex;
+    align-items: center;
+    gap: var(--spacing-sm);
+    padding: var(--spacing-md) var(--spacing-lg);
+    border-radius: calc(var(--radius-lg) * var(--squircle-radius-factor));
+    corner-shape: superellipse(var(--squircle-value));
+    background: var(--color-secondary-muted-light);
+}
+
+.guideLinkRow {
+    display: flex;
+    justify-content: center;
 }
 
 .codeCard {
@@ -54,30 +77,10 @@
     width: 100%;
 }
 
-.guideSection {
-    display: flex;
-    flex-direction: column;
-    gap: var(--spacing-sm);
-}
-
-.guideToggle {
-    align-self: flex-start;
-    padding-inline: 0;
-    color: var(--color-secondary-muted-text);
-}
-
-.chevron {
-    transition: transform 150ms ease;
-}
-
-.chevronOpen {
-    transform: rotate(180deg);
-}
-
 .guideCard {
     display: flex;
     flex-direction: column;
-    gap: var(--spacing-md);
+    gap: var(--spacing-xl);
     padding: var(--spacing-lg);
     border-radius: calc(var(--radius-lg) * var(--squircle-radius-factor));
     corner-shape: superellipse(var(--squircle-value));
@@ -86,14 +89,14 @@
 }
 
 .guideSteps {
+    @ruleset typography-text-sm;
+
     margin: 0;
     padding-left: var(--spacing-xl);
     display: flex;
     flex-direction: column;
     gap: var(--spacing-xs);
     color: var(--color-secondary-muted-text);
-    font-size: var(--text-sm-size);
-    line-height: var(--text-sm-line);
 }
 
 .guideSteps strong {
@@ -104,10 +107,19 @@
 .guideBlock {
     display: flex;
     flex-direction: column;
-    gap: var(--spacing-xs);
+    gap: var(--spacing-sm);
 }
 
-.guideDivider {
-    height: 1px;
-    background: var(--color-border);
+.guideFooter {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--spacing-sm);
+}
+
+.guideLoading {
+    display: flex;
+    align-items: center;
+    gap: var(--spacing-sm);
+    color: var(--color-secondary-muted-text);
 }

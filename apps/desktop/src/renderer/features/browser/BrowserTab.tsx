@@ -3,6 +3,7 @@ import { INPUT_CONTROL_AFFIX, Input } from '@clowdy/components/Input';
 import { PanelHeader } from '@clowdy/components/Panel';
 import { AddTab, Tab, TabStrip } from '@clowdy/components/TabStrip';
 import { toast } from '@clowdy/components/Toast';
+import * as m from '@clowdy/i18n/messages';
 import { ArrowLeft, ArrowRight, ArrowUpRight, Close, Refresh } from '@clowdy/icons/14';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 
@@ -144,7 +145,9 @@ export default function BrowserTab() {
     const displayAddress = value.replace(/^https?:\/\//i, '');
     const addressParts = /^https?:\/\/([^/?#]+)([/?#].*)$/i.exec(value);
     const send = (command: BrowserCommand) => {
-        void bridge?.command(command).catch(() => toast.error({ message: 'Couldn’t update the browser' }));
+        void bridge
+            ?.command(command)
+            .catch(() => toast.error({ message: m.desktop_connections_couldn_t_update_the_browser() }));
     };
 
     useEffect(() => {
@@ -156,7 +159,7 @@ export default function BrowserTab() {
                 siteIcons.rememberTabs(next.tabs);
                 if (next.sessionRestoreAvailable === false && !warnedAboutRestore.current) {
                     warnedAboutRestore.current = true;
-                    toast.error({ message: 'Browser tabs couldn’t be saved or restored' });
+                    toast.error({ message: m.desktop_connections_browser_tabs_couldn_t_be_saved_or_restored() });
                 }
             }
         });
@@ -176,7 +179,7 @@ export default function BrowserTab() {
             setInitialized(true);
             if (next.sessionRestoreAvailable === false && !warnedAboutRestore.current) {
                 warnedAboutRestore.current = true;
-                toast.error({ message: 'Browser tabs couldn’t be saved or restored' });
+                toast.error({ message: m.desktop_connections_browser_tabs_couldn_t_be_saved_or_restored() });
             }
         });
         const offNewTab = bridge.onNewTab?.(() => startDraftRef.current());
@@ -249,11 +252,12 @@ export default function BrowserTab() {
     };
     startDraftRef.current = startDraft;
 
-    if (!bridge) return <div className={styles.message}>Browser is available in the desktop app</div>;
+    if (!bridge)
+        return <div className={styles.message}>{m.desktop_connections_browser_is_available_in_the_desktop_app()}</div>;
     return (
         <div className={styles.root} data-browser-toast-anchor="">
             <TabStrip
-                aria-label="Browser tabs"
+                aria-label={m.desktop_connections_browser_tabs()}
                 end={
                     <div className={styles.close}>
                         <ClosePanelButton />
@@ -261,17 +265,26 @@ export default function BrowserTab() {
                 }
                 afterTabs={
                     // The place of a tab that is not opened yet: it is the active one while the new tab page shows, and with no tab at all it says what it is.
-                    <AddTab label="New tab" active={drafting} showLabel={tabCount === 0} onPress={startDraft} />
+                    <AddTab
+                        label={m.desktop_connections_new_tab()}
+                        active={drafting}
+                        showLabel={tabCount === 0}
+                        onPress={startDraft}
+                    />
                 }
             >
                 {state.tabs.map(tab => (
                     <Tab
                         key={tab.id}
-                        label={tab.url === 'about:blank' ? 'New tab' : tab.title || tab.url || 'New tab'}
+                        label={
+                            tab.url === 'about:blank'
+                                ? m.desktop_connections_new_tab()
+                                : tab.title || tab.url || m.desktop_connections_new_tab()
+                        }
                         tooltip={tab.url}
                         icon={<BrowserFavicon src={tab.favicon} />}
                         active={!drafting && tab.id === state.selectedId}
-                        closeLabel={`Close ${tab.title || 'tab'}`}
+                        closeLabel={m.desktop_connections_close_v0({ v0: tab.title || 'tab' })}
                         onSelect={() => {
                             setDraft(null);
                             send({ type: 'select', id: tab.id });
@@ -286,7 +299,7 @@ export default function BrowserTab() {
                     color="secondary"
                     size="sm"
                     iconOnly
-                    aria-label="Back"
+                    aria-label={m.desktop_settings_copy_back()}
                     isDisabled={!current?.canGoBack}
                     onPress={() => send({ type: 'back' })}
                 >
@@ -297,7 +310,7 @@ export default function BrowserTab() {
                     color="secondary"
                     size="sm"
                     iconOnly
-                    aria-label="Forward"
+                    aria-label={m.desktop_settings_copy_forward()}
                     isDisabled={!current?.canGoForward}
                     onPress={() => send({ type: 'forward' })}
                 >
@@ -308,7 +321,7 @@ export default function BrowserTab() {
                     color="secondary"
                     size="sm"
                     iconOnly
-                    aria-label={current?.loading ? 'Stop loading' : 'Reload'}
+                    aria-label={current?.loading ? m.desktop_connections_stop_loading() : 'Reload'}
                     isDisabled={!current}
                     onPress={() => send({ type: current?.loading ? 'stop' : 'reload' })}
                 >
@@ -324,9 +337,9 @@ export default function BrowserTab() {
                                 ? styles.addressPreview
                                 : undefined
                         }
-                        aria-label="Address or search"
+                        aria-label={m.desktop_connections_address_or_search()}
                         inputRef={addressInput}
-                        placeholder="Search or enter address"
+                        placeholder={m.desktop_connections_search_or_enter_address()}
                         value={editing ? value : displayAddress}
                         onChange={setValue}
                         onMouseDown={event => {
@@ -348,10 +361,15 @@ export default function BrowserTab() {
                                     void bridge
                                         .command({ type: 'new', url })
                                         .then(() => setDraft(null))
-                                        .catch(() => toast.error({ message: 'Couldn’t open a browser tab' }));
+                                        .catch(() =>
+                                            toast.error({
+                                                message: m.desktop_connections_couldn_t_open_a_browser_tab(),
+                                            })
+                                        );
                                 else send({ type: 'navigate', url });
                                 addressInput.current?.blur();
-                            } else if (value.trim()) toast.error({ message: 'Enter a valid address' });
+                            } else if (value.trim())
+                                toast.error({ message: m.desktop_connections_enter_a_valid_address() });
                         }}
                     >
                         {current?.control?.phase === 'active' && (
@@ -364,16 +382,17 @@ export default function BrowserTab() {
                             color="secondary"
                             size="xs"
                             iconOnly
-                            aria-label="Open in external browser"
-                            tooltip="Open in external browser"
+                            aria-label={m.desktop_connections_open_in_external_browser()}
+                            tooltip={m.desktop_connections_open_in_external_browser()}
                             isDisabled={!current || !canOpenExternally(current.url)}
                             onPress={() => {
                                 if (current)
-                                    void bridge
-                                        .command({ type: 'openExternal', id: current.id })
-                                        .catch(() =>
-                                            toast.error({ message: 'Couldn’t open the page in the external browser' })
-                                        );
+                                    void bridge.command({ type: 'openExternal', id: current.id }).catch(() =>
+                                        toast.error({
+                                            message:
+                                                m.desktop_connections_couldn_t_open_the_page_in_the_external_browser(),
+                                        })
+                                    );
                             }}
                         >
                             <ArrowUpRight aria-hidden />
@@ -413,12 +432,12 @@ export default function BrowserTab() {
                     <div className={styles.toolbar}>
                         <span role="status" aria-live="polite">
                             {current.control.phase === 'paused'
-                                ? 'Paused'
+                                ? m.desktop_connections_paused()
                                 : current.control.phase === 'isolated'
                                   ? current.control.isolation === 'dialog'
-                                      ? 'A page dialog is keeping this tab isolated'
-                                      : 'This tab is isolated while browser control is ending'
-                                  : 'Handed off to you'}
+                                      ? m.desktop_connections_a_page_dialog_is_keeping_this_tab_isolated()
+                                      : m.desktop_connections_this_tab_is_isolated_while_browser_control_is_ending()
+                                  : m.desktop_connections_handed_off_to_you()}
                         </span>
                         {current.control.phase === 'isolated' ? (
                             current.control.isolation === 'dialog' && (
@@ -429,7 +448,7 @@ export default function BrowserTab() {
                                     isDisabled={!current.control.retryAvailable}
                                     onPress={() => send({ type: 'agentRetry', id: current.id })}
                                 >
-                                    Retry dismissal
+                                    {m.desktop_connections_retry_dismissal()}
                                 </Button>
                             )
                         ) : (
@@ -443,7 +462,9 @@ export default function BrowserTab() {
                                     })
                                 }
                             >
-                                {current.control.phase === 'paused' ? 'Resume' : 'Done'}
+                                {current.control.phase === 'paused'
+                                    ? m.desktop_connections_resume()
+                                    : m.desktop_conversation_done()}
                             </Button>
                         )}
                     </div>
@@ -480,7 +501,9 @@ export default function BrowserTab() {
                 {comments.footer}
                 {comments.preview}
                 {comments.editor}
-                {current?.error && <div className={styles.message}>Couldn't load this page</div>}
+                {current?.error && (
+                    <div className={styles.message}>{m.desktop_connections_couldn_t_load_this_page()}</div>
+                )}
                 {frozen && !current?.error && (
                     <BrowserFrozenPage page={frozen} area={area} viewport={current?.viewport} />
                 )}

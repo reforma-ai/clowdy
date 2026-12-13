@@ -8,7 +8,7 @@ export function formatOther(group: string, { operation, args, value }: FormatCon
         typeof value.enabled === 'boolean' &&
         args.every(arg => arg === '--json')
     )
-        return { before: `Pull request attribution ${value.enabled ? 'enabled' : 'disabled'}` };
+        return { before: `PR attribution ${value.enabled ? 'enabled' : 'disabled'}` };
     if (
         group === 'worktree' &&
         operation === 'name' &&

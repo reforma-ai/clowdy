@@ -1,4 +1,5 @@
 import { Chip } from '@clowdy/components/Chip';
+import * as m from '@clowdy/i18n/messages';
 import { Robot2, User } from '@clowdy/icons/14';
 import { observer } from 'mobx-react-lite';
 import { useRef, useState } from 'react';
@@ -24,7 +25,7 @@ function memberIcon(userId: string, source?: BackendTaskSource, settings?: Proje
     return assigneeMembers(source, settings).find(member => member.id === userId)?.kind === 'ai' ? Robot2 : User;
 }
 
-/** Who the task is assigned to, as a pill that opens the member picker; the same control for local and backend Spaces. Unassigned says "Assignee" in the muted tone. */
+/** Who the task is assigned to, as a pill that opens the member picker; the same control for local and backend Spaces. Unassigned says m.desktop_workspace_assignee() in the muted tone. */
 export const AssigneeProperty = observer(function AssigneeProperty({
     task,
     source,
@@ -61,8 +62,12 @@ export const AssigneeProperty = observer(function AssigneeProperty({
         <>
             <PropertyPill
                 ref={trigger}
-                name="Assignee"
-                text={assigneeUserId === null ? 'Assignee' : assigneeName(assigneeUserId, source, settings)}
+                name={m.desktop_workspace_assignee()}
+                text={
+                    assigneeUserId === null
+                        ? m.desktop_workspace_assignee()
+                        : assigneeName(assigneeUserId, source, settings)
+                }
                 icon={<Icon />}
                 spoken={assigneeName(assigneeUserId, source, settings)}
                 isEmpty={assigneeUserId === null}
@@ -78,8 +83,8 @@ export const AssigneeProperty = observer(function AssigneeProperty({
                     anchor={anchor}
                     options={options}
                     selectedIds={[assigneeUserId ?? UNASSIGNED_ID]}
-                    aria-label="Assignee"
-                    placeholder="Find a member…"
+                    aria-label={m.desktop_workspace_assignee()}
+                    placeholder={m.desktop_workspace_find_a_member()}
                     onPick={id => void pick(id)}
                     onClose={() => setAnchor(null)}
                 />
@@ -95,7 +100,12 @@ export const TaskAssigneeChip = observer(function TaskAssigneeChip({ task }: { t
     const name = assigneeName(task.assigneeUserId, source, project.settings);
     const Icon = memberIcon(task.assigneeUserId, source, project.settings);
     return (
-        <Chip icon={<Icon width={12} height={12} />} role="img" aria-label={`Assignee ${name}`} title={name}>
+        <Chip
+            icon={<Icon width={12} height={12} />}
+            role="img"
+            aria-label={m.desktop_assignee_named({ name })}
+            title={name}
+        >
             {name}
         </Chip>
     );

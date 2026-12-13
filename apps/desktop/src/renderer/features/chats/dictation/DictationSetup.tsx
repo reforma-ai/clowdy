@@ -1,7 +1,9 @@
 import { Button } from '@clowdy/components/Button';
 import { ProgressBar } from '@clowdy/components/ProgressBar';
 import { Text } from '@clowdy/components/Text';
+import * as localizedMessages from '@clowdy/i18n/messages';
 
+import { messageWithPart } from '../../../shared/messageWithPart';
 import styles from './Dictation.module.css';
 import { dictation } from './dictationStore';
 
@@ -24,10 +26,12 @@ export function downloadLegend(received: number, total: number): string {
 export function Credit({ model, inline = false }: { model: SpeechModelInfo; inline?: boolean }) {
     const credit = (
         <>
-            {'Model by '}
-            <Button variant="inline" color="primary" href={model.url} target="_blank" rel="noreferrer">
-                {model.credit}
-            </Button>
+            {messageWithPart(
+                credit => localizedMessages.desktop_settings_dictation_model_credit({ credit }),
+                <Button variant="inline" color="primary" href={model.url} target="_blank" rel="noreferrer">
+                    {model.credit}
+                </Button>
+            )}
         </>
     );
 
@@ -48,7 +52,7 @@ export function Credit({ model, inline = false }: { model: SpeechModelInfo; inli
 export function DictationSetup({ onDictate, onOpenSettings }: { onDictate: () => void; onOpenSettings: () => void }) {
     const settings = (
         <Button variant="filling" color="secondary" size="sm" onPress={onOpenSettings}>
-            Settings
+            {localizedMessages.desktop_workspace_settings()}
         </Button>
     );
 
@@ -65,11 +69,13 @@ export function DictationSetup({ onDictate, onOpenSettings }: { onDictate: () =>
                 <div className={styles.setup}>
                     <div className={styles.intro}>
                         <Text variant="md" weight="medium">
-                            Dictation
+                            {localizedMessages.desktop_dictation()}
                         </Text>
                         <Text variant="sm">
-                            Download {model.name} ({megabytes(model.size)}) to turn speech into text. Recognition runs
-                            on this computer, and audio is never sent anywhere.
+                            {localizedMessages.desktop_settings_dictation_download_model({
+                                model: model.name,
+                                size: megabytes(model.size),
+                            })}
                         </Text>
                     </div>
                     <Credit model={model} />
@@ -92,11 +98,13 @@ export function DictationSetup({ onDictate, onOpenSettings }: { onDictate: () =>
             return (
                 <div className={styles.setup}>
                     <Text variant="md" weight="medium">
-                        Downloading {model.name}
+                        {localizedMessages.desktop_settings_dictation_download_progress({ name: model.name })}
                     </Text>
                     <div className={styles.progress}>
                         <ProgressBar
-                            aria-label={`Downloading ${model.name}`}
+                            aria-label={localizedMessages.desktop_settings_dictation_download_progress({
+                                name: model.name,
+                            })}
                             value={install.received}
                             maxValue={Math.max(total, 1)}
                         />
@@ -106,7 +114,7 @@ export function DictationSetup({ onDictate, onOpenSettings }: { onDictate: () =>
                     </div>
                     <div className={styles.actions}>
                         <Button variant="filled" color="secondary" size="sm" onPress={() => dictation.cancelInstall()}>
-                            Cancel
+                            {localizedMessages.common_cancel()}
                         </Button>
                     </div>
                 </div>
@@ -120,13 +128,13 @@ export function DictationSetup({ onDictate, onOpenSettings }: { onDictate: () =>
                             {model.name}
                         </Text>
                         <Text variant="sm" color="secondary">
-                            Installed on this computer, {megabytes(model.size)}
+                            {localizedMessages.desktop_dictation_installed_here()} {megabytes(model.size)}
                         </Text>
                     </div>
                     <Credit model={model} />
                     <div className={styles.actions}>
                         <Button color="contrast" size="sm" autoFocus isDisabled={dictation.busy} onPress={onDictate}>
-                            Dictate
+                            {localizedMessages.desktop_conversation_dictate()}
                         </Button>
                         {settings}
                     </div>

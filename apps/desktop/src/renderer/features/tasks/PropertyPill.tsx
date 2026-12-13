@@ -1,5 +1,6 @@
 import { Button } from '@clowdy/components/Button';
 import { Tooltip } from '@clowdy/components/Tooltip';
+import * as m from '@clowdy/i18n/messages';
 
 import styles from './PropertyPill.module.css';
 
@@ -106,7 +107,7 @@ export function PropertyPill({
  */
 export function PropertyPills({ children }: { children: ReactNode }) {
     return (
-        <div role="group" aria-label="Properties" className={styles.row}>
+        <div role="group" aria-label={m.desktop_workspace_properties()} className={styles.row}>
             {children}
         </div>
     );

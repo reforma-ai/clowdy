@@ -259,7 +259,7 @@ export function nodeSshRunner(env: NodeJS.ProcessEnv = process.env): SshRunner {
                 try {
                     child = spawn('ssh', [...args], {
                         env: sshEnvironment(env),
-                        stdio: ['ignore', 'ignore', 'pipe'],
+                        stdio: ['pipe', 'ignore', 'pipe'],
                         windowsHide: true,
                     });
                 } catch (error) {
@@ -279,6 +279,7 @@ export function nodeSshRunner(env: NodeJS.ProcessEnv = process.env): SshRunner {
                 kill() {
                     if (ended || !child) return;
 
+                    child.stdin?.destroy();
                     child.kill('SIGTERM');
                     timer ??= setTimeout(() => child?.kill('SIGKILL'), KILL_GRACE_MS);
                     timer.unref();
@@ -425,6 +426,12 @@ export interface ReverseForward {
 }
 
 /**
+ * Held open on multiplexed SSH tunnels instead of `-N`: OpenSSH sends `-L`/`-R` to an existing `ControlMaster` and
+ * exits `0` immediately when `-N` is passed, whereas a stdin-blocking command stays alive as a supervised process.
+ */
+export const TUNNEL_HOLD_COMMAND = "sh -c 'exec cat >/dev/null'";
+
+/**
  * The tunnel: one forward from a loopback port here to the daemon's loopback port there (and optionally a reverse
  * forward from a loopback port there to the local backend here), no session, no terminal.
  * `ClearAllForwardings=yes` is not an option: it clears these forwards as well (the command line is not exempt), so a
@@ -442,15 +449,17 @@ export function tunnelArguments(
     if (reverse && (!Number.isInteger(reverse.remotePort) || !Number.isInteger(reverse.localPort)))
         throw new Error('A reverse forward needs two ports');
 
+    const holdOpen = sshControlSocket(target, paths) !== undefined;
+
     return [
         ...baseArguments(target, paths),
-        '-N',
-        '-T',
+        ...(holdOpen ? ['-T'] : ['-N', '-T']),
         '-L',
         `127.0.0.1:${localPort}:127.0.0.1:${remotePort}`,
         ...(reverse ? ['-R', `127.0.0.1:${reverse.remotePort}:127.0.0.1:${reverse.localPort}`] : []),
         '--',
         target.host,
+        ...(holdOpen ? [TUNNEL_HOLD_COMMAND] : []),
     ];
 }
 

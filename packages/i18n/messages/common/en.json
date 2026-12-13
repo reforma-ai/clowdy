@@ -1,0 +1,285 @@
+{
+    "common_language": "Language",
+    "common_file_count": [
+        {
+            "declarations": ["input count", "local category = count: plural"],
+            "selectors": ["category"],
+            "match": {
+                "category=one": "{count} file",
+                "category=*": "{count} files"
+            }
+        }
+    ],
+    "common_show_more": "Show more",
+    "common_retry": "Retry",
+    "common_remove": "Remove",
+    "common_image": "Image",
+    "common_attachment": "Attachment",
+    "common_loading": "Loading",
+    "common_show_full_code": "Show full code",
+    "common_show_fewer_lines": "Show fewer lines",
+    "common_confirm": "Confirm",
+    "common_couldn_t_copy": "Couldn't copy",
+    "common_copied": "Copied",
+    "common_copy": "Copy",
+    "common_no_line_changes": "No line changes",
+    "common_hide_password": "Hide password",
+    "common_show_password": "Show password",
+    "common_clear": "Clear",
+    "common_images": "Images",
+    "common_couldn_t_load_image": "Couldn’t load image",
+    "common_front_matter": "Front matter",
+    "common_text": "Text",
+    "common_bold": "Bold",
+    "common_italic": "Italic",
+    "common_strikethrough": "Strikethrough",
+    "common_bulleted_list": "Bulleted list",
+    "common_numbered_list": "Numbered list",
+    "common_task_list": "Task list",
+    "common_quote": "Quote",
+    "common_code_block": "Code block",
+    "common_formatting": "Formatting",
+    "common_text_style": "Text style",
+    "common_link": "Link",
+    "common_apply": "Apply",
+    "common_this_markdown_file_can_only_be_edited_in_source_mode": "This markdown file can only be edited in source mode",
+    "common_the_file_is_larger_than_256_kb": "The file is larger than 256 KB.",
+    "common_unsupported_diagram_configuration": "Unsupported diagram configuration",
+    "common_invalid_diagram_image": "Invalid diagram image",
+    "common_show_source": "Show source",
+    "common_diagram_unavailable": "Diagram unavailable",
+    "common_rendering_diagram": "Rendering diagram…",
+    "common_show_diagram": "Show diagram",
+    "common_copy_code": "Copy code",
+    "common_mermaid_diagram": "Mermaid diagram",
+    "common_close": "Close",
+    "common_suggestions": "Suggestions",
+    "common_search": "Search…",
+    "common_nothing_found": "Nothing found",
+    "common_settings_sections": "Settings sections",
+    "common_unsaved_changes": "Unsaved changes",
+    "common_tags": "Tags",
+    "common_progress": "Progress",
+    "common_discard_them_or_go_back_and_save": "Discard them, or go back and save",
+    "common_discard_changes": "Discard changes",
+    "common_go_back": "Go back",
+    "common_cancel": "Cancel",
+    "common_something_went_wrong_please_try_again": "Something went wrong. Please try again.",
+    "common_couldn_t_find_files": "Couldn’t find files",
+    "common_couldn_t_list_the_folder": "Couldn’t list the folder",
+    "common_couldn_t_read_the_clipboard": "Couldn’t read the clipboard",
+    "common_nothing_to_paste": "Nothing to paste",
+    "common_couldn_t_list_files": "Couldn’t list files",
+    "common_enter_a_name": "Enter a name",
+    "common_a_folder_can_t_move_into_itself": "A folder can’t move into itself",
+    "common_items_with_the_same_name_can_t_move_into_one_folder": "Items with the same name can’t move into one folder",
+    "common_the_copied_items_no_longer_exist": "The copied items no longer exist",
+    "common_a_folder_can_t_be_copied_into_itself": "A folder can’t be copied into itself",
+    "common_filter_files": "Filter files",
+    "common_searching": "Searching",
+    "common_file_tree": "File tree",
+    "common_hide_the_file_tree": "Hide the file tree",
+    "common_show_the_file_tree": "Show the file tree",
+    "common_resize_the_file_tree": "Resize the file tree",
+    "common_rich_text": "Rich text",
+    "common_preview": "Preview",
+    "common_view": "View",
+    "common_source": "Source",
+    "common_changed_on_disk": "Changed on disk",
+    "common_the_file_on_disk_is_newer_than_your_edits_reload_to_discard_your_edits_or_overwrite_the_file_with_them": "The file on disk is newer than your edits. Reload to discard your edits, or overwrite the file with them.",
+    "common_reload": "Reload",
+    "common_overwrite": "Overwrite",
+    "common_shown_as_source": "Shown as source",
+    "common_binary_file": "Binary file",
+    "common_this_file_isn_t_utf_8_text_so_it_can_t_be_edited_here": "This file isn’t UTF-8 text, so it can’t be edited here",
+    "common_too_large_to_open": "Too large to open",
+    "common_couldn_t_open_this_file": "Couldn’t open this file",
+    "common_open_file": "Open file",
+    "common_select_a_file_from_the_tree": "Select a file from the tree",
+    "common_edit_in_source": "Edit in source",
+    "common_your_changes_are_lost_if_you_don_t_save_them": "Your changes are lost if you don’t save them",
+    "common_don_t_save": "Don’t save",
+    "common_save": "Save",
+    "common_fold_line": "Fold line",
+    "common_unfold_line": "Unfold line",
+    "common_delete": "Delete",
+    "common_replace": "Replace",
+    "common_files": "Files",
+    "common_couldn_t_read_the_dropped_files": "Couldn’t read the dropped files",
+    "common_no_matches": "No matches",
+    "common_file_actions": "File actions",
+    "common_new_file": "New file",
+    "common_new_folder": "New folder",
+    "common_rename": "Rename",
+    "common_paste": "Paste",
+    "common_files_actions": "Files actions",
+    "common_show_hidden_files": "Show hidden files",
+    "common_retry_label": "Retry {label}",
+    "common_remove_label": "Remove {label}",
+    "common_heading": "Heading {level}",
+    "common_create_failed": "Couldn’t create {path}",
+    "common_rename_failed": "Couldn’t rename {path}",
+    "common_reload_failed": "Couldn’t reload {path}",
+    "common_save_step_failed": "Couldn’t run a save step for {path}",
+    "common_save_failed": "Couldn’t save {path}",
+    "common_changes_in": "Changes in {name}",
+    "common_close_name": "Close {name}",
+    "common_size_limit": "Files over {size} MB don’t open here",
+    "common_save_prompt": "Save changes to {name}?",
+    "common_new_file_name": "New file name",
+    "common_new_folder_name": "New folder name",
+    "common_rename_name": "Rename {name}",
+    "common_invalid_name": "“{name}” isn’t a valid name",
+    "common_is_file": "“{name}” is a file",
+    "common_inside_itself": "“{name}” can’t go inside itself",
+    "common_already_exists": "“{name}” already exists",
+    "common_today": "Today",
+    "common_yesterday": "Yesterday",
+    "common_just_now": "Just now",
+    "common_minutes_ago": "{count}m ago",
+    "common_hours_ago": "{count}h ago",
+    "common_days_ago": "{count}d ago",
+    "common_unknown_error": "Unknown error",
+    "common_move_failed": "Couldn’t move {name}",
+    "common_move_items_failed": [
+        {
+            "declarations": ["input count", "local category = count: plural"],
+            "selectors": ["category"],
+            "match": {
+                "category=one": "Couldn’t move {count} item",
+                "category=*": "Couldn’t move {count} items"
+            }
+        }
+    ],
+    "common_copy_failed": "Couldn’t copy {name}",
+    "common_copy_items_failed": [
+        {
+            "declarations": ["input count", "local category = count: plural"],
+            "selectors": ["category"],
+            "match": {
+                "category=one": "Couldn’t copy {count} item",
+                "category=*": "Couldn’t copy {count} items"
+            }
+        }
+    ],
+    "common_upload_failed": "Couldn’t upload {name}",
+    "common_upload_items_failed": [
+        {
+            "declarations": ["input count", "local category = count: plural"],
+            "selectors": ["category"],
+            "match": {
+                "category=one": "Couldn’t upload {count} item",
+                "category=*": "Couldn’t upload {count} items"
+            }
+        }
+    ],
+    "common_paste_failed": "Couldn’t paste {name}",
+    "common_paste_items_failed": [
+        {
+            "declarations": ["input count", "local category = count: plural"],
+            "selectors": ["category"],
+            "match": {
+                "category=one": "Couldn’t paste {count} item",
+                "category=*": "Couldn’t paste {count} items"
+            }
+        }
+    ],
+    "common_delete_failed": "Couldn’t delete {name}",
+    "common_delete_items_failed": [
+        {
+            "declarations": ["input count", "local category = count: plural"],
+            "selectors": ["category"],
+            "match": {
+                "category=one": "Couldn’t delete {count} item",
+                "category=*": "Couldn’t delete {count} items"
+            }
+        }
+    ],
+    "common_delete_items": [
+        {
+            "declarations": ["input count", "local category = count: plural"],
+            "selectors": ["category"],
+            "match": {
+                "category=one": "Delete {count} item",
+                "category=*": "Delete {count} items"
+            }
+        }
+    ],
+    "common_replace_items": [
+        {
+            "declarations": ["input count", "local category = count: plural"],
+            "selectors": ["category"],
+            "match": {
+                "category=one": "Replace {count} item?",
+                "category=*": "Replace {count} items?"
+            }
+        }
+    ],
+    "common_delete_folder": "Delete folder",
+    "common_delete_file": "Delete file",
+    "common_replace_name": "Replace “{name}”?",
+    "common_delete_folder_undo": "Delete {name} and everything in it? You can undo this.",
+    "common_delete_file_undo": "Delete {name}? You can undo this.",
+    "common_delete_items_undo": [
+        {
+            "declarations": ["input count", "local category = count: plural"],
+            "selectors": ["category"],
+            "match": {
+                "category=one": "Delete {count} item? You can undo this.",
+                "category=*": "Delete {count} items? You can undo this."
+            }
+        }
+    ],
+    "common_replace_many_undo": "The folder already has items named {names}. You can undo this.",
+    "common_replace_one_undo": "The folder already has an item with this name. You can undo this.",
+    "common_delete_folder_permanent": "Delete {name} and everything in it? This can’t be undone.",
+    "common_delete_file_permanent": "Delete {name}? This can’t be undone.",
+    "common_delete_items_permanent": [
+        {
+            "declarations": ["input count", "local category = count: plural"],
+            "selectors": ["category"],
+            "match": {
+                "category=one": "Delete {count} item? This can’t be undone.",
+                "category=*": "Delete {count} items? This can’t be undone."
+            }
+        }
+    ],
+    "common_replace_many_permanent": "The folder already has items named {names}. This can’t be undone.",
+    "common_replace_one_permanent": "The folder already has an item with this name. This can’t be undone.",
+    "common_diff_added": "{count} added",
+    "common_diff_removed": "{count} removed",
+    "common_diff_both": "{added} added, {removed} removed",
+    "common_path_folder": "{path} is a folder",
+    "common_path_exists": "{path} already exists",
+    "common_path_changed": "{path} changed on disk",
+    "common_path_missing": "{path} does not exist",
+    "common_path_not_file": "{path} is not a file",
+    "common_path_file": "{path} is a file",
+    "common_path_self": "{path} can't move into itself",
+    "common_invalid_date": "Invalid Date",
+    "common_items_processed": "{count} of {total} processed",
+    "common_editor_find": "Find",
+    "common_editor_next": "next",
+    "common_editor_previous": "previous",
+    "common_editor_all": "all",
+    "common_editor_match_case": "match case",
+    "common_editor_regexp": "regexp",
+    "common_editor_by_word": "by word",
+    "common_editor_replace": "replace",
+    "common_editor_replace_all": "replace all",
+    "common_editor_close": "close",
+    "common_editor_go_to_line": "Go to line",
+    "common_editor_go": "go",
+    "common_editor_current_match": "current match",
+    "common_editor_on_line": "on line",
+    "common_editor_replaced_on_line": "replaced match on line {line}",
+    "common_editor_replaced_matches": "replaced {count} matches",
+    "common_editor_folded_code": "folded code",
+    "common_editor_unfold": "unfold",
+    "common_editor_folded_lines": "Folded lines",
+    "common_editor_unfolded_lines": "Unfolded lines",
+    "common_editor_line_range_to": "to",
+    "common_editor_control_character": "Control character",
+    "common_editor_unchanged_lines": "{count} unchanged lines",
+    "common_toast_source_connector": " in "
+}

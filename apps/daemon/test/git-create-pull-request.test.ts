@@ -189,7 +189,7 @@ describe('creating a described PR', () => {
         github.route('GET', '/repos/example/repo/git/ref/heads/feature', { status: 404, body: {} });
         await expect(service().create(place(), target(), new AbortController().signal)).rejects.toMatchObject({
             code: 'conflict',
-            message: 'Publish the current branch before creating a pull request',
+            message: 'Publish the current branch before creating a PR',
         });
         github.route('GET', '/repos/example/repo/git/ref/heads/feature', {
             status: 403,

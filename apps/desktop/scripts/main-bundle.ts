@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import path from 'node:path';
+import { $ } from 'bun';
 
 /**
  * Bundles the main process and the preload into `outdir/main/index.cjs` and `outdir/preload/index.cjs`.
@@ -8,6 +9,10 @@ import path from 'node:path';
  * `define` bakes in a release build's constants (`src/main/releaseConfig.ts`); a development bundle has none.
  */
 export async function buildMain(outdir: string, define: Record<string, string> = {}): Promise<void> {
+    // Standalone release builds need the catalogs too. Share the cache used by dev:prepare.
+    const repoRoot = path.resolve(import.meta.dir, '../../..');
+    await $`bunx turbo run build --filter=@clowdy/i18n`.cwd(repoRoot);
+
     const src = path.resolve(import.meta.dir, '../src');
     const result = await Bun.build({
         entrypoints: [
@@ -47,6 +52,6 @@ export async function buildMain(outdir: string, define: Record<string, string> =
     );
     await Bun.write(
         path.join(outdir, 'main/THIRD-PARTY-LICENSES.md'),
-        Bun.file(path.resolve(import.meta.dir, '../../../THIRD-PARTY-LICENSES.md'))
+        Bun.file(path.join(repoRoot, 'THIRD-PARTY-LICENSES.md'))
     );
 }

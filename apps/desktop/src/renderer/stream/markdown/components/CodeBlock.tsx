@@ -2,6 +2,7 @@ import { CodeHighlighter } from '@clowdy/components/CodeHighlighter';
 import { CopyButton } from '@clowdy/components/CopyButton';
 import { MermaidDiagram } from '@clowdy/components/MermaidDiagram';
 import { Show } from '@clowdy/components/Show';
+import * as m from '@clowdy/i18n/messages';
 import { getLanguageFromPath } from '@clowdy/lib';
 
 import { ClipboardChip } from '../ClipboardChip';
@@ -79,8 +80,8 @@ export function StreamdownCodeBlock(props: ExtraProps) {
                     size="xs"
                     variant="ghost"
                     color="secondary"
-                    tooltip="Copy code"
-                    aria-label="Copy code"
+                    tooltip={m.desktop_conversation_copy_code()}
+                    aria-label={m.desktop_conversation_copy_code()}
                 />
             )}
         </div>

@@ -1,3 +1,4 @@
+import * as m from '@clowdy/i18n/messages';
 import { Compartment, EditorSelection, EditorState, Text } from '@codemirror/state';
 import { action, computed, observable, observableRef, runInAction } from 'mobx';
 
@@ -212,7 +213,7 @@ export class TextDocument {
                     return;
                 }
 
-                this.#manager.notify(`Couldn’t reload ${this.path}`, error);
+                this.#manager.notify(m.common_reload_failed({ path: this.path }), error);
             }
         });
     }
@@ -482,7 +483,7 @@ export class TextDocument {
             try {
                 text = (await participant(this.path, text))?.replace(/\r\n?/g, '\n') ?? text;
             } catch (error) {
-                this.#manager.notify(`Couldn’t run a save step for ${this.path}`, error);
+                this.#manager.notify(m.common_save_step_failed({ path: this.path }), error);
             }
         }
 
@@ -521,7 +522,7 @@ export class TextDocument {
             } else if (FileSystemError.is(error, 'NotFound')) {
                 this.#markConflict(null);
             } else {
-                this.#manager.notify(`Couldn’t save ${this.path}`, error);
+                this.#manager.notify(m.common_save_failed({ path: this.path }), error);
             }
 
             return false;

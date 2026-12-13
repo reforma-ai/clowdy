@@ -1,4 +1,5 @@
 import { toast } from '@clowdy/components/Toast';
+import * as m from '@clowdy/i18n/messages';
 import { reaction } from 'mobx';
 
 import type { AgentMaintenance } from '@clowdy/protocol';
@@ -110,7 +111,10 @@ export function acceptOperation(
             dropOperation(root, id, watch);
             toast.error({
                 title: agent.name,
-                message: watch.action === 'update' ? 'Update did not finish' : 'Installation did not finish',
+                message:
+                    watch.action === 'update'
+                        ? m.desktop_update_did_not_finish()
+                        : m.desktop_installation_did_not_finish(),
             });
             return;
         }

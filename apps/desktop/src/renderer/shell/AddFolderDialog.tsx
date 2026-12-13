@@ -1,6 +1,7 @@
 import { Button } from '@clowdy/components/Button';
 import { Modal, useModalContext } from '@clowdy/components/Modal';
 import { Text } from '@clowdy/components/Text';
+import * as m from '@clowdy/i18n/messages';
 import { type FormEvent } from 'react';
 
 import styles from './AddFolderDialog.module.css';
@@ -11,7 +12,7 @@ import { useDraftFolders } from './useDraftFolders';
 import type { Transport } from '../daemon/transport';
 
 /**
- * "Add to space": the folders to add to a space that exists, in the form of Add space without its name: a list the person fills with Add folders… (several at once) or Clone repository…,
+ * m.desktop_settings_copy_add_to_space(): the folders to add to a space that exists, in the form of Add space without its name: a list the person fills with Add folders… (several at once) or Clone repository…,
  * and one button that hands the whole list to `onAdd`. Nothing reaches the space until then. It takes the daemon and no `RootStore`: a window made by `Modal.create` has no React context.
  * 460px wide and drawn with its own heading and the window's close button at the corner, as `openAddProject` is.
  */
@@ -24,7 +25,7 @@ export function openAddFolderDialog(transport: Transport, onAdd: (paths: string[
         closeOnEscape: true,
         closeButton: true,
         handle: false,
-        ariaLabel: 'Add to space',
+        ariaLabel: m.desktop_settings_copy_add_to_space(),
         onCancel: () => {
             lifecycle.active = false;
         },
@@ -64,9 +65,9 @@ function AddFolderForm({
 
     return (
         <form className={styles.form} onSubmit={submit}>
-            <Text variant="heading-3">Add to space</Text>
+            <Text variant="heading-3">{m.desktop_settings_copy_add_to_space()}</Text>
 
-            <div role="group" aria-label="Folders">
+            <div role="group" aria-label={m.desktop_settings_copy_folders()}>
                 <FolderList
                     items={draft.entries}
                     getKey={entry => entry.path}
@@ -78,13 +79,13 @@ function AddFolderForm({
                     onClone={draft.startClone}
                     transport={transport}
                     markMain={false}
-                    empty="Choose folders or clone a repository"
+                    empty={m.desktop_settings_folder_choose_or_clone()}
                 />
             </div>
 
             {/* No Cancel: the window's close button, Escape and a click outside already close it. */}
             <Button type="submit" color="contrast" fullWidth isDisabled={draft.folders.length === 0}>
-                Add to space
+                {m.desktop_settings_copy_add_to_space()}
             </Button>
         </form>
     );

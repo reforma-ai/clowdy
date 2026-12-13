@@ -2,6 +2,7 @@ import { existsSync, mkdirSync, watch } from 'node:fs';
 import { realpath, stat } from 'node:fs/promises';
 import { release } from 'node:os';
 import path from 'node:path';
+import * as m from '@clowdy/i18n/messages';
 import { BROWSER_ERROR, PROTOCOL_VERSION } from '@clowdy/protocol';
 import {
     app,
@@ -44,7 +45,11 @@ import { allowAskOverlay, askOverlayOwner, attachAskOverlay, registerAskOverlayI
 import { type BackendService, createBackendService } from './backends';
 import { daemonCaller } from './backends/localBackend';
 import { type BootWindow, showBootWindow } from './bootWindow';
-import { attachAnnotationSurface, registerAnnotationSurfaceIpc } from './browser/annotationSurface';
+import {
+    attachAnnotationSurface,
+    notifyAnnotationLocale,
+    registerAnnotationSurfaceIpc,
+} from './browser/annotationSurface';
 import { BrowserViews } from './browser/browser';
 import { isChromiumImportSession, readChromiumStorage } from './browser/browser-import/chromium-storage';
 import { configureSnapshotDirectory } from './browser/browser-import/cookie-database';
@@ -59,7 +64,7 @@ import { BrowserControl } from './browser/browserControl';
 import { clearBrowsingData } from './browser/browserData';
 import { BrowserDownloads } from './browser/browserDownloads';
 import { installBrowserPermissions } from './browser/browserPermissions';
-import { popupAction } from './browser/browserPopup';
+import { popupAction, refreshBrowserPopupLocales } from './browser/browserPopup';
 import { attachBrowserRendererLifecycle } from './browser/browserRendererLifecycle';
 import { BrowserSessionStore } from './browser/browserSessionStore';
 import { pruneBunCopies, updatesDir } from './bundle';
@@ -72,6 +77,7 @@ import { daemonHoldsLock } from './daemonFiles';
 import { type DaemonKeeper, daemonBundle } from './daemonKeeper';
 import { connectDaemon, daemonRuntime, startKeeper } from './daemonLifecycle';
 import { registerIpc } from './ipc';
+import { initLocale } from './locale';
 import { type AppMenuOptions, createAppMenu, createUpdateMenuState } from './menu';
 import { NativeActivity } from './nativeActivity';
 import { attachNativeScroll } from './nativeScroll';
@@ -309,6 +315,7 @@ function start(): void {
     });
 
     void app.whenReady().then(async () => {
+        initLocale();
         restrictPermissions(session.defaultSession, trustedOrigin);
         browserSession = session.fromPartition('persist:clowdy-browser');
         browserSession.webRequest.onBeforeRequest((details, callback) => {
@@ -689,9 +696,9 @@ function start(): void {
                     const answer = await dialog.showMessageBox({
                         type: 'error',
                         title: 'Clowdy',
-                        message: 'Could not download Clowdy',
-                        detail: 'Check your connection and try again',
-                        buttons: ['Retry', 'Quit'],
+                        message: m.main_could_not_download_clowdy(),
+                        detail: m.main_check_your_connection_and_try_again(),
+                        buttons: [m.main_retry(), m.main_quit()],
                         defaultId: 0,
                         cancelId: 1,
                         noLink: true,
@@ -883,6 +890,12 @@ function start(): void {
         const speech = createSpeechService();
         app.on('will-quit', () => speech.dispose());
         registerIpc(ipcMain, trustedOrigin, {
+            localeChanged: snapshot => {
+                refreshAppMenu();
+                nativeActivity.refreshLocale();
+                refreshBrowserPopupLocales();
+                notifyAnnotationLocale(snapshot);
+            },
             setThemeSource: theme => {
                 nativeTheme.themeSource = theme;
             },
@@ -1020,9 +1033,9 @@ async function flushBrowserState(window: BrowserWindow | undefined, hasPages: bo
         if (!hasPages && !browserSessionStore?.preservingExisting) return true;
         const options: MessageBoxOptions = {
             type: 'warning',
-            message: 'Browser tabs couldn’t be saved',
-            detail: 'If you close Clowdy, these tabs may be lost or older tabs may reopen next time',
-            buttons: ['Keep open', 'Close anyway'],
+            message: m.main_browser_tabs_couldn_t_be_saved(),
+            detail: m.main_if_you_close_clowdy_these_tabs_may_be_lost_or_older_tabs_may_reopen_next_time(),
+            buttons: [m.main_keep_open(), m.main_close_anyway()],
             defaultId: 0,
             cancelId: 0,
         };

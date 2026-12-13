@@ -1,5 +1,6 @@
 import { Menu, MenuItem, MenuTrigger } from '@clowdy/components/List';
 import { Popover } from '@clowdy/components/Popover';
+import * as m from '@clowdy/i18n/messages';
 import { Close, EditPen, Layers } from '@clowdy/icons/14';
 import { useRef, useState } from 'react';
 
@@ -51,7 +52,7 @@ export function ParentProperty({
         if (next !== (task.parentId ?? null)) onChange?.(next);
     };
 
-    const text = parent ? `${parent.key} ${parent.title}` : hasParent ? unknownText : 'Parent';
+    const text = parent ? `${parent.key} ${parent.title}` : hasParent ? unknownText : m.desktop_workspace_parent();
     const icon = status ? <StatusIcon category={status.category} /> : <Layers />;
     const openPicker = () => setAnchor(trigger.current);
 
@@ -60,8 +61,8 @@ export function ParentProperty({
             anchor={anchor}
             options={parentOptions(candidates, statuses)}
             selectedIds={[task.parentId ?? NO_PARENT]}
-            aria-label="Parent"
-            placeholder="Find a task…"
+            aria-label={m.desktop_workspace_parent()}
+            placeholder={m.desktop_workspace_find_a_task()}
             onPick={pick}
             onClose={() => setAnchor(null)}
         />
@@ -73,13 +74,13 @@ export function ParentProperty({
             <>
                 <PropertyPill
                     ref={trigger}
-                    name="Parent"
+                    name={m.desktop_workspace_parent()}
                     text={text}
-                    spoken={hasParent ? text : 'None'}
+                    spoken={hasParent ? text : m.desktop_workspace_none()}
                     icon={icon}
                     isEmpty
                     isDisabled={candidates.length === 0}
-                    disabledReason={hasParent ? undefined : 'No task to put it under'}
+                    disabledReason={hasParent ? undefined : m.desktop_workspace_no_task_to_put_it_under()}
                     isStatic={!onChange}
                     onPress={openPicker}
                 />
@@ -89,13 +90,27 @@ export function ParentProperty({
     }
 
     // Only read: the parent opens on a press.
-    if (!onChange) return <PropertyPill name="Parent" text={text} icon={icon} onPress={() => onOpen?.(parent.id)} />;
+    if (!onChange)
+        return (
+            <PropertyPill
+                name={m.desktop_workspace_parent()}
+                text={text}
+                icon={icon}
+                onPress={() => onOpen?.(parent.id)}
+            />
+        );
 
     // A draft: changing the parent is all a press can do.
     if (!onOpen)
         return (
             <>
-                <PropertyPill ref={trigger} name="Parent" text={text} icon={icon} onPress={openPicker} />
+                <PropertyPill
+                    ref={trigger}
+                    name={m.desktop_workspace_parent()}
+                    text={text}
+                    icon={icon}
+                    onPress={openPicker}
+                />
                 {picker}
             </>
         );
@@ -103,17 +118,27 @@ export function ParentProperty({
     return (
         <>
             <MenuTrigger>
-                <PropertyPill ref={trigger} name="Parent" text={text} icon={icon} />
+                <PropertyPill ref={trigger} name={m.desktop_workspace_parent()} text={text} icon={icon} />
                 <Popover placement="bottom start" spacing="xs">
-                    <Menu aria-label="Parent" size="sm">
+                    <Menu aria-label={m.desktop_workspace_parent()} size="sm">
                         <MenuItem
                             id="open"
-                            text={`Open ${parent.key}`}
+                            text={m.desktop_open_named({ name: parent.key })}
                             icon={<Layers />}
                             onAction={() => onOpen(parent.id)}
                         />
-                        <MenuItem id="change" text="Change parent" icon={<EditPen />} onAction={openPicker} />
-                        <MenuItem id="remove" text="Remove parent" icon={<Close />} onAction={() => onChange(null)} />
+                        <MenuItem
+                            id="change"
+                            text={m.desktop_task_change_parent()}
+                            icon={<EditPen />}
+                            onAction={openPicker}
+                        />
+                        <MenuItem
+                            id="remove"
+                            text={m.desktop_task_remove_parent()}
+                            icon={<Close />}
+                            onAction={() => onChange(null)}
+                        />
                     </Menu>
                 </Popover>
             </MenuTrigger>

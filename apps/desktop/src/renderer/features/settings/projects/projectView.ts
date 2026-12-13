@@ -1,3 +1,4 @@
+import * as m from '@clowdy/i18n/messages';
 import { folderNames } from '@clowdy/protocol';
 
 import type { FolderSettings, Project, ProjectFolder, ProjectInfo, WorkspaceSetup } from '@clowdy/protocol';
@@ -105,11 +106,9 @@ export function folderViews(
 
 /** Why a missing folder matters: without the main one the agents cannot work; another is left out of what they get. */
 export function missingFolderNote(project: Pick<Project, 'personal'>, isMain: boolean): string {
-    if (project.personal) return 'This folder no longer exists. Clowdy makes it again the next time it starts.';
+    if (project.personal) return m.desktop_settings_project_missing_personal();
 
-    return isMain
-        ? 'This folder no longer exists, so the agents of this space cannot work. If it moved, locate its new place.'
-        : 'This folder no longer exists, so the agents leave it out';
+    return isMain ? m.desktop_settings_project_missing_main() : m.desktop_settings_project_missing_folder();
 }
 
 /**
@@ -117,12 +116,9 @@ export function missingFolderNote(project: Pick<Project, 'personal'>, isMain: bo
  * old main folder starts over. `removed` is the old main folder when it leaves the project.
  */
 export function newMainMessage(projectName: string, next: string, removed?: string): string {
-    const move = removed
-        ? `${projectName} will work in ${next} from now on, and ${removed} leaves the space.`
-        : `${projectName} will work in ${next} from now on.`;
-    const disk = removed ? 'Nothing is moved, copied or deleted.' : 'Nothing is moved or copied.';
-
-    return `${move} ${disk} An agent that worked in the old main folder starts a new conversation, so what it remembered may not carry over.`;
+    return removed
+        ? m.desktop_settings_project_main_removed({ projectName, next, removed })
+        : m.desktop_settings_project_main_changed({ projectName, next });
 }
 
 /**
@@ -130,47 +126,36 @@ export function newMainMessage(projectName: string, next: string, removed?: stri
  * disk changes, and their next message starts a new conversation there.
  */
 export function removedFolderMessage(chats: number, folderName: string, main: string): string {
-    const who = chats === 1 ? '1 chat works' : `${chats} chats work`;
-    const them = chats === 1 ? 'It moves' : 'They move';
-
-    return `${who} in ${folderName}. ${them} to ${main}, the main folder, and the next message starts a new conversation there, so what the agent remembered may not carry over. Nothing is moved or deleted on disk.`;
+    return m.desktop_settings_project_folder_removed({ count: chats, folderName, main });
 }
 
-/** `1 chat`, `2 chats`. */
-export const plural = (count: number, one: string) => `${count} ${count === 1 ? one : `${one}s`}`;
-
-/** What a project holds, as the marks of its row: `12 chats`, `5 tasks`. A count of none is left out. */
+/** What a project holds, as the marks of its row. A count of none is left out. */
 export function holdingMarks(info: Pick<ProjectInfo, 'chats' | 'tasks'> | undefined): string[] {
     if (!info) return [];
 
-    return (
-        [
-            [info.chats, 'chat'],
-            [info.tasks, 'task'],
-        ] as const
-    )
-        .filter(([count]) => count > 0)
-        .map(([count, one]) => plural(count, one));
+    return [
+        ...(info.chats > 0 ? [m.desktop_settings_project_chat_count({ count: info.chats })] : []),
+        ...(info.tasks > 0 ? [m.desktop_settings_project_task_count({ count: info.tasks })] : []),
+    ];
 }
 
-/** What a project holds, for the line under the title of its page: `12 chats, 5 tasks`. */
+/** What a project holds, for the line under the title of its page. */
 export function holdingsLine(info: Pick<ProjectInfo, 'chats' | 'tasks'> | undefined): string | undefined {
     if (!info) return undefined;
+    if (info.chats === 0 && info.tasks === 0) return m.desktop_settings_project_no_items();
 
-    if (info.chats === 0 && info.tasks === 0) return 'No chats or tasks yet';
-
-    return [plural(info.chats, 'chat'), plural(info.tasks, 'task')].join(', ');
+    return m.desktop_settings_project_holdings({
+        chats: m.desktop_settings_project_chat_count({ count: info.chats }),
+        tasks: m.desktop_settings_project_task_count({ count: info.tasks }),
+    });
 }
-
-const PERSONAL_NOTE =
-    "Your personal space is for chats that belong to no repository. It lives in Clowdy's own folder, and it cannot be renamed, moved or removed.";
 
 /** The line under the title of a project's page: what the personal space is, or what any other project holds. */
 export function projectNote(
     project: Pick<Project, 'personal'>,
     info: Pick<ProjectInfo, 'chats' | 'tasks'> | undefined
 ): string | undefined {
-    return project.personal ? PERSONAL_NOTE : holdingsLine(info);
+    return project.personal ? m.desktop_settings_project_personal_note() : holdingsLine(info);
 }
 
 /** What removing a project deletes, and that its folders (`paths`) stay, for its confirmation. */
@@ -179,16 +164,20 @@ export function removalMessage(
     paths: readonly string[],
     info: Pick<ProjectInfo, 'chats' | 'tasks'> | undefined
 ): string {
-    const holds =
+    const impact =
         info && (info.chats > 0 || info.tasks > 0)
-            ? `its ${[plural(info.chats, 'chat'), plural(info.tasks, 'task')].join(' and ')}, `
-            : 'its chats and tasks, ';
+            ? m.desktop_settings_project_remove_counts({
+                  name,
+                  chats: m.desktop_settings_project_chat_count({ count: info.chats }),
+                  tasks: m.desktop_settings_project_task_count({ count: info.tasks }),
+              })
+            : m.desktop_settings_project_remove({ name });
     const stays =
         paths.length === 1
-            ? `The folder ${paths[0]} and everything in it stay`
-            : `Its ${paths.length} folders and everything in them stay`;
+            ? m.desktop_settings_project_keeps_folder({ path: paths[0]! })
+            : m.desktop_settings_project_keeps_folders({ count: paths.length });
 
-    return `"${name}" leaves Clowdy together with ${holds}and the work of its agents, for good. ${stays} on your computer.`;
+    return `${impact} ${stays}`;
 }
 
 /** What the Workspace dialog of a folder edits, as the text of its three fields. */

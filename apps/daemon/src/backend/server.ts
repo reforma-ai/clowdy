@@ -1355,7 +1355,11 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
                 } catch (error) {
                     if (error instanceof BackendError)
                         return Response.json(
-                            { error: error.code, ...(error.detail && { message: error.detail }) },
+                            {
+                                error: error.code,
+                                ...(error.detail && { message: error.detail }),
+                                ...(error.messageDescriptor && { messageDescriptor: error.messageDescriptor }),
+                            },
                             {
                                 status: STATUS[error.code],
                                 ...(error.code === 'rate_limited' && {

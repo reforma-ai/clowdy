@@ -4,6 +4,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import { createServer as createTlsServer } from 'node:https';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { getLocale, setLocale } from '@clowdy/i18n';
 import { afterEach, describe, expect, test } from 'vitest';
 
 import { BACKEND_BUSY, BackendPool, callBackend } from './client';
@@ -107,6 +108,40 @@ async function backend(): Promise<Fake> {
 
     return listen(fake.server, fake, 'http');
 }
+
+test.each([
+    [
+        'es',
+        '/auth/recover?source=desktop',
+        { email: 'account@example.test' },
+        { email: 'account@example.test', locale: 'es' },
+    ],
+    ['ru', '/auth/desktop/start', { label: 'Clowdy' }, { label: 'Clowdy' }],
+] as const)(
+    'sends %s as the active language for %s and preserves its request shape',
+    async (locale, path, input, body) => {
+        const fake = blank();
+        fake.server = createServer(async (request, response) => {
+            const pieces: Buffer[] = [];
+            for await (const piece of request) pieces.push(piece);
+            response.end(
+                JSON.stringify({
+                    body: JSON.parse(Buffer.concat(pieces).toString()),
+                    acceptLanguage: request.headers['accept-language'],
+                })
+            );
+        });
+        await listen(fake.server, fake, 'http');
+        const initialLocale = getLocale();
+        setLocale(locale);
+        try {
+            const result = await callBackend({ url: fake.url }, { method: 'POST', path, body: input });
+            expect(result).toMatchObject({ ok: true, body: { body, acceptLanguage: locale } });
+        } finally {
+            setLocale(initialLocale);
+        }
+    }
+);
 
 test('sends raw attachment bytes with the connection bearer and exact length', async () => {
     const bytes = new Uint8Array(128 * 1024);

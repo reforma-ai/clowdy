@@ -3,6 +3,7 @@ import { FileIcon } from '@clowdy/components/FileIcon';
 import { Input } from '@clowdy/components/Input';
 import { GridList, GridListItem, ListBoxItem, RowActionButton, RowControls } from '@clowdy/components/List';
 import { Select } from '@clowdy/components/Select';
+import * as m from '@clowdy/i18n/messages';
 import { Close, Plus } from '@clowdy/icons/14';
 import { folderNames, MAX_TASK_REFERENCES } from '@clowdy/protocol';
 import { useRef, useState } from 'react';
@@ -67,9 +68,9 @@ export function ReferencesSection({
     if (isReadOnly && references.length === 0) return null;
 
     return (
-        <Section title="References" count={references.length}>
+        <Section title={m.desktop_workspace_references()} count={references.length}>
             {references.length > 0 && (
-                <GridList aria-label="References" className={styles.list}>
+                <GridList aria-label={m.desktop_workspace_references()} className={styles.list}>
                     {references.map(reference => {
                         const index = folders.findIndex(folder => folder.id === reference.folderId);
                         // A space with one folder has nothing to tell apart; with several, the path starts with the folder's name.
@@ -93,7 +94,7 @@ export function ReferencesSection({
                                         <RowControls>
                                             <RowActionButton
                                                 icon={<Close />}
-                                                label={`Remove reference ${name}`}
+                                                label={m.desktop_remove_reference_named({ name })}
                                                 onPress={() => onRemove(reference)}
                                             />
                                         </RowControls>
@@ -103,7 +104,7 @@ export function ReferencesSection({
                                 <span
                                     title={
                                         index === -1
-                                            ? 'Its folder is no longer in the space'
+                                            ? m.desktop_reference_folder_gone()
                                             : `${place}${relativeOf(reference)}`
                                     }
                                     data-reference-name
@@ -122,20 +123,20 @@ export function ReferencesSection({
                     variant="transparent"
                     size="sm"
                     className={styles.add}
-                    aria-label="Add file or folder"
+                    aria-label={m.desktop_workspace_add_file_or_folder()}
                     isDisabled={isFull || (!canOpen && folders.length === 0)}
                     disabledReason={`A task holds at most ${MAX_TASK_REFERENCES} files and folders`}
                     onPress={() => setAnchor(trigger.current)}
                 >
                     <Plus />
-                    Add file or folder
+                    {m.desktop_workspace_add_file_or_folder()}
                 </Button>
             )}
 
             {anchor && !canOpen && (
                 <div className={styles.list}>
                     <Select
-                        aria-label="Folder"
+                        aria-label={m.desktop_workspace_folder()}
                         selectedKey={chosenFolder?.id}
                         items={folders.map((folder, index) => ({ id: folder.id, label: names[index] }))}
                         onSelectionChange={(key: unknown) => setFolderId(String(key))}
@@ -144,13 +145,13 @@ export function ReferencesSection({
                     </Select>
                     <Input
                         type="text"
-                        aria-label="Relative path"
-                        placeholder="Relative path"
+                        aria-label={m.desktop_workspace_relative_path()}
+                        placeholder={m.desktop_workspace_relative_path()}
                         value={path}
                         onChange={setPath}
                     />
                     <Button size="sm" isDisabled={!chosenFolder || !validPath} onPress={addPortable}>
-                        Add reference
+                        {m.desktop_task_add_reference()}
                     </Button>
                 </div>
             )}

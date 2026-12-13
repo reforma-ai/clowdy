@@ -33,7 +33,12 @@ it('sends session mutations only to same-origin auth with CSRF and no URL secret
             mode: 'same-origin',
             credentials: 'same-origin',
             redirect: 'error',
-            headers: { 'x-clowdy-proof': '', 'Content-Type': 'application/json', 'x-clowdy-csrf': 'proof' },
+            headers: {
+                'Accept-Language': 'en',
+                'x-clowdy-proof': '',
+                'Content-Type': 'application/json',
+                'x-clowdy-csrf': 'proof',
+            },
             body: '{"token":"secret"}',
         }),
     ]);
@@ -51,7 +56,7 @@ it('keeps the login proof in origin storage, sends it as a header and never retu
     vi.stubGlobal('fetch', fetch);
     expect(await auth('login', { login: 'a' })).toEqual({ userId: 'u' });
     await auth('session');
-    expect(fetch.mock.calls[1]![1].headers).toEqual({ 'x-clowdy-proof': 'secret-proof' });
+    expect(fetch.mock.calls[1]![1].headers).toEqual({ 'Accept-Language': 'en', 'x-clowdy-proof': 'secret-proof' });
     await auth('logout', {}, 'csrf');
     expect(window.localStorage.getItem('clowdy-session-proof')).toBeNull();
 });

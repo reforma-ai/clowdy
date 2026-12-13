@@ -2,6 +2,7 @@ import { ListBoxItem } from '@clowdy/components/List';
 import { Select } from '@clowdy/components/Select';
 import { SettingsLayout } from '@clowdy/components/SettingsLayout';
 import { toast } from '@clowdy/components/Toast';
+import * as m from '@clowdy/i18n/messages';
 import { useEffect, useState } from 'react';
 
 import { useRootStore } from '../../stores';
@@ -9,9 +10,24 @@ import { useRootStore } from '../../stores';
 import type { SleepMode } from '@clowdy/protocol';
 
 const MODES: { id: SleepMode; label: string }[] = [
-    { id: 'allow', label: 'Allow sleep' },
-    { id: 'while-working', label: 'Keep awake while agents work' },
-    { id: 'always', label: 'Always keep awake' },
+    {
+        id: 'allow',
+        get label() {
+            return m.desktop_settings_copy_allow_sleep();
+        },
+    },
+    {
+        id: 'while-working',
+        get label() {
+            return m.desktop_settings_copy_keep_awake_while_agents_work();
+        },
+    },
+    {
+        id: 'always',
+        get label() {
+            return m.desktop_settings_copy_always_keep_awake();
+        },
+    },
 ];
 
 export function SleepSettings() {
@@ -40,21 +56,19 @@ export function SleepSettings() {
         try {
             setMode((await transport.setSleepMode(next)).sleepMode);
         } catch {
-            toast.error({ message: 'Could not save sleep mode' });
+            toast.error({ message: m.desktop_settings_sleep_save_failed() });
         } finally {
             setSaving(false);
         }
     }
 
     return (
-        <SettingsLayout.Section title="Sleep">
+        <SettingsLayout.Section title={m.desktop_settings_copy_sleep()}>
             <SettingsLayout.Card>
                 <SettingsLayout.Row
-                    title="Sleep mode"
+                    title={m.desktop_settings_copy_sleep_mode()}
                     description={
-                        error
-                            ? 'Could not load power settings'
-                            : 'Prevent idle system sleep while Clowdy runs, even with its window closed. The display can still turn off.'
+                        error ? m.desktop_settings_sleep_read_failed() : m.desktop_settings_sleep_prevent_desc()
                     }
                 >
                     <Select

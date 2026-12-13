@@ -2,6 +2,7 @@ import { Button } from '@clowdy/components/Button';
 import { openConfirmModal } from '@clowdy/components/modals';
 import { SettingsLayout } from '@clowdy/components/SettingsLayout';
 import { toast } from '@clowdy/components/Toast';
+import * as m from '@clowdy/i18n/messages';
 import { errorMessage } from '@clowdy/lib';
 import { useCallback, useEffect, useState } from 'react';
 
@@ -35,16 +36,18 @@ export function pauseSeconds(info: DatabaseInfo): number {
 }
 
 function descriptionOf(info: DatabaseInfo | undefined, failed: boolean): string {
-    if (failed) return "Couldn't read the size of the database";
-    if (!info) return 'Reading the size of the database';
+    if (failed) return m.desktop_settings_database_size_failed();
+    if (!info) return m.desktop_settings_database_size_pending();
 
     const parts = [
-        `Takes ${bytesText(onDisk(info))} on disk${info.freeBytes >= MENTIONED_FREE_BYTES ? `, ${bytesText(info.freeBytes)} of it unused` : ''}`,
+        info.freeBytes >= MENTIONED_FREE_BYTES
+            ? m.desktop_settings_database_size_free({ size: bytesText(onDisk(info)), free: bytesText(info.freeBytes) })
+            : m.desktop_settings_database_size_disk({ size: bytesText(onDisk(info)) }),
     ];
 
-    if (info.activeRuns > 0) parts.push('Compacting waits until the agents have finished');
-    else if (info.reclaims) parts.push('Unused space is given back on its own');
-    else parts.push('Compacting gives the unused space back and keeps the file small from then on');
+    if (info.activeRuns > 0) parts.push(m.desktop_settings_database_wait_for_agents());
+    else if (info.reclaims) parts.push(m.desktop_settings_database_auto_reclaim());
+    else parts.push(m.desktop_settings_database_compact_desc());
 
     return sentences(parts);
 }
@@ -96,21 +99,25 @@ export function DatabaseMaintenanceRow() {
         setBusy(true);
 
         const progress = toast.progress({
-            title: 'Compacting the database',
+            title: m.desktop_settings_database_compacting(),
             total: 1,
             initialValue: null,
-            format: () => 'Clowdy does not respond until it is over',
+            format: () => m.desktop_settings_database_unavailable(),
         });
 
         try {
             const result = await transport.compactDatabase();
 
             toast.success({
-                title: 'Database compacted',
-                message: `${bytesText(onDisk(result.before))} before, ${bytesText(onDisk(result.after))} after, in ${Math.max(1, Math.round(result.durationMs / 1000))} s`,
+                title: m.desktop_settings_database_compacted(),
+                message: m.desktop_settings_database_compact_result({
+                    before: bytesText(onDisk(result.before)),
+                    after: bytesText(onDisk(result.after)),
+                    seconds: Math.max(1, Math.round(result.durationMs / 1000)),
+                }),
             });
         } catch (failure) {
-            toast.error({ title: "Couldn't compact the database", message: errorMessage(failure) });
+            toast.error({ title: m.desktop_settings_database_compact_failed(), message: errorMessage(failure) });
         } finally {
             progress.close();
             setBusy(false);
@@ -127,7 +134,10 @@ export function DatabaseMaintenanceRow() {
         setBusy(false);
 
         if (!fresh) {
-            toast.error({ title: "Couldn't read the size of the database", message: 'Try again in a moment' });
+            toast.error({
+                title: m.desktop_settings_database_size_failed(),
+                message: m.desktop_settings_database_try_again(),
+            });
 
             return;
         }
@@ -135,16 +145,16 @@ export function DatabaseMaintenanceRow() {
         if (fresh.activeRuns > 0) return;
 
         openConfirmModal({
-            title: 'Compact the database?',
-            message: `Clowdy rewrites its database to give the unused space back. It stops responding while this runs, for about ${pauseSeconds(fresh)} seconds with a database of this size, and longer on a slow disk. Agents must be idle, and none can start until it is over. Your chats stay as they are.`,
-            confirmLabel: 'Compact database',
+            title: m.desktop_settings_database_confirm(),
+            message: m.desktop_settings_database_confirm_desc({ seconds: pauseSeconds(fresh) }),
+            confirmLabel: m.desktop_settings_database_compact(),
             confirmColor: 'contrast',
             onConfirm: () => void compact(),
         });
     }
 
     return (
-        <SettingsLayout.Row title="Database" description={descriptionOf(info, failed)}>
+        <SettingsLayout.Row title={m.desktop_settings_extra_database()} description={descriptionOf(info, failed)}>
             <Button
                 variant="filling"
                 color="secondary"
@@ -153,7 +163,7 @@ export function DatabaseMaintenanceRow() {
                 aria-busy={busy || undefined}
                 onPress={() => void ask()}
             >
-                Compact database
+                {m.desktop_settings_database_compact()}
             </Button>
         </SettingsLayout.Row>
     );

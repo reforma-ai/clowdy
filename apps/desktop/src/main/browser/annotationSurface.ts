@@ -3,12 +3,14 @@ import { MAX_BROWSER_COMMENTS } from '@clowdy/protocol';
 import { app, BrowserWindow, WebContentsView } from 'electron';
 
 import { ANNOTATION_SURFACE } from '../../shared/annotationSurface';
+import { IPC_CHANNELS } from '../../shared/bridge';
 import { APP_ORIGIN, isTrustedUrl } from '../security';
 import { zoomBounds } from '../zoomBounds';
 
 import type { IpcMain, IpcMainEvent, IpcMainInvokeEvent } from 'electron';
 import type { AnnotationSurfaceAction, AnnotationSurfaceModel } from '../../shared/annotationSurface';
 import type { BrowserBounds } from '../../shared/browser';
+import type { LocaleSnapshot } from '../../shared/locale';
 
 const URL = APP_ORIGIN + '/annotation-overlay.html';
 type Entry = {
@@ -28,6 +30,13 @@ type Entry = {
 const entries = new Map<number, { editor: Entry; footer: Entry }>();
 const children = new Map<number, Entry>();
 let warmOptions: { preload: string; offscreen: boolean } | undefined;
+
+export function notifyAnnotationLocale(snapshot: LocaleSnapshot): void {
+    for (const entry of children.values()) {
+        const contents = entry.view?.webContents;
+        if (contents && !contents.isDestroyed()) contents.send(IPC_CHANNELS.localeChanged, snapshot);
+    }
+}
 
 function clear(entry: Entry) {
     entry.model = undefined;

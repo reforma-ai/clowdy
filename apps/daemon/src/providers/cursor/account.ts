@@ -192,6 +192,7 @@ export const cursorAccount = {
                     state: 'unavailable',
                     windows: [],
                     detail: 'Clowdy could not read the Cursor login, so the limits are not shown',
+                    detailMessage: { key: 'daemon_cursor_login_unavailable' },
                 },
             };
         }

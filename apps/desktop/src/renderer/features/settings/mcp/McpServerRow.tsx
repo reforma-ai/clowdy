@@ -3,6 +3,7 @@ import { Chip } from '@clowdy/components/Chip';
 import { SettingsLayout } from '@clowdy/components/SettingsLayout';
 import { Switch } from '@clowdy/components/Switch';
 import { inlineLink, Text } from '@clowdy/components/Text';
+import * as m from '@clowdy/i18n/messages';
 import { Trash } from '@clowdy/icons/14';
 
 import { formatCommandLine } from '../providers/commandLine';
@@ -59,7 +60,7 @@ export function McpServerRow({
                     </Chip>
                     {envCount > 0 && (
                         <Text variant="xs" color="secondary" whitespace="nowrap">
-                            {envCount} {envCount === 1 ? 'env variable' : 'env variables'}
+                            {m.desktop_settings_mcp_env_count({ count: envCount })}
                         </Text>
                     )}
                     {sourceLabel && (
@@ -89,19 +90,19 @@ export function McpServerRow({
                             size="sm"
                             isDisabled={isPending}
                             onPress={onEdit}
-                            aria-label={`Edit ${server.name}`}
+                            aria-label={m.desktop_edit_name({ name: server.name })}
                         >
-                            Edit
+                            {m.desktop_settings_copy_edit()}
                         </Button>
                         <Button
                             variant="filling"
                             color="danger"
                             size="sm"
                             iconOnly
-                            tooltip="Remove"
+                            tooltip={m.common_remove()}
                             isDisabled={isPending}
                             onPress={onRemove}
-                            aria-label={`Remove ${server.name}`}
+                            aria-label={m.desktop_remove_named_action({ name: server.name })}
                         >
                             <Trash aria-hidden="true" />
                         </Button>
@@ -110,7 +111,7 @@ export function McpServerRow({
                         size="sm"
                         isSelected={server.enabled}
                         isPending={isPending}
-                        aria-label={`Use ${server.name}`}
+                        aria-label={m.desktop_use_computer({ name: server.name })}
                         onChange={onToggle}
                     />
                 </div>

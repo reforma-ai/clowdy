@@ -1,3 +1,5 @@
+import * as m from '@clowdy/i18n/messages';
+
 import { formatList } from './lists';
 import { detailedResult, requestFlags } from './shared';
 
@@ -23,7 +25,8 @@ export function formatWorkflow(context: FormatContext): ClowdyActivity | undefin
         (value.state === 'queued' || value.state === 'running')
     )
         return {
-            before: value.state === 'queued' ? 'Queued workflow' : 'Started workflow',
+            before:
+                value.state === 'queued' ? m.desktop_activity_workflow_queued() : m.desktop_activity_workflow_started(),
             after: `${workflowName} (${value.runId})`,
             ...(typeof value.note === 'string' && value.note.length > 0 && { details: value.note }),
         };
@@ -36,24 +39,32 @@ export function formatWorkflow(context: FormatContext): ClowdyActivity | undefin
         value.runId === workflowArgs[0] &&
         (value.message === undefined || value.message === 'The run was cancelled')
     )
-        return { before: 'Stopped workflow', after: value.runId };
+        return { before: m.desktop_activity_workflow_stopped(), after: value.runId };
     const request = ['run', 'validate'].includes(operation) ? requestFlags(args) : '';
     if (request === undefined) return undefined;
     const result = detailedResult(value, request);
     if (operation === 'validate' && typeof value.ok === 'boolean' && Array.isArray(value.errors))
-        return result(value.ok ? 'Validated workflow' : 'Workflow validation found errors');
+        return result(
+            value.ok ? m.desktop_activity_workflow_validated() : m.desktop_activity_workflow_validation_failed()
+        );
     if (operation === 'run' && typeof value.runId === 'string' && ['queued', 'running'].includes(String(value.state)))
-        return result(value.state === 'queued' ? 'Queued workflow' : 'Started workflow', value.runId);
+        return result(
+            value.state === 'queued' ? m.desktop_activity_workflow_queued() : m.desktop_activity_workflow_started(),
+            value.runId
+        );
     if (operation === 'stop' && typeof value.changed === 'boolean' && typeof value.runId === 'string')
-        return result(value.changed ? 'Stopped workflow' : 'Workflow was not stopped', value.runId);
+        return result(
+            value.changed ? m.desktop_activity_workflow_stopped() : m.desktop_activity_workflow_not_stopped(),
+            value.runId
+        );
     if (operation === 'status' && typeof value.runId === 'string' && typeof value.state === 'string')
-        return result('Read workflow status', value.runId);
+        return result(m.desktop_activity_workflow_status_read(), value.runId);
     if (
         operation === 'history' &&
         typeof value.runId === 'string' &&
         (Array.isArray(value.calls) || typeof value.index === 'number')
     )
-        return result('Read workflow history', value.runId);
+        return result(m.desktop_activity_workflow_history_read(), value.runId);
     if (operation === 'list' && Array.isArray(value.runs)) return formatList(context, 'runs');
     return undefined;
 }

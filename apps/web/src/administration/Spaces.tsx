@@ -5,6 +5,7 @@ import { Input } from '@clowdy/components/Input';
 import { GridList, GridListItem } from '@clowdy/components/List';
 import { Switch } from '@clowdy/components/Switch';
 import { Text } from '@clowdy/components/Text';
+import * as m from '@clowdy/i18n/messages';
 import { useEffect, useRef, useState } from 'react';
 
 import { auth, type Session } from '../auth';
@@ -54,7 +55,7 @@ export function Spaces({
             refresh();
         } catch {
             if (!alive.current) return;
-            setError('Couldn’t create the Space. Refresh to check your access.');
+            setError(m.web_couldn_t_create_the_space_refresh_to_check_your_access());
         } finally {
             lock.current = false;
             if (alive.current) setPending(false);
@@ -64,12 +65,12 @@ export function Spaces({
     return (
         <SettingsLayout.Page>
             <SettingsLayout.Section
-                title={archived ? 'Archived' : 'Active'}
-                description={admin ? undefined : 'The Spaces you can open in this Organization'}
+                title={archived ? m.web_archived() : m.web_active()}
+                description={admin ? undefined : m.web_the_spaces_you_can_open_in_this_organization()}
                 action={
                     <div className={styles.end}>
                         <Switch isSelected={archived} onChange={setArchived}>
-                            Show archived
+                            {m.web_show_archived()}
                         </Switch>
                     </div>
                 }
@@ -77,9 +78,9 @@ export function Spaces({
                 <SettingsLayout.Card>
                     <div className={styles.list}>
                         <GridList
-                            aria-label={archived ? 'Archived Spaces' : 'Spaces'}
+                            aria-label={archived ? m.web_archived_spaces() : 'Spaces'}
                             keyboardNavigationBehavior="tab"
-                            renderEmptyState={() => (archived ? 'No archived Spaces' : 'No Spaces yet')}
+                            renderEmptyState={() => (archived ? m.web_no_archived_spaces() : m.web_no_spaces_yet())}
                         >
                             {shown.map(space => (
                                 <GridListItem
@@ -89,7 +90,7 @@ export function Spaces({
                                     text={space.name}
                                     endAffix={
                                         <Button variant="bordered" size="md" onPress={() => open(space.id)}>
-                                            {admin ? 'Manage' : 'View'}
+                                            {admin ? m.web_manage() : m.web_view()}
                                         </Button>
                                     }
                                 />
@@ -100,8 +101,8 @@ export function Spaces({
             </SettingsLayout.Section>
             {admin && (
                 <SettingsLayout.Section
-                    title="New Space"
-                    description="A shared Space for this Organization. Members open it in Clowdy without a local folder."
+                    title={m.web_new_space()}
+                    description={m.web_a_shared_space_for_this_organization_members_open_it_in_clowdy_without_a_local_folder()}
                 >
                     <SettingsLayout.Card>
                         <SettingsLayout.Block>
@@ -114,15 +115,15 @@ export function Spaces({
                             >
                                 <Input
                                     type="text"
-                                    aria-label="New Space name"
-                                    placeholder="Space name"
+                                    aria-label={m.web_new_space_name()}
+                                    placeholder={m.web_space_name()}
                                     value={name}
                                     onChange={setName}
                                     maxLength={200}
                                     isDisabled={pending}
                                 />
                                 <Button type="submit" color="primary" isPending={pending} isDisabled={!name.trim()}>
-                                    Create Space
+                                    {m.web_create_space()}
                                 </Button>
                             </form>
                             {error && (
@@ -169,7 +170,7 @@ export function SpacePage({
             if (alive.current) refresh();
         } catch {
             if (!alive.current) return;
-            setError('The Space changed or your access was removed. Refresh before editing.');
+            setError(m.web_the_space_changed_or_your_access_was_removed_refresh_before_editing());
         } finally {
             lock.current = false;
             if (alive.current) setPending(false);
@@ -185,7 +186,7 @@ export function SpacePage({
                 </Text>
                 <div>
                     <Button variant="bordered" size="md" onPress={refresh}>
-                        Refresh access
+                        {m.web_refresh_access()}
                     </Button>
                 </div>
             </div>
@@ -194,12 +195,14 @@ export function SpacePage({
         <SettingsLayout.Page>
             <SettingsLayout.Section
                 title="Space"
-                aside={archived ? <Chip tone="neutral">Archived</Chip> : undefined}
-                description={archived ? 'History is kept. New work is paused until the Space is restored.' : undefined}
+                aside={archived ? <Chip tone="neutral">{m.web_archived()}</Chip> : undefined}
+                description={
+                    archived ? m.web_history_is_kept_new_work_is_paused_until_the_space_is_restored() : undefined
+                }
             >
                 <SettingsLayout.Card divided>
                     {admin && (
-                        <SettingsLayout.Row title="Name" controlWidth="20rem">
+                        <SettingsLayout.Row title={m.web_name()} controlWidth="20rem">
                             <form
                                 className={styles.inline}
                                 onSubmit={event => {
@@ -209,14 +212,14 @@ export function SpacePage({
                             >
                                 <Input
                                     type="text"
-                                    aria-label="Space name"
+                                    aria-label={m.web_space_name()}
                                     value={name}
                                     onChange={setName}
                                     maxLength={200}
                                     isDisabled={pending}
                                 />
                                 <Button type="submit" variant="bordered" isDisabled={pending || !renamed}>
-                                    Rename
+                                    {m.web_rename()}
                                 </Button>
                             </form>
                         </SettingsLayout.Row>
@@ -224,8 +227,8 @@ export function SpacePage({
                     {admin &&
                         (archived ? (
                             <SettingsLayout.Row
-                                title="Restore Space"
-                                description="Bring it back to Clowdy with its history and access"
+                                title={m.web_restore_space()}
+                                description={m.web_bring_it_back_to_clowdy_with_its_history_and_access()}
                             >
                                 <Button
                                     variant="bordered"
@@ -233,28 +236,31 @@ export function SpacePage({
                                     isPending={pending}
                                     onPress={() => void update({ archived: false })}
                                 >
-                                    Restore Space
+                                    {m.web_restore_space()}
                                 </Button>
                             </SettingsLayout.Row>
                         ) : (
                             <SettingsLayout.Row
-                                title="Archive Space"
-                                description="Hide it in Clowdy and stop new work. History and access stay, and an administrator can restore it."
+                                title={m.web_archive_space()}
+                                description={m.web_hide_it_in_clowdy_and_stop_new_work_history_and_access_stay_and_an_administrator_can_restore_it()}
                             >
                                 <ConfirmButton
                                     variant="bordered"
                                     size="md"
                                     confirmVariant="filled"
                                     confirmColor="danger"
-                                    confirmLabel="Confirm archive"
+                                    confirmLabel={m.web_confirm_archive_space()}
                                     isDisabled={pending}
                                     onConfirm={() => update({ archived: true })}
                                 >
-                                    Archive Space
+                                    {m.web_archive_space()}
                                 </ConfirmButton>
                             </SettingsLayout.Row>
                         ))}
-                    <SettingsLayout.Row title="Space ID" description="For the server command line and support">
+                    <SettingsLayout.Row
+                        title={m.web_space_id()}
+                        description={m.web_for_the_server_command_line_and_support()}
+                    >
                         <Text variant="code" className={styles.link}>
                             {space.id}
                         </Text>
