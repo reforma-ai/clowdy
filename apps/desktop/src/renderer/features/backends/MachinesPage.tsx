@@ -583,13 +583,9 @@ export const MachinesPage = observer(function MachinesPage() {
                                             </div>
                                         </div>
                                         <div className={styles.pairedMeta}>
-                                            <span
-                                                className={styles.statusIndicator}
-                                                data-tone={item.online ? 'success' : 'neutral'}
-                                            >
-                                                <span className={styles.statusDot} aria-hidden />
+                                            <Chip tone={item.online ? 'success' : 'neutral'} size="sm" shape="pill">
                                                 {item.online ? 'Online' : 'Offline'}
-                                            </span>
+                                            </Chip>
                                             {needsCode ? (
                                                 <Button
                                                     variant="bordered"

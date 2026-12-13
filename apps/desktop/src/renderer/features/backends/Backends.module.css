@@ -329,40 +329,6 @@
     color: var(--color-text);
 }
 
-.statusIndicator {
-    display: inline-flex;
-    align-items: center;
-    gap: var(--spacing-sm);
-    white-space: nowrap;
-
-    @ruleset typography-text-xs;
-
-    color: var(--color-secondary-muted-text);
-}
-
-.statusIndicator[data-tone='success'] {
-    color: var(--color-success-text);
-}
-
-.statusIndicator[data-tone='warning'] {
-    color: var(--color-warning-text);
-}
-
-.statusIndicator[data-tone='danger'] {
-    color: var(--color-danger-text);
-}
-
-.statusIndicator[data-tone='accent'] {
-    color: var(--color-accent-text);
-}
-
-.statusDot {
-    width: 6px;
-    height: 6px;
-    border-radius: var(--radius-full);
-    background-color: currentColor;
-}
-
 .remoteSectionAction {
     display: flex;
     justify-content: flex-end;

@@ -175,10 +175,9 @@ export function RemoteMachineSshRow({
                     </div>
                 </div>
                 <div className={styles.pairedMeta}>
-                    <span className={styles.statusIndicator} data-tone={badge.tone}>
-                        <span className={styles.statusDot} aria-hidden />
+                    <Chip tone={badge.tone} size="sm" shape="pill">
                         {badge.label}
-                    </span>
+                    </Chip>
                     {status.state === 'idle' && (
                         <Button
                             variant="bordered"
