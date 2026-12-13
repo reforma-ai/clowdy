@@ -179,21 +179,8 @@
 .computerHeader {
     display: flex;
     align-items: center;
-    gap: var(--spacing-lg);
+    gap: var(--spacing-md);
     min-width: 0;
-}
-
-.computerBadge {
-    display: flex;
-    flex-shrink: 0;
-    align-items: center;
-    justify-content: center;
-    width: var(--spacing-44);
-    height: var(--spacing-44);
-    border-radius: calc(var(--radius-xl) * var(--squircle-radius-factor));
-    corner-shape: superellipse(var(--squircle-value));
-    background-color: var(--color-secondary-muted-light);
-    color: var(--color-text);
 }
 
 .computerIdentity {

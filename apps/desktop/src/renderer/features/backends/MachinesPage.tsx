@@ -304,8 +304,8 @@ export const MachinesPage = observer(function MachinesPage() {
                 <SettingsLayout.Card as="section" divided={false} aria-label={name}>
                     <SettingsLayout.Block className={styles.deviceCard}>
                         <div className={styles.computerHeader}>
-                            <div className={styles.computerBadge} aria-hidden>
-                                <PlatformIcon size={20} />
+                            <div className={styles.pairedBadge} aria-hidden>
+                                <PlatformIcon size={16} />
                             </div>
                             <div className={styles.computerIdentity}>
                                 <Text variant="heading-4" truncate>
