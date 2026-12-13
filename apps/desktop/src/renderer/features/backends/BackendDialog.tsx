@@ -11,6 +11,7 @@ import { useEffect, useRef, useState } from 'react';
 import { SSH_FINGERPRINT_PROMPT } from '../../../shared/backends';
 import { reasonOf } from '../remote/remoteActions';
 import styles from './Backends.module.css';
+import { SignInButton } from './CloudSignInHero';
 import { SignInWaiting } from './SignInWaiting';
 import { useSignInPending } from './useSignInPending';
 
@@ -202,16 +203,18 @@ function AddBackendForm({ bridge }: { bridge: BackendsBridge }) {
             }
             onSubmit={() => void submit()}
             actions={
-                <>
-                    {waiting && (
-                        <Button color="secondary" onPress={() => void cancelSignIn()}>
-                            Cancel sign-in
-                        </Button>
-                    )}
-                    <Button type="submit" color="contrast" fullWidth isPending={isPending}>
-                        {browser ? 'Sign in with browser' : 'Add server'}
-                    </Button>
-                </>
+                <SignInButton
+                    type="submit"
+                    signingIn={waiting}
+                    verificationCode={pending?.connectionId === null ? pending.verificationCode : undefined}
+                    loopback={pending?.connectionId === null ? pending.loopback : undefined}
+                    pending={isPending && !waiting}
+                    label={browser ? 'Sign in with browser' : 'Add server'}
+                    color="contrast"
+                    size="md"
+                    fullWidth
+                    onCancelSignIn={() => void cancelSignIn()}
+                />
             }
         >
             <FormField layout="vertical">
@@ -289,11 +292,8 @@ function AddBackendForm({ bridge }: { bridge: BackendsBridge }) {
                     />
                 </FormField>
             )}
-            {waiting && (
-                <SignInWaiting
-                    code={pending?.connectionId === null ? pending.verificationCode : undefined}
-                    loopback={pending?.connectionId === null ? pending.loopback : undefined}
-                />
+            {waiting && pending?.connectionId === null && !pending.loopback && pending.verificationCode && (
+                <SignInWaiting code={pending.verificationCode} />
             )}
             {failure && (
                 <Text variant="sm" color={trustStep ? 'secondary' : 'danger'} role={trustStep ? 'status' : 'alert'}>

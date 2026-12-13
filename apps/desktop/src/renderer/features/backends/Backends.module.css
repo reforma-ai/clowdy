@@ -40,6 +40,20 @@
     --clowdy-button-padding-inline: var(--spacing-20);
 }
 
+.signInProgress {
+    position: relative;
+}
+
+.signInProgress::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    width: var(--spacing-4);
+    height: var(--spacing-4);
+    margin: auto;
+    background: currentColor;
+}
+
 .cloudAccountTop {
     display: flex;
     flex-direction: column;

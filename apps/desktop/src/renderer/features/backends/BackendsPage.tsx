@@ -18,7 +18,7 @@ import { openAddBackendDialog, openRenameBackendDialog } from './BackendDialog';
 import styles from './Backends.module.css';
 import { backends } from './backendsStore';
 import { connectionName, connectionStatus, needsCredential } from './backendsView';
-import { CloudSignInHero } from './CloudSignInHero';
+import { CloudSignInHero, SignInButton } from './CloudSignInHero';
 import { ManageAdministration } from './ManageAdministration';
 import { RowTitle } from './RowTitle';
 import { SignInWaiting } from './SignInWaiting';
@@ -190,7 +190,7 @@ function CloudAccountCard({ bridge, connection }: { bridge: BackendsBridge; conn
                         {status.label}
                     </Chip>
                 </div>
-                {signingIn && <SignInWaiting code={verificationCode} loopback={loopback} />}
+                {signingIn && verificationCode && !loopback && <SignInWaiting code={verificationCode} />}
             </SettingsLayout.Block>
             <SettingsLayout.Block className={styles.cloudAccountBar}>
                 <div className={styles.cloudAccountLeft}>
@@ -204,23 +204,18 @@ function CloudAccountCard({ bridge, connection }: { bridge: BackendsBridge; conn
                         />
                     )}
                     {needsSignIn && (
-                        <>
-                            {signingIn && (
-                                <Button variant="bordered" color="secondary" size="sm" rounded onPress={cancelSignIn}>
-                                    Cancel sign-in
-                                </Button>
-                            )}
-                            <Button
-                                variant={signingIn ? 'bordered' : 'filled'}
-                                color={signingIn ? 'secondary' : 'contrast'}
-                                size="sm"
-                                rounded
-                                isPending={signingIn}
-                                onPress={() => void signIn()}
-                            >
-                                Sign in
-                            </Button>
-                        </>
+                        <SignInButton
+                            signingIn={signingIn}
+                            verificationCode={verificationCode}
+                            loopback={loopback}
+                            label="Sign in"
+                            variant="filled"
+                            color="contrast"
+                            size="sm"
+                            rounded
+                            onSignIn={() => void signIn()}
+                            onCancelSignIn={cancelSignIn}
+                        />
                     )}
                     {canRetry && (
                         <Button
@@ -320,7 +315,7 @@ function BackendRow({
                     </span>
                 )
             }
-            footer={signingIn ? <SignInWaiting code={verificationCode} loopback={loopback} /> : undefined}
+            footer={signingIn && verificationCode && !loopback ? <SignInWaiting code={verificationCode} /> : undefined}
         >
             <div className={styles.actions}>
                 {!builtin && (
@@ -358,22 +353,17 @@ function BackendRow({
                     />
                 )}
                 {needsSignIn && !ssh && (
-                    <>
-                        {signingIn && (
-                            <Button variant="bordered" color="secondary" size="sm" onPress={cancelSignIn}>
-                                Cancel sign-in
-                            </Button>
-                        )}
-                        <Button
-                            variant={isCloud && !signingIn ? 'filled' : 'bordered'}
-                            color={isCloud && !signingIn ? 'contrast' : 'secondary'}
-                            size="sm"
-                            isPending={signingIn}
-                            onPress={() => void signIn()}
-                        >
-                            Sign in
-                        </Button>
-                    </>
+                    <SignInButton
+                        signingIn={signingIn}
+                        verificationCode={verificationCode}
+                        loopback={loopback}
+                        label="Sign in"
+                        variant={isCloud ? 'filled' : 'bordered'}
+                        color={isCloud ? 'contrast' : 'secondary'}
+                        size="sm"
+                        onSignIn={() => void signIn()}
+                        onCancelSignIn={cancelSignIn}
+                    />
                 )}
                 {enterCredential && (
                     <Button

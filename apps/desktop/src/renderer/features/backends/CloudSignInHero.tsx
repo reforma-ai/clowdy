@@ -1,9 +1,86 @@
-import { Button } from '@clowdy/components/Button';
+import { Button, type ButtonProps } from '@clowdy/components/Button';
+import { Spinner } from '@clowdy/components/Spinner';
 import { Text } from '@clowdy/components/Text';
 import { Cloud } from '@clowdy/icons/14';
 
 import styles from './Backends.module.css';
 import { SignInWaiting } from './SignInWaiting';
+
+/** Sign-in button whose progress state becomes an inline Cancel button with a stop spinner, matching Generate PR. */
+export function SignInButton({
+    signingIn,
+    verificationCode,
+    loopback = false,
+    disabled = false,
+    pending = false,
+    label,
+    variant = 'filled',
+    color = 'contrast',
+    size = 'md',
+    rounded = false,
+    fullWidth = false,
+    className,
+    type = 'button',
+    onSignIn,
+    onCancelSignIn,
+}: {
+    signingIn: boolean;
+    verificationCode?: string;
+    loopback?: boolean;
+    disabled?: boolean;
+    pending?: boolean;
+    label: string;
+    variant?: ButtonProps['variant'];
+    color?: ButtonProps['color'];
+    size?: ButtonProps['size'];
+    rounded?: boolean;
+    fullWidth?: boolean;
+    className?: string;
+    type?: 'button' | 'submit';
+    onSignIn?: () => void;
+    onCancelSignIn: () => void;
+}) {
+    if (signingIn) {
+        const progressLabel = loopback
+            ? 'Continue in your browser'
+            : verificationCode
+              ? 'Cancel sign-in'
+              : 'Opening your browser';
+        return (
+            <Button
+                variant="bordered"
+                color="secondary"
+                size={size}
+                rounded={rounded}
+                fullWidth={fullWidth}
+                className={className}
+                aria-label="Cancel sign-in"
+                tooltip="Cancel sign-in"
+                onPress={onCancelSignIn}
+            >
+                <Spinner size="xxs" className={styles.signInProgress} aria-hidden="true" />
+                {progressLabel}
+            </Button>
+        );
+    }
+
+    return (
+        <Button
+            type={type}
+            variant={variant}
+            color={color}
+            size={size}
+            rounded={rounded}
+            fullWidth={fullWidth}
+            className={className}
+            isPending={pending}
+            isDisabled={disabled}
+            onPress={type === 'submit' ? undefined : onSignIn}
+        >
+            {label}
+        </Button>
+    );
+}
 
 export interface CloudSignInHeroProps {
     title: string;
@@ -47,25 +124,22 @@ export function CloudSignInHero({
                 </Text>
             </div>
             <div className={styles.cloudActions}>
-                {signingIn && (
-                    <Button variant="bordered" color="secondary" size="md" rounded onPress={onCancelSignIn}>
-                        Cancel sign-in
-                    </Button>
-                )}
-                <Button
+                <SignInButton
+                    signingIn={signingIn}
+                    verificationCode={verificationCode}
+                    loopback={loopback}
+                    disabled={disabled}
+                    label={signInLabel}
                     variant="filled"
                     color="contrast"
                     size="md"
                     rounded
                     className={styles.cloudSignIn}
-                    isPending={signingIn}
-                    isDisabled={disabled}
-                    onPress={onSignIn}
-                >
-                    {signInLabel}
-                </Button>
+                    onSignIn={onSignIn}
+                    onCancelSignIn={onCancelSignIn}
+                />
             </div>
-            {signingIn && <SignInWaiting code={verificationCode} loopback={loopback} />}
+            {signingIn && verificationCode && !loopback && <SignInWaiting code={verificationCode} />}
             {failure && (
                 <Text variant="sm" color="danger" align="center" role="alert">
                     {failure}
