@@ -2578,6 +2578,7 @@
     "desktop_git_finish_merge_for_sync": "Resuelve los conflictos en esta copia de trabajo y completa la fusión para reanudar la sincronización",
     "desktop_git_finish_or_abort_merge": "Resuelve los conflictos y completa la fusión en esta copia de trabajo, o cancélala abajo",
     "desktop_git_ask_agent": "Pedir al agente",
+    "desktop_git_conflict_cancel": "Cancelar fusión",
     "desktop_git_rebase_paused": "Rebase en pausa. Continúalo o cancélalo en esta copia de trabajo.",
     "desktop_git_clear_filter": "Borrar el filtro",
     "desktop_git_show_viewed": "Mostrar archivos revisados",

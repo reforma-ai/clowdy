@@ -2579,6 +2579,7 @@
     "desktop_git_finish_merge_for_sync": "Resolve the conflicts in this checkout and complete the merge to resume sync",
     "desktop_git_finish_or_abort_merge": "Resolve any conflicts and complete the merge in this checkout, or abort it below",
     "desktop_git_ask_agent": "Ask agent",
+    "desktop_git_conflict_cancel": "Abort merge",
     "desktop_git_rebase_paused": "Rebase paused. Continue or abort the rebase in this checkout",
     "desktop_git_clear_filter": "Clear the filter",
     "desktop_git_show_viewed": "Show viewed files",

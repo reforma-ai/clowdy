@@ -2657,6 +2657,7 @@
     "desktop_git_finish_merge_for_sync": "Разрешите конфликты в этой рабочей копии и завершите слияние, чтобы возобновить синхронизацию",
     "desktop_git_finish_or_abort_merge": "Разрешите конфликты и завершите слияние в этой рабочей копии или отмените его ниже",
     "desktop_git_ask_agent": "Попросить агента",
+    "desktop_git_conflict_cancel": "Отмена",
     "desktop_git_rebase_paused": "Перебазирование приостановлено. Продолжите или отмените его в этой рабочей копии.",
     "desktop_git_clear_filter": "Сбросить фильтр",
     "desktop_git_show_viewed": "Показать просмотренные файлы",
