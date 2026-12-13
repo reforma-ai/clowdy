@@ -28,29 +28,9 @@ export function EnvironmentNotice({ environment, status, isBusy, onTrust, onCanc
         case 'needs-trust':
             return (
                 <div className={styles.notice} data-notice="needs-trust">
-                    <Alert color="warning">
-                        <AlertIcon>
-                            <AttentionCircle />
-                        </AlertIcon>
-                        <AlertTitle>Trust this server?</AlertTitle>
-                        <AlertDescription>
-                            First time connecting to {environment.host}. Compare the fingerprint with your server before
-                            trusting it; future connections fail if the key changes.
-                        </AlertDescription>
-                    </Alert>
-                    <dl className={styles.facts}>
-                        <div className={styles.fact}>
-                            <dt>Host</dt>
-                            <dd>{environment.host}</dd>
-                        </div>
-                        <div className={styles.fact}>
-                            <dt>Key type</dt>
-                            <dd className={styles.factCode}>{status.keyType}</dd>
-                        </div>
-                    </dl>
                     <div className={styles.fieldGroup}>
                         <Text variant="xs" weight="medium" color="secondary">
-                            Server fingerprint
+                            {`Server fingerprint (${status.keyType})`}
                         </Text>
                         <CopyField label="Fingerprint" value={status.fingerprint} />
                     </div>
@@ -60,10 +40,17 @@ export function EnvironmentNotice({ environment, status, isBusy, onTrust, onCanc
                         </Text>
                         <CopyField label="Command" value={fingerprintCommand(status.keyType)} />
                     </div>
+                    <Alert color="warning">
+                        <AlertIcon>
+                            <AttentionCircle />
+                        </AlertIcon>
+                        <AlertTitle>{`Trust ${environment.host}?`}</AlertTitle>
+                        <AlertDescription>
+                            Compare the fingerprint with your server before trusting it; future connections fail if the
+                            key changes
+                        </AlertDescription>
+                    </Alert>
                     <div className={styles.buttons}>
-                        <Button variant="bordered" color="secondary" size="sm" isDisabled={isBusy} onPress={onCancel}>
-                            Cancel
-                        </Button>
                         <Button
                             variant="filled"
                             color="contrast"
@@ -72,6 +59,9 @@ export function EnvironmentNotice({ environment, status, isBusy, onTrust, onCanc
                             onPress={() => onTrust(status.fingerprint)}
                         >
                             Trust and connect
+                        </Button>
+                        <Button variant="bordered" color="secondary" size="sm" isDisabled={isBusy} onPress={onCancel}>
+                            Cancel
                         </Button>
                     </div>
                 </div>
