@@ -4,6 +4,8 @@ import type { RemoteBridge, RemoteEnvironment, RemoteState, RemoteStatus } from 
 
 const IDLE: RemoteStatus = { state: 'idle' };
 
+export type RemoteInstallCheck = 'not-installed' | { error: string };
+
 /**
  * Saved SSH remote machines and their connection states, kept current from the main process (`window.desktop.remote`).
  */
@@ -14,6 +16,8 @@ export class RemoteEnvironments {
     bridge: RemoteBridge | undefined;
     /** The first read failed: the page says so instead of waiting. */
     readFailed = false;
+    /** Cached checkInstall outcomes for the active `no-daemon` state so reopening Settings does not re-run SSH probes. */
+    readonly installChecks = new Map<string, RemoteInstallCheck>();
 
     constructor() {
         makeAutoObservable(this, { bridge: false });
@@ -32,10 +36,20 @@ export class RemoteEnvironments {
         return this.state?.statuses[id] ?? IDLE;
     }
 
+    installCheckOf(id: string): RemoteInstallCheck | undefined {
+        return this.installChecks.get(id);
+    }
+
+    setInstallCheck(id: string, value: RemoteInstallCheck | undefined): void {
+        if (value === undefined) this.installChecks.delete(id);
+        else this.installChecks.set(id, value);
+    }
+
     start(bridge: RemoteBridge | undefined): { stop: () => void; loaded: Promise<void> } {
         this.bridge = bridge;
         this.state = undefined;
         this.readFailed = false;
+        this.installChecks.clear();
 
         if (!bridge) return { stop: () => undefined, loaded: Promise.resolve() };
 
@@ -58,6 +72,10 @@ export class RemoteEnvironments {
     }
 
     apply(state: RemoteState): void {
+        for (const id of this.installChecks.keys()) {
+            const next = state.statuses[id];
+            if (next?.state !== 'failed' || next.failure !== 'no-daemon') this.installChecks.delete(id);
+        }
         this.state = state;
         this.readFailed = false;
     }

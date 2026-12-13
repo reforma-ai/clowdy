@@ -10,7 +10,7 @@ import {
 } from './connection';
 import { installServer } from './install';
 import { probeInstallTarget } from './installProbe';
-import { RemoteError } from './ssh';
+import { closeControlMaster, RemoteError } from './ssh';
 import { type EnvironmentStore } from './store';
 import { confirmHostKey } from './trust';
 import { probeUpdateTarget } from './updateProbe';
@@ -112,11 +112,13 @@ export class RemoteService implements RemoteActions {
     /** Ends every `ssh` this service started, without waiting, and starts none after: for the app's exit. */
     dispose(): void {
         this.#disposed = true;
+        const targets = [...this.#connections.values()].map(connection => connection.environment);
         for (const id of this.#connections.keys()) this.#bumpGeneration(id);
         for (const pending of this.#pendingChecks.values()) pending.abort.abort();
         this.#pendingChecks.clear();
         this.#installAbort?.abort();
         for (const connection of this.#connections.values()) connection.dispose();
+        for (const target of targets) void closeControlMaster(this.#deps.runner, target, this.#deps.paths);
         this.#connections.clear();
         this.#statuses.clear();
         this.#pairedSignatures.clear();
@@ -136,6 +138,7 @@ export class RemoteService implements RemoteActions {
             if (before && connectionKey(before) !== connectionKey(saved)) {
                 if (before.host !== saved.host || before.port !== saved.port) await known.removeEnvironment(saved.id);
                 if (this.#connections.has(saved.id)) await this.#end(saved.id);
+                await closeControlMaster(this.#deps.runner, before, this.#deps.paths);
             }
 
             this.#emit();
@@ -150,12 +153,13 @@ export class RemoteService implements RemoteActions {
 
         return this.#serial(async () => {
             const { store, known } = this.#deps;
+            const before = store.get(environmentId);
 
-            if (store.get(environmentId)?.transport === 'direct')
-                throw new RemoteInputError('Retired Direct records are preserved');
+            if (before?.transport === 'direct') throw new RemoteInputError('Retired Direct records are preserved');
             const machineId = this.#machineIds.get(environmentId);
             this.#machineIds.delete(environmentId);
             await this.#end(environmentId);
+            if (before) await closeControlMaster(this.#deps.runner, before, this.#deps.paths);
             await store.remove(environmentId);
             await known.removeEnvironment(environmentId);
             if (machineId) await this.#deps.onMachineRemoved?.(machineId);
@@ -361,7 +365,9 @@ export class RemoteService implements RemoteActions {
         this.#connections.get(environmentId)?.dispose();
 
         return this.#serial(async () => {
+            const environment = this.#deps.store.get(environmentId);
             await this.#end(environmentId);
+            if (environment) await closeControlMaster(this.#deps.runner, environment, this.#deps.paths);
             this.#emit();
         });
     };

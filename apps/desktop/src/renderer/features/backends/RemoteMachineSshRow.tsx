@@ -13,6 +13,7 @@ import { useEffect, useRef, useState } from 'react';
 import { openEnvironmentDialog } from '../remote/EnvironmentDialog';
 import { EnvironmentNotice } from '../remote/EnvironmentNotice';
 import { reasonOf } from '../remote/remoteActions';
+import { remoteEnvironments } from '../remote/remoteStore';
 import { addressOf, failureAdvice, type StatusView, statusView } from '../remote/remoteView';
 import styles from './Backends.module.css';
 
@@ -82,9 +83,13 @@ export function RemoteMachineSshRow({
     const [updateError, setUpdateError] = useState('');
     const [checkingUpdate, setCheckingUpdate] = useState(false);
     const [updated, setUpdated] = useState(false);
-    const [installChecked, setInstallChecked] = useState(false);
+    const useSharedCache = bridge === remoteEnvironments.bridge;
+    const cachedCheck = useSharedCache ? remoteEnvironments.installCheckOf(environment.id) : undefined;
+    const [installChecked, setInstallChecked] = useState(cachedCheck === 'not-installed');
     const [checkingInstall, setCheckingInstall] = useState(false);
-    const [checkError, setCheckError] = useState('');
+    const [checkError, setCheckError] = useState(
+        cachedCheck && cachedCheck !== 'not-installed' ? cachedCheck.error : ''
+    );
     const [checkAttempt, setCheckAttempt] = useState(0);
     const checkedKeyRef = useRef<string | undefined>(undefined);
     const bridgeRef = useRef(bridge);
@@ -114,6 +119,16 @@ export function RemoteMachineSshRow({
         }
         const key = `${environment.id}:${checkAttempt}`;
         if (isInstalling || checkedKeyRef.current === key) return;
+        const cached =
+            bridgeRef.current === remoteEnvironments.bridge
+                ? remoteEnvironments.installCheckOf(environment.id)
+                : undefined;
+        if (cached !== undefined) {
+            checkedKeyRef.current = key;
+            setInstallChecked(cached === 'not-installed');
+            setCheckError(cached === 'not-installed' ? '' : cached.error);
+            return;
+        }
         checkedKeyRef.current = key;
         let current = true;
         let settled = false;
@@ -124,10 +139,17 @@ export function RemoteMachineSshRow({
             .checkInstall(environment.id)
             .then(
                 () => {
+                    if (bridgeRef.current === remoteEnvironments.bridge) {
+                        remoteEnvironments.setInstallCheck(environment.id, 'not-installed');
+                    }
                     if (current) setInstallChecked(true);
                 },
                 error => {
-                    if (current) setCheckError(reasonOf(error));
+                    const message = reasonOf(error);
+                    if (bridgeRef.current === remoteEnvironments.bridge) {
+                        remoteEnvironments.setInstallCheck(environment.id, { error: message });
+                    }
+                    if (current) setCheckError(message);
                 }
             )
             .finally(() => {
@@ -140,8 +162,16 @@ export function RemoteMachineSshRow({
         };
     }, [environment.id, needsInstallCheck, isInstalling, checkAttempt]);
 
+    const checkAgain = () => {
+        if (useSharedCache) remoteEnvironments.setInstallCheck(environment.id, undefined);
+        setInstallChecked(false);
+        setCheckError('');
+        setCheckAttempt(attempt => attempt + 1);
+    };
+
     const connect = () => {
         void call('connect', async () => {
+            if (useSharedCache) remoteEnvironments.setInstallCheck(environment.id, undefined);
             setInstallChecked(false);
             setCheckError('');
             await bridge.connect(environment.id);
@@ -359,7 +389,7 @@ export function RemoteMachineSshRow({
                                     spinnerPlacement="start"
                                     isPending={checkingInstall}
                                     isDisabled={running !== undefined}
-                                    onPress={() => setCheckAttempt(attempt => attempt + 1)}
+                                    onPress={checkAgain}
                                 >
                                     {checkingInstall ? 'Checking' : 'Check again'}
                                 </Button>

@@ -550,4 +550,52 @@ describe('Machines page', () => {
         expect(ssh.checkInstall).toHaveBeenCalledTimes(1);
         expect(sshRow.querySelectorAll('[role="alert"]')).toHaveLength(0);
     });
+
+    it('reuses cached checkInstall across remounts until Check again or Reconnect is clicked', async () => {
+        const ssh = mockBridge({
+            environments: [BUILD],
+            statuses: { [BUILD.id]: { state: 'failed', failure: 'no-daemon', message: 'Missing daemon' } },
+        });
+        ssh.checkInstall.mockRejectedValueOnce(new Error('Check failed'));
+        const startedRemote = remoteEnvironments.start(ssh);
+        stopRemote = startedRemote.stop;
+        await startedRemote.loaded;
+        await draw([LOCAL, CLOUD_IN], [MINE]);
+        expect(ssh.checkInstall).toHaveBeenCalledTimes(1);
+        expect(text(container.querySelector('li[aria-label="Build server"]'))).toContain('Check failed');
+
+        act(() => {
+            root.unmount();
+            root = createRoot(container);
+            root.render(<MachinesPage />);
+        });
+        await settle();
+        expect(ssh.checkInstall).toHaveBeenCalledTimes(1);
+
+        let sshRow = container.querySelector('li[aria-label="Build server"]')!;
+        await press(buttonNamed(sshRow, 'Check again'));
+        await settle();
+        expect(ssh.checkInstall).toHaveBeenCalledTimes(2);
+        expect(text(sshRow)).toContain('Not installed');
+
+        act(() => {
+            root.unmount();
+            root = createRoot(container);
+            root.render(<MachinesPage />);
+        });
+        await settle();
+        expect(ssh.checkInstall).toHaveBeenCalledTimes(2);
+        sshRow = container.querySelector('li[aria-label="Build server"]')!;
+        expect(text(sshRow)).toContain('Not installed');
+
+        await press(buttonNamed(sshRow, 'Build server actions'));
+        await settle();
+        const reconnectItem = Array.from(document.body.querySelectorAll('[role="menuitem"]')).find(node =>
+            node.textContent?.includes('Reconnect')
+        );
+        await press(reconnectItem);
+        await settle();
+        expect(ssh.connect).toHaveBeenCalledWith(BUILD.id);
+        expect(ssh.checkInstall).toHaveBeenCalledTimes(3);
+    });
 });
