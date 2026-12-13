@@ -2584,6 +2584,7 @@
     "desktop_git_rebase_paused": "Rebase paused. Continue or abort the rebase in this checkout",
     "desktop_git_clear_filter": "Clear the filter",
     "desktop_git_show_viewed": "Show viewed files",
+    "desktop_git_viewed_count": "{count} viewed",
     "desktop_git_archived_requests": "Archived {type}",
     "desktop_git_create_repository": "Create repository on GitHub",
     "desktop_git_grant_repo_access": "Grant repository access",

@@ -1,3 +1,5 @@
+import * as m from '@clowdy/i18n/messages';
+
 import { filesWords } from './gitSummary';
 import { baseStateWords } from './listState';
 
@@ -43,7 +45,7 @@ export function summaryOf(changes: RepositoryChanges, shown: readonly GitChanged
         additions,
         deletions,
         incomplete: !changes.statsComplete,
-        ...(viewed > 0 && { viewed: `${viewed} viewed` }),
+        ...(viewed > 0 && { viewed: m.desktop_git_viewed_count({ count: viewed }) }),
         notes,
     };
 }

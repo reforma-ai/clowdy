@@ -2583,6 +2583,16 @@
     "desktop_git_rebase_paused": "Rebase en pausa. Continúalo o cancélalo en esta copia de trabajo.",
     "desktop_git_clear_filter": "Borrar el filtro",
     "desktop_git_show_viewed": "Mostrar archivos revisados",
+    "desktop_git_viewed_count": [
+        {
+            "declarations": ["input count", "local category = count: plural"],
+            "selectors": ["category"],
+            "match": {
+                "category=one": "{count} revisado",
+                "category=*": "{count} revisados"
+            }
+        }
+    ],
     "desktop_git_archived_requests": "{type} archivadas",
     "desktop_git_create_repository": "Crear repositorio en GitHub",
     "desktop_git_grant_repo_access": "Conceder acceso al repositorio",

@@ -2664,6 +2664,7 @@
     "desktop_git_rebase_paused": "Rebase приостановлен. Продолжите или отмените его в этой рабочей копии.",
     "desktop_git_clear_filter": "Сбросить фильтр",
     "desktop_git_show_viewed": "Показать просмотренные файлы",
+    "desktop_git_viewed_count": "просмотрено {count}",
     "desktop_git_archived_requests": "Архивные {type}",
     "desktop_git_create_repository": "Создать репозиторий на GitHub",
     "desktop_git_grant_repo_access": "Разрешить доступ к репозиторию",
