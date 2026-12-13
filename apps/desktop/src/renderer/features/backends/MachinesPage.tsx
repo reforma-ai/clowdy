@@ -361,6 +361,7 @@ export const MachinesPage = observer(function MachinesPage() {
                                                 variant="ghost"
                                                 color="secondary"
                                                 size="sm"
+                                                className={styles.pairEmptyAction}
                                                 isPending={openingPairing}
                                                 onPress={() => void openPairingCode()}
                                             >

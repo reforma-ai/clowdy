@@ -218,6 +218,10 @@
     color: var(--color-secondary-muted-text);
 }
 
+.pairEmptyAction {
+    margin-top: var(--spacing-lg);
+}
+
 .pairedSection {
     display: flex;
     flex-direction: column;
