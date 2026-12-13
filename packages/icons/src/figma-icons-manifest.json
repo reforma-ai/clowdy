@@ -2574,6 +2574,12 @@
                     "name": "commit-push",
                     "sourceHash": "6353df24ddabb2ae856f902e92c68bca6a031065dc8bf871c182d5bc3fb9db27"
                 },
+                "17049:129239": {
+                    "file": "commit-pull.svg",
+                    "fingerprint": "16ccc51a374d953afc947bde84c257bdfb40d6c39409ac25ac7f39e80cc2c141",
+                    "name": "commit-pull",
+                    "sourceHash": "a504eaf12babc855918305b16965d6a11452a1e351efb5fd18f41fd88d268c36"
+                },
                 "11881:142701": {
                     "file": "version-2.svg",
                     "fingerprint": "1a26698fedd7315d6353d7673724f848804de6cdf15320d0b3917ada6a783833",
@@ -2918,9 +2924,21 @@
                 },
                 "17039:2": {
                     "file": "mug.svg",
-                    "fingerprint": "1e94e9b519ac29a54efd9b59db78cad6713724601979feaf430e34c8db241bb0",
+                    "fingerprint": "57605c3bfe87bdd86ea8b65ee39061ef2d7e3904a1ba4b87f434cfdeef269a57",
                     "name": "mug",
-                    "sourceHash": "4e3b6a84e4326d465a20f8884a0f7aac48670cfcd047c6311d90c60423c0f3d9"
+                    "sourceHash": "46da92ec4070c209850edf3fe69f8a1e8f2d52458cd457d9af7330e0a5252aa9"
+                },
+                "17041:129198": {
+                    "file": "hand-stop.svg",
+                    "fingerprint": "5623992c1a0e1e45ca8af30cb9c80ff4558bd45464ebbe477ebf26603df374db",
+                    "name": "hand-stop",
+                    "sourceHash": "828f08cbf6dde43c795284fe52eaf5a5a98af1cc68a666b60678bcf544b1f660"
+                },
+                "17041:129213": {
+                    "file": "umbrella.svg",
+                    "fingerprint": "0c64868f3cec5746046facf62c7732553e097630fc2967e5ca279037cda0d602",
+                    "name": "umbrella",
+                    "sourceHash": "f6ca61b93e7a89588433d3ebe920dd45c049c86761179b0e13d91e670f07eef5"
                 }
             },
             "nodeId": "12522:118247"
