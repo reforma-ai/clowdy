@@ -1352,7 +1352,7 @@
     "desktop_connections_connect_directly_to_a_remote_server": "Подключиться напрямую к удалённому серверу",
     "desktop_connections_organization_and_space_sharing_allows_scoped_work_and_does_not_grant_full_workspace_access": "Общий доступ для организаций и Space разрешает ограниченную работу без полного доступа к рабочей среде",
     "desktop_connections_this_version_of_clowdy_can_t_connect_to_a_server": "Эта версия Clowdy не поддерживает подключение к серверу",
-    "desktop_connections_install_clowdy_on_a_linux_machine_over_ssh_and_connect_through_an_ssh_tunnel": "Установите Clowdy на машину Linux по SSH и подключитесь через SSH-туннель",
+    "desktop_connections_install_clowdy_on_a_linux_machine_over_ssh_and_connect_through_an_ssh_tunnel": "Установите Clowdy на машину Linux по SSH и подключитесь через SSH-туннель.",
     "desktop_connections_manage_server": "Управление сервером",
     "desktop_connections_space_unavailable": "Space недоступен",
     "desktop_connections_backend_unavailable": "Сервер недоступен",

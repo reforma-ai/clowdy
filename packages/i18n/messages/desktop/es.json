@@ -1320,7 +1320,7 @@
     "desktop_connections_connect_directly_to_a_remote_server": "Conectar directamente a un servidor remoto",
     "desktop_connections_organization_and_space_sharing_allows_scoped_work_and_does_not_grant_full_workspace_access": "Compartir el equipo con una organización o un Space permite trabajar dentro del ámbito autorizado, sin conceder acceso completo al entorno de trabajo",
     "desktop_connections_this_version_of_clowdy_can_t_connect_to_a_server": "Esta versión de Clowdy no puede conectarse a un servidor",
-    "desktop_connections_install_clowdy_on_a_linux_machine_over_ssh_and_connect_through_an_ssh_tunnel": "Instala Clowdy en un equipo Linux y conéctate mediante un túnel SSH",
+    "desktop_connections_install_clowdy_on_a_linux_machine_over_ssh_and_connect_through_an_ssh_tunnel": "Instala Clowdy en un equipo Linux y conéctate mediante un túnel SSH.",
     "desktop_connections_manage_server": "Gestionar servidor",
     "desktop_connections_space_unavailable": "Space no disponible",
     "desktop_connections_backend_unavailable": "Servidor no disponible",
