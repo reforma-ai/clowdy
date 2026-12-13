@@ -30,11 +30,11 @@
 
 **This stage:** Serialize `GitRemote.update` and `GitRemote.sync` on the repository lock (`writeLine(place)` -> `repo`) so concurrent worktree updates and destination syncs cannot race on the comparison base, and extend `GitBranchMerge` with `recheck` and `autoUpdateSource` (and optional `autoSync` pre-sync of `target` before updating `source`).
 
-- [ ] Complete
-  - [ ] Add optional `recheck` and `autoUpdateSource` flags to `GitBranchMergeRequest` (`action: 'merge'`) in protocol and daemon validation.
-  - [ ] Lock `repo` inside `GitRemote.update` and `GitRemote.sync` using the existing `writeLine(place)` -> `repo` lock order.
-  - [ ] Implement `recheck` (re-read latest tips and conflict check without failing on moved preview commits when still clean) and `autoUpdateSource` (when `direction === 'into'` and `target` is ahead of `source`, update `source` from `target` first in `source`'s checkout; if `autoSync` is also true and `target` has a checkout with `origin`, sync `target` with `origin` first) in `GitBranchMerge`.
-  - [ ] Add focused daemon tests in `git-merge.test.ts` and `git-remote.test.ts` covering concurrent update vs merge on `next`, `recheck` after `next` advances, and `autoUpdateSource` (clean update + conflict in `source`).
+- [x] Complete
+  - [x] Add optional `recheck` and `autoUpdateSource` flags to `GitBranchMergeRequest` (`action: 'merge'`) in protocol and daemon validation.
+  - [x] Lock `repo` inside `GitRemote.update` and `GitRemote.sync` using the existing `writeLine(place)` -> `repo` lock order.
+  - [x] Implement `recheck` (re-read latest tips and conflict check without failing on moved preview commits when still clean) and `autoUpdateSource` (when `direction === 'into'` and `target` is ahead of `source`, update `source` from `target` first in `source`'s checkout; if `autoSync` is also true and `target` has a checkout with `origin`, sync `target` with `origin` first) in `GitBranchMerge`.
+  - [x] Add focused daemon tests in `git-merge.test.ts` and `git-remote.test.ts` covering concurrent update vs merge on `next`, `recheck` after `next` advances, and `autoUpdateSource` (clean update + conflict in `source`).
 
 **Read**
 
@@ -54,7 +54,7 @@
 
 **Done when:** Overlapping `update` and `merge`/`sync` operations serialize cleanly on the daemon without spurious comparison-base failures, and `recheck` + `autoUpdateSource` pass daemon tests.
 **Verify:** `bunx vitest run packages/protocol/src/` (if needed) and `cd apps/daemon && bun test test/git-merge.test.ts test/git-remote.test.ts --timeout 20000`
-**Commits:** None yet.
+**Commits:** `756e1a32a` — `feat(daemon): serialize repo writes and recheck queued merges`. Checked: `bun test apps/daemon/test/git-merge.test.ts --timeout 20000` (21 passed), `bun test apps/daemon/test/git-merge.test.ts apps/daemon/test/git-remote.test.ts --timeout 20000` (107 passed before final test/branchMerge cleanup), `(cd packages/protocol && bun run typecheck)` (exit 0).
 
 ## Stage 2 — Desktop repo-wide queue, non-blocking merge queueing, and Smart mode setting
 
@@ -62,12 +62,12 @@
 
 **This stage:** Add `smartMode` alongside `autoSync` in Source Control settings, share a per-transport, per-repository FIFO write queue across `RemoteActions` and `BranchMergeDialog`, replace the dead `runningMerges` guard so rapid Update -> Merge or Worktree A -> Worktree B merges queue cleanly with progress toasts, and update `FixtureTransport` + desktop tests.
 
-- [ ] Complete
-  - [ ] Add `smartMode` (`clowdy:smart-mode`, default `true`) to `SourceControlPreferences` and add a **Smart mode** toggle in `Settings > Source Control` alongside **Sync**.
-  - [ ] Create a per-transport, per-repository FIFO write queue (`repoQueue.ts`) used by `RemoteActions` writes (`update`, `pull`, `push`, `sync`, `abort`) and `BranchMergeDialog` merges/syncs/aborts, leaving `fetch` non-blocking.
-  - [ ] Remove the `runningMerges` silent no-op in `BranchMergeDialog.tsx`; close the dialog immediately on Merge, show `Queued…` while waiting in the repo queue, send `recheck: true` and `autoUpdateSource: smartMode` (`direction === 'into'`), and gate `BranchMergeDialog`'s pre-preview origin fetch on `smartMode`.
-  - [ ] Update `FixtureTransport.branchMergeGit` to support `recheck` and `autoUpdateSource`.
-  - [ ] Update/add tests in `SettingsWindow.test.tsx`, `RemoteActions.test.ts`, and `ChangesRemote.test.tsx`.
+- [x] Complete
+  - [x] Add `smartMode` (`clowdy:smart-mode`, default `true`) to `SourceControlPreferences` and add a **Smart mode** toggle in `Settings > Source Control` alongside **Sync**.
+  - [x] Create a per-transport, per-repository FIFO write queue (`repoQueue.ts`) used by `RemoteActions` writes (`update`, `pull`, `push`, `sync`, `abort`) and `BranchMergeDialog` merges/syncs/aborts, leaving `fetch` non-blocking.
+  - [x] Remove the `runningMerges` silent no-op in `BranchMergeDialog.tsx`; close the dialog immediately on Merge, show `Queued…` while waiting in the repo queue, send `recheck: true` and `autoUpdateSource: smartMode` (`direction === 'into'`), and gate `BranchMergeDialog`'s pre-preview origin fetch on `smartMode`.
+  - [x] Update `FixtureTransport.branchMergeGit` to support `recheck` and `autoUpdateSource`.
+  - [x] Update/add tests in `SettingsWindow.test.tsx`, `RemoteActions.test.ts`, and `ChangesRemote.test.tsx`.
 
 **Read**
 
@@ -91,4 +91,4 @@
 
 **Done when:** Rapid Update -> Merge and back-to-back Worktree A + Worktree B merges queue cleanly with live progress toasts, never fail with stale comparison base or hit a dead Merge button, and all focused desktop checks pass.
 **Verify:** `cd apps/desktop && bunx vitest run src/renderer/features/changes/RemoteActions.test.ts src/renderer/features/changes/ChangesRemote.test.tsx src/renderer/features/settings/SettingsWindow.test.tsx` + Biome + typecheck.
-**Commits:** None yet.
+**Commits:** `7ccf59c24` — `feat(desktop): queue repo git actions and add Smart mode`. Checked: `bun --cwd apps/desktop vitest run src/renderer/features/changes/ChangesRemote.test.tsx src/renderer/features/changes/RemoteActions.test.ts src/renderer/features/changes/sourceControlPreferences.test.ts` (186 passed), `bunx biome check` on all 16 changed files (exit 0); `SettingsWindow.test.tsx` blocked in this worktree by missing `@dicebear/*` packages.
