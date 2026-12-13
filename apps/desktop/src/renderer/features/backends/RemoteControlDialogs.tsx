@@ -442,9 +442,8 @@ const ConnectMachineFlow = observer(function ConnectMachineFlow({ store, onConne
         <DialogLayout title={m.desktop_connections_connect_to_another_machine()} actions={actions}>
             <form id={formId} className={styles.form} onSubmit={submit}>
                 <ToggleButtonGroup
-                    variant="transparent"
+                    fullWidth
                     size="sm"
-                    className={styles.osTabs}
                     aria-label={m.desktop_pairing_guide_os()}
                     selectedKeys={[osTab]}
                     onSelectionChange={keys => {
@@ -470,30 +469,32 @@ const ConnectMachineFlow = observer(function ConnectMachineFlow({ store, onConne
 
                 {osTab === 'desktop' ? (
                     <>
-                        <ol className={styles.guideSteps}>
-                            <li>
-                                {guideStepWithEmphasis(
-                                    m.desktop_pairing_guide_open_machines({
-                                        navigation: `<strong>${m.desktop_workspace_settings()} > ${m.desktop_machines()}</strong>`,
-                                    })
-                                )}
-                            </li>
-                            <li>
-                                {guideStepWithEmphasis(
-                                    m.desktop_pairing_guide_enable_remote_access({
-                                        access: `<strong>${m.desktop_connections_remote_access()}</strong>`,
-                                        device: `<strong>${m.desktop_connections_this_device()}</strong>`,
-                                    })
-                                )}
-                            </li>
-                            <li>
-                                {guideStepWithEmphasis(
-                                    m.desktop_pairing_guide_show_pairing_code({
-                                        action: `<strong>${m.desktop_machine_get_pairing_code()}</strong>`,
-                                    })
-                                )}
-                            </li>
-                        </ol>
+                        <div className={styles.guideCard}>
+                            <ol className={styles.guideSteps}>
+                                <li>
+                                    {guideStepWithEmphasis(
+                                        m.desktop_pairing_guide_open_machines({
+                                            navigation: `<strong>${m.desktop_workspace_settings()} > ${m.desktop_machines()}</strong>`,
+                                        })
+                                    )}
+                                </li>
+                                <li>
+                                    {guideStepWithEmphasis(
+                                        m.desktop_pairing_guide_enable_remote_access({
+                                            access: `<strong>${m.desktop_connections_remote_access()}</strong>`,
+                                            device: `<strong>${m.desktop_connections_this_device()}</strong>`,
+                                        })
+                                    )}
+                                </li>
+                                <li>
+                                    {guideStepWithEmphasis(
+                                        m.desktop_pairing_guide_show_pairing_code({
+                                            action: `<strong>${m.desktop_machine_get_pairing_code()}</strong>`,
+                                        })
+                                    )}
+                                </li>
+                            </ol>
+                        </div>
                         {codeField}
                     </>
                 ) : useCodeOnLinux ? (
