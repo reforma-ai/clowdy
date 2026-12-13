@@ -1,3 +1,5 @@
+import * as m from '@clowdy/i18n/messages';
+
 import type { Command } from '../../hotkeys';
 
 /** The scope of the Files tab's commands, live while the tab is shown. */

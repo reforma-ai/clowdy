@@ -1,3 +1,4 @@
+import * as m from '@clowdy/i18n/messages';
 import { ProgressLoader } from '@clowdy/icons/assets';
 
 import styles from './ToolCard.module.css';
@@ -7,14 +8,14 @@ import type { StreamItemBody } from '@clowdy/protocol';
 
 /** The progress loader and the latest hidden tool, or the run's status when there is no tool to preview. */
 export function WorkingLine({
-    text = 'Working…',
+    text = m.desktop_conversation_working(),
     tool,
 }: {
     text?: string;
     tool?: Extract<StreamItemBody, { kind: 'tool' }>;
 }) {
     const view = tool && describeTool(tool.name, tool.input);
-    const label = view ? view.verb || 'Running command' : text;
+    const label = view ? view.verb || m.desktop_conversation_running_command() : text;
 
     return (
         <div

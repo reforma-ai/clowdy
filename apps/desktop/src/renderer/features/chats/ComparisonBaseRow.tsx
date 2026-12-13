@@ -1,3 +1,4 @@
+import * as m from '@clowdy/i18n/messages';
 import { MergeBase } from '@clowdy/icons/14';
 import { useRef, useState } from 'react';
 
@@ -22,19 +23,19 @@ export function ComparisonBaseRow({ base, facts }: { base: GitBase; facts: Place
             : base.state === 'no_base'
               ? base.name
                   ? `${baseDisplayName(base.name)} unavailable`
-                  : 'Unavailable'
+                  : m.desktop_conversation_unavailable()
               : base.state === 'no_merge_base'
                 ? `${baseDisplayName(base.name)}, no shared history`
-                : 'Unavailable';
+                : m.desktop_conversation_unavailable();
     const selectable = facts !== undefined && !facts.changingBase;
 
     return (
         <SummaryRow
             icon={<MergeBase aria-hidden="true" />}
-            detail={facts?.changingBase ? 'Changing base' : label}
+            detail={facts?.changingBase ? m.desktop_conversation_changing_base() : label}
             pressLabel={selectable ? `Comparison base ${label}` : undefined}
             pressRef={anchor}
-            tooltip="Branch commits and changes in Info and Changes are measured from where this branch diverged from the selected base"
+            tooltip={m.desktop_conversation_branch_commits_and_changes_in_info_and_changes_are_measured_from_where_this_branch_diverged_from_the_selected_base()}
             tooltipDisabled={open}
             onPress={selectable ? () => setOpen(true) : undefined}
             after={

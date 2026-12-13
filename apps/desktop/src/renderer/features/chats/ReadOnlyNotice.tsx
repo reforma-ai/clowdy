@@ -1,5 +1,6 @@
 import { Button } from '@clowdy/components/Button';
 import { Text } from '@clowdy/components/Text';
+import * as m from '@clowdy/i18n/messages';
 import { Info } from '@clowdy/icons/14';
 import { useState } from 'react';
 
@@ -40,7 +41,7 @@ export function ReadOnlyNotice({ chat, run, message }: ReadOnlyNoticeProps) {
     };
 
     return (
-        <section className={styles.notice} aria-label="This chat is read only">
+        <section className={styles.notice} aria-label={m.desktop_conversation_this_chat_is_read_only()}>
             <span aria-hidden className={styles.icon}>
                 <Info />
             </span>

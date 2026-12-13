@@ -21,6 +21,7 @@ import {
 } from '@clowdy/components/Scrollable';
 import { Separator } from '@clowdy/components/Separator';
 import { Text } from '@clowdy/components/Text';
+import * as m from '@clowdy/i18n/messages';
 import { Archive, ArrowDown, ArrowUp, More, Search, Trash } from '@clowdy/icons/14';
 import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Collection } from 'react-aria-components';
@@ -122,8 +123,8 @@ export function ArchiveList({
                 variant="inline"
                 className={styles.search}
                 autoFocus={autoFocus}
-                aria-label="Search archived chats"
-                placeholder="Search chats"
+                aria-label={m.desktop_conversation_search_archived_chats()}
+                placeholder={m.desktop_conversation_search_chats()}
                 value={query}
                 onChange={value => {
                     setQuery(value);
@@ -147,7 +148,7 @@ export function ArchiveList({
                     <GridList
                         ref={setViewport}
                         virtualized
-                        aria-label="Archived chats"
+                        aria-label={m.desktop_conversation_archived_chats()}
                         size="sm"
                         className={styles.list}
                         onAction={key => {
@@ -176,7 +177,7 @@ export function ArchiveList({
                                                 icon={
                                                     hasChildren ? (
                                                         <RowFold
-                                                            label={`${expanded ? 'Collapse' : 'Expand'} ${chat.title}`}
+                                                            label={`${expanded ? m.desktop_conversation_collapse() : m.desktop_conversation_expand()} ${chat.title}`}
                                                             isExpanded={expanded}
                                                             icon={icon}
                                                             revealOnFocus
@@ -391,7 +392,7 @@ function ArchivedEnd({
                 <Popover placement="bottom end" spacing="xs">
                     <PopoverScroll>
                         <Menu
-                            aria-label="Archived chat actions"
+                            aria-label={m.desktop_conversation_archived_chat_actions()}
                             size="sm"
                             onAction={key => {
                                 onOpenChange(false);

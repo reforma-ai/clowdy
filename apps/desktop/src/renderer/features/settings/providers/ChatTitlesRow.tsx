@@ -3,6 +3,7 @@ import { Select } from '@clowdy/components/Select';
 import { SettingsLayout } from '@clowdy/components/SettingsLayout';
 import { Text } from '@clowdy/components/Text';
 import { toast } from '@clowdy/components/Toast';
+import * as m from '@clowdy/i18n/messages';
 import { chatTitleAgent } from '@clowdy/protocol';
 import { useState } from 'react';
 
@@ -57,8 +58,8 @@ export function ChatTitlesRow({ agents, isDisabled }: { agents: readonly AgentIn
 
     return (
         <SettingsLayout.Row
-            title="Title provider"
-            description="The first message of a chat that its agent does not name itself is sent to this provider to write a short title"
+            title={m.desktop_settings_copy_title_provider()}
+            description={m.desktop_settings_extra_the_first_message_of_a_chat_that_its_agent_does_not_name_itself_is_sent_to_this_provider_to_write_a_short_title()}
             footer={
                 (problem || ownModel || cost) && (
                     <>

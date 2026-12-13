@@ -2,6 +2,7 @@ import { Button } from '@clowdy/components/Button';
 import { SettingsLayout } from '@clowdy/components/SettingsLayout';
 import { SortableList } from '@clowdy/components/SortableList';
 import { Text } from '@clowdy/components/Text';
+import * as m from '@clowdy/i18n/messages';
 import { Plus, Server } from '@clowdy/icons/14';
 import { useMemo } from 'react';
 
@@ -53,7 +54,7 @@ export function ProjectsPage() {
                     </>
                 )}
             </SettingsLayout.Pane>
-            <SettingsLayout.Page description="Organize related work and repositories">
+            <SettingsLayout.Page description={m.desktop_settings_extra_organize_related_work_and_repositories()}>
                 <div className={styles.list}>
                     {personal && (
                         <ProjectRow
@@ -68,7 +69,10 @@ export function ProjectsPage() {
                     {own.length === 0 ? (
                         !personal &&
                         root.sharedSpaces.length === 0 && (
-                            <SettingsLayout.EmptyCard label="No spaces yet" action={<AddProjectButton />} />
+                            <SettingsLayout.EmptyCard
+                                label={m.desktop_settings_extra_no_spaces_yet()}
+                                action={<AddProjectButton />}
+                            />
                         )
                     ) : (
                         <SortableList

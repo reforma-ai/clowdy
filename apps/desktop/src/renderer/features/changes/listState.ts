@@ -1,3 +1,5 @@
+import * as m from '@clowdy/i18n/messages';
+
 import { baseDisplayName } from './baseName';
 import { isCommitScope, isRunScope } from './changeScopes';
 
@@ -23,8 +25,12 @@ export type ListState =
 
 /** The titles and sentences of the states, in one place so the view and its tests say the same words. */
 export const LIST_TEXT = {
-    loading: 'Loading',
-    notRepository: 'Not a git repository',
+    get loading() {
+        return m.common_loading();
+    },
+    get notRepository() {
+        return m.desktop_conversation_not_a_git_repository();
+    },
     notRepositoryHint: 'Changes show here once the folder is one',
     failed: "Couldn't read the changes",
     noChanges: 'No changes',
@@ -42,7 +48,7 @@ export function baseStateWords(state: GitBaseState | undefined): string | undefi
         case 'unborn':
             return 'The branch has no commits yet';
         case 'no_base':
-            return 'There is no base branch to compare with yet';
+            return m.desktop_conversation_there_is_no_base_branch_to_compare_with_yet();
         case 'no_merge_base':
             return 'The branch shares no history with its base';
         default:

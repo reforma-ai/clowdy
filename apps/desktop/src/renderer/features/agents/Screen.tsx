@@ -1,3 +1,4 @@
+import * as m from '@clowdy/i18n/messages';
 import { isBusyRunStatus } from '@clowdy/protocol';
 import { useCallback, useEffect, useRef, useState } from 'react';
 
@@ -178,7 +179,9 @@ export function Screen() {
                 if (ui.draft) ui.setDraftDaemon(choice.daemonId);
                 else if (!ui.chatId && !ui.runId) ui.openDraft([], null, null, null, choice.daemonId);
             } catch (error) {
-                setMachineError(error instanceof Error ? error.message : 'Couldn’t prepare this machine');
+                setMachineError(
+                    error instanceof Error ? error.message : m.desktop_conversation_couldn_t_prepare_this_machine()
+                );
             } finally {
                 setEnsuringMachine(current => (current === choice.daemonId ? null : current));
             }
@@ -275,7 +278,7 @@ export function Screen() {
         >
             <section
                 className={styles.main}
-                aria-label={run ? 'Sub-agent' : 'Chat'}
+                aria-label={run ? m.desktop_conversation_sub_agent() : m.desktop_conversation_chat()}
                 data-covered={expanded || undefined}
             >
                 {unavailableBinding ? (
@@ -286,8 +289,8 @@ export function Screen() {
                                 ? `Preparing Space on ${root.daemonLabel(unavailableBinding.daemonId)}…`
                                 : (unavailableBinding.error ??
                                   (unavailableBinding.status === 'revoked'
-                                      ? 'Workspace access was revoked'
-                                      : 'This remote machine is offline'))
+                                      ? m.desktop_conversation_workspace_access_was_revoked()
+                                      : m.desktop_conversation_this_remote_machine_is_offline()))
                         }
                         onRetry={() => {
                             void root.retryEnrolledDaemon(unavailableBinding.daemonId, spaceProject.id);
@@ -318,7 +321,7 @@ export function Screen() {
                         message={
                             ensuringMachine
                                 ? `Preparing Space on ${root.daemonLabel(ensuringMachine)}…`
-                                : (machineError ?? 'No machine is available for this Space yet')
+                                : (machineError ?? m.desktop_conversation_no_machine_is_available_for_this_space_yet())
                         }
                         onRetry={() => {
                             const ready = machineChoices.find(choice => choice.online && choice.status !== 'revoked');

@@ -1,4 +1,5 @@
 import { Text } from '@clowdy/components/Text';
+import * as m from '@clowdy/i18n/messages';
 import { use, useMemo } from 'react';
 
 import { CancelledAnswerContext, OwnAnswerContext } from './ownAnswerContext';
@@ -63,10 +64,10 @@ export function QuestionCard({ question, itemId, onAnswer, onAnswerQuestions }: 
                 ))}
                 <Text variant="sm" color="secondary" className={styles.note}>
                     {state === 'preparing'
-                        ? 'Stopping the agent…'
+                        ? m.desktop_conversation_stopping_the_agent()
                         : state === 'expired'
-                          ? 'Question expired'
-                          : 'Question withdrawn'}
+                          ? m.desktop_conversation_question_expired()
+                          : m.desktop_conversation_question_withdrawn()}
                 </Text>
             </div>
         );

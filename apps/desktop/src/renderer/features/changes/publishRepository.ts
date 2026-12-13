@@ -1,3 +1,5 @@
+import * as m from '@clowdy/i18n/messages';
+
 import { refreshFolderGit } from '../openWith';
 import { gitLabHostName } from '../settings/gitlab/gitLabView';
 import { gitFactsOf, type PlaceFacts, placeRef } from './gitFacts';
@@ -13,28 +15,46 @@ export const MAX_REPOSITORY_DESCRIPTION = 350;
 export const PUBLISH_DIALOG_TEXT = {
     title: 'Publish Repository',
     publish: 'Publish Repository',
-    cancel: 'Cancel',
+    get cancel() {
+        return m.common_cancel();
+    },
     account: 'Account',
-    name: 'Name',
-    description: 'Description',
+    get name() {
+        return m.desktop_settings_copy_name();
+    },
+    get description() {
+        return m.desktop_workspace_description();
+    },
     private: 'Keep this code private',
     organization: 'Organization',
-    noOrganization: 'None',
+    get noOrganization() {
+        return m.desktop_settings_copy_none();
+    },
     destination: 'Destination',
     group: 'Group',
-    noGroup: 'None',
+    get noGroup() {
+        return m.desktop_settings_copy_none();
+    },
     loading: 'Loading your GitHub account…',
     loadingGitLab: 'Loading your GitLab account…',
-    noGlab: 'GitLab CLI is not installed',
+    get noGlab() {
+        return m.desktop_workspace_gitlab_cli_is_not_installed();
+    },
     notSignedInGitLab: (host: string) => `GitLab CLI is not signed in to ${host}`,
     accountFailedGitLab: "Couldn't read your GitLab account",
-    noGh: 'GitHub CLI is not installed',
+    get noGh() {
+        return m.desktop_workspace_github_cli_is_not_installed();
+    },
     noGhHint: 'Install it in Settings, then publish',
-    notSignedIn: 'GitHub CLI is not signed in',
+    get notSignedIn() {
+        return m.desktop_workspace_github_cli_is_not_signed_in();
+    },
     notSignedInHint: 'Sign in in Settings, then publish',
     openSettings: 'Open Settings',
     accountFailed: "Couldn't read your GitHub account",
-    retry: 'Try again',
+    get retry() {
+        return m.desktop_try_again();
+    },
     createdHint: 'Use Publish branch in the sidebar to send this branch to it',
 } as const;
 
@@ -102,7 +122,7 @@ export function repositoryNameOf(folderPath: string): string {
 export function repositoryNameProblem(name: string): string | undefined {
     const trimmed = name.trim();
 
-    if (trimmed === '') return 'Enter a name';
+    if (trimmed === '') return m.common_enter_a_name();
 
     if (trimmed === '.' || trimmed === '..') return 'Use a name other than . or ..';
 

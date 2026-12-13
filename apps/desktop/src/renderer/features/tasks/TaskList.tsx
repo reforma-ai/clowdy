@@ -1,5 +1,6 @@
 import { GridList, GridListItem, RowControls } from '@clowdy/components/List';
 import { FoldButton } from '@clowdy/components/Panel';
+import * as m from '@clowdy/i18n/messages';
 import { createContext, memo, use, useEffect, useImperativeHandle, useMemo, useRef } from 'react';
 
 import { AgentChip } from '../../shared';
@@ -187,7 +188,7 @@ export function TaskList({
             <RowContext value={context}>
                 <GridList
                     ref={list}
-                    aria-label="Tasks"
+                    aria-label={m.desktop_workspace_tasks()}
                     className={styles.grid}
                     items={items}
                     // The cache of a row holds while its item is the same object; the open task is the one thing outside the item that changes the row itself.
@@ -315,7 +316,7 @@ const TaskRowContent = memo(function TaskRowContent({ row }: { row: TreeRow }) {
                                 size="xxs"
                                 excludeFromTabOrder
                                 isExpanded={!collapsed}
-                                label={`${collapsed ? 'Expand' : 'Collapse'} ${task.key}`}
+                                label={`${collapsed ? m.desktop_conversation_expand() : m.desktop_conversation_collapse()} ${task.key}`}
                                 onToggle={() => onToggle(task.id)}
                             />
                         </RowControls>
@@ -325,8 +326,8 @@ const TaskRowContent = memo(function TaskRowContent({ row }: { row: TreeRow }) {
             <span
                 className={styles.status}
                 role="img"
-                aria-label={`Status ${status?.name ?? 'Unknown'}`}
-                title={status?.name ?? 'Unknown status'}
+                aria-label={`Status ${status?.name ?? m.desktop_conversation_unknown()}`}
+                title={status?.name ?? m.desktop_workspace_unknown_status_text()}
                 data-status-id={task.statusId}
             >
                 {status && <StatusIcon category={status.category} />}

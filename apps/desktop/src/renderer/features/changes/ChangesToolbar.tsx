@@ -4,6 +4,7 @@ import { ListBoxHeader, ListBoxItem, ListBoxSection } from '@clowdy/components/L
 import { PanelHeader } from '@clowdy/components/Panel';
 import { Select } from '@clowdy/components/Select';
 import { Text } from '@clowdy/components/Text';
+import * as m from '@clowdy/i18n/messages';
 import { CollapseAll, ExpandAll, EyeOff, RowsWrap } from '@clowdy/icons/14';
 import { observer } from 'mobx-react-lite';
 import { useState } from 'react';
@@ -33,7 +34,7 @@ const Summary = observer(function Summary({ model }: { model: PlaceChanges }) {
     const refused = model.viewed.error;
 
     return (
-        <div className={styles.summary} role="status" aria-label="Summary of the changes">
+        <div className={styles.summary} role="status" aria-label={m.desktop_workspace_summary_of_the_changes()}>
             <Text variant="xs" color="secondary" className={styles.fileCount}>
                 {summary.files}
                 {summary.viewed && `, ${summary.viewed}`}
@@ -65,7 +66,7 @@ export function ChangesToolbar({ model, end }: { model: PlaceChanges; end?: Reac
     const options = scopeOptions(model.base, model.runScope, openedAt);
     const sections = [
         { id: 'filters', title: 'Filters', options: options.filter(option => !option.commit) },
-        { id: 'commits', title: 'Commits', options: options.filter(option => option.commit) },
+        { id: 'commits', title: m.desktop_workspace_commits(), options: options.filter(option => option.commit) },
     ].filter(section => section.options.length > 0);
     const allFolded = model.allFolded;
     const foldAction = allFolded ? 'Expand all' : 'Collapse all';
@@ -76,7 +77,7 @@ export function ChangesToolbar({ model, end }: { model: PlaceChanges; end?: Reac
                 {/* The tooltip of the run's scope is the wrapper's, which has no box of its own: the button keeps the place it had. */}
                 <span className={styles.titled} title={isRunScope(model.effectiveScope) ? LAST_RUN_TOOLTIP : undefined}>
                     <Select
-                        aria-label="Changes to show"
+                        aria-label={m.desktop_workspace_changes_to_show()}
                         size="sm"
                         variant="filling"
                         valueDisplay="text"
@@ -119,8 +120,8 @@ export function ChangesToolbar({ model, end }: { model: PlaceChanges; end?: Reac
                         {allFolded ? <ExpandAll /> : <CollapseAll />}
                     </PanelHeader.Button>
                     <PanelHeader.Button
-                        aria-label="Hide viewed"
-                        tooltip="Hide viewed"
+                        aria-label={m.desktop_workspace_hide_viewed()}
+                        tooltip={m.desktop_workspace_hide_viewed()}
                         tooltipPlacement="bottom"
                         isPressed={model.hideViewed}
                         className={styles.activeToggle}
@@ -129,8 +130,8 @@ export function ChangesToolbar({ model, end }: { model: PlaceChanges; end?: Reac
                         <EyeOff />
                     </PanelHeader.Button>
                     <PanelHeader.Button
-                        aria-label="Wrap lines"
-                        tooltip="Wrap lines"
+                        aria-label={m.desktop_workspace_wrap_lines()}
+                        tooltip={m.desktop_workspace_wrap_lines()}
                         tooltipPlacement="bottom"
                         className={styles.activeToggle}
                         isPressed={model.wrapLines}
@@ -147,7 +148,7 @@ export function ChangesToolbar({ model, end }: { model: PlaceChanges; end?: Reac
                     variant="filled"
                     className={styles.input}
                     placeholder={FILTER_PLACEHOLDER}
-                    aria-label="Filter files"
+                    aria-label={m.common_filter_files()}
                     value={model.filter}
                     onChange={(value: string) => model.setFilter(value)}
                 />

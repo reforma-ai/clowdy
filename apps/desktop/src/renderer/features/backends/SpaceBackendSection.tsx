@@ -1,5 +1,6 @@
 import { Button } from '@clowdy/components/Button';
 import { SettingsLayout } from '@clowdy/components/SettingsLayout';
+import * as m from '@clowdy/i18n/messages';
 import { useEffect, useState } from 'react';
 
 import { backends } from './backendsStore';
@@ -46,22 +47,22 @@ export function SpaceBackendSection({ projectId, projectName }: { projectId: str
     if (!backends.available) return null;
 
     const description = !link
-        ? THIS_COMPUTER_ONLY
+        ? m.desktop_connections_this_computer_only()
         : connection
-          ? `${connectionName(connection)}, ${spaceName ?? 'Shared Space'}`
-          : 'Backend unavailable';
+          ? `${connectionName(connection)}, ${spaceName ?? m.desktop_connections_shared_space()}`
+          : m.desktop_connections_backend_unavailable();
 
     return (
-        <SettingsLayout.Section title="Backend">
+        <SettingsLayout.Section title={m.desktop_connections_backend()}>
             <SettingsLayout.Card>
-                <SettingsLayout.Row title="Selected backend" description={description}>
+                <SettingsLayout.Row title={m.desktop_connections_selected_backend()} description={description}>
                     <Button
                         variant="filled"
                         color="secondary"
                         size="sm"
                         onPress={() => openSpaceBackendDialog({ store: backends, projectId, projectName })}
                     >
-                        Change
+                        {m.desktop_connections_change()}
                     </Button>
                 </SettingsLayout.Row>
             </SettingsLayout.Card>

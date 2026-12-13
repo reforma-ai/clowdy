@@ -1,6 +1,7 @@
 import { SettingsLayout } from '@clowdy/components/SettingsLayout';
 import { Switch } from '@clowdy/components/Switch';
 import { Text } from '@clowdy/components/Text';
+import * as m from '@clowdy/i18n/messages';
 import { Lock } from '@clowdy/icons/12';
 
 import { PathText } from '../../../shared/PathText';
@@ -50,7 +51,7 @@ export function SkillRow({ skill, isPending, isDisabled, sourceFolder, onToggle 
                     variant="xs"
                     color="secondary"
                     className={styles.cost}
-                    title="What this skill adds to every run while it is on"
+                    title={m.desktop_settings_copy_what_this_skill_adds_to_every_run_while_it_is_on()}
                 >
                     {tokenLabel(tokens)}
                 </Text>
@@ -64,7 +65,12 @@ export function SkillRow({ skill, isPending, isDisabled, sourceFolder, onToggle 
                         onChange={onToggle}
                     />
                 ) : (
-                    <span className={styles.lock} role="img" aria-label="Always on" title="Always on">
+                    <span
+                        className={styles.lock}
+                        role="img"
+                        aria-label={m.desktop_settings_copy_always_on()}
+                        title={m.desktop_settings_copy_always_on()}
+                    >
                         <Lock />
                     </span>
                 )}

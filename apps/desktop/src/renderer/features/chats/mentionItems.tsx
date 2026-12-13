@@ -1,4 +1,5 @@
 import { FileIcon } from '@clowdy/components/FileIcon';
+import * as m from '@clowdy/i18n/messages';
 import { folderNames } from '@clowdy/protocol';
 
 import { compareDocs } from '../files/docsScope';
@@ -80,7 +81,7 @@ export function chatItems(chats: readonly Chat[], query: string, currentChatId?:
                 label: chat.title,
                 description: chat.archivedAt !== undefined ? 'Archived' : undefined,
                 icon: mentionIcon({ kind: 'chat', data }, 14),
-                section: 'Chats',
+                section: m.desktop_conversation_chats(),
                 kind: 'chat',
                 displayText: chat.title,
                 data,
@@ -176,7 +177,7 @@ export function docItems(
                 label: baseName(path),
                 description: folderOf(shown) || undefined,
                 icon: mentionIcon({ kind: 'doc', data }, 14),
-                section: 'Documents',
+                section: m.desktop_conversation_documents(),
                 kind: 'doc',
                 displayText: baseName(path),
                 data,

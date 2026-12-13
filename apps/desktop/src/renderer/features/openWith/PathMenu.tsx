@@ -1,5 +1,6 @@
 import { Menu, MenuHeader, MenuItem, MenuSection } from '@clowdy/components/List';
 import { PopoverScroll } from '@clowdy/components/Popover';
+import * as m from '@clowdy/i18n/messages';
 import { Copy } from '@clowdy/icons/14';
 
 import { useKindOnDisk } from '../files/useKindOnDisk';
@@ -62,7 +63,7 @@ export function AbsentMenu({ target, extra = [], isLooking = false, unavailable 
     return (
         <PopoverScroll>
             <Menu
-                aria-label="File actions"
+                aria-label={m.common_file_actions()}
                 size="sm"
                 onAction={key => {
                     onClose?.();
@@ -73,20 +74,30 @@ export function AbsentMenu({ target, extra = [], isLooking = false, unavailable 
                     else openEffects.copy(key === 'copyRelative' ? target.relative : target.path);
                 }}
             >
-                <MenuSection aria-label="Path">
+                <MenuSection aria-label={m.desktop_workspace_path()}>
                     <MenuHeader>
                         {isLooking
-                            ? 'Looking for this file'
+                            ? m.desktop_connections_looking_for_this_file()
                             : unavailable
-                              ? 'Not available in this view'
-                              : `This ${target.kind === 'directory' ? 'folder' : 'file'} doesn't exist`}
+                              ? m.desktop_connections_not_available_in_this_view()
+                              : m.desktop_connections_this_v0_doesn_t_exist({
+                                    v0: target.kind === 'directory' ? 'folder' : 'file',
+                                })}
                     </MenuHeader>
-                    <MenuItem id="copyPath" icon={<Copy aria-hidden="true" />} textValue="Copy path">
-                        Copy path
+                    <MenuItem
+                        id="copyPath"
+                        icon={<Copy aria-hidden="true" />}
+                        textValue={m.desktop_workspace_copy_path()}
+                    >
+                        {m.desktop_workspace_copy_path()}
                     </MenuItem>
                     {target.relative !== '' && (
-                        <MenuItem id="copyRelative" icon={<Copy aria-hidden="true" />} textValue="Copy relative path">
-                            Copy relative path
+                        <MenuItem
+                            id="copyRelative"
+                            icon={<Copy aria-hidden="true" />}
+                            textValue={m.desktop_connections_copy_relative_path()}
+                        >
+                            {m.desktop_connections_copy_relative_path()}
                         </MenuItem>
                     )}
                 </MenuSection>
@@ -106,7 +117,7 @@ export function PathMenu({
     extra,
     expectGone = false,
     onClose,
-    label = 'File actions',
+    label = m.common_file_actions(),
     chatActions,
 }: PathMenuProps) {
     const git = useFolderGit(target.projectId, target.folder.id, target.workspace);

@@ -3,6 +3,7 @@ import { toast } from '@clowdy/components/Toast';
 import { folderNames, mainFolder, NO_PROJECT_ICON } from '@clowdy/protocol';
 import { runInAction } from 'mobx';
 
+import { displayError } from '../../../shared/i18nDaemon';
 import { perform } from '../../chats/commands';
 import { nativeFolderDialog } from '../../remote/useRemoteMode';
 import { newMainMessage, removalMessage, removedFolderMessage } from './projectView';
@@ -74,7 +75,7 @@ export async function removeProjectIcon(root: RootStore, project: Project): Prom
 export async function reorderProjects(root: RootStore, projects: readonly Project[]): Promise<void> {
     const result = await root.reorderProjects(projects.map(project => project.id));
 
-    if (!result.ok) toast.error({ message: result.error.message });
+    if (!result.ok) toast.error({ message: displayError(result.error) });
 }
 
 /** A folder list as `project.update` takes it: the project's own folders by id, in this order, then new ones by path. */
@@ -135,7 +136,7 @@ function confirmNewMain(
                     });
 
                     // The dialog shows a thrown message as an error and stays open.
-                    if (!result.ok) throw new Error(result.error.message);
+                    if (!result.ok) throw new Error(displayError(result.error));
 
                     saved = true;
                 },
@@ -266,7 +267,7 @@ export function removeProject(root: RootStore, project: Project, info: ProjectIn
         onConfirm: async () => {
             const result = await root.command({ type: 'project.delete', projectId: project.id });
 
-            if (!result.ok) throw new Error(result.error.message);
+            if (!result.ok) throw new Error(displayError(result.error));
         },
     });
 }

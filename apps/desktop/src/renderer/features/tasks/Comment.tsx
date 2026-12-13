@@ -2,6 +2,7 @@ import { Button } from '@clowdy/components/Button';
 import { Menu, MenuItem, MenuTrigger } from '@clowdy/components/List';
 import { openConfirmModal } from '@clowdy/components/modals';
 import { Popover } from '@clowdy/components/Popover';
+import * as m from '@clowdy/i18n/messages';
 import { More } from '@clowdy/icons/14';
 import { type ReactNode, useEffect, useRef, useState } from 'react';
 
@@ -64,22 +65,34 @@ export function Comment({ comment, author, isOwn, onEdit, onDelete }: CommentPro
                 {isOwn && !isEditing && (
                     <span className={styles.actions}>
                         <MenuTrigger>
-                            <Button ref={editButton} iconOnly size="xs" variant="filling" aria-label="Comment actions">
+                            <Button
+                                ref={editButton}
+                                iconOnly
+                                size="xs"
+                                variant="filling"
+                                aria-label={m.desktop_workspace_comment_actions()}
+                            >
                                 <More />
                             </Button>
                             <Popover placement="bottom end" spacing="xs">
-                                <Menu aria-label="Comment actions">
+                                <Menu aria-label={m.desktop_workspace_comment_actions()}>
                                     <MenuItem id="edit" onAction={() => setIsEditing(true)}>
-                                        Edit comment
+                                        {m.desktop_workspace_edit_comment()}
                                     </MenuItem>
                                     <MenuItem
                                         id="delete"
                                         isDanger
                                         onAction={() =>
                                             openConfirmModal({
-                                                title: 'Delete comment?',
-                                                message: 'This comment will be permanently deleted',
-                                                confirmLabel: 'Delete',
+                                                get title() {
+                                                    return m.desktop_workspace_delete_comment_text();
+                                                },
+                                                get message() {
+                                                    return m.desktop_workspace_this_comment_will_be_permanently_deleted_text();
+                                                },
+                                                get confirmLabel() {
+                                                    return m.common_delete();
+                                                },
                                                 destructive: true,
                                                 onConfirm: onDelete,
                                             })
@@ -97,8 +110,8 @@ export function Comment({ comment, author, isOwn, onEdit, onDelete }: CommentPro
             {isEditing ? (
                 <CommentEditor
                     initial={comment.body}
-                    aria-label="Edit comment"
-                    submitLabel="Save"
+                    aria-label={m.desktop_workspace_edit_comment()}
+                    submitLabel={m.common_save()}
                     autoFocus
                     onCancel={() => setIsEditing(false)}
                     onSubmit={async body => {

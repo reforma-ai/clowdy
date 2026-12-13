@@ -10,6 +10,8 @@ import { Switch } from '@clowdy/components/Switch';
 import { Text } from '@clowdy/components/Text';
 import { Textarea } from '@clowdy/components/Textarea';
 import { toast } from '@clowdy/components/Toast';
+import { formatList } from '@clowdy/i18n';
+import * as m from '@clowdy/i18n/messages';
 import { Close } from '@clowdy/icons/12';
 import { Plus, Sliders } from '@clowdy/icons/14';
 import {
@@ -45,22 +47,41 @@ import type { ModelChoice } from '../chats/modelSelection';
 const LIMITS = [
     {
         key: 'maxActiveThreads',
-        title: 'Active threads',
-        description: 'Threads at work that one chat can start at once',
+        get title() {
+            return m.desktop_settings_delegation_active_threads();
+        },
+        get description() {
+            return m.desktop_settings_delegation_active_threads_desc();
+        },
     },
     {
         key: 'maxThreads',
-        title: 'Total threads',
-        description: 'Threads one chat can start, including finished threads',
+        get title() {
+            return m.desktop_settings_delegation_total_threads();
+        },
+        get description() {
+            return m.desktop_settings_delegation_total_threads_desc();
+        },
     },
-    { key: 'maxThreadDepth', title: 'Thread depth', description: 'Levels of nesting, including the original chat' },
+    {
+        key: 'maxThreadDepth',
+        get title() {
+            return m.desktop_settings_delegation_depth();
+        },
+        get description() {
+            return m.desktop_settings_delegation_depth_desc();
+        },
+    },
 ] as const;
 type RoleModel = NonNullable<DelegationSettings['default']>[number];
 const sameModel = (a: ModelChoice, b: ModelChoice) =>
     a.engine === b.engine && a.model === b.model && a.effort === b.effort;
 
 function roleModelSummary(profile: DelegationRoleProfile, providers: readonly PickerProvider[]): string {
-    if (!profile.models?.length) return profile.id === 'default' ? 'Inherited from parent' : 'Inherited from default';
+    if (!profile.models?.length)
+        return profile.id === 'default'
+            ? m.desktop_settings_delegation_inherit_parent()
+            : m.desktop_settings_delegation_inherit_default();
     return profile.models
         .map(choice => {
             const models = providers.find(provider => provider.id === choice.engine)?.list.models;
@@ -92,7 +113,7 @@ function RoleModels({
         const next: RoleModel = { kind: 'model', ...choice, model: choice.model };
         const index = previous ? selected.findIndex(model => sameModel(model, previous)) : -1;
         if (selected.some((model, i) => i !== index && sameModel(model, next))) {
-            toast.info({ message: 'This model and effort are already in the pool' });
+            toast.info({ message: m.desktop_settings_delegation_model_duplicate() });
             return;
         }
         if (index < 0 && !adding) return;
@@ -104,7 +125,7 @@ function RoleModels({
             {selected.map((model, index) => (
                 <div className={styles.modelChip} key={index}>
                     <ModelPicker
-                        label={`${label} selection`}
+                        label={m.desktop_settings_delegation_model_select({ role: label })}
                         choice={model}
                         providers={providers}
                         direct
@@ -116,7 +137,10 @@ function RoleModels({
                         size="xs"
                         variant="ghost"
                         iconOnly
-                        aria-label={`Remove ${label} model ${model.model}${model.effort ? `, ${model.effort}` : ''}`}
+                        aria-label={m.desktop_settings_delegation_model_remove({
+                            role: label,
+                            model: [model.model, model.effort && levelLabel(model.effort)].filter(Boolean).join(', '),
+                        })}
                         isDisabled={disabled}
                         onPress={() => update(selected.filter(choice => !sameModel(choice, model)))}
                     >
@@ -126,7 +150,7 @@ function RoleModels({
             ))}
             <ModelPicker
                 label={label}
-                triggerText="Add model"
+                triggerText={m.desktop_settings_delegation_add_model()}
                 choice={draft ?? { engine: providers[0]?.id ?? '' }}
                 providers={providers}
                 direct
@@ -174,13 +198,13 @@ function RoleToolDeny({
     const categories = deny?.categories ?? [];
     const tools = deny?.tools ?? [];
     const labels: Record<DelegationToolCategory, string> = {
-        tasks: 'Allow tasks',
-        threads: 'Allow threads',
-        workflows: 'Allow workflows',
-        chats: 'Allow other chats',
-        coordination: 'Allow board and locks',
-        browser: 'Allow browser and computer',
-        git: 'Allow worktree and Git',
+        tasks: m.desktop_settings_delegation_allow_tasks(),
+        threads: m.desktop_settings_delegation_allow_threads(),
+        workflows: m.desktop_settings_delegation_allow_workflows(),
+        chats: m.desktop_settings_delegation_allow_chats(),
+        coordination: m.desktop_settings_delegation_allow_coordination(),
+        browser: m.desktop_settings_delegation_allow_browser(),
+        git: m.desktop_settings_delegation_allow_git(),
     };
     // Keep previously configured restrictions visible so they can be cleared.
     const visibleClowdyCategories = DELEGATION_TOOL_CATEGORIES.filter(
@@ -190,11 +214,11 @@ function RoleToolDeny({
             category.tools.some(tool => tools.includes(tool))
     );
     return (
-        <Box gap="md" role="group" aria-label="Clowdy commands">
+        <Box gap="md" role="group" aria-label={m.desktop_settings_delegation_commands()}>
             <Box gap="xxs">
-                <Text variant="heading-5">Clowdy commands</Text>
+                <Text variant="heading-5">{m.desktop_settings_delegation_commands()}</Text>
                 <Text variant="sm" color="secondary">
-                    Applies to this role and its child agents across all providers. Does not restrict shell access.
+                    {m.desktop_settings_delegation_commands_desc()}
                 </Text>
             </Box>
             <Box gap="sm">
@@ -225,8 +249,7 @@ function RoleToolDeny({
                             </Switch>
                             {some && (
                                 <Text variant="xs" color="secondary" className={styles.partialNote}>
-                                    Some commands are blocked by existing settings. Toggle to allow or block the whole
-                                    category.
+                                    {m.desktop_settings_delegation_commands_partial()}
                                 </Text>
                             )}
                         </Box>
@@ -239,13 +262,28 @@ function RoleToolDeny({
 
 type ContextPart = 'skillCatalog' | 'mcpServers';
 
-const CONTEXT_PARTS: readonly { id: ContextPart; label: string; left: string }[] = [
-    { id: 'skillCatalog', label: 'Include skill list', left: 'The skill list is left out' },
-    { id: 'mcpServers', label: 'Load optional MCP servers', left: 'Optional MCP servers are limited' },
+const CONTEXT_PARTS: readonly {
+    id: ContextPart;
+    label: () => string;
+    legacyNotice: (input: { agents: string }) => string;
+}[] = [
+    {
+        id: 'skillCatalog',
+        label: m.desktop_settings_delegation_include_skills,
+        legacyNotice: m.desktop_settings_delegation_legacy_skills,
+    },
+    {
+        id: 'mcpServers',
+        label: m.desktop_settings_delegation_load_mcp,
+        legacyNotice: m.desktop_settings_delegation_legacy_mcp,
+    },
 ];
 
 const names = (agents: readonly AgentInfo[]) =>
-    new Intl.ListFormat('en', { type: 'conjunction' }).format(agents.map(agent => agent.name));
+    formatList(
+        agents.map(agent => agent.name),
+        { type: 'conjunction' }
+    );
 
 /**
  * The role with one part of its context chosen for every agent: the policy leaves it out or keeps it, and the choices older versions saved for that part
@@ -278,12 +316,11 @@ function RoleContext({
     onChange: (context: Pick<DelegationRoleProfile, 'context' | 'contextPolicy'>) => void;
 }) {
     return (
-        <Box gap="md" role="group" aria-label="Agent context">
+        <Box gap="md" role="group" aria-label={m.desktop_settings_delegation_context()}>
             <Box gap="xxs">
-                <Text variant="heading-5">Agent context</Text>
+                <Text variant="heading-5">{m.desktop_settings_delegation_context()}</Text>
                 <Text variant="sm" color="secondary">
-                    Leave optional context out of this role’s sessions. Each switch applies to every agent that supports
-                    it, and child agents keep it. Other agents load their usual context.
+                    {m.desktop_settings_delegation_context_desc()}
                 </Text>
             </Box>
             {CONTEXT_PARTS.map(part => {
@@ -300,17 +337,17 @@ function RoleContext({
                             isSelected={role.contextPolicy?.[part.id] !== false && !legacy.length}
                             onChange={included => onChange(withContextPart(role, part.id, included))}
                         >
-                            <Text variant="sm">{part.label}</Text>
+                            <Text variant="sm">{part.label()}</Text>
                         </Switch>
                         <Box gap="xxs" className={styles.partialNote}>
                             <Text variant="xs" color="secondary">
                                 {supported.length
-                                    ? `Supported by ${names(supported)}`
-                                    : 'No agent supports this yet, so agents load their usual context'}
+                                    ? m.desktop_settings_delegation_supported_agents({ agents: names(supported) })
+                                    : m.desktop_settings_delegation_unsupported_context()}
                             </Text>
                             {part.id === 'mcpServers' && (
                                 <Text variant="xs" color="secondary">
-                                    Clowdy’s own server always stays
+                                    {m.desktop_settings_delegation_keep_clowdy()}
                                 </Text>
                             )}
                             {notes.map(agent => (
@@ -320,7 +357,7 @@ function RoleContext({
                             ))}
                             {role.contextPolicy?.[part.id] !== false && legacy.length > 0 && (
                                 <Text variant="xs" color="secondary">
-                                    {`${part.left} for ${names(legacy)} by an earlier setting. Toggle to choose for every agent.`}
+                                    {part.legacyNotice({ agents: names(legacy) })}
                                 </Text>
                             )}
                         </Box>
@@ -446,8 +483,8 @@ export const DelegationPage = observer(function DelegationPage() {
     }
 
     return (
-        <SettingsLayout.Page description="Choose agents and limits for delegation">
-            <SettingsLayout.Section title="Thread roles">
+        <SettingsLayout.Page description={m.desktop_settings_copy_choose_agents_and_limits_for_delegation()}>
+            <SettingsLayout.Section title={m.desktop_settings_copy_thread_roles()}>
                 <SettingsLayout.Card divided>
                     {delegationProfiles(settings ?? {}).map(profile => {
                         const role = profile.id;
@@ -466,7 +503,9 @@ export const DelegationPage = observer(function DelegationPage() {
                                     <Button
                                         size="sm"
                                         variant="ghost"
-                                        aria-label={`Configure ${profile.label}`}
+                                        aria-label={m.desktop_settings_delegation_configure_role({
+                                            role: i18nDaemon(profile.label, messages.labelMessage),
+                                        })}
                                         isDisabled={!settings}
                                         onPress={() => {
                                             setModelsChanged(false);
@@ -474,7 +513,7 @@ export const DelegationPage = observer(function DelegationPage() {
                                         }}
                                     >
                                         <Sliders aria-hidden="true" />
-                                        Configure
+                                        {m.desktop_settings_delegation_configure()}
                                     </Button>
                                 </SettingsLayout.RowActions>
                             </SettingsLayout.Row>
@@ -491,7 +530,7 @@ export const DelegationPage = observer(function DelegationPage() {
                         }}
                     >
                         <Plus aria-hidden="true" />
-                        Add custom role
+                        {m.desktop_settings_delegation_add_custom()}
                     </Button>
                     {!!settings?.removedBuiltinRoles?.length && (
                         <Button
@@ -499,12 +538,12 @@ export const DelegationPage = observer(function DelegationPage() {
                             variant="ghost"
                             onPress={() => save(previous => ({ ...previous, removedBuiltinRoles: [] }))}
                         >
-                            Restore default roles
+                            {m.desktop_settings_delegation_restore()}
                         </Button>
                     )}
                 </SettingsLayout.ListActions>
             </SettingsLayout.Section>
-            <SettingsLayout.Section title="Delegation limits">
+            <SettingsLayout.Section title={m.desktop_settings_copy_delegation_limits()}>
                 <SettingsLayout.Card divided>
                     {LIMITS.map(({ key, title, description }) => (
                         <SettingsLayout.Row
@@ -512,7 +551,7 @@ export const DelegationPage = observer(function DelegationPage() {
                             title={title}
                             description={description}
                             controlWidth
-                            footer={savingLimits.has(key) ? 'Saving…' : undefined}
+                            footer={savingLimits.has(key) ? m.desktop_settings_delegation_saving() : undefined}
                         >
                             <Input
                                 type="number"
@@ -527,17 +566,17 @@ export const DelegationPage = observer(function DelegationPage() {
                         </SettingsLayout.Row>
                     ))}
                     <SettingsLayout.Row
-                        title="Concurrent workers"
-                        description="Workers each new workflow can run at once"
+                        title={m.desktop_settings_copy_concurrent_workers()}
+                        description={m.desktop_settings_copy_workers_each_new_workflow_can_run_at_once()}
                         controlWidth
-                        footer={savingWorkflowLimit ? 'Saving…' : undefined}
+                        footer={savingWorkflowLimit ? m.desktop_settings_delegation_saving() : undefined}
                     >
                         <Input
                             type="number"
                             size="sm"
                             minValue={1}
                             maxValue={64}
-                            aria-label="Concurrent workers"
+                            aria-label={m.desktop_settings_copy_concurrent_workers()}
                             isDisabled={workflowLimit === undefined || savingWorkflowLimit}
                             value={workflowLimit ?? Number.NaN}
                             onChange={value => void saveWorkflowLimit(value)}
@@ -545,15 +584,15 @@ export const DelegationPage = observer(function DelegationPage() {
                     </SettingsLayout.Row>
                 </SettingsLayout.Card>
             </SettingsLayout.Section>
-            <SettingsLayout.Section title="Model usage">
+            <SettingsLayout.Section title={m.desktop_settings_copy_model_usage()}>
                 <SettingsLayout.Card divided>
                     <SettingsLayout.Row
-                        title="Prefer same provider as parent chat"
-                        description="Strongly favor the parent chat’s provider while allowing other configured models, especially as its usage limits approach"
+                        title={m.desktop_settings_copy_prefer_same_provider_as_parent_chat()}
+                        description={m.desktop_settings_copy_strongly_favor_the_parent_chat_s_provider_while_allowing_other_configured_models_especially_as_its_usage_limits_approach()}
                     >
                         <Switch
                             size="sm"
-                            aria-label="Prefer same provider as parent chat"
+                            aria-label={m.desktop_settings_copy_prefer_same_provider_as_parent_chat()}
                             isSelected={settings?.preferParentProvider === true}
                             isDisabled={!settings}
                             onChange={enabled => save(previous => ({ ...previous, preferParentProvider: enabled }))}
@@ -561,8 +600,8 @@ export const DelegationPage = observer(function DelegationPage() {
                     </SettingsLayout.Row>
                     <SettingsLayout.Row
                         controlWidth
-                        title="Reduce usage at"
-                        description="Choose models less often as their provider quota fills up"
+                        title={m.desktop_settings_copy_reduce_usage_at()}
+                        description={m.desktop_settings_copy_choose_models_less_often_as_their_provider_quota_fills_up()}
                     >
                         <Input
                             type="number"
@@ -570,7 +609,7 @@ export const DelegationPage = observer(function DelegationPage() {
                             minValue={0}
                             maxValue={(settings?.stopUsageAt ?? 100) - 1}
                             suffix="%"
-                            aria-label="Reduce usage at"
+                            aria-label={m.desktop_settings_copy_reduce_usage_at()}
                             isDisabled={!settings}
                             value={settings?.reduceUsageAt ?? 80}
                             onChange={value => {
@@ -585,8 +624,8 @@ export const DelegationPage = observer(function DelegationPage() {
                     </SettingsLayout.Row>
                     <SettingsLayout.Row
                         controlWidth
-                        title="Stop usage at"
-                        description="Do not choose a model whose provider quota reaches this level"
+                        title={m.desktop_settings_copy_stop_usage_at()}
+                        description={m.desktop_settings_copy_do_not_choose_a_model_whose_provider_quota_reaches_this_level()}
                     >
                         <Input
                             type="number"
@@ -594,7 +633,7 @@ export const DelegationPage = observer(function DelegationPage() {
                             minValue={(settings?.reduceUsageAt ?? 80) + 1}
                             maxValue={100}
                             suffix="%"
-                            aria-label="Stop usage at"
+                            aria-label={m.desktop_settings_copy_stop_usage_at()}
                             isDisabled={!settings}
                             value={settings?.stopUsageAt ?? 100}
                             onChange={value => {
@@ -609,15 +648,15 @@ export const DelegationPage = observer(function DelegationPage() {
                     </SettingsLayout.Row>
                 </SettingsLayout.Card>
             </SettingsLayout.Section>
-            <SettingsLayout.Section title="Delegation">
+            <SettingsLayout.Section title={m.desktop_delegation()}>
                 <SettingsLayout.Card>
                     <SettingsLayout.Row
-                        title="Clowdy workflows"
-                        description="Allow agents to start workflows coordinated by Clowdy"
+                        title={m.desktop_settings_copy_clowdy_workflows()}
+                        description={m.desktop_settings_copy_allow_agents_to_start_workflows_coordinated_by_clowdy()}
                     >
                         <Switch
                             size="sm"
-                            aria-label="Clowdy workflows"
+                            aria-label={m.desktop_settings_copy_clowdy_workflows()}
                             isSelected={settings?.clowdyWorkflows !== false}
                             isDisabled={!settings}
                             onChange={enabled => save(previous => ({ ...previous, clowdyWorkflows: enabled }))}
@@ -625,13 +664,13 @@ export const DelegationPage = observer(function DelegationPage() {
                     </SettingsLayout.Row>
                     <SharedAgentSwitch
                         id="nativeWorkflows"
-                        title="Native workflows"
-                        description="Allow supported agents to start native workflows within a run"
+                        title={m.desktop_settings_copy_native_workflows()}
+                        description={m.desktop_settings_copy_allow_supported_agents_to_start_native_workflows_within_a_run()}
                     />
                     <SharedAgentSwitch
                         id="subagents"
-                        title="Native subagents"
-                        description="Allow supported agents to start subagents within a run"
+                        title={m.desktop_settings_copy_native_subagents()}
+                        description={m.desktop_settings_copy_allow_supported_agents_to_start_subagents_within_a_run()}
                     />
                 </SettingsLayout.Card>
             </SettingsLayout.Section>
@@ -652,8 +691,8 @@ export const DelegationPage = observer(function DelegationPage() {
                         className={styles.roleEditor}
                         title={
                             delegationProfiles(settings ?? {}).some(profile => profile.id === editing.id)
-                                ? 'Edit role'
-                                : 'Add role'
+                                ? m.desktop_settings_delegation_edit_role()
+                                : m.desktop_settings_delegation_add_role()
                         }
                         actions={
                             <>
@@ -668,7 +707,7 @@ export const DelegationPage = observer(function DelegationPage() {
                                                 setEditing(undefined);
                                             }}
                                         >
-                                            Remove
+                                            {m.common_remove()}
                                         </ConfirmButton>
                                     )}
                                 <Button
@@ -710,54 +749,56 @@ export const DelegationPage = observer(function DelegationPage() {
                                         setEditing(undefined);
                                     }}
                                 >
-                                    Save role
+                                    {m.desktop_settings_delegation_save_role()}
                                 </Button>
                             </>
                         }
                     >
                         <FormField layout="vertical">
-                            <FormField.Label>Name</FormField.Label>
+                            <FormField.Label>{m.desktop_settings_copy_name()}</FormField.Label>
                             <Input
                                 type="text"
-                                aria-label="Role name"
-                                placeholder="e.g. Documentation"
+                                aria-label={m.desktop_settings_delegation_role_name()}
+                                placeholder={m.desktop_settings_delegation_role_name_example()}
                                 value={editing.label}
                                 onChange={label => setEditing({ ...editing, label })}
                             />
                         </FormField>
                         <FormField layout="vertical">
-                            <FormField.Label>When to choose this role</FormField.Label>
+                            <FormField.Label>{m.desktop_settings_delegation_role_when()}</FormField.Label>
                             <FormField.Description>
-                                Keep this brief so the orchestrator knows when to assign this role
+                                {m.desktop_settings_delegation_role_when_desc()}
                             </FormField.Description>
                             <Textarea
-                                aria-label="Role description"
-                                placeholder="e.g. Write and update project documentation"
+                                aria-label={m.desktop_settings_delegation_role_desc()}
+                                placeholder={m.desktop_settings_delegation_role_desc_example()}
                                 value={editing.description}
                                 rows={3}
                                 onChange={description => setEditing({ ...editing, description })}
                             />
                         </FormField>
                         <FormField layout="vertical">
-                            <FormField.Label>Additional instructions for delegated agents</FormField.Label>
+                            <FormField.Label>
+                                {m.desktop_settings_delegation_role_instructions_heading()}
+                            </FormField.Label>
                             <FormField.Description>
-                                Added to the delegated agent’s system prompt. Describe in detail how it should work.
+                                {m.desktop_settings_delegation_role_instructions_desc()}
                             </FormField.Description>
                             <Textarea
-                                aria-label="Role instructions"
-                                placeholder="e.g. Check the code before updating documentation. Keep examples concise and accurate."
+                                aria-label={m.desktop_settings_delegation_role_instructions()}
+                                placeholder={m.desktop_settings_delegation_role_instructions_example()}
                                 value={editing.instructions ?? ''}
                                 rows={5}
                                 onChange={instructions => setEditing({ ...editing, instructions })}
                             />
                         </FormField>
                         <FormField layout="vertical">
-                            <FormField.Label>Model pool</FormField.Label>
+                            <FormField.Label>{m.desktop_settings_delegation_pool()}</FormField.Label>
                             <FormField.Description>
                                 {editing.id === 'default'
-                                    ? 'Leave empty to inherit the parent agent’s model.'
-                                    : 'Leave empty to inherit the Default role’s model pool.'}{' '}
-                                With multiple models, selection adapts to provider usage limits.
+                                    ? m.desktop_settings_delegation_pool_parent()
+                                    : m.desktop_settings_delegation_pool_default()}{' '}
+                                {m.desktop_settings_delegation_pool_usage()}
                             </FormField.Description>
                             <RoleModels
                                 key={editing.id}
@@ -775,7 +816,7 @@ export const DelegationPage = observer(function DelegationPage() {
                                     model => !models.providers.some(provider => provider.id === model.engine)
                                 ) && (
                                     <Text variant="xs" color="secondary">
-                                        A selected provider is unavailable or switched off
+                                        {m.desktop_settings_delegation_provider_unavailable()}
                                     </Text>
                                 )}
                         </FormField>

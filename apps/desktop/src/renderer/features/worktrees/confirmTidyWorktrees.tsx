@@ -4,6 +4,7 @@ import { ConfirmModalContent, openConfirmModal, openFormDialog } from '@clowdy/c
 import { Switch } from '@clowdy/components/Switch';
 import { Text } from '@clowdy/components/Text';
 import { toast } from '@clowdy/components/Toast';
+import * as m from '@clowdy/i18n/messages';
 import { errorMessage } from '@clowdy/lib';
 import { useEffect, useState } from 'react';
 
@@ -118,7 +119,7 @@ function TidyConfirmation({
             active = false;
         };
     }, [deleteOrigins, readOrigins]);
-    const label = `Remove ${previews.length} ${previews.length === 1 ? 'worktree' : 'worktrees'}`;
+    const label = m.desktop_workspace_remove_worktree_count({ count: previews.length });
     const warnings = [
         previews.some(({ row }) => !row.missing && (row.changes > 0 || row.submodules)) &&
             'Uncommitted changes will be lost',
@@ -165,10 +166,10 @@ function TidyConfirmation({
                         <Box gap="xs">
                             <Text variant="sm" color="secondary">
                                 {!origins
-                                    ? 'Checking origin branches…'
+                                    ? m.desktop_workspace_checking_origin_branches()
                                     : origins.size
-                                      ? 'Only the origin branches listed here will be removed'
-                                      : 'No origin branches could be confirmed for deletion'}
+                                      ? m.desktop_workspace_only_the_origin_branches_listed_here_will_be_removed()
+                                      : m.desktop_workspace_no_origin_branches_could_be_confirmed_for_deletion()}
                             </Text>
                             {previews.map(({ folderId, row }) => {
                                 const key = keyOf(folderId, row.path);
@@ -223,7 +224,7 @@ export function confirmTidyWorktrees({
     }
     const running = projects;
     if (running.has(projectId)) {
-        toast.info({ message: 'Worktree cleanup is already running' });
+        toast.info({ message: m.desktop_workspace_worktree_cleanup_is_already_running() });
         return;
     }
     let previews: TidyPreview[];
@@ -254,7 +255,7 @@ export function confirmTidyWorktrees({
             : undefined;
     let accepted: TidySelection | undefined;
     const run = async ({ deleteBranches, origins }: TidySelection) => {
-        const progress = toast.progress({ title: 'Removing worktrees', total: previews.length });
+        const progress = toast.progress({ title: m.desktop_workspace_removing_worktrees(), total: previews.length });
         try {
             let removed = 0;
             const errors: string[] = [];
@@ -321,7 +322,7 @@ export function confirmTidyWorktrees({
                 readOrigins={readOrigins}
                 onConfirm={selection => {
                     if (running.has(projectId)) {
-                        toast.info({ message: 'Worktree cleanup is already running' });
+                        toast.info({ message: m.desktop_workspace_worktree_cleanup_is_already_running() });
                         return;
                     }
                     running.add(projectId);
@@ -338,14 +339,14 @@ export function confirmTidyWorktrees({
                     .then(({ removed, errors }) => {
                         if (errors.length) {
                             toast.warning({
-                                title: 'Worktree cleanup finished',
+                                title: m.desktop_workspace_worktree_cleanup_finished(),
                                 message: `${removed} removed, ${errors.length} refused or incomplete`,
                                 timeout: 0,
                                 action: {
-                                    label: 'View details',
+                                    label: m.desktop_workspace_view_details(),
                                     onPress: () =>
                                         openConfirmModal({
-                                            title: 'Tidy up results',
+                                            title: m.desktop_workspace_tidy_up_results(),
                                             message: (
                                                 <Card gap="sm" size="sm">
                                                     {errors.map(error => (

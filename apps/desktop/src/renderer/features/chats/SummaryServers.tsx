@@ -3,6 +3,7 @@ import { Collapsible } from '@clowdy/components/Collapsible';
 import { GridListItem, listBoxItemDataShow, RowControls } from '@clowdy/components/List';
 import { Text } from '@clowdy/components/Text';
 import { toast } from '@clowdy/components/Toast';
+import * as m from '@clowdy/i18n/messages';
 import { AttentionCircle } from '@clowdy/icons/14';
 
 import { useProjectState, useRootStore } from '../../stores';
@@ -84,12 +85,17 @@ function ServerRows({
     const handlers = handlersOf(actions);
     const openFile = async (file: string) => {
         if (!(await openInFiles(root, projectId, place, file)))
-            toast.error({ title: 'Couldn’t open the file', message: file });
+            toast.error({
+                get title() {
+                    return m.desktop_conversation_couldn_t_open_the_file();
+                },
+                message: file,
+            });
     };
 
     return (
         <Collapsible as="Fragment" defaultOpen>
-            <ComposerBannerList label="Commands and links">
+            <ComposerBannerList label={m.desktop_conversation_commands_and_links()}>
                 {rows.map(row => (
                     <ServerGridItem
                         key={row.key}
@@ -120,7 +126,7 @@ export function SummaryServers({ place }: { place: Place }) {
 
     if (explanation !== undefined)
         return (
-            <SummaryGroup title="Commands and links">
+            <SummaryGroup title={m.desktop_conversation_commands_and_links()}>
                 <Text variant="xs" color="secondary" className={styles.explanation}>
                     {explanation}
                 </Text>
@@ -135,13 +141,13 @@ export function SummaryServers({ place }: { place: Place }) {
 
     return (
         <SummaryGroup
-            title="Commands and links"
+            title={m.desktop_conversation_commands_and_links()}
             summary={
                 // Where the entries are written: the launch file, opened to be edited. A link in the heading, quiet as the "Show all commits" row is, and as bright when it is pointed at.
                 <Button
                     variant="inline"
                     color="secondary"
-                    aria-label="Configure commands and links"
+                    aria-label={m.desktop_conversation_configure_commands_and_links()}
                     onPress={() => void actions.addServer(EDIT_LAUNCH_FILE_FAILURE)}
                 >
                     Configure

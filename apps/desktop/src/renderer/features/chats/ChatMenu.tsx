@@ -1,5 +1,6 @@
 import { Menu, MenuItem, MenuSeparator } from '@clowdy/components/List';
 import { PopoverScroll } from '@clowdy/components/Popover';
+import * as m from '@clowdy/i18n/messages';
 import { Archive, ArrowDown, ArrowUp, EditPen, NewChat, Split, Trash } from '@clowdy/icons/14';
 
 export interface ChatMenuProps {
@@ -35,7 +36,7 @@ export function ChatMenu({
     return (
         <PopoverScroll>
             <Menu
-                aria-label="Chat actions"
+                aria-label={m.desktop_conversation_chat_actions()}
                 size="sm"
                 onAction={key => {
                     onClose();

@@ -1,3 +1,4 @@
+import * as m from '@clowdy/i18n/messages';
 import { errorMessage } from '@clowdy/lib';
 import { makeAutoObservable, observable, runInAction } from 'mobx';
 
@@ -142,10 +143,10 @@ export class CommitDraft {
 
     /** Why Generate is not offered right now, for its tooltip; nothing when it is. */
     get generateBlock(): string | undefined {
-        if (this.noneTicked) return 'Tick a file first';
+        if (this.noneTicked) return m.desktop_workspace_tick_a_file_first_text();
 
         return this.message.trim() !== '' && this.message !== this.generated
-            ? 'Clear the message to have one written'
+            ? m.desktop_workspace_clear_the_message_to_have_one_written_text()
             : undefined;
     }
 
@@ -197,12 +198,15 @@ export class CommitDraft {
      */
     get commitReason(): string | undefined {
         if (this.busy !== undefined) return undefined;
-        if (this.model.facts.switching) return 'The branch is being changed';
-        if (this.rebasing) return 'Continue or abort the rebase first';
+        if (this.model.facts.switching) return m.desktop_workspace_the_branch_is_being_changed_text();
+        if (this.rebasing) return m.desktop_workspace_continue_or_abort_the_rebase_first_text();
 
-        if ((this.merging?.conflicts ?? 0) > 0) return 'Resolve the conflicts first';
+        if ((this.merging?.conflicts ?? 0) > 0) return m.desktop_workspace_resolve_the_conflicts_first_text();
 
-        if (this.concluding) return this.message.trim() === '' ? 'A commit summary is required to commit' : undefined;
+        if (this.concluding)
+            return this.message.trim() === ''
+                ? m.desktop_workspace_a_commit_summary_is_required_to_commit_text()
+                : undefined;
 
         return commitBlock(this.message, this.ticked.length);
     }

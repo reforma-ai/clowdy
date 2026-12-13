@@ -3,6 +3,7 @@ import { Chip } from '@clowdy/components/Chip';
 import { GridList, GridListItem } from '@clowdy/components/List';
 import { Spinner } from '@clowdy/components/Spinner';
 import { Text } from '@clowdy/components/Text';
+import * as m from '@clowdy/i18n/messages';
 import { Box, CodeBraces, Commit, Page, Terminal, Tool } from '@clowdy/icons/14';
 import { type ComponentType, type ReactNode, type SVGProps, useEffect, useState } from 'react';
 
@@ -65,8 +66,8 @@ export function TaskChats({ rows, onOpen }: { rows: readonly TaskChatRow[]; onOp
     if (rows.length === 0) return null;
 
     return (
-        <Section title="Chats" count={rows.length}>
-            <GridList aria-label="Task chats" className={styles.rows}>
+        <Section title={m.desktop_workspace_chats()} count={rows.length}>
+            <GridList aria-label={m.desktop_workspace_task_chats()} className={styles.rows}>
                 {rows.map(({ chat, run, depth }) => (
                     <GridListItem
                         key={chat.id}
@@ -83,7 +84,7 @@ export function TaskChats({ rows, onOpen }: { rows: readonly TaskChatRow[]; onOp
                                     tone="neutral"
                                     shape="pill"
                                     icon={<StatusDot tone="neutral" />}
-                                    title="Created this task"
+                                    title={m.desktop_workspace_created_this_task()}
                                 >
                                     Created
                                 </Chip>
@@ -141,14 +142,14 @@ export function Results({
     if (state.status === 'ready' && rows.length === 0 && !expectChecks) return null;
 
     return (
-        <Section title="Results" count={rows.length}>
-            {state.status === 'loading' && <Spinner size="sm" aria-label="Loading results" />}
+        <Section title={m.desktop_workspace_results()} count={rows.length}>
+            {state.status === 'loading' && <Spinner size="sm" aria-label={m.desktop_workspace_loading_results()} />}
             {state.status === 'failed' && <InlineRetry message="Results did not load" onRetry={retry} />}
             {state.status === 'ready' && rows.length === 0 && (
-                <None>Nothing yet. Changes and checks show up here.</None>
+                <None>{m.desktop_workspace_nothing_yet_changes_and_checks_show_up_here()}</None>
             )}
             {rows.length > 0 && (
-                <GridList aria-label="Task results" className={styles.rows}>
+                <GridList aria-label={m.desktop_workspace_task_results()} className={styles.rows}>
                     {rows.map(row => (
                         <GridListItem
                             key={row.id}
@@ -187,7 +188,7 @@ export function LatestActivity({ activity }: { activity: readonly Activity[] }) 
     if (activity.length === 0) return null;
 
     return (
-        <Section title="Activity">
+        <Section title={m.desktop_workspace_activity()}>
             <div className={styles.events}>
                 {activity.map(event => (
                     <div

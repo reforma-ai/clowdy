@@ -1,3 +1,5 @@
+import * as m from '@clowdy/i18n/messages';
+
 import type { ScopedCommand } from '../hotkeys';
 
 /** What the find bar does for the three commands. */
@@ -17,7 +19,7 @@ export function findCommands({ open, next, previous }: FindActions): ScopedComma
     return [
         {
             id: 'find.open',
-            title: 'Find',
+            title: m.desktop_settings_command_find(),
             group: 'General',
             keys: '$mod+f',
             inInputs: true,
@@ -26,7 +28,7 @@ export function findCommands({ open, next, previous }: FindActions): ScopedComma
         },
         {
             id: 'find.next',
-            title: 'Find next',
+            title: m.desktop_settings_command_find_next(),
             group: 'General',
             keys: '$mod+g',
             inInputs: true,
@@ -36,7 +38,7 @@ export function findCommands({ open, next, previous }: FindActions): ScopedComma
         },
         {
             id: 'find.previous',
-            title: 'Find previous',
+            title: m.desktop_settings_command_find_prev(),
             group: 'General',
             keys: '$mod+Shift+g',
             inInputs: true,

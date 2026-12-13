@@ -1,4 +1,5 @@
 import { type ToastContent, toast } from '@clowdy/components/Toast';
+import * as m from '@clowdy/i18n/messages';
 
 import { type UndoEntry, type UndoStack, undoStack } from '../../hotkeys/undo';
 import { sendEach } from './commands';
@@ -266,7 +267,15 @@ function offerUndo(stack: UndoStack, entry: UndoEntry, shortcutHint?: string): s
         type: 'info',
         ...(shortcutHint
             ? { title: entry.label, message: shortcutHint }
-            : { message: entry.label, action: { label: 'Undo', onPress: () => void stack.undoEntry(entry) } }),
+            : {
+                  message: entry.label,
+                  action: {
+                      get label() {
+                          return m.desktop_conversation_undo();
+                      },
+                      onPress: () => void stack.undoEntry(entry),
+                  },
+              }),
         timeout: UNDO_TOAST_MS,
     });
 }

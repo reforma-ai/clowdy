@@ -1,4 +1,5 @@
 import { toast } from '@clowdy/components/Toast';
+import * as m from '@clowdy/i18n/messages';
 
 import { type UndoStack, undoStack } from '../../hotkeys/undo';
 import { archiveReply, archiveWording, cancelDialog, openWork } from './archiveRules';
@@ -56,7 +57,12 @@ async function unarchive(
     }
 
     if (isWhole && isRestored) showUndone(label);
-    else if (isWhole) toast.error({ message: 'Already restored, so there is nothing to undo' });
+    else if (isWhole)
+        toast.error({
+            get message() {
+                return m.desktop_workspace_already_restored_so_there_is_nothing_to_undo_text();
+            },
+        });
 
     return isRestored;
 }

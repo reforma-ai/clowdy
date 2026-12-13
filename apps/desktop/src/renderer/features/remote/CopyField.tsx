@@ -1,5 +1,6 @@
 import { CopyButton } from '@clowdy/components/CopyButton';
 import { Text } from '@clowdy/components/Text';
+import * as m from '@clowdy/i18n/messages';
 
 import styles from './CopyField.module.css';
 
@@ -22,8 +23,8 @@ export function CopyField({ value, label }: CopyFieldProps) {
                 variant="filling"
                 color="secondary"
                 size="sm"
-                aria-label={`Copy ${label.toLowerCase()}`}
-                tooltip={`Copy ${label.toLowerCase()}`}
+                aria-label={m.desktop_connections_copy_v0({ v0: label.toLowerCase() })}
+                tooltip={m.desktop_connections_copy_v0({ v0: label.toLowerCase() })}
             />
         </div>
     );

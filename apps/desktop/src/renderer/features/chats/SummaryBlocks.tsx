@@ -4,6 +4,7 @@ import { openConfirmModal } from '@clowdy/components/modals';
 import { Meter } from '@clowdy/components/ProgressBar';
 import { Text } from '@clowdy/components/Text';
 import { Tooltip } from '@clowdy/components/Tooltip';
+import * as m from '@clowdy/i18n/messages';
 import { Collapse, MergeInto } from '@clowdy/icons/14';
 
 import { usePlaceTransport } from '../../daemon/usePlaceTransport';
@@ -39,7 +40,7 @@ export function SummaryContext({ chat, run }: { chat: Chat; run: Run | undefined
 
     return (
         <SummaryGroup
-            title="Context usage"
+            title={m.desktop_conversation_context_usage()}
             summary={
                 <Button
                     size="xs"
@@ -47,7 +48,7 @@ export function SummaryContext({ chat, run }: { chat: Chat; run: Run | undefined
                     color="secondary"
                     iconOnly
                     className={styles.compact}
-                    aria-label="Compact context"
+                    aria-label={m.desktop_conversation_compact_context()}
                     tooltip={compacts.hint}
                     isDisabled={!compacts.available || compacts.queued}
                     isPending={isPending}
@@ -72,7 +73,7 @@ export function SummaryContext({ chat, run }: { chat: Chat; run: Run | undefined
                     <div className={styles.context}>
                         <Meter
                             className={styles.meter}
-                            aria-label="Context used"
+                            aria-label={m.desktop_conversation_context_used()}
                             value={fill.percent}
                             valueLabel={fill.label}
                             tone={fill.tone === 'normal' ? 'primary' : fill.tone}
@@ -145,7 +146,9 @@ export function SummaryPullRequests({ git }: { git: SummaryGit }) {
                         return;
                     }
                     openConfirmModal({
-                        title: 'GitHub repository access',
+                        get title() {
+                            return m.desktop_conversation_github_repository_access();
+                        },
                         message: (
                             <GitHubRepositoryAccess
                                 transport={transport}

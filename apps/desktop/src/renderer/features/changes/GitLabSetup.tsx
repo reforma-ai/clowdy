@@ -1,6 +1,7 @@
 import { Button } from '@clowdy/components/Button';
 import { Card } from '@clowdy/components/Card';
 import { Text } from '@clowdy/components/Text';
+import * as m from '@clowdy/i18n/messages';
 import { reaction } from 'mobx';
 import { useEffect, useId } from 'react';
 
@@ -20,9 +21,11 @@ const readiness = (setup: GitLabSetupState | undefined): string | undefined =>
 
 /** What the note says is missing: the GitLab CLI, or a login on the repository's host. */
 export function gitLabSetupStatus(facts: Pick<PlaceFacts, 'access' | 'repo'>): string {
-    if (facts.access === 'no_gh') return 'GitLab CLI is not installed';
+    if (facts.access === 'no_gh') return m.desktop_workspace_gitlab_cli_is_not_installed();
 
-    return facts.repo ? `Not signed in to ${gitLabHostName(facts.repo.host)}` : 'GitLab CLI is not signed in';
+    return facts.repo
+        ? `Not signed in to ${gitLabHostName(facts.repo.host)}`
+        : m.desktop_workspace_gitlab_cli_is_not_signed_in();
 }
 
 /**
@@ -62,7 +65,7 @@ export function GitLabSetup({ facts }: { facts: PlaceFacts }) {
             gap="sm"
             align="start"
             role="group"
-            aria-label="GitLab CLI setup"
+            aria-label={m.desktop_workspace_gitlab_cli_setup()}
         >
             <Text id={statusId} variant="xs" color="secondary" role="status">
                 {gitLabSetupStatus(facts)}

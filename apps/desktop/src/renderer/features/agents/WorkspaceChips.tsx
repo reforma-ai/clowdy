@@ -3,6 +3,7 @@ import { Menu, MenuItem, MenuSection, MenuSeparator, MenuTrigger } from '@clowdy
 import { Popover, PopoverScroll } from '@clowdy/components/Popover';
 import { Text } from '@clowdy/components/Text';
 import { Tooltip } from '@clowdy/components/Tooltip';
+import * as m from '@clowdy/i18n/messages';
 import { ChevronRight } from '@clowdy/icons/8';
 import { GitFolder, Settings, WorktreeFolder } from '@clowdy/icons/14';
 import { capitalize } from '@clowdy/lib';
@@ -51,7 +52,7 @@ function WorkspaceLabel({ worktree, branch }: { worktree: string; branch?: strin
                 aria-label={`Where it runs: Worktree${branch ? `, branch ${branch}` : ''}`}
             >
                 <WorktreeFolder aria-hidden="true" />
-                <Text truncate>{branch ?? 'Worktree'}</Text>
+                <Text truncate>{branch ?? m.desktop_conversation_worktree()}</Text>
             </div>
         </Tooltip>
     );
@@ -81,22 +82,30 @@ function usersLine(chats: readonly Chat[]): string {
  * default one marked. On a detached HEAD the default is the commit, which is no branch of the list, and is listed first.
  */
 function baseOptions(git: Repository, defaultBase: string | undefined): PickerOption[] {
-    const options: PickerOption[] = git.branches.map(branch => ({
+    const options: (PickerOption & { remote: boolean })[] = git.branches.map(branch => ({
         id: branch.name,
         label: branch.name,
-        description: branch.name === defaultBase ? 'Default' : undefined,
-        group: branch.remote ? 'Remote' : 'Local',
+        description: branch.name === defaultBase ? m.desktop_conversation_default() : undefined,
+        remote: branch.remote,
     }));
 
     if (defaultBase !== undefined && !options.some(option => option.id === defaultBase))
-        options.unshift({ id: defaultBase, label: defaultBase, description: 'Default', group: 'Local' });
+        options.unshift({
+            id: defaultBase,
+            label: defaultBase,
+            description: m.desktop_conversation_default(),
+            remote: false,
+        });
 
-    const local = options.filter(option => option.group === 'Local');
-    const remote = options.filter(option => option.group === 'Remote');
+    const local = options.filter(option => !option.remote);
+    const remote = options.filter(option => option.remote);
 
     return local.length > 0 && remote.length > 0
-        ? [...local, ...remote]
-        : options.map(({ group: _group, ...option }) => option);
+        ? [...local, ...remote].map(({ remote: isRemote, ...option }) => ({
+              ...option,
+              group: isRemote ? m.desktop_conversation_remote() : m.desktop_conversation_local(),
+          }))
+        : options.map(({ remote: _remote, ...option }) => option);
 }
 
 /** The key of the row of a worktree in the menu: its path, which no other row's key is. */
@@ -329,16 +338,18 @@ function WorkspaceChip({
     const trigger =
         choice?.mode === 'new'
             ? {
-                  label: 'Worktree',
+                  get label() {
+                      return m.desktop_conversation_worktree();
+                  },
                   trail: base === undefined ? undefined : `from ${base}`,
                   ariaLabel: `Where it runs: New worktree${base === undefined ? '' : ` from ${base}`}`,
               }
             : choice?.mode === 'existing'
               ? {
-                    label: chosen ? worktreeLabel(chosen) : 'Worktree',
+                    label: chosen ? worktreeLabel(chosen) : m.desktop_conversation_worktree(),
                     ariaLabel: chosen
                         ? `Where it runs: Worktree, ${chosen.branch ? `branch ${chosen.branch}` : worktreeLabel(chosen).toLowerCase()}`
-                        : 'Where it runs: Worktree',
+                        : m.desktop_conversation_where_it_runs_worktree(),
                     tooltip: placeTooltip?.(
                         true,
                         undefined,
@@ -357,7 +368,7 @@ function WorkspaceChip({
                       missing: why !== undefined,
                   }
                 : {
-                      label: branch ?? (loading ? '' : 'Main worktree'),
+                      label: branch ?? (loading ? '' : m.desktop_conversation_main_worktree()),
                       ariaLabel: `Where it runs: Main worktree${branch ? `, ${branchWords(branch, folderHead?.detached ?? git.detached === true)}` : ''}`,
                       tooltip: placeTooltip?.(false, undefined, folderHead?.detached ?? git.detached),
                   };
@@ -410,7 +421,7 @@ function WorkspaceChip({
                         {/* The menu has no key handler of its own to give, so the arrow is read on the way up from the focused row; the box itself takes no room. */}
                         <div className={styles.keys} onKeyDown={onKeyDown}>
                             <Menu
-                                aria-label="Where the chat works"
+                                aria-label={m.desktop_conversation_where_the_chat_works()}
                                 size="sm"
                                 selectionMode="single"
                                 selectedKeys={[selected]}
@@ -459,7 +470,7 @@ function WorkspaceChip({
                                     stacked
                                     icon={<GitFolder aria-hidden="true" />}
                                     text="Main worktree"
-                                    description="Use the space folder"
+                                    description={m.desktop_conversation_use_the_space_folder()}
                                     endAffix={
                                         shown ? (
                                             main && canMakeOne ? (
@@ -487,7 +498,9 @@ function WorkspaceChip({
                                     text="New worktree"
                                     stacked
                                     description={
-                                        canMakeOne ? 'Use a new folder and branch' : 'The repository has no commit yet'
+                                        canMakeOne
+                                            ? m.desktop_conversation_use_a_new_folder_and_branch()
+                                            : m.desktop_conversation_the_repository_has_no_commit_yet()
                                     }
                                     isDisabled={!canMakeOne}
                                     endAffix={
@@ -504,7 +517,10 @@ function WorkspaceChip({
                                 {orderedWorktrees.map(worktreeItem)}
                                 {loading && <MenuItem id="loading" text="Loading available worktrees…" isDisabled />}
                                 <MenuSeparator />
-                                <MenuSection aria-label="Worktrees of the space" selectionMode="none">
+                                <MenuSection
+                                    aria-label={m.desktop_conversation_worktrees_of_the_space()}
+                                    selectionMode="none"
+                                >
                                     <MenuItem
                                         id={MANAGE_KEY}
                                         shouldCloseOnSelect
@@ -552,8 +568,8 @@ function WorkspaceChip({
                                     placement="right top"
                                     options={baseOptions(git, defaultBase)}
                                     selectedIds={base === undefined ? [] : [base]}
-                                    aria-label="Branches"
-                                    placeholder="Search branches"
+                                    aria-label={m.desktop_conversation_branches()}
+                                    placeholder={m.desktop_conversation_search_branches()}
                                     onPick={picked => {
                                         onChoose({ mode: 'new', base: picked });
                                         setIsMenuOpen(false);
@@ -717,7 +733,8 @@ export function WorkspaceChips({
 
     const why = whyUnread(repository);
 
-    if (folders.length > 1 && !why) return <span className={styles.label}>Not a repository</span>;
+    if (folders.length > 1 && !why)
+        return <span className={styles.label}>{m.desktop_conversation_not_a_repository()}</span>;
 
     if (!why) return null;
 
@@ -731,7 +748,7 @@ export function WorkspaceChips({
             isDisabled
             disabledReason={why}
             tooltipPlacement="bottom"
-            aria-label="Where it runs: Git unavailable"
+            aria-label={m.desktop_conversation_where_it_runs_git_unavailable()}
         >
             Git unavailable
         </Button>

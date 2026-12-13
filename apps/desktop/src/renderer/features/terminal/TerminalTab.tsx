@@ -5,6 +5,7 @@ import { Show } from '@clowdy/components/Show';
 import { Tab, TabStrip } from '@clowdy/components/TabStrip';
 import { Text } from '@clowdy/components/Text';
 import { toast } from '@clowdy/components/Toast';
+import * as m from '@clowdy/i18n/messages';
 import { Terminal } from '@clowdy/icons/14';
 import { Plus } from '@clowdy/icons/16';
 import { observer } from 'mobx-react-lite';
@@ -92,7 +93,7 @@ export function TerminalShell({ session, onEmptied }: { session: TerminalSession
                             )
                         }
                     >
-                        New terminal
+                        {m.desktop_workspace_new_terminal()}
                     </Button>
                 </div>
             </Show>
@@ -121,7 +122,7 @@ function TerminalBar({
 
     return (
         <TabStrip
-            aria-label="Terminals"
+            aria-label={m.desktop_workspace_terminals()}
             end={
                 <div className={styles.close}>
                     <TerminalCommandsButton place={place} />
@@ -135,9 +136,9 @@ function TerminalBar({
                     variant="filling"
                     color="secondary"
                     iconOnly
-                    tooltip="New terminal"
+                    tooltip={m.desktop_workspace_new_terminal()}
                     tooltipPlacement="bottom"
-                    aria-label="New terminal"
+                    aria-label={m.desktop_workspace_new_terminal()}
                     onPress={() => void store.start(projectId, folderId, undefined, workspaceId)}
                 >
                     <Plus aria-hidden="true" />
@@ -207,7 +208,10 @@ const ReadyTerminalTab = observer(function ReadyTerminalTab() {
             .then(session => {
                 if (!current || session) return;
 
-                toast.error({ title: 'Couldn’t start a terminal', message: store.error || undefined });
+                toast.error({
+                    title: m.desktop_workspace_couldn_t_start_a_terminal(),
+                    message: store.error || undefined,
+                });
                 ui.closeSidePanel();
             });
 

@@ -1,6 +1,7 @@
 import { Button } from '@clowdy/components/Button';
 import { Input } from '@clowdy/components/Input';
 import { Text } from '@clowdy/components/Text';
+import * as m from '@clowdy/i18n/messages';
 import { ChevronDown, ChevronUp, Close } from '@clowdy/icons/14';
 import { type KeyboardEvent, useLayoutEffect, useRef, useState } from 'react';
 
@@ -18,9 +19,9 @@ interface BrowserFindBarProps {
 /** `No matches` when the page has none, otherwise `2 of 14`. Nothing while there is no text. */
 function matchLabel(text: string, { ordinal, matches }: BrowserFindState): string | null {
     if (text === '') return null;
-    if (matches === 0) return 'No matches';
+    if (matches === 0) return m.common_no_matches();
 
-    return `${ordinal} of ${matches}`;
+    return m.desktop_connections__v0_of_v1({ v0: ordinal, v1: matches });
 }
 
 /**
@@ -55,14 +56,14 @@ export function BrowserFindBar({ find, onFind, onClose }: BrowserFindBarProps) {
     const label = matchLabel(text, find);
 
     return (
-        <div className={styles.bar} role="search" aria-label="Find in page">
+        <div className={styles.bar} role="search" aria-label={m.desktop_settings_copy_find_in_page()}>
             <Input
                 className={styles.field}
                 variant="transparent"
                 type="text"
                 size="sm"
-                aria-label="Find in page"
-                placeholder="Find in page"
+                aria-label={m.desktop_settings_copy_find_in_page()}
+                placeholder={m.desktop_settings_copy_find_in_page()}
                 value={text}
                 inputRef={field}
                 onChange={(value: string) => {
@@ -79,8 +80,8 @@ export function BrowserFindBar({ find, onFind, onClose }: BrowserFindBarProps) {
                     variant="filling"
                     size="xs"
                     iconOnly
-                    aria-label="Previous match"
-                    tooltip="Previous match"
+                    aria-label={m.desktop_settings_copy_previous_match()}
+                    tooltip={m.desktop_settings_copy_previous_match()}
                     tooltipPlacement="bottom"
                     preventFocusOnPress
                     onPress={() => step(false)}
@@ -91,8 +92,8 @@ export function BrowserFindBar({ find, onFind, onClose }: BrowserFindBarProps) {
                     variant="filling"
                     size="xs"
                     iconOnly
-                    aria-label="Next match"
-                    tooltip="Next match"
+                    aria-label={m.desktop_settings_copy_next_match()}
+                    tooltip={m.desktop_settings_copy_next_match()}
                     tooltipPlacement="bottom"
                     preventFocusOnPress
                     onPress={() => step(true)}
@@ -103,8 +104,8 @@ export function BrowserFindBar({ find, onFind, onClose }: BrowserFindBarProps) {
                     variant="filling"
                     size="xs"
                     iconOnly
-                    aria-label="Close find"
-                    tooltip="Close"
+                    aria-label={m.desktop_settings_copy_close_find()}
+                    tooltip={m.common_close()}
                     tooltipPlacement="bottom"
                     preventFocusOnPress
                     onPress={onClose}

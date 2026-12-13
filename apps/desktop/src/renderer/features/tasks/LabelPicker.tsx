@@ -1,5 +1,6 @@
 import { RowActionButton, RowControls } from '@clowdy/components/List';
 import { Popover } from '@clowdy/components/Popover';
+import * as m from '@clowdy/i18n/messages';
 import { Edit, Plus } from '@clowdy/icons/14';
 import { useMemo, useState } from 'react';
 
@@ -118,7 +119,7 @@ export function LabelPicker({ anchor, labelIds, onChange, onClose, canAdminister
                         options={options}
                         selectedIds={labelIds}
                         empty={canAdminister ? 'Type a name to create a label' : 'No labels found'}
-                        aria-label="Labels"
+                        aria-label={m.desktop_workspace_labels()}
                         placeholder={canAdminister ? 'Find or create a label…' : 'Find a label…'}
                         onQueryChange={value => {
                             setQuery(value);

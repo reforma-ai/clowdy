@@ -3,6 +3,7 @@ import { Checkbox } from '@clowdy/components/Checkbox';
 import { openConfirmModal } from '@clowdy/components/modals';
 import { Show } from '@clowdy/components/Show';
 import { Text } from '@clowdy/components/Text';
+import * as m from '@clowdy/i18n/messages';
 import { useEffect, useState } from 'react';
 
 import { perform } from './commands';
@@ -104,7 +105,7 @@ export function deleteChat(root: RootStore, chat: Chat, hasRuns: boolean, thread
     openConfirmModal({
         title: `Delete “${chat.title}”?`,
         message: <DeleteChatMessage root={root} chat={chat} text={deleteMessage(threadCount)} choice={choice} />,
-        confirmLabel: 'Delete chat',
+        confirmLabel: m.desktop_conversation_delete_chat(),
         destructive: true,
         onConfirm: async () => {
             const result = await root.command({

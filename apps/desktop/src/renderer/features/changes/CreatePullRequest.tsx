@@ -4,6 +4,7 @@ import { Spinner } from '@clowdy/components/Spinner';
 import { SplitButton } from '@clowdy/components/SplitButton';
 import { Text } from '@clowdy/components/Text';
 import { toast } from '@clowdy/components/Toast';
+import * as m from '@clowdy/i18n/messages';
 import { ArrowUpRight } from '@clowdy/icons/14';
 import { Github, Gitlab } from '@clowdy/icons/logo';
 import { errorMessage } from '@clowdy/lib';
@@ -264,8 +265,8 @@ export function CreatePullRequest({ facts }: { facts: PlaceFacts }) {
                     size="sm"
                     className={styles.button}
                     isDisabled={disabled}
-                    aria-label="Create merge request"
-                    tooltip="Open GitLab to create a merge request"
+                    aria-label={m.desktop_workspace_create_merge_request()}
+                    tooltip={m.desktop_workspace_open_gitlab_to_create_a_merge_request()}
                     tooltipPlacement="bottom"
                     isPending={facts.creatingPullRequest}
                     onPress={() => void execute('gitlab', gitLabLink)}
@@ -273,9 +274,9 @@ export function CreatePullRequest({ facts }: { facts: PlaceFacts }) {
                     <Text truncate>
                         {facts.creatingPullRequest
                             ? phase === 'push'
-                                ? 'Pushing origin'
-                                : 'Opening GitLab'
-                            : 'Create merge request'}
+                                ? m.desktop_workspace_pushing_origin()
+                                : m.desktop_workspace_opening_gitlab()
+                            : m.desktop_workspace_create_merge_request()}
                     </Text>
                     {!facts.creatingPullRequest && <ArrowUpRight aria-hidden="true" />}
                 </Button>
@@ -309,7 +310,7 @@ export function CreatePullRequest({ facts }: { facts: PlaceFacts }) {
             <Text truncate>
                 {facts.creatingPullRequest
                     ? phase === 'push'
-                        ? 'Pushing origin'
+                        ? m.desktop_workspace_pushing_origin()
                         : `Opening ${words.site}`
                     : `Create ${words.short} on ${words.site}`}
             </Text>
@@ -341,9 +342,9 @@ export function CreatePullRequest({ facts }: { facts: PlaceFacts }) {
     const generating = !!creation.request;
     const label = facts.creatingPullRequest
         ? creation.stopping
-            ? 'Stopping'
+            ? m.desktop_workspace_stopping()
             : phase === 'push'
-              ? 'Pushing origin'
+              ? m.desktop_workspace_pushing_origin()
               : generating
                 ? `Creating ${words.short}`
                 : `Opening ${words.site}`

@@ -1,3 +1,4 @@
+import * as m from '@clowdy/i18n/messages';
 import { commitScope, GIT_COMMIT_SCOPE_PREFIX, turnScopeTrees } from '@clowdy/protocol';
 
 import { formatMessageTime } from '../../shared/time';

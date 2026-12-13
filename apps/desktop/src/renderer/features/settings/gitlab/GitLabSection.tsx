@@ -7,6 +7,7 @@ import { useModalContext } from '@clowdy/components/Modal';
 import { DialogLayout, openFormDialog } from '@clowdy/components/modals';
 import { SettingsLayout } from '@clowdy/components/SettingsLayout';
 import { Text } from '@clowdy/components/Text';
+import * as m from '@clowdy/i18n/messages';
 import { AttentionCircle, Plus, Trash } from '@clowdy/icons/14';
 import { gitLabHostOf } from '@clowdy/protocol';
 import { observer } from 'mobx-react-lite';
@@ -185,7 +186,7 @@ function CancelSignIn({ commands }: { commands: GitLabCommands }) {
             isPending={commands.pending.has('cancelSignIn')}
             onPress={() => void commands.cancelSignIn()}
         >
-            Cancel
+            {m.common_cancel()}
         </Button>
     );
 }
@@ -285,8 +286,8 @@ function AddHostForm({ addHost }: Pick<GitLabCommands, 'addHost'>) {
 
     return (
         <DialogLayout
-            title="Add GitLab host"
-            description="Add the hostname of your GitLab server, or paste its address"
+            title={m.desktop_settings_extra_add_gitlab_host()}
+            description={m.desktop_settings_extra_add_the_hostname_of_your_gitlab_server_or_paste_its_address()}
             onSubmit={() => void add()}
             actions={
                 <Button type="submit" color="contrast" isDisabled={text.trim() === ''} isPending={adding}>
@@ -295,11 +296,11 @@ function AddHostForm({ addHost }: Pick<GitLabCommands, 'addHost'>) {
             }
         >
             <FormField layout="vertical" isInvalid={Boolean(problem)}>
-                <FormField.Label>GitLab hostname</FormField.Label>
+                <FormField.Label>{m.desktop_settings_extra_gitlab_hostname()}</FormField.Label>
                 <Input
                     type="text"
                     variant="bordered"
-                    aria-label="GitLab hostname"
+                    aria-label={m.desktop_settings_extra_gitlab_hostname()}
                     placeholder="gitlab.example.com"
                     isDisabled={adding}
                     value={text}

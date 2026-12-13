@@ -1,6 +1,7 @@
 import { toast } from '@clowdy/components/Toast';
 import { useCallback, useEffect, useRef, useState } from 'react';
 
+import { displayError } from '../../../shared/i18nDaemon';
 import { useRootStore } from '../../../stores';
 import { terminalsStoreOf } from '../../terminal/useTerminalsStore';
 
@@ -61,7 +62,7 @@ export function useAgentCommands(agentId: string) {
                 await root.refreshAgents();
                 if (root.disposed) return false;
                 await settle?.();
-            } else toast.error({ message: result.error.message });
+            } else toast.error({ message: displayError(result.error) });
 
             setPending(keys => {
                 const rest = new Set(keys);

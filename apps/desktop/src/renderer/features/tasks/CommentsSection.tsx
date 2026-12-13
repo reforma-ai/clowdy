@@ -1,4 +1,5 @@
 import { PanelLoadingState } from '@clowdy/components/Panel';
+import * as m from '@clowdy/i18n/messages';
 import { useLayoutEffect, useRef, useState } from 'react';
 
 import { useRunLabel } from '../../shared';
@@ -69,7 +70,7 @@ export function CommentsSection({ taskId, onOpenRun, onOpenTask, isReadOnly = fa
         // A Space of a backend knows who wrote a comment: a member by name, the connection's own member as You, an agent with its machine.
         if (project.source) return project.source.authorLabel(commentId);
 
-        if (author.kind === 'user') return 'You';
+        if (author.kind === 'user') return m.desktop_conversation_you();
 
         if (author.kind === 'provider') return author.provider;
 
@@ -100,12 +101,14 @@ export function CommentsSection({ taskId, onOpenRun, onOpenTask, isReadOnly = fa
         void (await sendCommand(root, { type: 'task.comment.delete', taskId, commentId: comment.id }, project));
 
     return (
-        <Section title="Comments" count={state.status === 'ready' ? state.total : undefined}>
-            {state.status === 'loading' && <PanelLoadingState label="Loading comments…" />}
+        <Section title={m.desktop_workspace_comments()} count={state.status === 'ready' ? state.total : undefined}>
+            {state.status === 'loading' && <PanelLoadingState label={m.desktop_workspace_loading_comments()} />}
 
             {state.status === 'failed' && <InlineRetry message="Comments did not load" onRetry={retry} />}
 
-            {state.status === 'ready' && state.comments.length === 0 && <None>No comments yet</None>}
+            {state.status === 'ready' && state.comments.length === 0 && (
+                <None>{m.desktop_workspace_no_comments_yet()}</None>
+            )}
 
             {state.status === 'ready' && state.comments.length > 0 && (
                 <StreamLinksContext value={links}>
@@ -140,7 +143,7 @@ export function CommentsSection({ taskId, onOpenRun, onOpenTask, isReadOnly = fa
                 <div ref={composer}>
                     <CommentEditor
                         key={taskId}
-                        aria-label="Write a comment"
+                        aria-label={m.desktop_workspace_write_a_comment()}
                         submitLabel="Send"
                         draft={ui.commentDraft(taskId)}
                         onDraftChange={text => ui.setCommentDraft(taskId, text)}

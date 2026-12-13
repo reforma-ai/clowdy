@@ -1,3 +1,5 @@
+import * as m from '@clowdy/i18n/messages';
+
 import { browserStorage, type KeyValueStorage, readStored, writeStored } from '../../stores/storage';
 import { NO_ACCESS } from '../backends/backendsStore';
 
@@ -100,7 +102,7 @@ export function teamRefusalWords(
             ? `Your team can't create pull requests in ${repository}`
             : `Your team has no ${operation} access to ${repository}`;
     }
-    if (status === 0) return "Can't reach the backend";
+    if (status === 0) return m.desktop_connections_can_t_reach_the_backend();
     return message || 'The team GitHub App could not do it';
 }
 

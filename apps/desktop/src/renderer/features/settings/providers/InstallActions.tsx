@@ -2,6 +2,7 @@ import { Button } from '@clowdy/components/Button';
 import { Menu, MenuItem } from '@clowdy/components/List';
 import { Spinner } from '@clowdy/components/Spinner';
 import { SplitButton } from '@clowdy/components/SplitButton';
+import * as m from '@clowdy/i18n/messages';
 
 export interface InstallActionsProps {
     /** The daemon has an installer for it here: Install runs it, with no question (the press is the consent). */
@@ -64,7 +65,7 @@ export function InstallActions({
                 menuLabel="More installation actions"
                 menuIcon={isChecking ? <Spinner size="inherit" aria-hidden="true" /> : undefined}
                 menu={
-                    <Menu aria-label="Installation actions" size="sm">
+                    <Menu aria-label={m.desktop_settings_copy_installation_actions()} size="sm">
                         {canInstallGlobally && <MenuItem text="Install globally" onAction={onInstallGlobally} />}
                         {installGuide && (
                             <MenuItem

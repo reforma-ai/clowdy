@@ -3,6 +3,7 @@ import { Select } from '@clowdy/components/Select';
 import { SettingsLayout } from '@clowdy/components/SettingsLayout';
 import { Switch } from '@clowdy/components/Switch';
 import { ToggleButtonGroup, ToggleButtonGroupItem } from '@clowdy/components/ToggleButtonGroup';
+import * as m from '@clowdy/i18n/messages';
 import { LAST_USED, type QueuedMessageMode } from '@clowdy/protocol';
 import { useEffect } from 'react';
 
@@ -32,8 +33,24 @@ import { SleepSettings } from './SleepSettings';
 const OTHER_KEY = hotkeys.platform === 'darwin' ? '⌘ Enter' : 'Ctrl+Enter';
 
 const CHOICES: ReadonlyArray<{ id: QueuedMessageMode; label: string; tip: string }> = [
-    { id: 'steer', label: 'Steer', tip: 'Steer sends your message as soon as the agent can receive it' },
-    { id: 'queue', label: 'Queue', tip: 'Waits until the agent finishes its current turn' },
+    {
+        id: 'steer',
+        get label() {
+            return m.desktop_settings_copy_steer();
+        },
+        get tip() {
+            return m.desktop_settings_copy_steer_sends_your_message_as_soon_as_the_agent_can_receive_it();
+        },
+    },
+    {
+        id: 'queue',
+        get label() {
+            return m.desktop_settings_copy_queue();
+        },
+        get tip() {
+            return m.desktop_settings_copy_waits_until_the_agent_finishes_its_current_turn();
+        },
+    },
 ];
 
 const BLOCKS: Record<SummaryBlock, { title: string; description: string }> = {
@@ -48,9 +65,24 @@ const BLOCKS: Record<SummaryBlock, { title: string; description: string }> = {
     tasks: { title: 'Show tasks', description: "Show the chat's tasks and their progress above the message box" },
 };
 const VISIBILITY: { id: BannerVisibility; label: string }[] = [
-    { id: 'when-info-closed', label: 'When Info is closed' },
-    { id: 'always', label: 'Always' },
-    { id: 'hidden', label: 'Hide' },
+    {
+        id: 'when-info-closed',
+        get label() {
+            return m.desktop_settings_copy_when_info_is_closed();
+        },
+    },
+    {
+        id: 'always',
+        get label() {
+            return m.desktop_settings_copy_always();
+        },
+    },
+    {
+        id: 'hidden',
+        get label() {
+            return m.desktop_settings_copy_hide();
+        },
+    },
 ];
 
 /**
@@ -64,16 +96,16 @@ export function ChatPage() {
         void root.refreshAgents();
     }, [root]);
     return (
-        <SettingsLayout.Page description="Choose how chats look and behave">
-            <SettingsLayout.Section title="Messages">
+        <SettingsLayout.Page description={m.desktop_settings_copy_choose_how_chats_look_and_behave()}>
+            <SettingsLayout.Section title={m.desktop_settings_copy_messages()}>
                 <SettingsLayout.Card divided>
                     <SharedAgentSwitch
                         id="promptSuggestions"
-                        title="Suggest next messages"
-                        description="Let supported agents suggest your next message in new sessions"
+                        title={m.desktop_settings_copy_suggest_next_messages()}
+                        description={m.desktop_settings_copy_let_supported_agents_suggest_your_next_message_in_new_sessions()}
                     />
                     <SettingsLayout.Row
-                        title="Send a message while the agent is working"
+                        title={m.desktop_settings_copy_send_a_message_while_the_agent_is_working()}
                         description={`Steer it into the current turn, or queue it for the next one. Press ${OTHER_KEY} to use the other option.`}
                     >
                         <ToggleButtonGroup
@@ -94,8 +126,8 @@ export function ChatPage() {
                     </SettingsLayout.Row>
 
                     <SettingsLayout.Row
-                        title="Swipe a message to reply"
-                        description="Swipe left over a message and let go to reply to it"
+                        title={m.desktop_settings_copy_swipe_a_message_to_reply()}
+                        description={m.desktop_settings_copy_swipe_left_over_a_message_and_let_go_to_reply_to_it()}
                     >
                         <Switch
                             size="sm"
@@ -104,8 +136,8 @@ export function ChatPage() {
                         />
                     </SettingsLayout.Row>
                     <SettingsLayout.Row
-                        title="Show recaps"
-                        description="Show short summaries and progress checklists below agent messages"
+                        title={m.desktop_settings_copy_show_recaps()}
+                        description={m.desktop_settings_copy_show_short_summaries_and_progress_checklists_below_agent_messages()}
                     >
                         <Switch
                             size="sm"
@@ -116,13 +148,13 @@ export function ChatPage() {
                 </SettingsLayout.Card>
             </SettingsLayout.Section>
 
-            <SettingsLayout.Section title="Permissions">
+            <SettingsLayout.Section title={m.desktop_settings_copy_permissions()}>
                 <SettingsLayout.Card>
                     {agents.length > 0 ? (
                         <PermissionsRow agents={providerAgents(agents)} isDisabled={status === 'loading'} />
                     ) : status === 'failed' ? (
                         <SettingsLayout.Row
-                            title="Agent permissions"
+                            title={m.desktop_settings_copy_agent_permissions()}
                             footer={
                                 <ReadFailed
                                     message={`The agents could not be loaded. ${error}`}
@@ -132,7 +164,7 @@ export function ChatPage() {
                         />
                     ) : (
                         <SettingsLayout.Row
-                            title="Agent permissions"
+                            title={m.desktop_settings_copy_agent_permissions()}
                             description={status === 'loading' ? 'Looking for agents…' : 'The daemon lists no agents'}
                         />
                     )}
@@ -149,7 +181,7 @@ export function ChatPage() {
                     <ChatTitlesRow agents={providerAgents(agents)} isDisabled={status === 'loading'} />
                 ) : status === 'failed' ? (
                     <SettingsLayout.Row
-                        title="Title provider"
+                        title={m.desktop_settings_copy_title_provider()}
                         footer={
                             <ReadFailed
                                 message={`The agents could not be loaded. ${error}`}
@@ -159,13 +191,13 @@ export function ChatPage() {
                     />
                 ) : (
                     <SettingsLayout.Row
-                        title="Title provider"
+                        title={m.desktop_settings_copy_title_provider()}
                         description={status === 'loading' ? 'Looking for agents…' : 'The daemon lists no agents'}
                     />
                 )}
             </NewChatChoices>
 
-            <SettingsLayout.Section title="Above the composer">
+            <SettingsLayout.Section title={m.desktop_settings_copy_above_the_composer()}>
                 <SettingsLayout.Card divided>
                     {SUMMARY_BLOCKS.map(block => (
                         <SettingsLayout.Row
@@ -190,7 +222,7 @@ export function ChatPage() {
                 </SettingsLayout.Card>
             </SettingsLayout.Section>
 
-            <SettingsLayout.Section title="Agents list">
+            <SettingsLayout.Section title={m.desktop_settings_copy_agents_list()}>
                 <SettingsLayout.Card divided>
                     {CHAT_LIST_OPTIONS.map(option => (
                         <SettingsLayout.Row key={option.id} title={option.title} description={option.description}>
@@ -199,7 +231,7 @@ export function ChatPage() {
                     ))}
                 </SettingsLayout.Card>
             </SettingsLayout.Section>
-            <SettingsLayout.Section title="Archived chats">
+            <SettingsLayout.Section title={m.desktop_settings_copy_archived_chats()}>
                 <SettingsLayout.Card>
                     <ArchiveRetentionRow />
                 </SettingsLayout.Card>

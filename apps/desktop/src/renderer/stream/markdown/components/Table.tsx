@@ -1,5 +1,6 @@
 import { Button } from '@clowdy/components/Button';
 import { Scrollable } from '@clowdy/components/Scrollable';
+import * as m from '@clowdy/i18n/messages';
 import { RowsWrap } from '@clowdy/icons/14';
 import { useState } from 'react';
 
@@ -17,8 +18,8 @@ export function StreamdownTable({ children }: ComponentPropsWithoutRef<'table'> 
                 variant="ghost"
                 color="secondary"
                 iconOnly
-                aria-label="Wrap text"
-                tooltip="Wrap text"
+                aria-label={m.desktop_conversation_wrap_text()}
+                tooltip={m.desktop_conversation_wrap_text()}
                 isPressed={wrap}
                 onPress={() => setWrap(!wrap)}
             >

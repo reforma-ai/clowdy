@@ -1,6 +1,7 @@
 import { Button } from '@clowdy/components/Button';
 import { Chip } from '@clowdy/components/Chip';
 import { Text } from '@clowdy/components/Text';
+import * as m from '@clowdy/i18n/messages';
 import { Close, Undo } from '@clowdy/icons/14';
 import { type ReactNode, useState } from 'react';
 
@@ -33,7 +34,7 @@ import type { TaskReading } from './useTaskReadings';
 
 /** What the parent pill says while the parent of an archived task is not read: it is read from the daemon, since an archived parent is not on the board. */
 function parentText(status: TaskReading['status']): string {
-    if (status === 'loading') return 'Loading…';
+    if (status === 'loading') return m.desktop_workspace_loading();
     if (status === 'failed') return "Couldn't read the parent";
 
     return 'The parent was removed';
@@ -83,8 +84,8 @@ export function ArchivedPanel({ task, crumbs }: ArchivedPanelProps) {
                     iconOnly
                     size="sm"
                     variant="filling"
-                    aria-label="Close"
-                    tooltip="Close"
+                    aria-label={m.common_close()}
+                    tooltip={m.common_close()}
                     onPress={() => nav.openTask(null)}
                 >
                     <Close />
@@ -99,7 +100,7 @@ export function ArchivedPanel({ task, crumbs }: ArchivedPanelProps) {
                     <div className={styles.state}>
                         <Chip shape="pill" tone="neutral">
                             {task.archivedAt === undefined
-                                ? 'Archived'
+                                ? m.desktop_workspace_archived()
                                 : `Archived ${formatAgo(task.archivedAt, Date.now())}`}
                         </Chip>
                         {checklist && <ChecklistChip checklist={checklist} />}

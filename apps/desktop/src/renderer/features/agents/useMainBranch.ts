@@ -2,6 +2,7 @@ import { toast } from '@clowdy/components/Toast';
 import { useEffect, useState } from 'react';
 
 import { usePlaceTransport } from '../../daemon/usePlaceTransport';
+import { displayError } from '../../shared/i18nDaemon';
 import { useProjectState, useRootStore } from '../../stores';
 import { type GitPlaceKey, gitFactsOf } from '../changes/gitFacts';
 import { useBranchSwitch } from '../changes/useBranchSwitch';
@@ -28,7 +29,7 @@ export interface MainBranch {
 function refusalOf(result: Extract<CommandResult, { ok: false }>): MainBranchBlock {
     const hint = (result.error.details as { hint?: unknown } | undefined)?.hint;
 
-    return { message: result.error.message, ...(typeof hint === 'string' && { hint }) };
+    return { message: displayError(result.error), ...(typeof hint === 'string' && { hint }) };
 }
 
 /**

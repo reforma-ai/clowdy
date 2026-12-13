@@ -3,6 +3,7 @@ import { openConfirmModal } from '@clowdy/components/modals';
 import { Select } from '@clowdy/components/Select';
 import { SettingsLayout } from '@clowdy/components/SettingsLayout';
 import { toast } from '@clowdy/components/Toast';
+import * as m from '@clowdy/i18n/messages';
 import { errorMessage } from '@clowdy/lib';
 import { ARCHIVE_RETENTION_DAYS } from '@clowdy/protocol';
 import { useEffect, useState } from 'react';
@@ -12,7 +13,13 @@ import { useRootStore } from '../../stores';
 import type { ArchiveRetention } from '@clowdy/protocol';
 
 const CHOICES: ReadonlyArray<{ id: string; value: ArchiveRetention; label: string }> = [
-    { id: 'never', value: 'never', label: 'Never' },
+    {
+        id: 'never',
+        value: 'never',
+        get label() {
+            return m.desktop_settings_copy_never();
+        },
+    },
     ...ARCHIVE_RETENTION_DAYS.map(days => ({ id: String(days), value: days, label: `After ${days} days` })),
 ];
 
@@ -102,7 +109,7 @@ export function ArchiveRetentionRow() {
 
     return (
         <SettingsLayout.Row
-            title="Delete archived chats"
+            title={m.desktop_settings_extra_delete_archived_chats()}
             description={
                 error
                     ? "Couldn't load this setting"

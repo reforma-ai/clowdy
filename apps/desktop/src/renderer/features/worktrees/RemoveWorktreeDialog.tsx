@@ -6,6 +6,7 @@ import { Show } from '@clowdy/components/Show';
 import { Switch } from '@clowdy/components/Switch';
 import { Text } from '@clowdy/components/Text';
 import { toast } from '@clowdy/components/Toast';
+import * as m from '@clowdy/i18n/messages';
 import { AttentionCircle } from '@clowdy/icons/14';
 import { errorMessage } from '@clowdy/lib';
 import { useEffect, useId, useState } from 'react';
@@ -279,7 +280,7 @@ function ReadRemoval({ target, targetKey }: { target: WorktreeTarget; targetKey:
                     )}
                 </Box>
             }
-            confirmLabel={!read && !readFailure ? 'Checking worktree…' : plan.confirmLabel}
+            confirmLabel={!read && !readFailure ? m.desktop_workspace_checking_worktree_text() : plan.confirmLabel}
             destructive
             // Cancel takes the focus, and Enter in the dialog's body does not remove: only a press on the red button does.
             initialFocus="cancel"
@@ -308,7 +309,9 @@ function ReadRemoval({ target, targetKey }: { target: WorktreeTarget; targetKey:
                     )
                     .catch(error =>
                         toast.error({
-                            title: "Couldn't remove the worktree",
+                            get title() {
+                                return m.desktop_workspace_couldn_t_remove_the_worktree();
+                            },
                             message: deleteOrigin
                                 ? errorMessage(error, 'Check the worktree and origin branch before trying again')
                                 : `${errorMessage(error, 'Something went wrong')} — open removal again to try again`,
@@ -331,7 +334,11 @@ const runningTargets = new Set<string>();
 export async function openRemoveWorktree(target: WorktreeTarget): Promise<void> {
     const key = `${target.projectId}\0${worktreeKey(target.folderId, target.path)}`;
     if (runningTargets.has(key)) {
-        toast.info({ message: 'This worktree is already being removed' });
+        toast.info({
+            get message() {
+                return m.desktop_workspace_this_worktree_is_already_being_removed();
+            },
+        });
         return;
     }
     if (openTargets.has(key)) return;

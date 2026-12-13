@@ -1,5 +1,7 @@
 import { makeAutoObservable, observableRef, runInAction } from 'mobx';
 
+import { displayError } from '../shared/i18nDaemon';
+
 import type { AgentModels } from '@clowdy/protocol';
 import type { Transport } from '../daemon/transport';
 
@@ -14,7 +16,13 @@ export class AgentModelList {
     /** A chat or model picker asked for this list; it follows agent changes. */
     followsChanges = false;
     models: AgentModels | undefined;
-    error = '';
+    errorData: unknown = '';
+    get error(): string {
+        return displayError(this.errorData);
+    }
+    set error(value: unknown) {
+        this.errorData = value;
+    }
     #request = 0;
     #probing = false;
     /** The read of the newest request: what `load()` and a replaced `reload()` wait for. */
@@ -84,7 +92,7 @@ export class AgentModelList {
 
             runInAction(() => {
                 this.status = 'failed';
-                this.error = error instanceof Error ? error.message : String(error);
+                this.error = error;
             });
         } finally {
             if (request === this.#request) this.#probing = false;

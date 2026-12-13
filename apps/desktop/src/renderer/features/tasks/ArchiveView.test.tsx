@@ -162,6 +162,7 @@ describe('the batches', () => {
     });
 
     it('says when each batch was archived', async () => {
+        vi.spyOn(Date, 'now').mockReturnValue(new Date(2026, 11, 9, 12).getTime());
         await mount({ before: [archive('t-20')] });
 
         expect(

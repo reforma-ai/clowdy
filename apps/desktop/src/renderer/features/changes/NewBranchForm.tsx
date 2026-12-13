@@ -3,6 +3,7 @@ import { FormField } from '@clowdy/components/FormField';
 import { Input } from '@clowdy/components/Input';
 import { Radio, RadioGroup } from '@clowdy/components/Radio';
 import { Text } from '@clowdy/components/Text';
+import * as m from '@clowdy/i18n/messages';
 import { ChevronLeft } from '@clowdy/icons/14';
 import { useState } from 'react';
 
@@ -68,22 +69,22 @@ export function NewBranchForm({
                     color="secondary"
                     size="sm"
                     iconOnly
-                    aria-label="Back to the branches"
+                    aria-label={m.desktop_workspace_back_to_the_branches()}
                     onPress={onBack}
                 >
                     <ChevronLeft aria-hidden="true" />
                 </Button>
-                <Text className={styles.formTitle}>Create a branch</Text>
+                <Text className={styles.formTitle}>{m.desktop_workspace_create_a_branch()}</Text>
             </div>
 
             <div className={styles.formContent}>
                 <FormField layout="vertical" size="sm">
-                    <FormField.Label>Name</FormField.Label>
+                    <FormField.Label>{m.desktop_workspace_name()}</FormField.Label>
                     <Input
                         type="text"
                         size="sm"
                         variant="bordered"
-                        aria-label="Name"
+                        aria-label={m.desktop_workspace_name()}
                         value={name}
                         onChange={setName}
                         placeholder="feature/new-thing"
@@ -117,7 +118,7 @@ export function NewBranchForm({
 
                 <div className={styles.actions}>
                     <Button type="submit" color="primary" size="sm" isDisabled={!ready} isPending={model.busy}>
-                        Create branch
+                        {m.desktop_workspace_create_branch()}
                     </Button>
                 </div>
             </div>

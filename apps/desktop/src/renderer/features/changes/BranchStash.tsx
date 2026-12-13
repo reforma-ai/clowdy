@@ -8,6 +8,7 @@ import { Spinner } from '@clowdy/components/Spinner';
 import { Text } from '@clowdy/components/Text';
 import { toast } from '@clowdy/components/Toast';
 import { DiffView } from '@clowdy/file-manager/react';
+import * as m from '@clowdy/i18n/messages';
 import { Archive, AttentionCircle } from '@clowdy/icons/14';
 import { errorMessage } from '@clowdy/lib';
 import { observer } from 'mobx-react-lite';
@@ -24,7 +25,7 @@ import type { BranchStashes, StashFailure, StashFile } from './BranchStashes';
 import type { PlaceFacts } from './gitFacts';
 
 /** How many files a stash holds, in words. */
-const filesWord = (count: number) => `${count} ${count === 1 ? 'file' : 'files'}`;
+const filesWord = (count: number) => m.common_file_count({ count });
 
 /**
  * The stash of the current branch as a row of the Changes sidebar, when it has one: the changes the person left on the branch when they switched away from it. A press opens the stash
@@ -45,7 +46,11 @@ export function BranchStashEntry({ facts, branch }: { facts: PlaceFacts; branch:
 
     return (
         <div className={styles.entry}>
-            <ListBox aria-label="Stash" size="sm" onAction={() => openBranchStash(stashes, branch)}>
+            <ListBox
+                aria-label={m.desktop_workspace_stash()}
+                size="sm"
+                onAction={() => openBranchStash(stashes, branch)}
+            >
                 <ListBoxItem
                     id="stash"
                     text="Stashed changes"
@@ -115,7 +120,7 @@ function FilePatch({
     }, [stashes, stash.oid, file?.path, attempt]);
     if (!file) return null;
     if (failure) return <DiffEmptyState error={failure} onRetry={() => setAttempt(attempt + 1)} />;
-    if (!result) return <Spinner size="xs" aria-label="Loading the file" />;
+    if (!result) return <Spinner size="xs" aria-label={m.desktop_workspace_loading_the_file()} />;
     if (result.state !== 'text')
         return <DiffEmptyState label={result.state === 'binary' ? CARD_TEXT.binary : CARD_TEXT.tooLarge} />;
     return <DiffView path={file.path} original={result.original} modified={result.modified} />;
@@ -181,7 +186,7 @@ const StashDialog = observer(function StashDialog({
     const restoreBlocked = !onBranch
         ? `Switch to ${branch} to restore its stash`
         : changed > 0
-          ? 'Commit or discard the current changes first'
+          ? m.desktop_workspace_commit_or_discard_the_current_changes_first()
           : undefined;
 
     const restore = async () => {
@@ -204,8 +209,9 @@ const StashDialog = observer(function StashDialog({
         setFailure(undefined);
         openConfirmModal({
             title: `Delete the stash of ${branch}?`,
-            message: 'The saved changes are deleted for good. The files in the checkout stay as they are.',
-            confirmLabel: 'Delete stash',
+            message:
+                m.desktop_workspace_the_saved_changes_are_deleted_for_good_the_files_in_the_checkout_stay_as_they_are(),
+            confirmLabel: m.desktop_workspace_delete_stash_action(),
             cancelVariant: 'filled',
             destructive: true,
             initialFocus: 'cancel',
@@ -258,17 +264,21 @@ const StashDialog = observer(function StashDialog({
         >
             {failure && <FailureNote failure={failure} />}
             {stashes.listFailure && !failure && (
-                <FailureNote failure={{ message: "Couldn't refresh the stashes", hint: stashes.listFailure }} />
+                <FailureNote
+                    failure={{ message: m.desktop_workspace_couldn_t_refresh_the_stashes(), hint: stashes.listFailure }}
+                />
             )}
             {!stash ? (
                 <Text variant="md" color="secondary">
-                    {stashes.loading ? 'Reading the stash' : `${branch} has no stash now`}
+                    {stashes.loading
+                        ? m.desktop_workspace_reading_the_stash()
+                        : m.desktop_workspace_no_branch_stash({ branch })}
                 </Text>
             ) : state === undefined ? (
                 <div className={styles.loading} role="status">
-                    <Spinner size="xs" aria-label="Reading the stash" />
+                    <Spinner size="xs" aria-label={m.desktop_workspace_reading_the_stash()} />
                     <Text variant="sm" color="secondary">
-                        Reading the stash
+                        {m.desktop_workspace_reading_the_stash()}
                     </Text>
                 </div>
             ) : 'failure' in state ? (
@@ -276,7 +286,7 @@ const StashDialog = observer(function StashDialog({
                     <AlertIcon>
                         <AttentionCircle />
                     </AlertIcon>
-                    <AlertTitle>Couldn't read the stash</AlertTitle>
+                    <AlertTitle>{m.desktop_workspace_couldn_t_read_the_stash()}</AlertTitle>
                     <AlertDescription>{state.failure}</AlertDescription>
                     <Button variant="inline" size="sm" onPress={retry}>
                         Try again
@@ -285,7 +295,7 @@ const StashDialog = observer(function StashDialog({
             ) : (
                 <div className={styles.body}>
                     <ListBox
-                        aria-label="Stashed files"
+                        aria-label={m.desktop_workspace_stashed_files()}
                         size="sm"
                         className={styles.files}
                         selectionMode="single"

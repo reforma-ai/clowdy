@@ -1,4 +1,5 @@
 import { toast } from '@clowdy/components/Toast';
+import * as m from '@clowdy/i18n/messages';
 
 import { currentPlace, isPlaceReady } from '../sidePanel/currentPlace';
 import { DOCS_ROOT } from './docsScope';
@@ -23,14 +24,22 @@ export async function openDocument(
     const current = currentPlace(project, root.projectUi(project.id));
 
     if (!folder || folder.id !== current.folder.id) {
-        toast.error({ message: 'That document is in another folder of the space' });
+        toast.error({
+            get message() {
+                return m.desktop_workspace_that_document_is_in_another_folder_of_the_space_text();
+            },
+        });
 
         return false;
     }
 
     // A worktree that is not made yet has no document; one that is made may lack a document the folder's own checkout has.
     if (!isPlaceReady(current)) {
-        toast.error({ message: 'The worktree is not made yet' });
+        toast.error({
+            get message() {
+                return m.desktop_workspace_the_worktree_is_not_made_yet();
+            },
+        });
 
         return false;
     }
@@ -39,7 +48,9 @@ export async function openDocument(
 
     if (!opened)
         toast.error({
-            message: current.workspace ? 'That document is not in this worktree' : 'That document is not on the disk',
+            message: current.workspace
+                ? m.desktop_workspace_that_document_is_not_in_this_worktree_text()
+                : m.desktop_workspace_that_document_is_not_on_the_disk_text(),
         });
 
     return opened;

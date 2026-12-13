@@ -2,6 +2,7 @@ import { Button } from '@clowdy/components/Button';
 import { GridList, GridListItem } from '@clowdy/components/List';
 import { DialogLayout, openFormDialog } from '@clowdy/components/modals';
 import { Text } from '@clowdy/components/Text';
+import * as m from '@clowdy/i18n/messages';
 import { observer } from 'mobx-react-lite';
 import { useState } from 'react';
 
@@ -22,7 +23,7 @@ interface ManageLabelsProps {
 export function openManageLabels({ root, project }: ManageLabelsProps): void {
     openFormDialog({
         width: 480,
-        ariaLabel: 'Manage labels',
+        ariaLabel: m.desktop_workspace_manage_labels(),
         component: (
             <RootStoreProvider value={root}>
                 <ProjectProvider value={project}>
@@ -41,7 +42,7 @@ const ManageLabels = observer(function ManageLabels({ project }: { project: Proj
 
     return (
         <DialogLayout
-            title="Manage labels"
+            title={m.desktop_workspace_manage_labels()}
             description={readOnly ? UNSUPPORTED_REASON.labelAdmin : 'Labels are shared across this Space'}
         >
             {editing && !readOnly ? (
@@ -58,7 +59,7 @@ const ManageLabels = observer(function ManageLabels({ project }: { project: Proj
                     <Text variant="xs" color="secondary">
                         Task counts include board tasks and loaded archived tasks
                     </Text>
-                    <GridList aria-label="Space labels" className={styles.list}>
+                    <GridList aria-label={m.desktop_workspace_space_labels()} className={styles.list}>
                         {project.labels.map(label => (
                             <GridListItem
                                 key={label.id}
@@ -91,7 +92,7 @@ const ManageLabels = observer(function ManageLabels({ project }: { project: Proj
                                 setEditing({ id: '@new', name: '', color: SWATCH_COLORS[1]! } as TaskLabel);
                             }}
                         >
-                            Create label
+                            {m.desktop_workspace_create_label()}
                         </Button>
                     )}
                 </>

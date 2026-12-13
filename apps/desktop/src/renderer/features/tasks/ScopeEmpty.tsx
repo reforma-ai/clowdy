@@ -1,5 +1,6 @@
 import { Button } from '@clowdy/components/Button';
 import { PanelEmptyState } from '@clowdy/components/Panel';
+import * as m from '@clowdy/i18n/messages';
 import { Plus } from '@clowdy/icons/14';
 
 export interface ScopeEmptyProps {
@@ -28,8 +29,8 @@ export function ScopeEmpty({
     if (isHidden) {
         return (
             <PanelEmptyState
-                title="No tasks match"
-                description="Try a different search or clear the filters"
+                title={m.desktop_workspace_no_tasks_match()}
+                description={m.desktop_workspace_try_a_different_search_or_clear_the_filters()}
                 action={
                     isFiltering && (
                         <Button variant="bordered" size="sm" onPress={onClearFilters}>
@@ -44,15 +45,15 @@ export function ScopeEmpty({
     if (!isScope) {
         return (
             <PanelEmptyState
-                title="No tasks yet"
-                description="Create one, or ask the orchestrator in a chat to plan the work"
+                title={m.desktop_workspace_no_tasks_yet()}
+                description={m.desktop_workspace_create_one_or_ask_the_orchestrator_in_a_chat_to_plan_the_work()}
             />
         );
     }
 
     return (
         <PanelEmptyState
-            title="No sub-tasks yet"
+            title={m.desktop_workspace_no_sub_tasks_yet()}
             description={
                 canHaveChildren
                     ? 'Split this task into smaller ones'
@@ -62,7 +63,7 @@ export function ScopeEmpty({
                 canHaveChildren && (
                     <Button variant="bordered" size="sm" onPress={onCreateSubtask}>
                         <Plus />
-                        New sub-task
+                        {m.desktop_workspace_new_sub_task()}
                     </Button>
                 )
             }

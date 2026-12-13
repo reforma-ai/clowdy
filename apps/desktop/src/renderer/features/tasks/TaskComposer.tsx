@@ -1,4 +1,5 @@
 import { MarkdownEditor } from '@clowdy/components/MarkdownEditor';
+import * as m from '@clowdy/i18n/messages';
 import { type KeyboardEvent, type ReactNode, useEffect, useRef } from 'react';
 
 import { useProjectState } from '../../stores';
@@ -116,8 +117,8 @@ export function TaskComposer({
                 ref={title}
                 type="text"
                 className={styles.title}
-                aria-label="Title"
-                placeholder="Task title"
+                aria-label={m.desktop_workspace_title()}
+                placeholder={m.desktop_workspace_task_title()}
                 value={draft.title}
                 onChange={event => set({ title: event.target.value })}
                 onKeyDown={onTitleKeyDown}
@@ -126,8 +127,8 @@ export function TaskComposer({
                 key={generation}
                 className={styles.description}
                 toolbar="floating"
-                placeholder="Add description…"
-                aria-label="Description"
+                placeholder={m.desktop_workspace_add_description()}
+                aria-label={m.desktop_workspace_description()}
                 value={draft.description}
                 onChange={description => set({ description })}
             />

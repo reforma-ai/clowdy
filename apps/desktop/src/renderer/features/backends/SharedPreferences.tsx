@@ -5,10 +5,12 @@ import { Select } from '@clowdy/components/Select';
 import { SettingsLayout } from '@clowdy/components/SettingsLayout';
 import { Switch } from '@clowdy/components/Switch';
 import { Text } from '@clowdy/components/Text';
+import * as m from '@clowdy/i18n/messages';
 import { ARCHIVE_RETENTION_DAYS, backendSettingsSchema, branchPrefixOf, branchPrefixProblem } from '@clowdy/protocol';
 import { observer } from 'mobx-react-lite';
 import { useEffect, useRef, useState } from 'react';
 
+import { reasonOf } from '../remote/remoteActions';
 import { backends } from './backendsStore';
 import { ManageAdministration } from './ManageAdministration';
 import { keyOf } from './sharedSpaceDirectory';
@@ -27,7 +29,7 @@ export const SharedPreferences = observer(function SharedPreferences({ choice }:
     )
         return (
             <Text variant="sm" color="secondary">
-                Shared preferences unavailable
+                {m.desktop_connections_shared_preferences_unavailable()}
             </Text>
         );
     return <Preferences key={keyOf(choice)} choice={choice} />;
@@ -133,27 +135,27 @@ function Preferences({ choice }: { choice: SharedSpace }) {
             {backends.bridge && connection.kind !== 'local' && !connection.ssh && (
                 <SettingsLayout.Card>
                     <SettingsLayout.Row
-                        title="Web administration"
-                        description={`Opens ${connection.name} in your browser`}
+                        title={m.desktop_connections_web_administration()}
+                        description={m.desktop_connections_opens_v0_in_your_browser({ v0: connection.name })}
                     >
                         <ManageAdministration
                             bridge={backends.bridge}
                             connectionId={connection.id}
                             scope={{ organizationId: space.teamId, spaceId: space.id }}
-                            label="Manage Space"
+                            label={m.desktop_connections_manage_space()}
                         />
                         <ManageAdministration
                             bridge={backends.bridge}
                             connectionId={connection.id}
                             scope={{ organizationId: space.teamId }}
-                            label="Manage Organization"
+                            label={m.desktop_connections_manage_organization()}
                         />
                     </SettingsLayout.Row>
                 </SettingsLayout.Card>
             )}
             {error && (
                 <Text variant="sm" role="alert" color="danger">
-                    {error}
+                    {error ? reasonOf(error) : ''}
                 </Text>
             )}
             {!data && !error && <Waiting />}
@@ -172,7 +174,18 @@ function Preferences({ choice }: { choice: SharedSpace }) {
     );
 }
 
-const SOURCE = { default: 'Default', user: 'Your preference', space: 'Space preference', team: 'Organization policy' };
+const SOURCE = {
+    default: 'Default',
+    get user() {
+        return m.desktop_connections_your_preference();
+    },
+    get space() {
+        return m.desktop_connections_space_preference();
+    },
+    get team() {
+        return m.desktop_connections_organization_policy();
+    },
+};
 
 function PreferenceCard({
     scope,
@@ -213,19 +226,23 @@ function PreferenceCard({
     return (
         <SettingsLayout.Section
             title={
-                scope === 'user' ? 'Your preferences' : scope === 'space' ? 'Space preferences' : 'Organization policy'
+                scope === 'user'
+                    ? m.desktop_connections_your_preferences()
+                    : scope === 'space'
+                      ? m.desktop_connections_space_preferences()
+                      : m.desktop_connections_organization_policy()
             }
             aside={
                 readOnly ? (
                     <Text variant="sm" color="secondary">
-                        Admin only
+                        {m.desktop_connections_admin_only()}
                     </Text>
                 ) : undefined
             }
         >
             <SettingsLayout.Card divided>
                 <SettingsLayout.Row
-                    title="Branch prefix"
+                    title={m.desktop_connections_branch_prefix()}
                     description={problem ?? description('branchPrefix', branchPrefixOf(data.values.branchPrefix))}
                     controlWidth
                 >
@@ -251,7 +268,7 @@ function PreferenceCard({
                     />
                 </SettingsLayout.Row>
                 <SettingsLayout.Row
-                    title="Clowdy attribution"
+                    title={m.desktop_connections_clowdy_attribution()}
                     controlWidth
                     description={description(
                         'pullRequestAttribution',
@@ -267,7 +284,7 @@ function PreferenceCard({
                     />
                 </SettingsLayout.Row>
                 <SettingsLayout.Row
-                    title="Delete archived chats"
+                    title={m.desktop_connections_delete_archived_chats()}
                     controlWidth
                     description={description('archiveRetention', retention(data.values.archiveRetention))}
                 >
@@ -292,10 +309,10 @@ function PreferenceCard({
                                 return;
                             }
                             openConfirmModal({
-                                title: 'Change archive retention?',
+                                title: m.desktop_connections_change_archive_retention(),
                                 message:
-                                    'Archived chats and their files may be permanently deleted in affected Spaces. Worktrees and branches stay.',
-                                confirmLabel: 'Change retention',
+                                    m.desktop_connections_archived_chats_and_their_files_may_be_permanently_deleted_in_affected_spaces_worktrees_and_branches_stay(),
+                                confirmLabel: m.desktop_connections_change_retention(),
                                 destructive: true,
                                 initialFocus: 'cancel',
                                 onConfirm: () => change('archiveRetention', next),
@@ -304,11 +321,15 @@ function PreferenceCard({
                     />
                 </SettingsLayout.Row>
                 <SettingsLayout.Row
-                    title="Delegation"
+                    title={m.desktop_delegation()}
                     controlWidth
                     description={description(
                         'delegation',
-                        `Workflows ${effectiveDelegation?.clowdyWorkflows === false ? 'off' : 'on'}, reduce at ${effectiveDelegation?.reduceUsageAt ?? 80}%, stop at ${effectiveDelegation?.stopUsageAt ?? 100}%`
+                        m.desktop_connections_workflows_v0_reduce_at_v1_stop_at_v2({
+                            v0: effectiveDelegation?.clowdyWorkflows === false ? 'off' : 'on',
+                            v1: effectiveDelegation?.reduceUsageAt ?? 80,
+                            v2: effectiveDelegation?.stopUsageAt ?? 100,
+                        })
                     )}
                 >
                     <Choice
@@ -321,7 +342,7 @@ function PreferenceCard({
                 </SettingsLayout.Row>
                 {delegation !== undefined && (
                     <>
-                        <SettingsLayout.Row title="Clowdy workflows">
+                        <SettingsLayout.Row title={m.desktop_settings_copy_clowdy_workflows()}>
                             <Switch
                                 size="sm"
                                 isDisabled={disabled}
@@ -329,7 +350,7 @@ function PreferenceCard({
                                 onChange={enabled => change('delegation', { ...delegation, clowdyWorkflows: enabled })}
                             />
                         </SettingsLayout.Row>
-                        <SettingsLayout.Row title="Reduce usage at" controlWidth>
+                        <SettingsLayout.Row title={m.desktop_settings_copy_reduce_usage_at()} controlWidth>
                             <Input
                                 type="number"
                                 size="sm"
@@ -348,7 +369,7 @@ function PreferenceCard({
                                 }}
                             />
                         </SettingsLayout.Row>
-                        <SettingsLayout.Row title="Stop usage at" controlWidth>
+                        <SettingsLayout.Row title={m.desktop_settings_copy_stop_usage_at()} controlWidth>
                             <Input
                                 type="number"
                                 size="sm"

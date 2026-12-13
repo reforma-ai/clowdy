@@ -1,6 +1,7 @@
 import { Button } from '@clowdy/components/Button';
 import { Menu, MenuItem, MenuTrigger } from '@clowdy/components/List';
 import { Popover } from '@clowdy/components/Popover';
+import * as m from '@clowdy/i18n/messages';
 // Fork wears the thread's mark until a Fork icon is drawn: swapping it is this one import.
 import { Split as ForkIcon, NewChat } from '@clowdy/icons/14';
 
@@ -26,16 +27,20 @@ export function ForkMenu({ onFork, state, onHandoff }: ForkMenuProps) {
                 variant="filling"
                 size="xs"
                 iconOnly
-                tooltip="Fork"
+                tooltip={m.desktop_conversation_fork()}
                 tooltipPlacement="bottom"
-                aria-label="Fork"
+                aria-label={m.desktop_conversation_fork()}
                 isPending={state === 'pending'}
                 isDisabled={state === 'blocked'}
             >
                 <ForkIcon />
             </Button>
             <Popover placement="bottom start" spacing="xs" width={240}>
-                <Menu aria-label="Fork" size="sm" onAction={key => (key === FORK ? onFork() : onHandoff?.())}>
+                <Menu
+                    aria-label={m.desktop_conversation_fork()}
+                    size="sm"
+                    onAction={key => (key === FORK ? onFork() : onHandoff?.())}
+                >
                     <MenuItem id={FORK} icon={<ForkIcon />} text="Fork" />
                     {onHandoff && <MenuItem id={HANDOFF} icon={<NewChat />} text="Hand off to a new chat" />}
                 </Menu>

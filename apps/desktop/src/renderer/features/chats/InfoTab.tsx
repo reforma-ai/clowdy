@@ -1,5 +1,6 @@
 import { PanelEmptyState, PanelHeader } from '@clowdy/components/Panel';
 import { Scrollable } from '@clowdy/components/Scrollable';
+import * as m from '@clowdy/i18n/messages';
 import { useLayoutEffect, useRef } from 'react';
 
 import { useChatStream, useProjectState, useProjectUi } from '../../stores';
@@ -41,7 +42,7 @@ export function InfoTab() {
         <div ref={panel} className={styles.column}>
             {!alwaysShowInfo.enabled && (
                 <PanelHeader>
-                    <span>Chat summary</span>
+                    <span>{m.desktop_conversation_chat_summary()}</span>
                     <PanelHeader.Actions>
                         <ClosePanelButton />
                     </PanelHeader.Actions>
@@ -54,7 +55,7 @@ export function InfoTab() {
                     </Scrollable>
                 </ComposerBannerVariantContext>
             ) : (
-                <PanelEmptyState label="Select a chat to see its info" fill />
+                <PanelEmptyState label={m.desktop_conversation_select_a_chat_to_see_its_info()} fill />
             )}
             <ComposerBannerVariantContext value="popover">
                 <div

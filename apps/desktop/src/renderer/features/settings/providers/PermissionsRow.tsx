@@ -3,6 +3,7 @@ import { Select } from '@clowdy/components/Select';
 import { SettingsLayout } from '@clowdy/components/SettingsLayout';
 import { Text } from '@clowdy/components/Text';
 import { toast } from '@clowdy/components/Toast';
+import * as m from '@clowdy/i18n/messages';
 import { EditSquare, Shield, ShieldCheck, Unlock } from '@clowdy/icons/14';
 import { GLOBAL_PERMISSION_PRESETS, PERMISSION_PRESET_NAMES } from '@clowdy/protocol';
 import { useState } from 'react';
@@ -91,8 +92,8 @@ export function PermissionsRow({ agents, isDisabled }: { agents: readonly AgentI
 
     return (
         <SettingsLayout.Row
-            title="Agent permissions"
-            description="What agents may do without asking you"
+            title={m.desktop_settings_copy_agent_permissions()}
+            description={m.desktop_settings_extra_what_agents_may_do_without_asking_you()}
             footer={
                 (fallbackGroups.length > 0 || overrides.length > 0) && (
                     <>
@@ -112,7 +113,7 @@ export function PermissionsRow({ agents, isDisabled }: { agents: readonly AgentI
             }
         >
             <Select
-                aria-label="Agent permissions"
+                aria-label={m.desktop_settings_copy_agent_permissions()}
                 aria-busy={saving || undefined}
                 size="sm"
                 isDisabled={saving || isDisabled || selected === undefined}

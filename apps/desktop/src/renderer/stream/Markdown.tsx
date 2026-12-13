@@ -1,3 +1,4 @@
+import * as m from '@clowdy/i18n/messages';
 import { TaskPlaned, TaskProgress, TaskResult } from '@clowdy/icons/14';
 import { cn } from '@clowdy/lib';
 import { useRef } from 'react';
@@ -14,9 +15,24 @@ import './markdown/markdown.css';
 const STREAM_FADE = { animation: 'fadeIn', sep: 'word', duration: 150, stagger: 0 } as const satisfies AnimateOptions;
 
 const RECAP_STATUS = {
-    x: { Icon: TaskResult, label: 'Done' },
-    '~': { Icon: TaskProgress, label: 'In progress' },
-    ' ': { Icon: TaskPlaned, label: 'Pending' },
+    x: {
+        Icon: TaskResult,
+        get label() {
+            return m.desktop_conversation_done();
+        },
+    },
+    '~': {
+        Icon: TaskProgress,
+        get label() {
+            return m.desktop_conversation_in_progress();
+        },
+    },
+    ' ': {
+        Icon: TaskPlaned,
+        get label() {
+            return m.desktop_conversation_pending();
+        },
+    },
 };
 
 export interface MarkdownProps {

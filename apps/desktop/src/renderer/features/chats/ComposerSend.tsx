@@ -1,6 +1,7 @@
 import { Button } from '@clowdy/components/Button';
 import { tooltipWithHotkey } from '@clowdy/components/Hotkey';
 import { Spinner } from '@clowdy/components/Spinner';
+import * as m from '@clowdy/i18n/messages';
 import { SendBold, StopBold } from '@clowdy/icons/16';
 
 import styles from './ComposerSend.module.css';
@@ -9,8 +10,12 @@ import type { QueuedMessageMode } from '@clowdy/protocol';
 
 /** What the button says it does with a message for a busy orchestrator. */
 const WAITS: Record<QueuedMessageMode, string> = {
-    steer: 'Steer the current turn',
-    queue: 'Add to queue',
+    get steer() {
+        return m.desktop_conversation_steer_the_current_turn();
+    },
+    get queue() {
+        return m.desktop_conversation_add_to_queue();
+    },
 };
 
 export interface ComposerSendProps {
@@ -35,7 +40,7 @@ export interface ComposerSendProps {
 
 /** The round button at the end of the composer: Send, or Stop while the orchestrator works and nothing is typed. */
 export function ComposerSend({
-    label = 'Send',
+    label = m.desktop_conversation_send(),
     tooltipHint,
     canSend,
     blocked = false,
@@ -48,7 +53,7 @@ export function ComposerSend({
 }: ComposerSendProps) {
     const stop = running && !canSend && !isPending;
     const pending = isPending || (stop && isStopping);
-    const name = stop ? 'Stop' : label;
+    const name = stop ? m.desktop_conversation_stop() : label;
 
     return (
         <Button

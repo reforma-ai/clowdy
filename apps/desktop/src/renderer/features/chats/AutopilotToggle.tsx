@@ -1,4 +1,5 @@
 import { Button } from '@clowdy/components/Button';
+import * as m from '@clowdy/i18n/messages';
 import { Autopilot } from '@clowdy/icons/14';
 
 import styles from './AutopilotToggle.module.css';
@@ -28,7 +29,7 @@ export function AutopilotToggle({ mode, appliesLater, isDisabled, onChange }: Au
             variant="filling"
             rounded
             className={styles.toggle}
-            aria-label="Autopilot"
+            aria-label={m.desktop_conversation_autopilot()}
             aria-pressed={on}
             tooltip={
                 <>
@@ -36,8 +37,10 @@ export function AutopilotToggle({ mode, appliesLater, isDisabled, onChange }: Au
                         Autopilot mode decides on its own and orchestrates tasks and agents to get the work done without
                         interrupting you
                     </div>
-                    <div>It reports what it chose, and stops only when it needs something from you</div>
-                    {appliesLater && <div>A change applies from the next message</div>}
+                    <div>
+                        {m.desktop_conversation_it_reports_what_it_chose_and_stops_only_when_it_needs_something_from_you()}
+                    </div>
+                    {appliesLater && <div>{m.desktop_conversation_a_change_applies_from_the_next_message()}</div>}
                 </>
             }
             tooltipPlacement="top"
@@ -48,7 +51,7 @@ export function AutopilotToggle({ mode, appliesLater, isDisabled, onChange }: Au
                 <Autopilot aria-hidden="true" className={styles.icon} />
                 Autopilot
             </span>
-            <span className={styles.value}>{on ? 'On' : 'Off'}</span>
+            <span className={styles.value}>{on ? m.desktop_conversation_on() : m.desktop_conversation_off()}</span>
         </Button>
     );
 }

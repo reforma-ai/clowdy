@@ -1,4 +1,4 @@
 {
     "extends": "@clowdy/config-typescript/react-library.json",
-    "include": ["src/**/*"]
+    "include": ["src/**/*", "scripts/**/*.ts"]
 }

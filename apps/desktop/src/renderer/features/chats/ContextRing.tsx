@@ -1,6 +1,7 @@
 import { Button } from '@clowdy/components/Button';
 import { Popover } from '@clowdy/components/Popover';
 import { Show } from '@clowdy/components/Show';
+import * as m from '@clowdy/i18n/messages';
 import { useEffect, useRef, useState } from 'react';
 
 import { useAgents } from '../../stores';
@@ -113,7 +114,7 @@ function ContextRingReadout({
                 <div
                     ref={panel}
                     role="dialog"
-                    aria-label="Context usage"
+                    aria-label={m.desktop_conversation_context_usage()}
                     onPointerEnter={cancel}
                     onPointerLeave={leave}
                     onFocus={cancel}
@@ -134,7 +135,7 @@ function ContextRingReadout({
                     <ContextReadout fill={fill}>
                         {cache && (
                             <div className={styles.readout}>
-                                <span>Cache hit rate</span>
+                                <span>{m.desktop_conversation_cache_hit_rate()}</span>
                                 <span>{cache.label}</span>
                             </div>
                         )}
@@ -147,7 +148,7 @@ function ContextRingReadout({
                                 isPending={isPending}
                                 onPress={() => void compact()}
                             >
-                                {queued ? 'Summary queued' : 'Summarize'}
+                                {queued ? m.desktop_conversation_summary_queued() : m.desktop_conversation_summarize()}
                             </Button>
                         )}
                     </ContextReadout>
@@ -198,7 +199,7 @@ function ContextReadout({ fill, children }: { fill: ContextFill; children?: Reac
                 className={styles.bar}
                 data-tone={fill.tone}
                 role="meter"
-                aria-label="Context used"
+                aria-label={m.desktop_conversation_context_used()}
                 aria-valuemin={0}
                 aria-valuemax={100}
                 aria-valuenow={fill.percent}

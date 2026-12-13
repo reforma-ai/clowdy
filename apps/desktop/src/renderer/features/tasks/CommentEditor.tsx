@@ -1,5 +1,6 @@
 import { Button } from '@clowdy/components/Button';
 import { tooltipWithHotkey } from '@clowdy/components/Hotkey';
+import * as m from '@clowdy/i18n/messages';
 import { SendBold } from '@clowdy/icons/16';
 import { type KeyboardEvent, useEffect, useRef, useState } from 'react';
 
@@ -98,7 +99,7 @@ export function CommentEditor({
         <div ref={frame} className={styles.editor} onKeyDownCapture={onKeyDownCapture}>
             <MarkdownPlate
                 toolbar="floating"
-                placeholder="Write a comment"
+                placeholder={m.desktop_workspace_write_a_comment()}
                 isBounded
                 value={text}
                 aria-label={ariaLabel}
@@ -107,7 +108,7 @@ export function CommentEditor({
                     onCancel ? (
                         <>
                             <Button size="sm" variant="bordered" isDisabled={isPending} onPress={onCancel}>
-                                Cancel
+                                {m.common_cancel()}
                             </Button>
                             <Button
                                 size="sm"

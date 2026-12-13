@@ -1,5 +1,6 @@
 import { Button } from '@clowdy/components/Button';
 import { Scrollable } from '@clowdy/components/Scrollable';
+import * as m from '@clowdy/i18n/messages';
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { useOverlayPosition } from 'react-aria';
 import { createPortal } from 'react-dom';
@@ -193,7 +194,7 @@ export function TaskPreview({
                                     data-description=""
                                     // biome-ignore lint/a11y/noNoninteractiveTabindex: The scrollable description needs keyboard scrolling.
                                     tabIndex={0}
-                                    aria-label="Task description"
+                                    aria-label={m.desktop_settings_extra_task_description()}
                                 >
                                     {description}
                                 </div>

@@ -2,6 +2,7 @@ import { Button } from '@clowdy/components/Button';
 import { Popover, PopoverTrigger } from '@clowdy/components/Popover';
 import { Switch } from '@clowdy/components/Switch';
 import { ToggleButtonGroup, ToggleButtonGroupItem } from '@clowdy/components/ToggleButtonGroup';
+import * as m from '@clowdy/i18n/messages';
 import { Columns, List } from '@clowdy/icons/14';
 
 import styles from './TasksHeader.module.css';
@@ -24,15 +25,20 @@ export function DisplayPopover({
 }) {
     return (
         <PopoverTrigger>
-            <Button size="sm" variant="bordered" aria-label="Display" tooltip="Display">
+            <Button
+                size="sm"
+                variant="bordered"
+                aria-label={m.desktop_workspace_display()}
+                tooltip={m.desktop_workspace_display()}
+            >
                 {/* The view on show, so the narrow header's icon tells it apart from the Filter beside it. */}
                 {view === 'list' ? <List /> : <Columns />}
-                <span className={styles.label}>Display</span>
+                <span className={styles.label}>{m.desktop_workspace_display()}</span>
             </Button>
-            <Popover placement="bottom end" spacing="md" aria-label="Display tasks">
+            <Popover placement="bottom end" spacing="md" aria-label={m.desktop_workspace_display_tasks()}>
                 <div className={styles.display}>
                     <ToggleButtonGroup
-                        aria-label="View"
+                        aria-label={m.common_view()}
                         size="sm"
                         selectedKeys={[view]}
                         onSelectionChange={keys => {

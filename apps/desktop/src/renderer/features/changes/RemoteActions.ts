@@ -1,3 +1,4 @@
+import * as m from '@clowdy/i18n/messages';
 import { errorMessage } from '@clowdy/lib';
 import { makeAutoObservable, observable, runInAction } from 'mobx';
 
@@ -232,7 +233,7 @@ export class RemoteActions {
                 action,
                 message: this.facts.creatingPullRequest
                     ? 'A pull request is being created'
-                    : 'The branch is being changed',
+                    : m.desktop_workspace_the_branch_is_being_changed_text(),
             },
         };
     }

@@ -1,5 +1,6 @@
 import { Button } from '@clowdy/components/Button';
 import { Text } from '@clowdy/components/Text';
+import * as m from '@clowdy/i18n/messages';
 import { type FocusEvent, useEffect, useLayoutEffect, useRef, useState } from 'react';
 
 import styles from './DescriptionField.module.css';
@@ -90,15 +91,17 @@ export function DescriptionField({ value, onSave }: DescriptionFieldProps) {
             <div className={styles.plain}>
                 {plain.reason !== null && (
                     <div className={styles.reason}>
-                        <Text variant="heading-6">This description is too big for the visual editor</Text>
+                        <Text variant="heading-6">
+                            {m.desktop_workspace_this_description_is_too_big_for_the_visual_editor()}
+                        </Text>
                         {/* The editor ends its reason with a period; one sentence in the interface has none. */}
                         <Text color="secondary">{plain.reason.replace(/\.$/, '')}</Text>
                     </div>
                 )}
                 <EditableText
                     variant="body"
-                    aria-label="Description"
-                    placeholder="Add a description…"
+                    aria-label={m.desktop_workspace_description()}
+                    placeholder={m.desktop_workspace_add_a_description_prompt()}
                     value={value}
                     onCommit={onSave}
                 />
@@ -110,8 +113,8 @@ export function DescriptionField({ value, onSave }: DescriptionFieldProps) {
         <div onBlur={leave}>
             <MarkdownPlate
                 value={draft}
-                aria-label="Description"
-                placeholder="Add a description"
+                aria-label={m.desktop_workspace_description()}
+                placeholder={m.desktop_workspace_add_a_description()}
                 onChange={edit}
                 onUnsupported={reason => setPlain({ reason })}
                 unsupportedAction={

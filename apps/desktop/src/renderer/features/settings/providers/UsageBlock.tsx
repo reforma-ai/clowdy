@@ -1,3 +1,5 @@
+import * as m from '@clowdy/i18n/messages';
+
 import { useNow } from '../../../shared/useNow';
 import styles from './UsageBlock.module.css';
 import { UsageReading } from './UsageRows';
@@ -13,7 +15,7 @@ export function UsageBlock({ usage }: { usage: AgentUsage }) {
     const now = useNow();
 
     return (
-        <section className={styles.block} aria-label="Usage">
+        <section className={styles.block} aria-label={m.desktop_settings_copy_usage()}>
             <UsageReading usage={usage} now={now} />
         </section>
     );

@@ -2,6 +2,7 @@ import { Collapsible, CollapsibleTrigger } from '@clowdy/components/Collapsible'
 import { FileDiffStat } from '@clowdy/components/DiffStat';
 import { GridListItem } from '@clowdy/components/List';
 import { Text } from '@clowdy/components/Text';
+import * as m from '@clowdy/i18n/messages';
 
 import { useProjectState, useRootStore } from '../../stores';
 import { chatFolder } from '../agents/agentTree';
@@ -81,7 +82,7 @@ function RunPlate({
     const totals = plateTotals(changes);
 
     return (
-        <ComposerBanner role="group" aria-label="Changes from the last run">
+        <ComposerBanner role="group" aria-label={m.desktop_conversation_changes_from_the_last_run()}>
             <Collapsible as="Fragment" defaultOpen={false}>
                 {({ state }) => (
                     <>
@@ -112,7 +113,7 @@ function RunPlate({
                             </ComposerBannerHeader>
                         </CollapsibleTrigger>
                         <ComposerBannerList
-                            label="Files the run changed"
+                            label={m.desktop_conversation_files_the_run_changed()}
                             onAction={onOpen}
                             onDragStart={event => {
                                 const path = (event.target as HTMLElement).closest<HTMLElement>('[data-reference-path]')

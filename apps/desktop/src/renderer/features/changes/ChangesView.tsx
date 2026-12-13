@@ -1,6 +1,7 @@
 import { Button } from '@clowdy/components/Button';
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup, usePanelRef } from '@clowdy/components/Resizable';
 import { Show } from '@clowdy/components/Show';
+import * as m from '@clowdy/i18n/messages';
 import { Vsc } from '@clowdy/icons/14';
 import { turnScope } from '@clowdy/protocol';
 import { observer } from 'mobx-react-lite';
@@ -34,8 +35,10 @@ function SidebarToggle({ open, onPress }: { open: boolean; onPress: () => void }
             color="secondary"
             size="sm"
             iconOnly
-            aria-label="Source control"
-            tooltip={open ? 'Hide source control' : 'Show source control'}
+            aria-label={m.desktop_workspace_source_control()}
+            tooltip={
+                open ? m.desktop_workspace_hide_source_control_text() : m.desktop_workspace_show_source_control_text()
+            }
             tooltipPlacement="bottom"
             isPressed={open}
             data-sidebar-toggle=""
@@ -69,7 +72,7 @@ function Sidebar({
 
     return (
         <>
-            <ResizableHandle aria-label="Resize the sidebar" />
+            <ResizableHandle aria-label={m.desktop_workspace_resize_the_sidebar()} />
 
             <ResizablePanel
                 id={id}

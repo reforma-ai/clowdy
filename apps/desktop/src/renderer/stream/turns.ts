@@ -1,3 +1,6 @@
+import { getLocale } from '@clowdy/i18n';
+import * as m from '@clowdy/i18n/messages';
+
 import { browserNavigationUrl, isVisualAction } from './browserTool';
 import { COMPACT_TOOL } from './compaction';
 import { isImageView } from './imageViews';
@@ -28,19 +31,25 @@ export type StreamBlock =
 
 /** "Worked for 25s", "Worked for 2m 5s", "Worked for 1h 10m". */
 export function workedForLabel(startedAt: number, endedAt: number): string {
-    if (!Number.isFinite(startedAt) || !Number.isFinite(endedAt) || endedAt < startedAt) return 'Worked';
+    if (!Number.isFinite(startedAt) || !Number.isFinite(endedAt) || endedAt < startedAt)
+        return m.desktop_conversation_worked();
 
     const seconds = Math.max(1, Math.round((endedAt - startedAt) / 1000));
 
-    if (seconds < 60) return `Worked for ${seconds}s`;
+    if (seconds < 60) return m.desktop_conversation_worked_for_value0_s({ value0: seconds });
 
     const minutes = Math.floor(seconds / 60);
 
-    if (minutes < 60) return seconds % 60 === 0 ? `Worked for ${minutes}m` : `Worked for ${minutes}m ${seconds % 60}s`;
+    if (minutes < 60)
+        return seconds % 60 === 0
+            ? m.desktop_conversation_worked_for_value0_m({ value0: minutes })
+            : m.desktop_conversation_worked_for_value0_m_value1_s({ value0: minutes, value1: seconds % 60 });
 
     const hours = Math.floor(minutes / 60);
 
-    return minutes % 60 === 0 ? `Worked for ${hours}h` : `Worked for ${hours}h ${minutes % 60}m`;
+    return minutes % 60 === 0
+        ? m.desktop_conversation_worked_for_value0_h({ value0: hours })
+        : m.desktop_conversation_worked_for_value0_h_value1_m({ value0: hours, value1: minutes % 60 });
 }
 
 /** The answer of a turn: its last message with text in it, written out. */
@@ -162,7 +171,7 @@ function splitTurns(items: readonly StreamItem[]): StreamItem[][] {
 /** The blocks of each turn the person has written past, by the turn's first item, with the items they were made of. */
 const finishedTurns = new WeakMap<
     StreamItem,
-    { items: readonly StreamItem[]; childCalls: string[]; blocks: StreamBlock[] }
+    { items: readonly StreamItem[]; childCalls: string[]; blocks: StreamBlock[]; locale: string }
 >();
 
 /**
@@ -188,7 +197,8 @@ export function streamBlocks(
         });
 
         if (
-            kept?.items.length === turn.length &&
+            kept?.locale === getLocale() &&
+            kept.items.length === turn.length &&
             kept.items.every((item, at) => item === turn[at]) &&
             kept.childCalls.length === linked.length &&
             kept.childCalls.every((key, at) => key === linked[at])
@@ -197,7 +207,7 @@ export function streamBlocks(
 
         const blocks = groupToolRuns(foldTurn(turn, true), childCalls);
 
-        finishedTurns.set(turn[0], { items: turn, childCalls: linked, blocks });
+        finishedTurns.set(turn[0], { items: turn, childCalls: linked, blocks, locale: getLocale() });
 
         return blocks;
     });

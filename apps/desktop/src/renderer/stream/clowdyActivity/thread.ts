@@ -1,3 +1,5 @@
+import * as m from '@clowdy/i18n/messages';
+
 import { detailedResult, formatMessage } from './shared';
 
 import type { FormatContext } from './shared';
@@ -122,7 +124,7 @@ export function formatThread(context: FormatContext): ClowdyActivity | undefined
                 ),
                 typeof value.note === 'string' ? value.note : '',
                 typeof value.workflowWorkers === 'number' && value.workflowWorkers > 0 && !value.note
-                    ? `Workflow workers not listed: ${value.workflowWorkers}`
+                    ? m.desktop_conversation_workflow_workers_not_listed_value0({ value0: value.workflowWorkers })
                     : '',
             ]
                 .filter(Boolean)

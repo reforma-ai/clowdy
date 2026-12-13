@@ -1,3 +1,5 @@
+import * as m from '@clowdy/i18n/messages';
+
 import { isRecord } from '../toolView';
 import { countLine, place } from './detailPrimitives';
 import { taskProgress, taskRelations, taskResultDetails } from './taskDetails';
@@ -87,7 +89,7 @@ export function formatList(context: FormatContext, field: 'tasks' | 'chats' | 'r
                 ? [
                       row.running === true && 'In progress',
                       row.archivedAt && 'Archived',
-                      typeof row.parent === 'string' && `Parent: ${row.parent}`,
+                      typeof row.parent === 'string' && m.desktop_conversation_parent_value0({ value0: row.parent }),
                       ...taskProgress(row),
                       ...taskRelations(row),
                   ]

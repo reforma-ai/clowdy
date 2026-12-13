@@ -5,6 +5,7 @@ import { Menu, MenuItem, MenuTrigger } from '@clowdy/components/List';
 import { openConfirmModal } from '@clowdy/components/modals';
 import { Popover } from '@clowdy/components/Popover';
 import { toast } from '@clowdy/components/Toast';
+import * as m from '@clowdy/i18n/messages';
 import { Archive, ArrowUpRight, Clip, Close, Copy, Layers, More, Trash } from '@clowdy/icons/14';
 import { type ReactNode, type Ref, useState } from 'react';
 
@@ -112,7 +113,7 @@ export function DetailPanel({ task, crumbs, taskRuns, titleRef, onOpenSubtasks, 
             : project.backendOnly &&
                 (directoryLoaded || machineChoices.length > 0) &&
                 !machineChoices.some(c => c.online && c.status !== 'revoked')
-              ? 'No machine is available for this Space yet'
+              ? m.desktop_workspace_no_machine_is_available_for_this_space_yet()
               : undefined
         : undefined;
     const blocked = whyNotStart ?? startBlockedReason(taskRuns, labelOf);
@@ -151,7 +152,7 @@ export function DetailPanel({ task, crumbs, taskRuns, titleRef, onOpenSubtasks, 
 
     return (
         <aside {...fileDrag} className={styles.panel} aria-label={`Task ${task.key}`}>
-            <FileDropOverlay open={fileOver} label="Attach files" />
+            <FileDropOverlay open={fileOver} label={m.desktop_workspace_attach_files()} />
             <div className={styles.head}>
                 <div className={styles.crumbs}>{crumbs}</div>
                 <span className={styles.condensed} data-visible={condensed || undefined}>
@@ -161,8 +162,8 @@ export function DetailPanel({ task, crumbs, taskRuns, titleRef, onOpenSubtasks, 
                     iconOnly
                     size="sm"
                     variant="filling"
-                    aria-label="Close"
-                    tooltip="Close"
+                    aria-label={m.common_close()}
+                    tooltip={m.common_close()}
                     onPress={() => nav.openTask(null)}
                 >
                     <Close />
@@ -182,7 +183,7 @@ export function DetailPanel({ task, crumbs, taskRuns, titleRef, onOpenSubtasks, 
                     <EditableText
                         ref={titleRef}
                         variant="title"
-                        aria-label="Title"
+                        aria-label={m.desktop_workspace_title()}
                         required
                         value={task.title}
                         onCommit={title => update({ title })}
@@ -236,7 +237,7 @@ export function DetailPanel({ task, crumbs, taskRuns, titleRef, onOpenSubtasks, 
                         />
                     </PropertyPills>
                 </div>
-                <Section title="Description">
+                <Section title={m.desktop_workspace_description()}>
                     <DescriptionField value={task.description} onSave={description => update({ description })} />
                 </Section>
                 <TaskAttachments key={task.id} taskId={task.id} intake={intake} />
@@ -302,7 +303,7 @@ export function DetailPanel({ task, crumbs, taskRuns, titleRef, onOpenSubtasks, 
                                     .spaceMachineChoices(project.id)
                                     .find(candidate => !candidate.isLocal && candidate.machineId === machineId);
                                 if (!choice?.connectionId || !choice.online || choice.status === 'revoked') {
-                                    toast.error({ message: 'This remote machine is unavailable' });
+                                    toast.error({ message: m.desktop_workspace_this_remote_machine_is_unavailable() });
                                     return;
                                 }
                                 try {
@@ -318,7 +319,7 @@ export function DetailPanel({ task, crumbs, taskRuns, titleRef, onOpenSubtasks, 
                                         message:
                                             error instanceof Error
                                                 ? error.message
-                                                : 'This remote machine is unavailable',
+                                                : m.desktop_workspace_this_remote_machine_is_unavailable(),
                                     });
                                 }
                             })();
@@ -367,21 +368,27 @@ export function DetailPanel({ task, crumbs, taskRuns, titleRef, onOpenSubtasks, 
                         size="sm"
                         isDisabled={blocked !== null}
                         disabledReason={blocked ?? undefined}
-                        tooltip={commandTooltip('Start in new chat', 'tasks.start')}
+                        tooltip={commandTooltip(m.desktop_workspace_start_in_new_chat(), 'tasks.start')}
                         onPress={start}
                     >
-                        Start in new chat
+                        {m.desktop_workspace_start_in_new_chat()}
                     </Button>
                     <span className={styles.spacer} />
                     <MenuTrigger>
-                        <Button iconOnly size="sm" variant="filling" aria-label="Task actions" tooltip="Task actions">
+                        <Button
+                            iconOnly
+                            size="sm"
+                            variant="filling"
+                            aria-label={m.desktop_workspace_task_actions()}
+                            tooltip={m.desktop_workspace_task_actions()}
+                        >
                             <More />
                         </Button>
                         <Popover placement="top end" spacing="xs">
-                            <Menu aria-label="Task actions" size="sm">
+                            <Menu aria-label={m.desktop_workspace_task_actions()} size="sm">
                                 <MenuItem
                                     id="attach"
-                                    text="Attach files"
+                                    text={m.desktop_workspace_attach_files()}
                                     icon={<Clip />}
                                     onAction={() => pickTaskAttachments(task.id)}
                                 />
@@ -419,14 +426,14 @@ export function DetailPanel({ task, crumbs, taskRuns, titleRef, onOpenSubtasks, 
                                 )}
                                 <MenuItem
                                     id="delete"
-                                    text="Delete"
+                                    text={m.common_delete()}
                                     icon={<Trash />}
                                     isDisabled={!canDelete}
                                     onAction={() =>
                                         openConfirmModal({
-                                            title: 'Delete task',
+                                            title: m.desktop_workspace_delete_task(),
                                             message: `Delete ${task.key}? This cannot be undone.`,
-                                            confirmLabel: 'Delete task',
+                                            confirmLabel: m.desktop_workspace_delete_task(),
                                             destructive: true,
                                             onConfirm: remove,
                                         })

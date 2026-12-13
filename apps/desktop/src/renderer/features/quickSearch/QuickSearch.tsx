@@ -5,6 +5,7 @@ import { Scrollable } from '@clowdy/components/Scrollable';
 import { Spinner } from '@clowdy/components/Spinner';
 import { Text } from '@clowdy/components/Text';
 import { basename, dirname } from '@clowdy/file-manager/paths';
+import * as m from '@clowdy/i18n/messages';
 import { Folder, Search } from '@clowdy/icons/14';
 import { cn } from '@clowdy/lib';
 import { formatDate, formatRelativeDate } from '@clowdy/lib/date';
@@ -34,28 +35,58 @@ export interface QuickSearchProps {
 }
 
 const PLACEHOLDERS: Record<QuickSearchTab, string> = {
-    all: 'Search chats, files, documents and the text in them',
-    chats: 'Search chats by title',
-    files: 'Search files by name',
-    docs: 'Search documents by name',
-    text: 'Search the text in files',
+    get all() {
+        return m.desktop_workspace_search_chats_files_documents_and_the_text_in_them();
+    },
+    get chats() {
+        return m.desktop_workspace_search_chats_by_title();
+    },
+    get files() {
+        return m.desktop_workspace_search_files_by_name();
+    },
+    get docs() {
+        return m.desktop_workspace_search_documents_by_name();
+    },
+    get text() {
+        return m.desktop_workspace_search_the_text_in_files();
+    },
 };
 
 /** What an empty list says while nothing is typed: the chats tabs list the latest chats, so they say so only when there are none. */
 const HINTS: Record<QuickSearchTab, string> = {
-    all: 'Find a chat by its title, a file or a document by its name, or a line by its words',
-    chats: 'No chats yet',
-    files: 'Type the name of a file, or a part of its path',
-    docs: 'Type the name of a document, or a part of its path',
-    text: 'Type the words to find in your files',
+    get all() {
+        return m.desktop_workspace_find_a_chat_by_its_title_a_file_or_a_document_by_its_name_or_a_line_by_its_words();
+    },
+    get chats() {
+        return m.desktop_workspace_no_chats_yet();
+    },
+    get files() {
+        return m.desktop_workspace_type_the_name_of_a_file_or_a_part_of_its_path();
+    },
+    get docs() {
+        return m.desktop_workspace_type_the_name_of_a_document_or_a_part_of_its_path();
+    },
+    get text() {
+        return m.desktop_workspace_type_the_words_to_find_in_your_files();
+    },
 };
 
 const EMPTY: Record<QuickSearchTab, string> = {
-    all: 'Nothing found',
-    chats: 'No chats found',
-    files: 'No files found',
-    docs: 'No documents found',
-    text: 'No matches',
+    get all() {
+        return m.desktop_workspace_nothing_found();
+    },
+    get chats() {
+        return m.desktop_workspace_no_chats_found();
+    },
+    get files() {
+        return m.desktop_workspace_no_files_found();
+    },
+    get docs() {
+        return m.desktop_workspace_no_documents_found();
+    },
+    get text() {
+        return m.desktop_workspace_no_matches();
+    },
 };
 
 /** The id of the row at `index`, for the field to name the row the keys are on. */
@@ -217,7 +248,7 @@ export const QuickSearch = observer(function QuickSearch({ model, folder }: Quic
                     aria-expanded={rows.length > 0}
                     aria-controls={list}
                     aria-activedescendant={activeIndex >= 0 ? rowId(list, activeIndex) : undefined}
-                    aria-label="Search"
+                    aria-label={m.desktop_workspace_search()}
                     className={styles.input}
                     placeholder={PLACEHOLDERS[tab]}
                     spellCheck={false}
@@ -225,12 +256,12 @@ export const QuickSearch = observer(function QuickSearch({ model, folder }: Quic
                     value={query}
                     onChange={event => model.setQuery(event.target.value)}
                 />
-                {pending && <Spinner size="xxs" aria-label="Searching" className={styles.spinner} />}
+                {pending && <Spinner size="xxs" aria-label={m.common_searching()} className={styles.spinner} />}
             </div>
 
             {rows.length > 0 ? (
                 <Scrollable className={styles.results} contentClass={styles.content}>
-                    <div id={list} role="listbox" aria-label="Results" className={styles.list}>
+                    <div id={list} role="listbox" aria-label={m.desktop_workspace_results()} className={styles.list}>
                         {sections.map(section => (
                             <div key={section.id} role="group" aria-label={section.title} className={styles.section}>
                                 {headed && (
@@ -264,7 +295,7 @@ export const QuickSearch = observer(function QuickSearch({ model, folder }: Quic
             )}
 
             <div className={styles.footer}>
-                <div className={styles.tabs} role="group" aria-label="What to search">
+                <div className={styles.tabs} role="group" aria-label={m.desktop_workspace_what_to_search()}>
                     {QUICK_SEARCH_TABS.map(({ value, label }) => (
                         <Button
                             key={value}
@@ -283,7 +314,12 @@ export const QuickSearch = observer(function QuickSearch({ model, folder }: Quic
                 </div>
 
                 {folder && (
-                    <Text variant="sm" color="secondary" className={styles.folder} title="The folder that is searched">
+                    <Text
+                        variant="sm"
+                        color="secondary"
+                        className={styles.folder}
+                        title={m.desktop_workspace_the_folder_that_is_searched()}
+                    >
                         <Folder aria-hidden />
                         <span>{folder}</span>
                     </Text>

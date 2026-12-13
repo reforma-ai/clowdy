@@ -1,3 +1,5 @@
+import * as m from '@clowdy/i18n/messages';
+
 import { SERVERS_EXTERNAL_NOTE, type ServerRow } from './serversStore';
 
 import type { ServerInfo, ServerStatus } from '@clowdy/protocol';
@@ -11,14 +13,30 @@ export const SERVER_CONTROL_GLYPH = 14;
  * the whole phrase in a tooltip.
  */
 export const SERVER_CAPTIONS = {
-    stopped: 'Not running',
-    starting: 'Starting',
-    stopping: 'Stopping',
-    running: 'Running',
-    finished: 'Finished',
-    failed: 'Exited',
-    invalid: 'This entry can’t run',
-    link: 'Link',
+    get stopped() {
+        return m.desktop_workspace_not_running();
+    },
+    get starting() {
+        return m.desktop_workspace_starting();
+    },
+    get stopping() {
+        return m.desktop_workspace_stopping();
+    },
+    get running() {
+        return m.desktop_workspace_running();
+    },
+    get finished() {
+        return m.desktop_workspace_finished();
+    },
+    get failed() {
+        return m.desktop_workspace_exited();
+    },
+    get invalid() {
+        return m.desktop_workspace_this_entry_can_t_run();
+    },
+    get link() {
+        return m.desktop_workspace_link();
+    },
 } as const;
 
 /**
@@ -42,11 +60,11 @@ export function serverStateLabel({ server, pending }: Pick<ServerRow, 'server' |
         case 'running':
             return SERVER_CAPTIONS.running;
         case 'external':
-            return 'External';
+            return m.desktop_workspace_external();
         case 'failed':
             return SERVER_CAPTIONS.failed;
         case 'invalid':
-            return 'Invalid';
+            return m.desktop_workspace_invalid();
     }
 }
 

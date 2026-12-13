@@ -1,5 +1,6 @@
 import { Button } from '@clowdy/components/Button';
 import { toast } from '@clowdy/components/Toast';
+import * as m from '@clowdy/i18n/messages';
 import { ArrowUpRight, Globe } from '@clowdy/icons/14';
 import { use, useId } from 'react';
 
@@ -50,7 +51,7 @@ export function BrowserSitePreview({
         machineContentUnavailable ||
         (enabled ? !window.desktop?.browser || !root.selectedProjectId || remoteLoopback : remoteLoopback);
     const name = title || parsed.hostname;
-    const action = enabled ? 'Open in Browser' : 'Open in system browser';
+    const action = enabled ? m.desktop_conversation_open_in_browser() : m.desktop_conversation_open_in_system_browser();
     if (machineContentUnavailable)
         return (
             <span title={url}>
@@ -69,13 +70,17 @@ export function BrowserSitePreview({
         root.ui.forProject(projectId).openSidePanelTab('browser');
         void browser
             .command({ type: 'revealOrOpen', space: projectId, url, ...(tabId && { id: tabId }) })
-            .catch(() => toast.error({ message: 'Couldn’t open the link' }));
+            .catch(() => toast.error({ message: m.desktop_conversation_couldn_t_open_the_link() }));
     };
 
     return (
         <div
             className={styles.card}
-            title={remoteLoopback ? 'Remote local addresses cannot be opened on this computer' : undefined}
+            title={
+                remoteLoopback
+                    ? m.desktop_conversation_remote_local_addresses_cannot_be_opened_on_this_computer()
+                    : undefined
+            }
         >
             <div className={styles.preview} data-empty={image ? undefined : true}>
                 {image ?? <Globe aria-hidden />}
@@ -95,7 +100,7 @@ export function BrowserSitePreview({
                     {parsed.host}
                     {parsed.pathname === '/' ? '' : parsed.pathname}
                 </span>
-                {remoteLoopback && <span>Local address on the remote server</span>}
+                {remoteLoopback && <span>{m.desktop_conversation_local_address_on_the_remote_server()}</span>}
             </div>
             {/* The title is the card's one stop for the keyboard and the screen reader; this button is the same press, set above the card's stretched title. */}
             <span className={styles.arrow} aria-hidden>

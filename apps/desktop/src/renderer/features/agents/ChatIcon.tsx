@@ -1,4 +1,5 @@
 import { Tooltip } from '@clowdy/components/Tooltip';
+import * as m from '@clowdy/i18n/messages';
 import { BoltBordered, Edit } from '@clowdy/icons/12';
 import { shownRunStatus } from '@clowdy/protocol';
 
@@ -71,15 +72,15 @@ export function ChatStatus({
     const label = showAgents
         ? agentsInside
             ? `${agentsInside} ${agentsInside === 1 ? 'agent works' : 'agents work'} inside`
-            : 'Agents work inside'
+            : m.desktop_conversation_agents_work_inside()
         : showBackground
-          ? 'Waiting for background work'
+          ? m.desktop_conversation_waiting_for_background_work()
           : ownStatus === 'waiting_user'
-            ? 'Waiting for you'
+            ? m.desktop_conversation_waiting_for_you()
             : ownStatus
               ? RUN_STATUS_VIEW[ownStatus].label
               : showDraft
-                ? 'Unsent draft'
+                ? m.desktop_conversation_unsent_draft()
                 : 'A thread is waiting for you';
 
     return (

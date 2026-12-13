@@ -1,3 +1,4 @@
+import * as m from '@clowdy/i18n/messages';
 import { MAX_TASK_DEPTH } from '@clowdy/protocol';
 
 import { listFocusOf } from '../../hotkeys/listNavigation';
@@ -226,7 +227,9 @@ function navigationCommands(deps: TaskCommandDeps): Command[] {
         move('tasks.cursor.last', 'Jump to the last task', 'End', 'last', { repeat: false }),
         {
             id: 'tasks.open',
-            title: 'Open task',
+            get title() {
+                return m.desktop_workspace_open_task_text();
+            },
             group: GROUP,
             keys: 'Enter',
             scope: TASKS_SCOPE,
@@ -240,7 +243,9 @@ function navigationCommands(deps: TaskCommandDeps): Command[] {
         },
         {
             id: 'tasks.escape',
-            title: 'Close the panel, then clear the selection, then leave the archive',
+            get title() {
+                return m.desktop_workspace_close_the_panel_then_clear_the_selection_then_leave_the_archive_text();
+            },
             group: GROUP,
             keys: 'Escape',
             scope: TASKS_SCOPE,
@@ -286,7 +291,9 @@ function selectionCommands(deps: TaskCommandDeps): Command[] {
     return [
         {
             id: 'tasks.select.toggle',
-            title: 'Select or deselect task',
+            get title() {
+                return m.desktop_workspace_select_or_deselect_task_text();
+            },
             group: GROUP,
             keys: 'x',
             scope: TASKS_SCOPE,
@@ -297,7 +304,9 @@ function selectionCommands(deps: TaskCommandDeps): Command[] {
         extend('tasks.select.extend.up', 'Extend the selection up', 'Shift+ArrowUp', 'up'),
         {
             id: 'tasks.select.all',
-            title: 'Select all tasks',
+            get title() {
+                return m.desktop_workspace_select_all_tasks_text();
+            },
             group: GROUP,
             keys: '$mod+a',
             scope: TASKS_SCOPE,
@@ -340,7 +349,9 @@ function statusCommands(deps: TaskCommandDeps): Command[] {
     return [
         {
             id: 'tasks.status.pick',
-            title: 'Change status…',
+            get title() {
+                return m.desktop_workspace_change_status();
+            },
             group: GROUP,
             keys: 's',
             scope: TASKS_SCOPE,
@@ -357,7 +368,9 @@ function statusCommands(deps: TaskCommandDeps): Command[] {
                     openPicker({
                         'aria-label': 'Change status',
                         placeholder:
-                            targets.length === 1 ? 'Change status…' : `Change status of ${targets.length} tasks…`,
+                            targets.length === 1
+                                ? m.desktop_workspace_change_status()
+                                : m.desktop_workspace_change_tasks_status({ count: targets.length }),
                         options: statusOptions(statuses()),
                         // Tasks that disagree have no current status to mark.
                         selectedIds: shared ? [targets[0].statusId] : [],
@@ -409,7 +422,9 @@ function dependencyCommands(deps: TaskCommandDeps): Command[] {
                 const others = isBlockedBy ? blockedByOptions(all, task) : blockingOptions(all, task);
 
                 openPicker({
-                    'aria-label': isBlockedBy ? 'Blocked by' : 'Blocking',
+                    'aria-label': isBlockedBy
+                        ? m.desktop_workspace_blocked_by_text()
+                        : m.desktop_workspace_blocking_text(),
                     placeholder: isBlockedBy ? `${task.key} is blocked by…` : `${task.key} is blocking…`,
                     options: taskOptions(others, statuses()),
                     selectedIds: others
@@ -445,13 +460,13 @@ function dependencyCommands(deps: TaskCommandDeps): Command[] {
 function deleteDialog(tasks: readonly Task[]): Pick<OpenConfirmModalOptions, 'title' | 'message'> {
     if (tasks.length === 1)
         return {
-            title: `Delete ${tasks[0].key}?`,
-            message: `"${tasks[0].title}" will be deleted. This cannot be undone.`,
+            title: m.desktop_workspace_delete_task_title({ key: tasks[0].key }),
+            message: m.desktop_workspace_delete_task_body({ title: tasks[0].title }),
         };
 
     return {
-        title: `Delete ${tasks.length} tasks?`,
-        message: `The ${tasks.length} selected tasks will be deleted. This cannot be undone.`,
+        title: m.desktop_workspace_delete_selected_tasks_title({ count: tasks.length }),
+        message: m.desktop_workspace_delete_selected_tasks_body({ count: tasks.length }),
     };
 }
 
@@ -476,7 +491,9 @@ function actionCommands(deps: TaskCommandDeps): Command[] {
     return [
         {
             id: 'tasks.rename',
-            title: 'Rename task',
+            get title() {
+                return m.desktop_workspace_rename_task_text();
+            },
             group: GROUP,
             keys: 'Shift+r',
             scope: TASKS_SCOPE,
@@ -491,7 +508,9 @@ function actionCommands(deps: TaskCommandDeps): Command[] {
         },
         {
             id: 'tasks.start',
-            title: 'Start in new chat',
+            get title() {
+                return m.desktop_workspace_start_in_new_chat();
+            },
             group: GROUP,
             keys: '$mod+Enter',
             scope: TASKS_SCOPE,
@@ -522,7 +541,9 @@ function actionCommands(deps: TaskCommandDeps): Command[] {
         },
         {
             id: 'tasks.archive',
-            title: 'Archive tasks',
+            get title() {
+                return m.desktop_workspace_archive_tasks_text();
+            },
             group: GROUP,
             keys: 'e',
             scope: TASKS_SCOPE,
@@ -537,7 +558,9 @@ function actionCommands(deps: TaskCommandDeps): Command[] {
         },
         {
             id: 'tasks.delete',
-            title: 'Delete tasks…',
+            get title() {
+                return m.desktop_workspace_delete_tasks_text();
+            },
             group: GROUP,
             keys: { mac: '$mod+Backspace', win: '$mod+Delete' },
             scope: TASKS_SCOPE,
@@ -553,7 +576,9 @@ function actionCommands(deps: TaskCommandDeps): Command[] {
 
                     confirm({
                         ...deleteDialog(targets),
-                        confirmLabel: 'Delete',
+                        get confirmLabel() {
+                            return m.common_delete();
+                        },
                         destructive: true,
                         onConfirm: async () => {
                             const results = await send(ids.map(taskId => ({ type: 'task.delete', taskId })));
@@ -590,7 +615,9 @@ function screenCommands({
     return [
         {
             id: 'tasks.create',
-            title: 'New task',
+            get title() {
+                return m.desktop_workspace_new_task();
+            },
             group: GROUP,
             keys: 'c',
             scope: TASKS_SCOPE,
@@ -604,7 +631,9 @@ function screenCommands({
         },
         {
             id: 'tasks.view.toggle',
-            title: 'Switch between board and list',
+            get title() {
+                return m.desktop_workspace_switch_between_board_and_list_text();
+            },
             group: GROUP,
             keys: '$mod+b',
             scope: TASKS_SCOPE,
@@ -613,7 +642,9 @@ function screenCommands({
         },
         {
             id: 'tasks.filter',
-            title: 'Filter tasks',
+            get title() {
+                return m.desktop_workspace_filter_tasks();
+            },
             group: GROUP,
             keys: 'f',
             scope: TASKS_SCOPE,
@@ -622,7 +653,9 @@ function screenCommands({
         },
         {
             id: 'tasks.search',
-            title: 'Search tasks',
+            get title() {
+                return m.desktop_workspace_search_tasks();
+            },
             group: GROUP,
             keys: '/',
             scope: TASKS_SCOPE,
@@ -699,7 +732,9 @@ function linkedCommands(deps: TaskCommandDeps): Command[] {
     return [
         {
             id: 'tasks.chat.open',
-            title: 'Open linked chat',
+            get title() {
+                return m.desktop_workspace_open_linked_chat_text();
+            },
             group: GROUP,
             keys: 'o c',
             scope: TASKS_SCOPE,
@@ -719,7 +754,9 @@ function linkedCommands(deps: TaskCommandDeps): Command[] {
         },
         {
             id: 'tasks.doc.open',
-            title: 'Open latest document',
+            get title() {
+                return m.desktop_workspace_open_latest_document_text();
+            },
             group: GROUP,
             keys: 'o d',
             scope: TASKS_SCOPE,
@@ -747,7 +784,9 @@ function scopeCommands(deps: TaskCommandDeps): Command[] {
     return [
         {
             id: 'tasks.subtasks.open',
-            title: 'Open sub-tasks',
+            get title() {
+                return m.desktop_workspace_open_sub_tasks_text();
+            },
             group: GROUP,
             keys: 'o s',
             scope: TASKS_SCOPE,
@@ -765,7 +804,9 @@ function scopeCommands(deps: TaskCommandDeps): Command[] {
         },
         {
             id: 'tasks.scope.up',
-            title: 'Go up one level',
+            get title() {
+                return m.desktop_workspace_go_up_one_level_text();
+            },
             group: GROUP,
             keys: 'u',
             scope: TASKS_SCOPE,
@@ -783,7 +824,9 @@ function undoCommands({ undo }: TaskCommandDeps): Command[] {
     return [
         {
             id: 'tasks.undo',
-            title: 'Undo',
+            get title() {
+                return m.desktop_conversation_undo();
+            },
             group: GROUP,
             keys: '$mod+z',
             scope: TASKS_SCOPE,

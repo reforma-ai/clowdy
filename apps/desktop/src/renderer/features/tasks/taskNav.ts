@@ -1,4 +1,5 @@
 import { toast } from '@clowdy/components/Toast';
+import * as m from '@clowdy/i18n/messages';
 
 import { openDocument } from '../files/openDocument';
 import { openInFiles } from '../files/openInFiles';
@@ -47,7 +48,11 @@ export async function openReference(
 
     // A worktree that is not made yet has nothing to show; one that is made may lack a file the folder's own checkout has.
     if (!isPlaceReady(current)) {
-        toast.error({ message: 'The worktree is not made yet' });
+        toast.error({
+            get message() {
+                return m.desktop_workspace_the_worktree_is_not_made_yet();
+            },
+        });
 
         return false;
     }

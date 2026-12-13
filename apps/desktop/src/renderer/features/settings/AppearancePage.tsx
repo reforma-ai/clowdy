@@ -108,8 +108,16 @@ export function AppearancePage() {
                             ))}
                         </Box>
                     </SettingsLayout.Row>
-                    <SettingsLayout.Row title="Space switcher" description={m.desktop_switch_spaces()}>
-                        <Box direction="row" gap="lg" role="group" aria-label="Space switcher">
+                    <SettingsLayout.Row
+                        title={m.desktop_settings_copy_space_switcher()}
+                        description={m.desktop_switch_spaces()}
+                    >
+                        <Box
+                            direction="row"
+                            gap="lg"
+                            role="group"
+                            aria-label={m.desktop_settings_copy_space_switcher()}
+                        >
                             {(
                                 [
                                     {
@@ -183,7 +191,7 @@ export function AppearancePage() {
                     </SettingsLayout.Row>
                     <SettingsLayout.Row
                         title={m.desktop_side_rails()}
-                        description="Choose how icons and labels appear in the side rails"
+                        description={m.desktop_settings_copy_choose_how_icons_and_labels_appear_in_the_side_rails()}
                     >
                         <Box direction="row" gap="lg" role="group" aria-label={m.desktop_side_rails()}>
                             {[
@@ -218,10 +226,14 @@ export function AppearancePage() {
                     </SettingsLayout.Row>
                 </SettingsLayout.Card>
             </SettingsLayout.Section>
-            <SettingsLayout.Section title="Mascot">
+            <SettingsLayout.Section title={m.desktop_settings_copy_mascot()}>
                 <SettingsLayout.Card divided>
-                    <SettingsLayout.Row title="Shape">
-                        <div className={styles.choices} role="group" aria-label="Mascot shape">
+                    <SettingsLayout.Row title={m.desktop_settings_copy_shape()}>
+                        <div
+                            className={styles.choices}
+                            role="group"
+                            aria-label={m.desktop_settings_copy_mascot_shape()}
+                        >
                             {(Object.keys(shapes) as Array<keyof typeof shapes>).map(shape => (
                                 <button
                                     key={shape}
@@ -250,8 +262,12 @@ export function AppearancePage() {
                             ))}
                         </div>
                     </SettingsLayout.Row>
-                    <SettingsLayout.Row title="Color">
-                        <div className={styles.choices} role="group" aria-label="Mascot color">
+                    <SettingsLayout.Row title={m.desktop_settings_copy_color()}>
+                        <div
+                            className={styles.choices}
+                            role="group"
+                            aria-label={m.desktop_settings_copy_mascot_color()}
+                        >
                             {(Object.keys(colors) as Array<keyof typeof colors>).map(color => (
                                 <button
                                     key={color}

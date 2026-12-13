@@ -1,3 +1,5 @@
+import * as m from '@clowdy/i18n/messages';
+
 import { stepTo } from './listCursor';
 
 import type { Command } from './registry';
@@ -102,7 +104,9 @@ export function listMoveCommands({
     return [
         {
             id: `${prefix}.cursor.down`,
-            title: 'Move down',
+            get title() {
+                return m.desktop_connections_move_down();
+            },
             group,
             keys: 'j',
             scope,
@@ -113,7 +117,9 @@ export function listMoveCommands({
         },
         {
             id: `${prefix}.cursor.up`,
-            title: 'Move up',
+            get title() {
+                return m.desktop_connections_move_up();
+            },
             group,
             keys: 'k',
             scope,

@@ -1,6 +1,7 @@
 import { Button } from '@clowdy/components/Button';
 import { tooltipWithHotkey } from '@clowdy/components/Hotkey';
 import { PanelLoadingState } from '@clowdy/components/Panel';
+import * as m from '@clowdy/i18n/messages';
 import { ArrowLeft, ArrowRight } from '@clowdy/icons/14';
 import { lazy, type ReactNode, Suspense } from 'react';
 
@@ -62,8 +63,8 @@ export function SidePanel({ expanded, animateOnMount }: { expanded: boolean; ani
                             ? `Connecting to ${root?.daemonLabel(requestedUnavailableDaemonId) ?? 'this machine'}…`
                             : (entry?.error ??
                               (entry?.status === 'revoked'
-                                  ? 'Workspace access was revoked'
-                                  : 'This remote machine is offline'))
+                                  ? m.desktop_conversation_workspace_access_was_revoked()
+                                  : m.desktop_conversation_this_remote_machine_is_offline()))
                     }
                     onRetry={() => {
                         void root?.retryEnrolledDaemon(requestedUnavailableDaemonId, spaceProject?.id);
@@ -88,7 +89,7 @@ export function SidePanel({ expanded, animateOnMount }: { expanded: boolean; ani
     return (
         <aside
             className={styles.panel}
-            aria-label="Panel"
+            aria-label={m.desktop_workspace_panel()}
             data-side-panel=""
             data-expanded={expanded || undefined}
             data-opening={animateOnMount || undefined}
@@ -107,10 +108,17 @@ export function SidePanel({ expanded, animateOnMount }: { expanded: boolean; ani
                         color="primary"
                         size="xs"
                         iconOnly
-                        aria-label={expanded ? 'Restore side panel' : 'Expand side panel'}
-                        tooltip={tooltipWithHotkey(expanded ? 'Restore side panel' : 'Expand side panel', [
-                            'Double click',
-                        ])}
+                        aria-label={
+                            expanded
+                                ? m.desktop_workspace_restore_side_panel_text()
+                                : m.desktop_workspace_expand_side_panel_text()
+                        }
+                        tooltip={tooltipWithHotkey(
+                            expanded
+                                ? m.desktop_workspace_restore_side_panel_text()
+                                : m.desktop_workspace_expand_side_panel_text(),
+                            ['Double click']
+                        )}
                         onPress={() => setSize(expanded ? 'half' : 'wide')}
                     >
                         {expanded ? <ArrowRight size={12} /> : <ArrowLeft size={12} />}

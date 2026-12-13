@@ -1,3 +1,4 @@
+import * as m from '@clowdy/i18n/messages';
 import { Close } from '@clowdy/icons/14';
 
 import { StatusIcon } from './status';
@@ -14,7 +15,7 @@ export function statusOptions(statuses: readonly TaskStatus[]): PickerOption[] {
     }));
 }
 
-/** Tasks as picker rows: the status icon, then the key and the title, which is what the "Add dependency" list says too. */
+/** Tasks as picker rows: the status icon, then the key and the title, which is what the m.desktop_workspace_add_dependency() list says too. */
 export function taskOptions(tasks: readonly Task[], statuses: readonly TaskStatus[]): PickerOption[] {
     return tasks.map(task => {
         const status = statuses.find(candidate => candidate.id === task.statusId);
@@ -30,7 +31,16 @@ export function taskOptions(tasks: readonly Task[], statuses: readonly TaskStatu
 /** The id of the "No parent" row of a parent picker. It is no task's id, so it cannot be mistaken for a parent. */
 export const NO_PARENT = '@no-parent';
 
-/** The rows of a parent picker: "No parent" first, then the tasks that may be the parent (`parentCandidates`), each by its key and title. */
+/** The rows of a parent picker: m.desktop_workspace_no_parent_text() first, then the tasks that may be the parent (`parentCandidates`), each by its key and title. */
 export function parentOptions(candidates: readonly Task[], statuses: readonly TaskStatus[]): PickerOption[] {
-    return [{ id: NO_PARENT, label: 'No parent', icon: <Close aria-hidden /> }, ...taskOptions(candidates, statuses)];
+    return [
+        {
+            id: NO_PARENT,
+            get label() {
+                return m.desktop_workspace_no_parent_text();
+            },
+            icon: <Close aria-hidden />,
+        },
+        ...taskOptions(candidates, statuses),
+    ];
 }

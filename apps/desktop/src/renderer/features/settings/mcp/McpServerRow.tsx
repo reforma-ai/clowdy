@@ -3,6 +3,7 @@ import { Chip } from '@clowdy/components/Chip';
 import { SettingsLayout } from '@clowdy/components/SettingsLayout';
 import { Switch } from '@clowdy/components/Switch';
 import { inlineLink, Text } from '@clowdy/components/Text';
+import * as m from '@clowdy/i18n/messages';
 import { Trash } from '@clowdy/icons/14';
 
 import { formatCommandLine } from '../providers/commandLine';
@@ -91,14 +92,14 @@ export function McpServerRow({
                             onPress={onEdit}
                             aria-label={`Edit ${server.name}`}
                         >
-                            Edit
+                            {m.desktop_settings_copy_edit()}
                         </Button>
                         <Button
                             variant="filling"
                             color="danger"
                             size="sm"
                             iconOnly
-                            tooltip="Remove"
+                            tooltip={m.common_remove()}
                             isDisabled={isPending}
                             onPress={onRemove}
                             aria-label={`Remove ${server.name}`}

@@ -8,6 +8,7 @@ import {
     removeMentionsByIds,
 } from '@clowdy/components/RichInput';
 import { toast } from '@clowdy/components/Toast';
+import * as m from '@clowdy/i18n/messages';
 import { Clip, CollapseAll, ExpandAll } from '@clowdy/icons/14';
 import {
     type DragEvent,
@@ -520,21 +521,21 @@ export function Composer({
         (!editMode && annotations.length > 0);
     // A file still going up, or one that failed, holds the message back until the person has dealt with it.
     const uploadHint = attach.uploading
-        ? 'Wait until the files are uploaded'
+        ? m.desktop_conversation_wait_until_the_files_are_uploaded()
         : attach.unrecoverable
-          ? 'Remove the file that is no longer available, or attach it again'
+          ? m.desktop_conversation_remove_the_file_that_is_no_longer_available_or_attach_it_again()
           : attach.failed
-            ? 'Retry or remove the file that did not upload'
+            ? m.desktop_conversation_retry_or_remove_the_file_that_did_not_upload()
             : undefined;
     // An edit rewrites the chat from its message, which the daemon does only at rest (the Edit button says so): if the agent starts working while the frame is open,
     // Submit waits for it to stop, as it waits for a file, rather than sending what is refused.
     const blocked = boundElsewhere
-        ? 'Move this draft to its chat before sending'
+        ? m.desktop_conversation_move_this_draft_to_its_chat_before_sending()
         : discarding
-          ? 'Retry deleting the draft'
+          ? m.desktop_conversation_retry_deleting_the_draft()
           : editMode
             ? running
-                ? 'Stop the agent to edit'
+                ? m.desktop_conversation_stop_the_agent_to_edit()
                 : uploadHint
             : model.noProvider && !unresolved && !existingPending
               ? NO_PROVIDER_HINT
@@ -546,9 +547,9 @@ export function Composer({
     const retryNote =
         chat && !editMode && !inFlight
             ? existingPending
-                ? 'Your last message has not been sent yet; press Send to try again'
+                ? m.desktop_conversation_your_last_message_has_not_been_sent_yet_press_send_to_try_again()
                 : existingState(key).pendingQueueEdit
-                  ? 'The queued message is not back in the box yet; press Send to try again'
+                  ? m.desktop_conversation_the_queued_message_is_not_back_in_the_box_yet_press_send_to_try_again()
                   : undefined
             : undefined;
 
@@ -640,11 +641,11 @@ export function Composer({
         if (draftLocked) return;
         const pendingReply = chat ? existingState(key).pending?.reply : undefined;
         if (pendingReply?.chatId && pendingReply.itemId) {
-            toast.error({ message: 'Wait until the previous reply is sent' });
+            toast.error({ message: m.desktop_conversation_wait_until_the_previous_reply_is_sent() });
             return;
         }
         if (chat && existingState(key).pendingQueueEdit?.item.reply) {
-            toast.warning({ message: 'Wait until the queued message is ready to edit' });
+            toast.warning({ message: m.desktop_conversation_wait_until_the_queued_message_is_ready_to_edit() });
             return;
         }
         start?.journal?.setReply?.(message);
@@ -798,7 +799,7 @@ export function Composer({
             }
             setShown(previous => (previous.key === chatKey ? { key: chatKey, doc: restoredDoc } : previous));
         } catch {
-            toast.error({ message: 'Could not recover the pending message' });
+            toast.error({ message: m.desktop_conversation_could_not_recover_the_pending_message() });
         } finally {
             setDraftSending(chatKey, false);
         }
@@ -879,7 +880,10 @@ export function Composer({
                 !sameFiles(filesOf(key), held) ||
                 (!editMode && replyQuoteOf(key) !== heldReply) ||
                 (!editMode && JSON.stringify(annotationsOf(key)) !== JSON.stringify(heldAnnotations));
-            if (changed) toast.info({ message: 'The message changed while it was being checked, so it was not sent' });
+            if (changed)
+                toast.info({
+                    message: m.desktop_conversation_the_message_changed_while_it_was_being_checked_so_it_was_not_sent(),
+                });
             return changed;
         };
         if (authoritativeKey && !pending) {
@@ -896,7 +900,9 @@ export function Composer({
                 JSON.stringify(state.annotations.map(item => ({ ...item, owner: { ...item.owner, draftId: key } }))) !==
                 JSON.stringify(heldAnnotations)
             ) {
-                toast.warning({ message: 'Browser comments changed; review the draft before sending' });
+                toast.warning({
+                    message: m.desktop_conversation_browser_comments_changed_review_the_draft_before_sending(),
+                });
                 return;
             }
             heldAnnotations = annotationsOf(key);
@@ -989,7 +995,7 @@ export function Composer({
                 sendKey.slice(draftPrefix.length)
             );
         if (heldAnnotations.length && !annotationDraftKey) {
-            toast.error({ message: 'Comments are unavailable in this draft' });
+            toast.error({ message: m.desktop_conversation_comments_are_unavailable_in_this_draft() });
             return;
         }
         if (journal && isDraftSending(sendKey)) return;
@@ -1138,7 +1144,7 @@ export function Composer({
 
                 if (!fresh.chat) {
                     if (journal && created.requestId !== 'unsent' && journal.clearRefused?.() === false)
-                        toast.error({ message: 'Could not save the pending message' });
+                        toast.error({ message: m.desktop_conversation_could_not_save_the_pending_message() });
                     await giveBack();
 
                     return;
@@ -1223,7 +1229,7 @@ export function Composer({
 
             if (!result.ok) {
                 if (journal && result.requestId !== 'unsent' && journal.clearRefused?.() === false)
-                    toast.error({ message: 'Could not save the pending message' });
+                    toast.error({ message: m.desktop_conversation_could_not_save_the_pending_message() });
                 await giveBack();
 
                 return;
@@ -1301,7 +1307,7 @@ export function Composer({
                 if (journal) saveDraft(sendKey, emptyComposerDoc());
             }
         } catch {
-            toast.error({ message: 'Could not save the pending message' });
+            toast.error({ message: m.desktop_conversation_could_not_save_the_pending_message() });
             await giveBack();
         } finally {
             if (journal) setDraftSending(sendKey, false);
@@ -1410,7 +1416,7 @@ export function Composer({
             setShown(previous => (previous.key === chatKey ? { key: chatKey, doc } : previous));
             if (activeKey.current === chatKey) field.current?.focus();
         } catch {
-            toast.error({ message: 'Could not recover the queued message' });
+            toast.error({ message: m.desktop_conversation_could_not_recover_the_queued_message() });
         } finally {
             setDraftSending(chatKey, false);
         }
@@ -1425,7 +1431,9 @@ export function Composer({
         const state = existingState(key);
         if (state.pending || state.pendingQueueEdit) return;
         if (item.reply && state.reply) {
-            toast.warning({ message: 'Remove the current reply before editing this queued message' });
+            toast.warning({
+                message: m.desktop_conversation_remove_the_current_reply_before_editing_this_queued_message(),
+            });
             return;
         }
         const command = {
@@ -1677,9 +1685,15 @@ export function Composer({
                                 autoFocus={!hidden && !draftLocked}
                                 className={styles.field}
                                 minHeight={minLines ? minLines * LINE_HEIGHT : undefined}
-                                aria-label={editMode ? 'Edit message' : 'Message'}
+                                aria-label={
+                                    editMode ? m.desktop_conversation_edit_message() : m.desktop_conversation_message()
+                                }
                                 placeholder={
-                                    editMode ? 'Edit message' : busy ? 'Queue another message…' : 'Write a message…'
+                                    editMode
+                                        ? m.desktop_conversation_edit_message()
+                                        : busy
+                                          ? m.desktop_conversation_queue_another_message()
+                                          : m.desktop_conversation_write_a_message()
                                 }
                                 submitOnEnter
                                 onSubmit={(next, origin) =>
@@ -1699,9 +1713,17 @@ export function Composer({
                                 color="secondary"
                                 size="xs"
                                 iconOnly
-                                aria-label={collapsed ? 'Expand composer' : 'Collapse composer'}
+                                aria-label={
+                                    collapsed
+                                        ? m.desktop_conversation_expand_composer()
+                                        : m.desktop_conversation_collapse_composer()
+                                }
                                 aria-expanded={!collapsed}
-                                tooltip={collapsed ? 'Expand composer' : 'Collapse composer'}
+                                tooltip={
+                                    collapsed
+                                        ? m.desktop_conversation_expand_composer()
+                                        : m.desktop_conversation_collapse_composer()
+                                }
                                 onPress={() => setCollapsed(value => !value)}
                             >
                                 {collapsed ? <CollapseAll /> : <ExpandAll />}
@@ -1712,7 +1734,12 @@ export function Composer({
 
                         {/* While the box dictates, its bar takes the place of the controls: attach, the model and Send come back when it ends. */}
                         {dictating ? (
-                            <DictationBar target={dictationTarget} sendLabel={editMode ? 'Submit edit' : 'Send'} />
+                            <DictationBar
+                                target={dictationTarget}
+                                sendLabel={
+                                    editMode ? m.desktop_conversation_submit_edit() : m.desktop_conversation_send()
+                                }
+                            />
                         ) : (
                             <>
                                 <DictationError target={dictationTarget} />
@@ -1725,7 +1752,9 @@ export function Composer({
                                                 size="sm"
                                                 onPress={() => root.ui.openSettings('providers')}
                                             >
-                                                {model.noProvider ? 'Set up a provider' : `Sign in to ${agentName}`}
+                                                {model.noProvider
+                                                    ? m.desktop_conversation_set_up_a_provider()
+                                                    : `Sign in to ${agentName}`}
                                             </Button>
                                         )}
                                         <Button
@@ -1734,8 +1763,8 @@ export function Composer({
                                             size="sm"
                                             iconOnly
                                             isDisabled={draftLocked}
-                                            aria-label="Attach files"
-                                            tooltip="Attach files"
+                                            aria-label={m.desktop_conversation_attach_files()}
+                                            tooltip={m.desktop_conversation_attach_files()}
                                             onPress={() => picker.current?.click()}
                                         >
                                             <Clip />
@@ -1765,7 +1794,10 @@ export function Composer({
                                                 )}
 
                                                 {model.noProvider ? (
-                                                    <Unavailable label="Model" hint={NO_PROVIDER_HINT}>
+                                                    <Unavailable
+                                                        label={m.desktop_conversation_model()}
+                                                        hint={NO_PROVIDER_HINT}
+                                                    >
                                                         <ModelPickerOff />
                                                     </Unavailable>
                                                 ) : (
@@ -1789,7 +1821,7 @@ export function Composer({
                                             blockedHint={blocked}
                                             tooltipHint={retryNote}
                                             inFlight={inFlight}
-                                            label={editMode ? 'Submit edit' : undefined}
+                                            label={editMode ? m.desktop_conversation_submit_edit() : undefined}
                                             isPending={editMode?.isPending || inFlight || checking}
                                             running={running && !editMode}
                                             waits={busy && !editMode ? busyEnter.mode : undefined}

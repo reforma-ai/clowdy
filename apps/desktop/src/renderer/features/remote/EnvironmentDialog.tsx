@@ -5,6 +5,7 @@ import { useModalContext } from '@clowdy/components/Modal';
 import { DialogLayout, openFormDialog } from '@clowdy/components/modals';
 import { Text } from '@clowdy/components/Text';
 import { toast } from '@clowdy/components/Toast';
+import * as m from '@clowdy/i18n/messages';
 import { useState } from 'react';
 
 import styles from './EnvironmentDialog.module.css';
@@ -37,7 +38,7 @@ export function openEnvironmentDialog(props: EnvironmentDialogProps): void {
     } else {
         openFormDialog({
             width: 480,
-            ariaLabel: 'Add machine',
+            ariaLabel: m.desktop_connections_add_machine(),
             component: <EnvironmentForm {...props} />,
         });
     }
@@ -95,7 +96,7 @@ function EnvironmentForm({ bridge, environment }: EnvironmentDialogProps) {
     // A field shows its error once the person has left it, and every field does after a first try to save.
     const [touched, setTouched] = useState<ReadonlySet<keyof EnvironmentFields>>(new Set());
     const [submitted, setSubmitted] = useState(false);
-    const [failure, setFailure] = useState('');
+    const [failure, setFailure] = useState<string | Error>('');
     const [isPending, setIsPending] = useState(false);
     const errors = validateFields(fields);
     const shown = (key: keyof EnvironmentFields) => (submitted || touched.has(key) ? errors[key] : undefined);
@@ -132,7 +133,7 @@ function EnvironmentForm({ bridge, environment }: EnvironmentDialogProps) {
             saved = await bridge.save(input);
         } catch (error) {
             // The main process checks the fields again and may refuse what this form let through: its words are the answer.
-            setFailure(reasonOf(error));
+            setFailure(error instanceof Error ? error : String(error));
             setIsPending(false);
             return;
         }
@@ -149,27 +150,28 @@ function EnvironmentForm({ bridge, environment }: EnvironmentDialogProps) {
     return (
         <DialogLayout
             className={styles.layout}
-            title={environment ? 'Edit machine' : 'Add machine'}
+            title={environment ? m.desktop_connections_edit_machine() : m.desktop_connections_add_machine()}
             onSubmit={() => void submit()}
             actions={
                 <Button type="submit" color="contrast" fullWidth isPending={isPending}>
-                    {environment ? 'Save' : 'Connect'}
+                    {environment ? m.common_save() : m.desktop_connections_connect()}
                 </Button>
             }
         >
             <Text variant="sm" color="secondary">
-                Install Clowdy on a Linux machine over SSH and connect through an SSH tunnel. <SetupGuide />
+                {m.desktop_connections_install_clowdy_on_a_linux_machine_over_ssh_and_connect_through_an_ssh_tunnel()}
+                <SetupGuide />
             </Text>
             <Field
-                label="Name"
-                description="Optional, defaults to the host"
-                placeholder="Build server"
+                label={m.desktop_settings_copy_name()}
+                description={m.desktop_connections_optional_defaults_to_the_host()}
+                placeholder={m.desktop_connections_build_server()}
                 autoFocus
                 {...field('name')}
             />
             <Field
-                label="Host"
-                description="A host name, SSH target or alias from your ~/.ssh/config"
+                label={m.desktop_connections_host()}
+                description={m.desktop_connections_a_host_name_ssh_target_or_alias_from_your_ssh_config()}
                 placeholder="deploy@build.example.com"
                 {...field('host')}
                 onBlur={() => {
@@ -178,18 +180,18 @@ function EnvironmentForm({ bridge, environment }: EnvironmentDialogProps) {
                 }}
             />
             <div className={styles.pair}>
-                <Field label="User" placeholder="root" {...field('user')} />
-                <Field label="Port" placeholder="22" inputMode="numeric" {...field('port')} />
+                <Field label={m.desktop_connections_user()} placeholder="root" {...field('user')} />
+                <Field label={m.desktop_connections_port()} placeholder="22" inputMode="numeric" {...field('port')} />
             </div>
             <Field
-                label="Identity file"
-                description="Optional, uses your default SSH key"
+                label={m.desktop_connections_identity_file()}
+                description={m.desktop_connections_optional_uses_your_default_ssh_key()}
                 placeholder="~/.ssh/id_ed25519"
                 {...field('identityFile')}
             />
             {failure && (
                 <Text variant="sm" color="danger" role="alert">
-                    {failure}
+                    {failure ? reasonOf(failure) : ''}
                 </Text>
             )}
         </DialogLayout>
@@ -206,7 +208,7 @@ function SetupGuide() {
             target="_blank"
             rel="noreferrer"
         >
-            Linux setup guide
+            {m.desktop_connections_linux_setup_guide()}
         </Button>
     );
 }

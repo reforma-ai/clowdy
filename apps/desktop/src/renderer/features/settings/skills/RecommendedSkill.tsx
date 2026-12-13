@@ -4,6 +4,7 @@ import { openConfirmModal } from '@clowdy/components/modals';
 import { SettingsLayout } from '@clowdy/components/SettingsLayout';
 import { Text } from '@clowdy/components/Text';
 import { toast } from '@clowdy/components/Toast';
+import * as m from '@clowdy/i18n/messages';
 import { useCallback, useEffect, useState } from 'react';
 
 import { TransportError } from '../../../daemon/transport';
@@ -197,7 +198,7 @@ export function RecommendedSkill({ onInstalled, revision }: { onInstalled: () =>
             : 'Update';
 
     return (
-        <SettingsLayout.Section title="Recommended skills">
+        <SettingsLayout.Section title={m.desktop_settings_copy_recommended_skills()}>
             <SettingsLayout.Card>
                 <SettingsLayout.Block className={styles.row}>
                     <div className={styles.body}>

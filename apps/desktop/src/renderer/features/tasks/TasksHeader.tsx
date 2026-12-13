@@ -1,6 +1,7 @@
 import { Button } from '@clowdy/components/Button';
 import { SearchInput } from '@clowdy/components/Input';
 import { Text } from '@clowdy/components/Text';
+import * as m from '@clowdy/i18n/messages';
 import { Plus, Search } from '@clowdy/icons/14';
 import { useState } from 'react';
 
@@ -91,7 +92,7 @@ export function TasksHeader(props: TasksHeaderProps) {
                         onArchiveChange={onArchiveChange}
                     />
                 ) : (
-                    <Text variant="heading-5">Tasks</Text>
+                    <Text variant="heading-5">{m.desktop_workspace_tasks()}</Text>
                 )}
             </div>
             <div className={styles.toolbar}>
@@ -102,7 +103,7 @@ export function TasksHeader(props: TasksHeaderProps) {
                     className={styles.searchButton}
                     size="sm"
                     iconOnly
-                    aria-label="Search tasks"
+                    aria-label={m.desktop_workspace_search_tasks()}
                     onPress={() => {
                         setSearching(!searching);
                         requestAnimationFrame(() => {
@@ -115,8 +116,8 @@ export function TasksHeader(props: TasksHeaderProps) {
                 <SearchInput
                     className={styles.search}
                     size="sm"
-                    aria-label="Search tasks"
-                    placeholder="Search tasks…"
+                    aria-label={m.desktop_workspace_search_tasks()}
+                    placeholder={m.desktop_workspace_search_tasks_prompt()}
                     value={filter.query}
                     onChange={(query: string) => onFilterChange({ ...filter, query })}
                     inputRef={searchRef}
@@ -149,15 +150,37 @@ export function TasksHeader(props: TasksHeaderProps) {
                     <Button
                         color="primary"
                         size="sm"
-                        aria-label={`${inTask ? 'New sub-task' : 'New task'}${hasDraft ? ' (draft saved)' : ''}`}
-                        tooltip={`${inTask ? 'New sub-task' : 'New task'}${hasDraft ? ' (draft saved)' : ''}`}
+                        aria-label={
+                            hasDraft
+                                ? m.desktop_workspace_saved_task_draft({
+                                      label: inTask
+                                          ? m.desktop_workspace_new_sub_task()
+                                          : m.desktop_workspace_new_task(),
+                                  })
+                                : inTask
+                                  ? m.desktop_workspace_new_sub_task()
+                                  : m.desktop_workspace_new_task()
+                        }
+                        tooltip={
+                            hasDraft
+                                ? m.desktop_workspace_saved_task_draft({
+                                      label: inTask
+                                          ? m.desktop_workspace_new_sub_task()
+                                          : m.desktop_workspace_new_task(),
+                                  })
+                                : inTask
+                                  ? m.desktop_workspace_new_sub_task()
+                                  : m.desktop_workspace_new_task()
+                        }
                         className={styles.create}
                         isDisabled={createHint !== undefined}
                         disabledReason={createHint}
                         onPress={onCreate}
                     >
                         <Plus />
-                        <span className={styles.label}>{inTask ? 'New sub-task' : 'Task'}</span>
+                        <span className={styles.label}>
+                            {inTask ? m.desktop_workspace_new_sub_task() : m.desktop_workspace_task()}
+                        </span>
                         {hasDraft && <span aria-hidden className={styles.draftDot} data-draft-dot="" />}
                     </Button>
                 )}

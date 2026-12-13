@@ -1,5 +1,6 @@
 import { Marker, MarkerContent } from '@clowdy/components/Marker';
 import { Tooltip } from '@clowdy/components/Tooltip';
+import * as m from '@clowdy/i18n/messages';
 import { cn } from '@clowdy/lib';
 import { STOPPED_TOOL } from '@clowdy/protocol';
 
@@ -24,7 +25,7 @@ function doneText(output: unknown): string {
 
     return counts
         ? `Context compacted from ${formatTokens(counts.before)} to ${formatTokens(counts.after)} tokens`
-        : 'Context compacted';
+        : m.desktop_conversation_context_compacted();
 }
 
 /**
@@ -45,14 +46,21 @@ export function CompactionLine({ call, active }: CompactionLineProps) {
                 </MarkerContent>
             )}
             {call.state === 'done' && <MarkerContent className={styles.words}>{doneText(call.output)}</MarkerContent>}
-            {stopped && <MarkerContent className={styles.words}>Compaction stopped</MarkerContent>}
+            {stopped && (
+                <MarkerContent className={styles.words}>{m.desktop_conversation_compaction_stopped()}</MarkerContent>
+            )}
             {failed && (
-                <Tooltip content={call.error?.trim() || 'The agent could not compact its context'} wrapTrigger>
-                    <MarkerContent className={styles.words}>Compaction failed</MarkerContent>
+                <Tooltip
+                    content={call.error?.trim() || m.desktop_conversation_the_agent_could_not_compact_its_context()}
+                    wrapTrigger
+                >
+                    <MarkerContent className={styles.words}>{m.desktop_conversation_compaction_failed()}</MarkerContent>
                 </Tooltip>
             )}
             {call.state === 'running' && !active && (
-                <MarkerContent className={styles.words}>Compaction did not finish</MarkerContent>
+                <MarkerContent className={styles.words}>
+                    {m.desktop_conversation_compaction_did_not_finish()}
+                </MarkerContent>
             )}
         </Marker>
     );

@@ -2,8 +2,10 @@ import { Button } from '@clowdy/components/Button';
 import { PanelLoadingState } from '@clowdy/components/Panel';
 import { SettingsLayout } from '@clowdy/components/SettingsLayout';
 import { toast } from '@clowdy/components/Toast';
+import * as m from '@clowdy/i18n/messages';
 import { useEffect, useState } from 'react';
 
+import { displayError } from '../../../shared/i18nDaemon';
 import { useAgents, useRootStore } from '../../../stores';
 import { ReadFailed } from '../ReadFailed';
 import { PermissionsRow } from './PermissionsRow';
@@ -41,7 +43,7 @@ export function ProvidersPage() {
         );
 
         results.forEach((result, index) => {
-            if (!result.ok) toast.error({ message: `${updatable[index]!.name}: ${result.error.message}` });
+            if (!result.ok) toast.error({ message: `${updatable[index]!.name}: ${displayError(result.error)}` });
         });
 
         await root.refreshAgents();
@@ -85,14 +87,14 @@ export function ProvidersPage() {
                     onRetry={() => void refresh()}
                 />
             )}
-            <SettingsLayout.Section title="Permissions">
+            <SettingsLayout.Section title={m.desktop_settings_copy_permissions()}>
                 <SettingsLayout.Card>
                     <PermissionsRow agents={providers} isDisabled={status === 'loading'} />
                 </SettingsLayout.Card>
             </SettingsLayout.Section>
 
             <SettingsLayout.Section
-                title="Provider CLIs"
+                title={m.desktop_settings_copy_provider_clis()}
                 description={
                     updatable.length > 0
                         ? `${updatable.length} ${updatable.length === 1 ? 'update is' : 'updates are'} available`

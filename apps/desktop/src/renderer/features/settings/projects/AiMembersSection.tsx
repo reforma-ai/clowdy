@@ -6,6 +6,7 @@ import { DialogLayout, openFormDialog } from '@clowdy/components/modals';
 import { SettingsLayout } from '@clowdy/components/SettingsLayout';
 import { Text } from '@clowdy/components/Text';
 import { Textarea } from '@clowdy/components/Textarea';
+import * as m from '@clowdy/i18n/messages';
 import { Plus } from '@clowdy/icons/14';
 import { aiMemberSchema } from '@clowdy/protocol';
 import { observer } from 'mobx-react-lite';
@@ -55,7 +56,7 @@ export const SharedAiMembers = observer(function SharedAiMembers({
         );
     if (!current)
         return (
-            <SettingsLayout.Section title="AI members">
+            <SettingsLayout.Section title={m.desktop_settings_copy_ai_members()}>
                 <Text color="secondary">AI members unavailable</Text>
             </SettingsLayout.Section>
         );
@@ -122,7 +123,7 @@ function RemoteMembers({ connection, spaceId }: { connection: BackendConnection;
     }, [connection.id, connection.backendId, connection.user?.id, path]);
     if (!members)
         return (
-            <SettingsLayout.Section title="AI members">
+            <SettingsLayout.Section title={m.desktop_settings_copy_ai_members()}>
                 <Text color="secondary">{failure ? 'AI members unavailable' : 'Loading…'}</Text>
             </SettingsLayout.Section>
         );
@@ -194,9 +195,9 @@ function MembersSection({
     );
 
     return (
-        <SettingsLayout.Section title="AI members">
+        <SettingsLayout.Section title={m.desktop_settings_copy_ai_members()}>
             {members.length === 0 ? (
-                <SettingsLayout.EmptyCard label="No AI members yet" action={addMember} />
+                <SettingsLayout.EmptyCard label={m.desktop_settings_extra_no_ai_members_yet()} action={addMember} />
             ) : (
                 <>
                     <SettingsLayout.Card as="ul">
@@ -217,7 +218,7 @@ function MembersSection({
                                             onPress={() => edit(member)}
                                             aria-label={`Edit ${member.name}`}
                                         >
-                                            Edit
+                                            {m.desktop_settings_copy_edit()}
                                         </Button>
                                     </SettingsLayout.RowActions>
                                 </SettingsLayout.Row>
@@ -275,9 +276,9 @@ function MemberForm({ member, save }: { member?: AiMember; save: SaveMember }) {
             }
         >
             <FormField layout="vertical">
-                <FormField.Label>Name</FormField.Label>
+                <FormField.Label>{m.desktop_settings_copy_name()}</FormField.Label>
                 <Input
-                    aria-label="Name"
+                    aria-label={m.desktop_settings_copy_name()}
                     type="text"
                     value={draft.name}
                     onChange={name => change({ name })}
@@ -287,9 +288,9 @@ function MemberForm({ member, save }: { member?: AiMember; save: SaveMember }) {
                 />
             </FormField>
             <FormField layout="vertical">
-                <FormField.Label>Role</FormField.Label>
+                <FormField.Label>{m.desktop_settings_copy_role()}</FormField.Label>
                 <Input
-                    aria-label="Role"
+                    aria-label={m.desktop_settings_copy_role()}
                     type="text"
                     value={draft.role}
                     onChange={role => change({ role })}
@@ -298,14 +299,14 @@ function MemberForm({ member, save }: { member?: AiMember; save: SaveMember }) {
                 />
             </FormField>
             <FormField layout="vertical">
-                <FormField.Label>Instructions</FormField.Label>
+                <FormField.Label>{m.desktop_settings_copy_instructions()}</FormField.Label>
                 <Textarea
-                    aria-label="Instructions"
+                    aria-label={m.desktop_settings_copy_instructions()}
                     value={draft.instructions}
                     onChange={instructions => change({ instructions })}
                     rows={5}
                     maxLength={16000}
-                    placeholder="Describe how this member should approach their work"
+                    placeholder={m.desktop_settings_extra_describe_how_this_member_should_approach_their_work()}
                 />
             </FormField>
             {error && (

@@ -7,6 +7,7 @@ import { SettingsLayout } from '@clowdy/components/SettingsLayout';
 import { Spinner } from '@clowdy/components/Spinner';
 import { Text } from '@clowdy/components/Text';
 import { toast } from '@clowdy/components/Toast';
+import * as m from '@clowdy/i18n/messages';
 import { EditPen, LinkBroken, More, Plug, Refresh, Server, Trash } from '@clowdy/icons/14';
 import { useEffect, useRef, useState } from 'react';
 
@@ -38,12 +39,14 @@ function sshStatusDisplay(
 ): StatusView & { busy?: boolean } {
     if (isInstalling) return { label: 'Installing', tone: 'neutral', busy: true };
     if (isUpdating) return { label: 'Updating', tone: 'neutral', busy: true };
-    if (status.state === 'connected') return { label: 'Online', tone: 'success' };
-    if (status.state === 'idle') return { label: 'Offline', tone: 'neutral' };
-    if (status.state === 'connecting') return { label: 'Connecting', tone: 'neutral', busy: true };
-    if (status.state === 'reconnecting') return { label: 'Reconnecting', tone: 'warning', busy: true };
+    if (status.state === 'connected') return { label: m.desktop_connections_online(), tone: 'success' };
+    if (status.state === 'idle') return { label: m.desktop_conversation_offline(), tone: 'neutral' };
+    if (status.state === 'connecting')
+        return { label: m.desktop_connections_connecting(), tone: 'neutral', busy: true };
+    if (status.state === 'reconnecting')
+        return { label: m.desktop_connections_reconnecting(), tone: 'warning', busy: true };
     if (environment.transport !== 'direct' && status.state === 'failed' && status.failure === 'no-daemon') {
-        if (installChecked) return { label: 'Not installed', tone: 'neutral' };
+        if (installChecked) return { label: m.desktop_connections_not_installed(), tone: 'neutral' };
         if (checkingInstall) return { label: 'Checking', tone: 'neutral', busy: true };
     }
     return statusView(status, environment);
@@ -51,9 +54,10 @@ function sshStatusDisplay(
 
 function removeSshMachine(bridge: RemoteBridge, environment: RemoteEnvironment): void {
     openConfirmModal({
-        title: `Remove ${environment.name}?`,
-        message: 'Clowdy forgets this environment and the host key you trusted. Nothing changes on the server.',
-        confirmLabel: 'Remove machine',
+        title: m.desktop_connections_confirm_remove({ v0: environment.name }),
+        message:
+            m.desktop_connections_clowdy_forgets_this_environment_and_the_host_key_you_trusted_nothing_changes_on_the_server(),
+        confirmLabel: m.desktop_connections_remove_machine(),
         destructive: true,
         onConfirm: async () => {
             await bridge.remove(environment.id);
@@ -73,12 +77,12 @@ export function RemoteMachineSshRow({
 }: RemoteMachineSshRowProps) {
     const [running, setRunning] = useState<string>();
     const [updateCheck, setUpdateCheck] = useState<{ version: number; available: boolean }>();
-    const [updateError, setUpdateError] = useState('');
+    const [updateError, setUpdateError] = useState<string | Error>('');
     const [checkingUpdate, setCheckingUpdate] = useState(false);
     const [updated, setUpdated] = useState(false);
     const [installChecked, setInstallChecked] = useState(false);
     const [checkingInstall, setCheckingInstall] = useState(false);
-    const [checkError, setCheckError] = useState('');
+    const [checkError, setCheckError] = useState<string | Error>('');
     const [installError, setInstallError] = useState('');
     const [checkAttempt, setCheckAttempt] = useState(0);
     const bridgeRef = useRef(bridge);
@@ -114,7 +118,7 @@ export function RemoteMachineSshRow({
                     if (current) setInstallChecked(true);
                 },
                 error => {
-                    if (current) setCheckError(reasonOf(error));
+                    if (current) setCheckError(error instanceof Error ? error : String(error));
                 }
             )
             .finally(() => {
@@ -137,9 +141,11 @@ export function RemoteMachineSshRow({
 
     const confirmInstallServer = () => {
         openConfirmModal({
-            title: `Install Clowdy server on ${environment.name}?`,
-            message: `Clowdy will download and install the Linux server package on ${environment.host} over SSH`,
-            confirmLabel: 'Install server',
+            title: m.desktop_connections_install_clowdy_server_on_v0({ v0: environment.name }),
+            message: m.desktop_connections_clowdy_will_download_and_install_the_linux_server_package_on_v0_over_ssh({
+                v0: environment.host,
+            }),
+            confirmLabel: m.desktop_connections_install_server(),
             errorIn: 'dialog',
             onConfirm: async () => {
                 setInstallError('');
@@ -171,7 +177,7 @@ export function RemoteMachineSshRow({
         setUpdated(false);
         void bridge
             .checkUpdate(environment.id)
-            .then(setUpdateCheck, error => setUpdateError(reasonOf(error)))
+            .then(setUpdateCheck, error => setUpdateError(error instanceof Error ? error : String(error)))
             .finally(() => setCheckingUpdate(false));
     };
 
@@ -191,7 +197,9 @@ export function RemoteMachineSshRow({
         showNotInstalled || showFailureRow || showUpdateStatus || showInstallError || showInstallingNote || showNotice;
     const failureText =
         status.state === 'failed'
-            ? (needsInstallCheck && checkError) || status.message || failureAdvice(status.failure, environment).title
+            ? (needsInstallCheck && checkError && reasonOf(checkError)) ||
+              status.message ||
+              failureAdvice(status.failure, environment).title
             : '';
 
     return (
@@ -232,7 +240,9 @@ export function RemoteMachineSshRow({
                             isDisabled={isInstallationRunning}
                             onPress={() => void call('connect', () => bridge.connect(environment.id))}
                         >
-                            {running === 'connect' ? 'Connecting' : 'Connect'}
+                            {running === 'connect'
+                                ? m.desktop_connections_connecting()
+                                : m.desktop_connections_connect()}
                         </Button>
                     )}
                     <MenuTrigger>
@@ -261,7 +271,7 @@ export function RemoteMachineSshRow({
                                 {(status.state === 'idle' || canRetry) && (
                                     <MenuItem
                                         id="connect"
-                                        text={canRetry ? 'Reconnect' : 'Connect'}
+                                        text={canRetry ? 'Reconnect' : m.desktop_connections_connect()}
                                         icon={<Plug />}
                                         isDisabled={isInstallationRunning || running === 'connect'}
                                     />
@@ -269,7 +279,7 @@ export function RemoteMachineSshRow({
                                 {live && !waiting && (
                                     <MenuItem
                                         id="disconnect"
-                                        text="Disconnect"
+                                        text={m.desktop_connections_disconnect()}
                                         icon={<LinkBroken />}
                                         isDisabled={running === 'disconnect'}
                                     />
@@ -277,16 +287,25 @@ export function RemoteMachineSshRow({
                                 {environment.transport !== 'direct' && status.state === 'connected' && !isUpdating && (
                                     <MenuItem
                                         id="update"
-                                        text={updateCheck?.available ? 'Update server' : 'Check for server updates'}
+                                        text={
+                                            updateCheck?.available
+                                                ? m.desktop_connections_update_server()
+                                                : m.desktop_connections_check_for_server_updates()
+                                        }
                                         icon={<Refresh />}
                                         isDisabled={isInstallationRunning || checkingUpdate || running === 'update'}
                                     />
                                 )}
-                                <MenuItem id="edit" text="Edit" icon={<EditPen />} isDisabled={live || waiting} />
+                                <MenuItem
+                                    id="edit"
+                                    text={m.desktop_settings_copy_edit()}
+                                    icon={<EditPen />}
+                                    isDisabled={live || waiting}
+                                />
                                 <MenuSeparator />
                                 <MenuItem
                                     id="remove"
-                                    text="Remove…"
+                                    text={m.common_remove()}
                                     icon={<Trash />}
                                     isDanger
                                     isDisabled={isInstalling || isUpdating}
@@ -305,21 +324,25 @@ export function RemoteMachineSshRow({
                             role={updateError || updateResult?.failed ? 'alert' : 'status'}
                         >
                             {isUpdating
-                                ? 'Updating server…'
-                                : updateError ||
+                                ? m.desktop_connections_updating_server()
+                                : (updateError ? reasonOf(updateError) : '') ||
                                   (updated
-                                      ? 'Server updated'
+                                      ? m.desktop_connections_server_updated()
                                       : updateCheck
                                         ? updateCheck.available
-                                            ? `Server ${updateCheck.version} can be updated`
-                                            : `Server ${updateCheck.version} is up to date`
+                                            ? m.desktop_connections_server_v0_can_be_updated({
+                                                  v0: updateCheck.version,
+                                              })
+                                            : m.desktop_connections_server_v0_is_up_to_date({ v0: updateCheck.version })
                                         : updateResult?.message)}
                         </Text>
                     )}
                     {showNotInstalled && (
                         <div className={styles.sshInstallRow}>
                             <Text variant="sm" color="secondary" className={styles.sshDetailText}>
-                                {`Clowdy server is not installed on ${environment.host} yet. Install it to run Spaces and agents remotely.`}
+                                {m.desktop_connections_clowdy_server_is_not_installed_on_v0_yet_install_it_to_run_spaces_and_agents_remotely(
+                                    { v0: environment.host }
+                                )}
                             </Text>
                             <Button
                                 variant="filled"
@@ -330,7 +353,9 @@ export function RemoteMachineSshRow({
                                 isDisabled={running !== undefined && running !== 'install'}
                                 onPress={confirmInstallServer}
                             >
-                                {isInstalling || running === 'install' ? 'Installing' : 'Install server'}
+                                {isInstalling || running === 'install'
+                                    ? 'Installing'
+                                    : m.desktop_connections_install_server()}
                             </Button>
                         </div>
                     )}
@@ -354,7 +379,7 @@ export function RemoteMachineSshRow({
                                     isDisabled={running !== undefined}
                                     onPress={() => setCheckAttempt(attempt => attempt + 1)}
                                 >
-                                    {checkingInstall ? 'Checking' : 'Check again'}
+                                    {checkingInstall ? 'Checking' : m.desktop_connections_check_again()}
                                 </Button>
                             ) : (
                                 canRetry && (
@@ -367,7 +392,7 @@ export function RemoteMachineSshRow({
                                         isDisabled={isInstalling}
                                         onPress={connect}
                                     >
-                                        {running === 'connect' ? 'Connecting' : 'Reconnect'}
+                                        {running === 'connect' ? m.desktop_connections_connecting() : 'Reconnect'}
                                     </Button>
                                 )
                             )}
@@ -375,7 +400,7 @@ export function RemoteMachineSshRow({
                     )}
                     {showInstallingNote && (
                         <Text variant="sm" color="secondary" role="status">
-                            Installing server…
+                            {m.desktop_connections_installing_server()}
                         </Text>
                     )}
                     {showNotice && (

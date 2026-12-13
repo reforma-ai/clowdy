@@ -1,3 +1,5 @@
+import * as m from '@clowdy/i18n/messages';
+
 import { branchOptions, UNAVAILABLE_BRANCH_GROUP } from '../changes/branchChoices';
 import { isRunActive } from '../chats/chatRun';
 import { folderById, orchestratorOf } from './agentTree';
@@ -56,7 +58,9 @@ export function mainBranchBlock(working: number, status: GitStatus | undefined):
 
     return {
         message: COMMIT_FIRST,
-        hint: `${count}${status.truncated ? '+' : ''} ${count === 1 && !status.truncated ? 'file' : 'files'} changed`,
+        hint: status.truncated
+            ? m.desktop_conversation_at_least_count_files_changed({ count })
+            : m.desktop_conversation_branch_changed_files({ count }),
     };
 }
 

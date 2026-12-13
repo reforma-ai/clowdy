@@ -13,6 +13,7 @@ import {
 import { Popover } from '@clowdy/components/Popover';
 import { Spinner } from '@clowdy/components/Spinner';
 import { toast } from '@clowdy/components/Toast';
+import * as m from '@clowdy/i18n/messages';
 import { Clip, More } from '@clowdy/icons/14';
 import { useEffect, useRef, useState } from 'react';
 
@@ -58,7 +59,11 @@ export function TaskAttachments({
         setPending(true);
         let progress: ReturnType<typeof toast.progress> | undefined;
         const timer = setTimeout(() => {
-            progress = toast.progress({ title: 'Attaching files', total: files.length, initialValue: null });
+            progress = toast.progress({
+                title: m.desktop_workspace_attaching_files(),
+                total: files.length,
+                initialValue: null,
+            });
         }, 700);
         try {
             for (const [index, file] of files.entries()) {
@@ -83,7 +88,7 @@ export function TaskAttachments({
     useCommands('tasks', [
         {
             id: 'tasks.attach',
-            title: 'Attach files',
+            title: m.desktop_workspace_attach_files(),
             group: 'Tasks',
             keys: '$mod+Shift+u',
             inInputs: true,
@@ -110,15 +115,15 @@ export function TaskAttachments({
     };
     return (
         <Section
-            title="Attachments"
+            title={m.desktop_workspace_attachments()}
             count={attachments.length}
             aside={
                 <Button
                     iconOnly
                     size="xs"
                     variant="filling"
-                    aria-label="Attach files"
-                    tooltip="Attach files"
+                    aria-label={m.desktop_workspace_attach_files()}
+                    tooltip={m.desktop_workspace_attach_files()}
                     isDisabled={pending}
                     onPress={() => pickTaskAttachments(taskId)}
                 >
@@ -140,7 +145,7 @@ export function TaskAttachments({
             {loading && <Spinner size="xs" />}
             {error && <InlineRetry message={error} onRetry={refresh} />}
             {attachments.length > 0 && (
-                <GridList aria-label="Task attachments">
+                <GridList aria-label={m.desktop_workspace_task_attachments()}>
                     {attachments.map(attachment => (
                         <AttachmentRow
                             key={attachment.id}
@@ -238,7 +243,7 @@ function AttachmentRow({ attachment, onRemove }: { attachment: TaskAttachment; o
                         <MenuTrigger>
                             <RowActionButton icon={<More />} label={`Actions for ${attachment.name}`} />
                             <Popover>
-                                <Menu aria-label="Attachment actions">
+                                <Menu aria-label={m.desktop_workspace_attachment_actions()}>
                                     <MenuItem id="download" text="Download" onAction={() => void act('download')} />
                                     <MenuItem id="remove" text="Remove" onAction={onRemove} />
                                 </Menu>

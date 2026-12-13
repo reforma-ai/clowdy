@@ -4,6 +4,7 @@ import { ListBox, ListBoxItem } from '@clowdy/components/List';
 import { Popover } from '@clowdy/components/Popover';
 import { Separator } from '@clowdy/components/Separator';
 import { Text } from '@clowdy/components/Text';
+import * as m from '@clowdy/i18n/messages';
 import { ChevronDown } from '@clowdy/icons/10';
 import { reaction } from 'mobx';
 import { type RefObject, useEffect, useRef, useState } from 'react';
@@ -88,11 +89,11 @@ export function MicrophoneChooser({ microphones }: { microphones?: MicrophoneSou
     return (
         <Box>
             <div className={styles.microphoneHead}>
-                <Text variant="heading-6">Microphone</Text>
+                <Text variant="heading-6">{m.desktop_conversation_microphone()}</Text>
             </div>
             <ListBox
                 className={styles.microphoneList}
-                aria-label="Microphone"
+                aria-label={m.desktop_conversation_microphone()}
                 selectionMode="single"
                 selectedKeys={[chosen?.id ?? 'default']}
                 onSelectionChange={keys => {
@@ -154,7 +155,7 @@ export function MicrophonePopover({
     return (
         open && (
             <Popover triggerRef={anchor} isOpen onOpenChange={onOpenChange} placement="top" spacing="none" width={320}>
-                <Dialog aria-label="Microphone preferences" style={{ outline: 'none' }}>
+                <Dialog aria-label={m.desktop_conversation_microphone_preferences()} style={{ outline: 'none' }}>
                     <MicrophoneChooser microphones={microphones} />
                 </Dialog>
             </Popover>
@@ -173,12 +174,14 @@ export function MicrophoneSettings({ microphones }: { microphones?: MicrophoneSo
                 variant="filled"
                 color="secondary"
                 contentClassName={styles.microphoneTrigger}
-                aria-label="Input device"
+                aria-label={m.desktop_conversation_input_device()}
                 aria-haspopup="dialog"
                 aria-expanded={open}
                 onPress={() => setOpen(true)}
             >
-                <span className={styles.microphoneValue}>{microphoneChoice.chosen?.label ?? 'System default'}</span>
+                <span className={styles.microphoneValue}>
+                    {microphoneChoice.chosen?.label ?? m.desktop_conversation_system_default()}
+                </span>
                 <ChevronDown aria-hidden="true" className={styles.microphoneChevron} />
             </Button>
             <MicrophonePopover anchor={anchor} open={open} onOpenChange={setOpen} microphones={microphones} />

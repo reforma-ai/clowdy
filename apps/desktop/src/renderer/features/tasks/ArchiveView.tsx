@@ -3,6 +3,8 @@ import { Button } from '@clowdy/components/Button';
 import { GridList, GridListItem, RowControls } from '@clowdy/components/List';
 import { FoldButton, PanelEmptyState, PanelLoadingState } from '@clowdy/components/Panel';
 import { Text } from '@clowdy/components/Text';
+import { formatDateTime } from '@clowdy/i18n';
+import * as m from '@clowdy/i18n/messages';
 import { AttentionCircle, Undo } from '@clowdy/icons/14';
 import { type CSSProperties, useEffect, useRef, useState } from 'react';
 
@@ -75,7 +77,7 @@ export function ArchiveView({ statuses, openId, onOpen, query = '', pageSize = A
     });
 
     if (state.status === 'loading') {
-        return <PanelLoadingState label="Loading the archive…" />;
+        return <PanelLoadingState label={m.desktop_workspace_loading_the_archive()} />;
     }
 
     if (state.status === 'failed') {
@@ -105,7 +107,7 @@ export function ArchiveView({ statuses, openId, onOpen, query = '', pageSize = A
                             Nothing archived
                         </span>
                     }
-                    description="Finished work you archive shows up here, and can be restored"
+                    description={m.desktop_workspace_finished_work_you_archive_shows_up_here_and_can_be_restored()}
                 />
             </div>
         );
@@ -147,21 +149,24 @@ export function ArchiveView({ statuses, openId, onOpen, query = '', pageSize = A
 
     const renderBatch = (batch: ArchiveBatch) => {
         const rows = new TaskTree(batch.tasks, statuses).rows(null, folded);
+        const label = m.desktop_workspace_archive_date({
+            date: formatDateTime(batch.archivedAt, { year: 'numeric', month: 'short', day: 'numeric' }),
+        });
 
         return (
-            <section
-                key={batch.archivedAt}
-                className={styles.batch}
-                aria-label={`Archived ${new Date(batch.archivedAt).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' })}`}
-            >
+            <section key={batch.archivedAt} className={styles.batch} aria-label={label}>
                 <header className={styles.head}>
-                    <Text variant="heading-6">{`Archived ${new Date(batch.archivedAt).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' })}`}</Text>
+                    <Text variant="heading-6">{label}</Text>
                     <span className={styles.count}>
-                        {batch.tasks.length === 1 ? '1 task' : `${batch.tasks.length} tasks`}
+                        {m.desktop_workspace_task_count({ count: batch.tasks.length })}
                     </span>
                 </header>
 
-                <GridList aria-label="Archived tasks" className={styles.rows} keyboardNavigationBehavior="tab">
+                <GridList
+                    aria-label={m.desktop_workspace_archived_tasks()}
+                    className={styles.rows}
+                    keyboardNavigationBehavior="tab"
+                >
                     {rows.map(({ task, depth, hasChildren, collapsed }) => (
                         <GridListItem
                             id={task.id}
@@ -179,7 +184,7 @@ export function ArchiveView({ statuses, openId, onOpen, query = '', pageSize = A
                                     <FoldButton
                                         size="xxs"
                                         isExpanded={!collapsed}
-                                        label={`${collapsed ? 'Expand' : 'Collapse'} ${task.key}`}
+                                        label={`${collapsed ? m.desktop_conversation_expand() : m.desktop_conversation_collapse()} ${task.key}`}
                                         onToggle={() => toggle(task.id)}
                                     />
                                 )}
@@ -198,7 +203,7 @@ export function ArchiveView({ statuses, openId, onOpen, query = '', pageSize = A
                                         size="xs"
                                         variant="bordered"
                                         className={styles.restore}
-                                        aria-label={`Restore ${task.key}`}
+                                        aria-label={m.desktop_workspace_restore_task_key({ key: task.key })}
                                         isPending={restoring === task.id}
                                         onPress={event => void restore(task, event.target)}
                                     >
@@ -224,14 +229,19 @@ export function ArchiveView({ statuses, openId, onOpen, query = '', pageSize = A
                 {state.hasMore && (
                     <Text color="secondary">
                         {state.isTotalKnown
-                            ? `Showing ${state.tasks.length} of ${state.total}`
-                            : `Showing ${state.tasks.length}`}
+                            ? m.desktop_workspace_archive_showing_total({
+                                  count: state.tasks.length,
+                                  total: state.total,
+                              })
+                            : m.desktop_workspace_archive_showing({ count: state.tasks.length })}
                     </Text>
                 )}
-                {search && <Text color="secondary">Search matches loaded tasks</Text>}
-                {batches.length === 0 && <Text color="secondary">No archived tasks match</Text>}
+                {search && <Text color="secondary">{m.desktop_workspace_search_matches_loaded_tasks()}</Text>}
+                {batches.length === 0 && <Text color="secondary">{m.desktop_workspace_no_archived_tasks_match()}</Text>}
                 {state.moreFailed !== undefined && (
-                    <Text color="secondary" role="alert">{`Couldn't load more. ${state.moreFailed}`}</Text>
+                    <Text color="secondary" role="alert">
+                        {m.desktop_workspace_archive_more_failed({ error: state.moreFailed })}
+                    </Text>
                 )}
                 {state.hasMore && (
                     <Button size="sm" variant="bordered" isPending={state.isLoadingMore} onPress={loadMore}>

@@ -1,6 +1,7 @@
 import { copyWithFeedback } from '@clowdy/components/CopyButton';
 import { type ComposerDoc, mentionNodes } from '@clowdy/components/RichInput';
 import { toast } from '@clowdy/components/Toast';
+import * as m from '@clowdy/i18n/messages';
 
 import type { CommandResult, Task, TaskId } from '@clowdy/protocol';
 import type { CommandInput } from '../../daemon/transport';
@@ -108,7 +109,11 @@ export function startTask(
                 choices.find(choice => isSelectable(choice) && Boolean(choice.binding?.state)) ??
                 choices.find(isSelectable);
             if (!ready) {
-                toast.error({ message: 'No machine is available for this Space yet' });
+                toast.error({
+                    get message() {
+                        return m.desktop_conversation_no_machine_is_available_for_this_space_yet();
+                    },
+                });
                 return false;
             }
             ui.openTaskDraft(task.id, taskDraftDoc(task), { mode: 'new' }, ready.isLocal ? null : ready.daemonId);

@@ -1,5 +1,6 @@
 import { Button } from '@clowdy/components/Button';
 import { Text } from '@clowdy/components/Text';
+import * as m from '@clowdy/i18n/messages';
 import { Close } from '@clowdy/icons/14';
 
 import styles from './ReplyCard.module.css';
@@ -26,7 +27,12 @@ export function ReplyCard({ message, who, onRemove, onOpen, disabled }: ReplyCar
         <div className={styles.card} role="group" aria-label={`Replying to ${who}`}>
             <div className={styles.text}>
                 {onOpen ? (
-                    <button type="button" className={styles.open} onClick={onOpen} aria-label="Go to quoted message">
+                    <button
+                        type="button"
+                        className={styles.open}
+                        onClick={onOpen}
+                        aria-label={m.desktop_conversation_go_to_quoted_message()}
+                    >
                         <Text variant="xs" weight="medium">
                             {who}
                         </Text>
@@ -47,8 +53,8 @@ export function ReplyCard({ message, who, onRemove, onOpen, disabled }: ReplyCar
                     variant="filling"
                     color="secondary"
                     iconOnly
-                    aria-label="Remove quote"
-                    tooltip="Remove quote"
+                    aria-label={m.desktop_conversation_remove_quote()}
+                    tooltip={m.desktop_conversation_remove_quote()}
                     tooltipPlacement="bottom"
                     isDisabled={disabled}
                     onPress={onRemove}

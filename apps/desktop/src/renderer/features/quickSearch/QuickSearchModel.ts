@@ -1,3 +1,4 @@
+import * as m from '@clowdy/i18n/messages';
 import { errorMessage } from '@clowdy/lib';
 import { makeAutoObservable, runInAction } from 'mobx';
 
@@ -7,11 +8,36 @@ import type { Chat, ChatId, Run } from '@clowdy/protocol';
 export type QuickSearchTab = 'all' | 'chats' | 'files' | 'docs' | 'text';
 
 export const QUICK_SEARCH_TABS: ReadonlyArray<{ value: QuickSearchTab; label: string }> = [
-    { value: 'all', label: 'All' },
-    { value: 'chats', label: 'Chats' },
-    { value: 'docs', label: 'Docs' },
-    { value: 'files', label: 'Files' },
-    { value: 'text', label: 'Text' },
+    {
+        value: 'all',
+        get label() {
+            return m.desktop_workspace_all();
+        },
+    },
+    {
+        value: 'chats',
+        get label() {
+            return m.desktop_workspace_chats();
+        },
+    },
+    {
+        value: 'docs',
+        get label() {
+            return m.desktop_workspace_docs();
+        },
+    },
+    {
+        value: 'files',
+        get label() {
+            return m.desktop_workspace_files();
+        },
+    },
+    {
+        value: 'text',
+        get label() {
+            return m.desktop_workspace_text();
+        },
+    },
 ];
 
 /** A chat of the project whose title has the words typed, or, with nothing typed, one of the latest. */
@@ -184,9 +210,20 @@ export class QuickSearchModel {
                 .slice(0, all ? ALL_ARCHIVED_ROWS : CHAT_ROWS);
 
             if (chats.length > 0)
-                sections.push({ id: 'chats', title: this.blank ? 'Recent chats' : 'Chats', items: chats });
+                sections.push({
+                    id: 'chats',
+                    title: this.blank ? m.desktop_workspace_recent_chats() : m.desktop_workspace_chats(),
+                    items: chats,
+                });
 
-            if (archived.length > 0) sections.push({ id: 'archived', title: 'Archived chats', items: archived });
+            if (archived.length > 0)
+                sections.push({
+                    id: 'archived',
+                    get title() {
+                        return m.desktop_workspace_archived_chats();
+                    },
+                    items: archived,
+                });
         }
 
         if (this.#wantsDocs && this.docs) {
@@ -195,7 +232,9 @@ export class QuickSearchModel {
             if (paths.length > 0)
                 sections.push({
                     id: 'docs',
-                    title: 'Docs',
+                    get title() {
+                        return m.desktop_workspace_docs();
+                    },
                     items: paths.map((path): Found => ({ kind: 'doc', id: `doc:${path}`, path })),
                 });
         }
@@ -206,7 +245,9 @@ export class QuickSearchModel {
             if (paths.length > 0)
                 sections.push({
                     id: 'files',
-                    title: 'Files',
+                    get title() {
+                        return m.desktop_workspace_files();
+                    },
                     items: paths.map((path): Found => ({ kind: 'file', id: `file:${path}`, path })),
                 });
         }
@@ -222,7 +263,14 @@ export class QuickSearchModel {
                 }
             }
 
-            if (items.length > 0) sections.push({ id: 'text', title: 'Text', items });
+            if (items.length > 0)
+                sections.push({
+                    id: 'text',
+                    get title() {
+                        return m.desktop_workspace_text();
+                    },
+                    items,
+                });
         }
 
         return sections;

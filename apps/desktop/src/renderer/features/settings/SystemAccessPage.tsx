@@ -3,16 +3,17 @@ import { Button } from '@clowdy/components/Button';
 import { Chip } from '@clowdy/components/Chip';
 import { SettingsLayout } from '@clowdy/components/SettingsLayout';
 import { toast } from '@clowdy/components/Toast';
+import * as m from '@clowdy/i18n/messages';
 import { useEffect, useState } from 'react';
 
 import type { SystemAccessKind, SystemAccessStatus } from '../../../shared/bridge';
 
 const accessLabels = {
-    allowed: 'Allowed',
-    denied: 'Denied',
-    restricted: 'Restricted',
-    'not-determined': 'Not requested',
-    unknown: 'Unknown',
+    allowed: m.desktop_settings_access_allowed,
+    denied: m.desktop_settings_access_denied,
+    restricted: m.desktop_settings_access_restricted,
+    'not-determined': m.desktop_settings_access_not_requested,
+    unknown: m.desktop_settings_access_unknown,
 } as const;
 
 function AccessTitle({ title, status = 'unknown' }: { title: string; status?: SystemAccessStatus['microphone'] }) {
@@ -23,17 +24,17 @@ function AccessTitle({ title, status = 'unknown' }: { title: string; status?: Sy
         <Box as="span" direction="row" align="center" gap="sm" wrap>
             <span>{title}</span>
             <Chip tone={tone} shape="pill">
-                {accessLabels[status]}
+                {accessLabels[status]()}
             </Chip>
         </Box>
     );
 }
 const issues = {
-    accessibility: 'The computer helper could not use Accessibility',
-    screen: 'The computer helper could not use Screen Recording',
-    window: 'An app window could not be read. Try again or use a screenshot',
-    helper: 'The computer helper stopped or could not start. Try again',
-    other: 'Computer control could not complete an action. Try again',
+    accessibility: m.desktop_settings_access_issue_accessibility,
+    screen: m.desktop_settings_access_issue_screen,
+    window: m.desktop_settings_access_issue_window,
+    helper: m.desktop_settings_access_issue_helper,
+    other: m.desktop_settings_access_issue_other,
 } as const;
 
 export function SystemAccessPage() {
@@ -61,67 +62,78 @@ export function SystemAccessPage() {
     }, [bridge]);
 
     if (window.desktop?.platform !== 'darwin') {
-        return <SettingsLayout.Page description="System access information is available on macOS" />;
+        return (
+            <SettingsLayout.Page
+                description={m.desktop_settings_extra_system_access_information_is_available_on_macos()}
+            />
+        );
     }
 
     const open = (kind: SystemAccessKind) => {
-        void bridge?.open(kind).catch(() => toast.error({ message: 'Couldn’t open System Settings' }));
+        void bridge?.open(kind).catch(() => toast.error({ message: m.desktop_settings_access_open_failed() }));
     };
     return (
         <SettingsLayout.Page
-            description={bridge ? 'Manage macOS access used by Clowdy' : 'Update the app to manage system access'}
+            description={bridge ? m.desktop_settings_access_macos_desc() : m.desktop_settings_access_update_desc()}
         >
             <SettingsLayout.Section
-                title="Computer control"
-                description="The computer helper may have a different access state from Clowdy. Screen Recording status may not update until Clowdy restarts."
+                title={m.desktop_settings_copy_computer_control()}
+                description={m.desktop_settings_extra_the_computer_helper_may_have_a_different_access_state_from_clowdy_screen_recording_status_may_not_update_until_clowdy_restarts()}
             >
                 <SettingsLayout.Card divided>
                     <SettingsLayout.Row
-                        title={<AccessTitle title="Accessibility" status={status?.accessibility} />}
-                        description="Lets computer control interact with apps"
+                        title={
+                            <AccessTitle
+                                title={m.desktop_settings_copy_accessibility()}
+                                status={status?.accessibility}
+                            />
+                        }
+                        description={m.desktop_settings_extra_lets_computer_control_interact_with_apps()}
                     >
                         <Button size="sm" variant="ghost" isDisabled={!bridge} onPress={() => open('accessibility')}>
-                            Open Accessibility settings
+                            {m.desktop_settings_access_open_accessibility()}
                         </Button>
                     </SettingsLayout.Row>
                     <SettingsLayout.Row
-                        title={<AccessTitle title="Screen Recording" status={status?.screen} />}
-                        description="Lets computer control capture screenshots"
+                        title={
+                            <AccessTitle title={m.desktop_settings_copy_screen_recording()} status={status?.screen} />
+                        }
+                        description={m.desktop_settings_extra_lets_computer_control_capture_screenshots()}
                     >
                         <Button size="sm" variant="ghost" isDisabled={!bridge} onPress={() => open('screen')}>
-                            Open Screen Recording settings
+                            {m.desktop_settings_access_open_screen()}
                         </Button>
                     </SettingsLayout.Row>
                 </SettingsLayout.Card>
             </SettingsLayout.Section>
             {status?.computerIssue && (
                 <SettingsLayout.Section
-                    title="Most recent computer control issue"
-                    description={issues[status.computerIssue]}
+                    title={m.desktop_settings_copy_most_recent_computer_control_issue()}
+                    description={issues[status.computerIssue]()}
                 >
                     {(status.computerIssue === 'accessibility' || status.computerIssue === 'screen') && (
                         <SettingsLayout.Card>
                             <SettingsLayout.Row
-                                title="Check access"
-                                description="Open macOS settings for the computer helper"
+                                title={m.desktop_settings_copy_check_access()}
+                                description={m.desktop_settings_extra_open_macos_settings_for_the_computer_helper()}
                             >
                                 <Button
                                     size="sm"
                                     variant="ghost"
                                     onPress={() => open(status.computerIssue === 'screen' ? 'screen' : 'accessibility')}
                                 >
-                                    Open system settings
+                                    {m.desktop_settings_access_open_system()}
                                 </Button>
                             </SettingsLayout.Row>
                         </SettingsLayout.Card>
                     )}
                 </SettingsLayout.Section>
             )}
-            <SettingsLayout.Section title="Other access">
+            <SettingsLayout.Section title={m.desktop_settings_copy_other_access()}>
                 <SettingsLayout.Card divided>
                     <SettingsLayout.Row
-                        title={<AccessTitle title="Microphone" status={status?.microphone} />}
-                        description="Lets voice dictation record audio on this computer"
+                        title={<AccessTitle title={m.desktop_settings_copy_microphone()} status={status?.microphone} />}
+                        description={m.desktop_settings_extra_lets_voice_dictation_record_audio_on_this_computer()}
                     >
                         <Button
                             size="sm"
@@ -129,23 +141,23 @@ export function SystemAccessPage() {
                             isDisabled={!bridge || status?.microphone === undefined}
                             onPress={() => open('microphone')}
                         >
-                            Open Microphone settings
+                            {m.desktop_settings_access_open_mic()}
                         </Button>
                     </SettingsLayout.Row>
                     <SettingsLayout.Row
-                        title={<AccessTitle title="Notifications" />}
-                        description="Allow system notifications for agent activity; test delivery in Notifications settings"
+                        title={<AccessTitle title={m.desktop_notifications()} />}
+                        description={m.desktop_settings_extra_allow_system_notifications_for_agent_activity_test_delivery_in_notifications_settings()}
                     >
                         <Button size="sm" variant="ghost" isDisabled={!bridge} onPress={() => open('notifications')}>
-                            Open notification settings
+                            {m.desktop_settings_access_open_notifications()}
                         </Button>
                     </SettingsLayout.Row>
                     <SettingsLayout.Row
-                        title={<AccessTitle title="Full Disk Access" />}
-                        description="May be needed to import Safari data"
+                        title={<AccessTitle title={m.desktop_settings_copy_full_disk_access()} />}
+                        description={m.desktop_settings_extra_may_be_needed_to_import_safari_data()}
                     >
                         <Button size="sm" variant="ghost" isDisabled={!bridge} onPress={() => open('disk')}>
-                            Open Full Disk Access settings
+                            {m.desktop_settings_access_open_disk()}
                         </Button>
                     </SettingsLayout.Row>
                 </SettingsLayout.Card>

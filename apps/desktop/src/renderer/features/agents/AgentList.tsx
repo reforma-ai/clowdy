@@ -13,6 +13,7 @@ import { Popover, PopoverTrigger, useContextMenu } from '@clowdy/components/Popo
 import { Show } from '@clowdy/components/Show';
 import { Spinner } from '@clowdy/components/Spinner';
 import { toast } from '@clowdy/components/Toast';
+import * as m from '@clowdy/i18n/messages';
 import { Archive, Check, Close, Message, More, NewChat, Plus, Robot2, Summary } from '@clowdy/icons/14';
 import { cn } from '@clowdy/lib';
 import { mainFolder } from '@clowdy/protocol';
@@ -281,20 +282,20 @@ export function AgentList({
                     if (stream.status === 'loading') await when(() => stream.status !== 'loading');
                     if (!stillOpen()) return;
                     if (stream.status !== 'ready') {
-                        toast.error({ message: 'The conversation could not be loaded' });
+                        toast.error({ message: m.desktop_conversation_the_conversation_could_not_be_loaded() });
                         return;
                     }
                     const answer = foldFinishedWork(stream.items, isRunActive(runOf(chat))).findLast(
                         block => block.kind === 'item' && block.answer
                     );
                     if (!answer || answer.kind !== 'item') {
-                        toast.error({ message: 'There is no answer to fork yet' });
+                        toast.error({ message: m.desktop_conversation_there_is_no_answer_to_fork_yet() });
                         return;
                     }
                     const run = runOf(chat);
                     const engine = chatProvider(chat, run);
                     if (!handoff && !answer.item.canFork && !engine) {
-                        toast.error({ message: 'The agent for this answer is unknown' });
+                        toast.error({ message: m.desktop_conversation_the_agent_for_this_answer_is_unknown() });
                         return;
                     }
                     if (!handoff && answer.item.canFork) {
@@ -354,12 +355,12 @@ export function AgentList({
         // The daemon refuses both while an agent of the chat works, or an agent of a thread that would go with it.
         busy: chat => {
             if (archivingIds.has(chat.id)) return 'Archiving chat';
-            if (isRunActive(runOf(chat))) return 'Stop the chat first';
+            if (isRunActive(runOf(chat))) return m.desktop_conversation_stop_the_chat_first();
 
             return stateOfChat(chat)
                 .threadsBelow(chat.id)
                 .some(thread => isActiveThread(thread, stateOfChat(chat).runs))
-                ? 'Stop its threads first'
+                ? m.desktop_conversation_stop_its_threads_first()
                 : undefined;
         },
     };
@@ -752,7 +753,9 @@ export function AgentList({
             }),
             {
                 id: 'agents.undo',
-                title: 'Undo',
+                get title() {
+                    return m.desktop_conversation_undo();
+                },
                 group: 'Agents',
                 keys: '$mod+z',
                 when: () =>
@@ -953,7 +956,7 @@ export function AgentList({
             ui.pendingFilesFor(draft.id).length > 0;
         const label =
             draft.workspace?.mode === 'new'
-                ? 'New worktree'
+                ? m.desktop_conversation_new_worktree()
                 : draft.workspace?.mode === 'existing' && !groupedByWorktree
                   ? (cards.find(card => card.key === draftCardKey(draft))?.branch ??
                     draft.workspace.path.split(/[\\/]/).pop())
@@ -985,7 +988,7 @@ export function AgentList({
                             <RowControls className={styles.actionControls}>
                                 <RowActionButton
                                     icon={<Close />}
-                                    label="Close draft"
+                                    label={m.desktop_conversation_close_draft()}
                                     onPress={async () => {
                                         setDiscardingDrafts(current => new Set(current).add(draft.id));
                                         try {
@@ -1019,7 +1022,7 @@ export function AgentList({
                             <RowControls className={styles.actionControls}>
                                 <RowActionButton
                                     icon={<Close />}
-                                    label="Cancel pending captures"
+                                    label={m.desktop_conversation_cancel_pending_captures()}
                                     onPress={async () => {
                                         setDiscardingDrafts(current => new Set(current).add(draft.id));
                                         try {
@@ -1029,7 +1032,10 @@ export function AgentList({
                                                 )
                                             );
                                             if (results.some(result => result.status === 'rejected'))
-                                                toast.warning({ message: 'Could not cancel every capture; try again' });
+                                                toast.warning({
+                                                    message:
+                                                        m.desktop_conversation_could_not_cancel_every_capture_try_again(),
+                                                });
                                         } finally {
                                             setDiscardingDrafts(current => {
                                                 const next = new Set(current);
@@ -1045,7 +1051,9 @@ export function AgentList({
                     </>
                 }
             >
-                <span className={styles.title}>{label ? `New chat — ${label}` : 'New chat'}</span>
+                <span className={styles.title}>
+                    {label ? `New chat — ${label}` : m.desktop_conversation_new_chat()}
+                </span>
             </GridListItem>
         );
     };
@@ -1149,7 +1157,7 @@ export function AgentList({
                             >
                                 <span
                                     className={styles.title}
-                                    title="Also shown under its parent chat"
+                                    title={m.desktop_conversation_also_shown_under_its_parent_chat()}
                                 >{`Thread in another chat: ${chat.title}`}</span>
                             </GridListItem>
                         ))}
@@ -1167,7 +1175,7 @@ export function AgentList({
                                     className={styles.empty}
                                     isDisabled
                                 >
-                                    <span className={styles.title}>No chats</span>
+                                    <span className={styles.title}>{m.desktop_conversation_no_chats()}</span>
                                 </GridListItem>
                             ))}
                     </GridListSection>
@@ -1183,7 +1191,7 @@ export function AgentList({
                         className={styles.empty}
                         isDisabled
                     >
-                        <span className={styles.title}>No chats</span>
+                        <span className={styles.title}>{m.desktop_conversation_no_chats()}</span>
                     </GridListItem>
                 );
         }
@@ -1245,7 +1253,12 @@ export function AgentList({
         const dictating = isDictatingChat(chat.id);
         const showPullRequests = !card || (!dictating && chatDotTone(run, threads, draft, unread) === undefined);
         const status = archivingIds.has(chat.id) ? (
-            <span className={styles.archiveStatus} role="status" aria-label="Archiving chat" title="Archiving chat">
+            <span
+                className={styles.archiveStatus}
+                role="status"
+                aria-label={m.desktop_conversation_archiving_chat()}
+                title={m.desktop_conversation_archiving_chat()}
+            >
                 <Spinner size="xxs" />
             </span>
         ) : dictating ? (
@@ -1272,7 +1285,7 @@ export function AgentList({
                 icon={
                     row.childCount > 0 && renamingId !== chat.id ? (
                         <RowFold
-                            label={`${row.isExpanded ? 'Collapse' : 'Expand'} ${chat.title} threads`}
+                            label={`${row.isExpanded ? m.desktop_conversation_collapse() : m.desktop_conversation_expand()} ${chat.title} threads`}
                             isExpanded={row.isExpanded}
                             icon={icon}
                             onToggle={() => ui.toggleChatExpanded(chat.id)}
@@ -1286,8 +1299,8 @@ export function AgentList({
                         <RowControls>
                             <RowActionButton
                                 icon={<Check />}
-                                label="Save chat title"
-                                tooltip="Save"
+                                label={m.desktop_conversation_save_chat_title()}
+                                tooltip={m.desktop_conversation_save()}
                                 onPress={() => saveRename.current()}
                             />
                         </RowControls>
@@ -1362,7 +1375,7 @@ export function AgentList({
                     variant="bordered"
                     size="sm"
                     fullWidth
-                    aria-label="New chat"
+                    aria-label={m.desktop_conversation_new_chat()}
                     className={styles.newChat}
                     onPress={() =>
                         openNewChat(
@@ -1383,7 +1396,7 @@ export function AgentList({
                     {...order.handlers}
                 >
                     <GridList
-                        aria-label="Agents"
+                        aria-label={m.desktop_conversation_agents()}
                         size="sm"
                         selectionMode="single"
                         disallowEmptySelection
@@ -1473,7 +1486,7 @@ const SubagentItem = memo(function SubagentItem({
                             <RowActionButton
                                 className={cn(styles.rowAction, styles.archiveAction)}
                                 icon={<Archive />}
-                                label="Archive"
+                                label={m.desktop_conversation_archive()}
                                 onPress={() => onArchive(run)}
                             />
                         </RowControls>
@@ -1525,7 +1538,12 @@ function RowEnd({
         <span className={styles.chatActions}>
             <RowControls className={styles.actionControls}>
                 <PopoverTrigger isOpen={isOpen} onOpenChange={onOpenChange}>
-                    <RowActionButton className={styles.rowAction} icon={<More />} label="Chat actions" tooltip={null} />
+                    <RowActionButton
+                        className={styles.rowAction}
+                        icon={<More />}
+                        label={m.desktop_conversation_chat_actions()}
+                        tooltip={null}
+                    />
                     <Popover placement="bottom end" spacing="xs">
                         <ChatMenu
                             busy={busy}
@@ -1546,7 +1564,7 @@ function RowEnd({
                     <RowActionButton
                         className={cn(styles.rowAction, styles.archiveAction)}
                         icon={<Archive />}
-                        label="Archive"
+                        label={m.desktop_conversation_archive()}
                         onPress={() => actions.archive(chat)}
                     />
                 )}
@@ -1648,7 +1666,7 @@ function RenameField({
         <Input
             type="text"
             variant="inline"
-            aria-label="Chat title"
+            aria-label={m.desktop_conversation_chat_title()}
             autoFocus
             autoSelect
             inputRef={inputRef}

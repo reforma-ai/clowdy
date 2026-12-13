@@ -5,6 +5,7 @@ import { SettingsLayout } from '@clowdy/components/SettingsLayout';
 import { Switch } from '@clowdy/components/Switch';
 import { Text } from '@clowdy/components/Text';
 import { toast } from '@clowdy/components/Toast';
+import * as m from '@clowdy/i18n/messages';
 import { commitMessageAgent, writesCommitMessages } from '@clowdy/protocol';
 import { observer } from 'mobx-react-lite';
 import { useEffect, useRef, useState } from 'react';
@@ -101,11 +102,11 @@ export const SourceControlPage = observer(function SourceControlPage() {
         <SettingsLayout.Page>
             <GitHubSection />
             <GitLabSection />
-            <SettingsLayout.Section title="Commit messages and pull requests">
+            <SettingsLayout.Section title={m.desktop_settings_extra_commit_messages_and_pull_requests()}>
                 <SettingsLayout.Card>
                     <SettingsLayout.Row
-                        title="Git text provider"
-                        description="Generate sends changes to this provider for commit messages and pull request descriptions"
+                        title={m.desktop_settings_extra_git_text_provider()}
+                        description={m.desktop_settings_extra_generate_sends_changes_to_this_provider_for_commit_messages_and_pull_request_descriptions()}
                         footer={
                             selected &&
                             (selected.textNote || !writesCommitMessages(selected)) && (
@@ -146,7 +147,7 @@ export const SourceControlPage = observer(function SourceControlPage() {
                         </Select>
                     </SettingsLayout.Row>
                     <SettingsLayout.Row
-                        title="Clowdy attribution"
+                        title={m.desktop_settings_extra_clowdy_attribution()}
                         description={
                             attributionError
                                 ? 'Could not load the attribution setting; try choosing a preference again'
@@ -160,14 +161,14 @@ export const SourceControlPage = observer(function SourceControlPage() {
                                     isDisabled={savingAttribution}
                                     onPress={() => void selectAttribution(false)}
                                 >
-                                    Disable
+                                    {m.desktop_settings_copy_disable()}
                                 </Button>
                                 <Button
                                     size="sm"
                                     isDisabled={savingAttribution}
                                     onPress={() => void selectAttribution(true)}
                                 >
-                                    Enable
+                                    {m.desktop_settings_copy_enable()}
                                 </Button>
                             </>
                         ) : (
@@ -181,11 +182,11 @@ export const SourceControlPage = observer(function SourceControlPage() {
                     </SettingsLayout.Row>
                 </SettingsLayout.Card>
             </SettingsLayout.Section>
-            <SettingsLayout.Section title="Sync">
+            <SettingsLayout.Section title={m.desktop_settings_extra_sync()}>
                 <SettingsLayout.Card>
                     <SettingsLayout.Row
-                        title="Sync after commit and merge"
-                        description="Bring in new commits from origin and send yours after committing or merging branches"
+                        title={m.desktop_settings_extra_sync_after_commit_and_merge()}
+                        description={m.desktop_settings_extra_bring_in_new_commits_from_origin_and_send_yours_after_committing_or_merging_branches()}
                     >
                         <Switch
                             size="sm"
@@ -195,11 +196,11 @@ export const SourceControlPage = observer(function SourceControlPage() {
                     </SettingsLayout.Row>
                 </SettingsLayout.Card>
             </SettingsLayout.Section>
-            <SettingsLayout.Section title="Diffs">
+            <SettingsLayout.Section title={m.desktop_settings_extra_diffs()}>
                 <SettingsLayout.Card>
                     <SettingsLayout.Row
-                        title="Collapse diffs by default"
-                        description="Show file headers when you open Changes"
+                        title={m.desktop_settings_extra_collapse_diffs_by_default()}
+                        description={m.desktop_settings_extra_show_file_headers_when_you_open_changes()}
                     >
                         <Switch
                             size="sm"
@@ -208,8 +209,8 @@ export const SourceControlPage = observer(function SourceControlPage() {
                         />
                     </SettingsLayout.Row>
                     <SettingsLayout.Row
-                        title="Hide viewed files by default"
-                        description="Leave files you marked as viewed out of the list when you open Changes"
+                        title={m.desktop_settings_extra_hide_viewed_files_by_default()}
+                        description={m.desktop_settings_extra_leave_files_you_marked_as_viewed_out_of_the_list_when_you_open_changes()}
                     >
                         <Switch
                             size="sm"
@@ -218,8 +219,8 @@ export const SourceControlPage = observer(function SourceControlPage() {
                         />
                     </SettingsLayout.Row>
                     <SettingsLayout.Row
-                        title="Wrap lines by default"
-                        description="Wrap long lines in diffs when you open Changes"
+                        title={m.desktop_settings_extra_wrap_lines_by_default()}
+                        description={m.desktop_settings_extra_wrap_long_lines_in_diffs_when_you_open_changes()}
                     >
                         <Switch
                             size="sm"

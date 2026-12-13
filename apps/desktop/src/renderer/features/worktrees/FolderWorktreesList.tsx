@@ -3,6 +3,7 @@ import { Button } from '@clowdy/components/Button';
 import { For } from '@clowdy/components/For';
 import { ModalContext } from '@clowdy/components/Modal';
 import { PanelEmptyState } from '@clowdy/components/Panel';
+import * as m from '@clowdy/i18n/messages';
 import { AttentionCircle, Broom } from '@clowdy/icons/14';
 import { mainFolder } from '@clowdy/protocol';
 import { reaction, runInAction } from 'mobx';
@@ -164,7 +165,9 @@ export function FolderWorktreesList({
                             <AttentionCircle />
                         </AlertIcon>
                         <AlertDescription>
-                            {groups ? "Couldn't refresh the list" : "Couldn't load the worktrees"}
+                            {groups
+                                ? m.desktop_workspace_couldn_t_refresh_the_list()
+                                : m.desktop_workspace_couldn_t_load_the_worktrees()}
                         </AlertDescription>
                         <AlertAction>
                             <Button size="xs" onPress={() => void reload()}>
@@ -177,7 +180,7 @@ export function FolderWorktreesList({
                 <div className={styles.groups}>
                     {groups === undefined && !failed && <WorktreesSkeleton />}
                     {groups && groups.length === 0 && (
-                        <PanelEmptyState fill={false} label="No git repositories in this space" />
+                        <PanelEmptyState fill={false} label={m.desktop_workspace_no_git_repositories_in_this_space()} />
                     )}
                     <For each={groups ?? []}>
                         {({ group, folder }) => (
@@ -246,7 +249,7 @@ export function FolderWorktreesList({
                         }}
                     >
                         <Broom aria-hidden="true" />
-                        {tidy ? 'Exit tidy up' : 'Tidy up'}
+                        {tidy ? m.desktop_workspace_exit_tidy_up() : m.desktop_workspace_tidy_up()}
                     </Button>,
                     headerTarget
                 )}
@@ -269,7 +272,7 @@ export function FolderWorktreesList({
                                 });
                             }}
                         >
-                            Remove {choices.length} {choices.length === 1 ? 'worktree' : 'worktrees'}…
+                            {m.desktop_workspace_remove_worktree_count({ count: choices.length })}…
                         </Button>
                     </div>,
                     footerTarget

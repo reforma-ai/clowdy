@@ -1,5 +1,6 @@
 import { Chip } from '@clowdy/components/Chip';
 import { GridList, GridListItem } from '@clowdy/components/List';
+import * as m from '@clowdy/i18n/messages';
 import { EyeOff } from '@clowdy/icons/14';
 import { observer } from 'mobx-react-lite';
 import { useCallback, useEffect, useState } from 'react';
@@ -74,7 +75,7 @@ export const SharedTaskChats = observer(function SharedTaskChats({
     const current = state.taskId === taskId ? state : { taskId };
     if (current.error && !current.activity)
         return (
-            <Section title="Chats">
+            <Section title={m.desktop_workspace_chats()}>
                 <InlineRetry message="Couldn't read the chats of this task" onRetry={retry} />
             </Section>
         );
@@ -86,15 +87,15 @@ export const SharedTaskChats = observer(function SharedTaskChats({
     if (rows.length === 0) return null;
 
     return (
-        <Section title="Chats" count={rows.length}>
-            <GridList aria-label="Task chats" className={styles.rows}>
+        <Section title={m.desktop_workspace_chats()} count={rows.length}>
+            <GridList aria-label={m.desktop_workspace_task_chats()} className={styles.rows}>
                 {rows.map(row => (
                     <GridListItem
                         key={row.key}
                         id={row.key}
                         text={row.title}
                         textValue={`${row.title}, ${row.who}, ${row.status}`}
-                        icon={row.private ? <EyeOff aria-label="Private" /> : undefined}
+                        icon={row.private ? <EyeOff aria-label={m.desktop_workspace_private()} /> : undefined}
                         description={
                             row.where && row.remote
                                 ? `${row.who}, ${row.where}`

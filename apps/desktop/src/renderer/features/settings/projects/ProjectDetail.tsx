@@ -3,6 +3,7 @@ import { Input } from '@clowdy/components/Input';
 import { SettingsLayout } from '@clowdy/components/SettingsLayout';
 import { Spinner } from '@clowdy/components/Spinner';
 import { Text } from '@clowdy/components/Text';
+import * as m from '@clowdy/i18n/messages';
 import { Close } from '@clowdy/icons/12';
 import { NO_PROJECT_ICON } from '@clowdy/protocol';
 import { useRef, useState } from 'react';
@@ -56,7 +57,7 @@ export function ProjectDetail({ project, info, infoFailed }: ProjectDetailProps)
             <LinkedPreferences projectId={project.id} />
 
             {!project.personal && (
-                <SettingsLayout.Section title="Danger zone">
+                <SettingsLayout.Section title={m.desktop_settings_copy_danger_zone()}>
                     <SettingsLayout.Card>
                         <RemoveRow project={project} info={info} />
                     </SettingsLayout.Card>
@@ -79,7 +80,11 @@ function NameRow({ project }: { project: Project }) {
     });
 
     return (
-        <SettingsLayout.Row title="Name" description="How the space is listed in Clowdy" controlWidth>
+        <SettingsLayout.Row
+            title={m.desktop_settings_copy_name()}
+            description={m.desktop_settings_extra_how_the_space_is_listed_in_clowdy()}
+            controlWidth
+        >
             <Input {...fieldProps} type="text" variant="bordered" className={styles.nameField}>
                 <IconField slot="prefix" project={project} />
             </Input>
@@ -118,7 +123,7 @@ function IconField({ project, slot }: { project: Project; slot?: string }) {
                 type="file"
                 accept={ICON_FILES}
                 className={styles.file}
-                aria-label="Space icon file"
+                aria-label={m.desktop_settings_copy_space_icon_file()}
                 onChange={() => {
                     const picked = file.current?.files?.[0];
 
@@ -131,7 +136,7 @@ function IconField({ project, slot }: { project: Project; slot?: string }) {
             <button
                 type="button"
                 className={styles.choose}
-                aria-label="Choose icon"
+                aria-label={m.desktop_settings_copy_choose_icon()}
                 disabled={uploading}
                 onClick={() => file.current?.click()}
             >
@@ -141,7 +146,7 @@ function IconField({ project, slot }: { project: Project; slot?: string }) {
                 <button
                     type="button"
                     className={styles.reset}
-                    aria-label="Reset icon"
+                    aria-label={m.desktop_settings_copy_reset_icon()}
                     onClick={event => {
                         event.stopPropagation();
                         void (custom ? restoreFolderIcon(root, project) : removeProjectIcon(root, project));
@@ -161,7 +166,7 @@ function RemoveRow({ project, info }: { project: Project; info: ProjectInfo | un
 
     return (
         <SettingsLayout.Row
-            title="Remove space"
+            title={m.desktop_settings_copy_remove_space()}
             description={`Deletes ${project.name}'s chats, tasks and the work of its agents from Clowdy. ${stays} on your computer.`}
             footer={
                 working && (
@@ -172,7 +177,7 @@ function RemoveRow({ project, info }: { project: Project; info: ProjectInfo | un
             }
         >
             <Button color="danger" size="sm" isDisabled={working} onPress={() => removeProject(root, project, info)}>
-                Remove space
+                {m.desktop_settings_copy_remove_space()}
             </Button>
         </SettingsLayout.Row>
     );

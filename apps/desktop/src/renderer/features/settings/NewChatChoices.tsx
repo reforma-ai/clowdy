@@ -1,6 +1,7 @@
 import { ListBoxItem } from '@clowdy/components/List';
 import { Select } from '@clowdy/components/Select';
 import { SettingsLayout } from '@clowdy/components/SettingsLayout';
+import * as m from '@clowdy/i18n/messages';
 import { LAST_USED } from '@clowdy/protocol';
 
 import { useAgents } from '../../stores';
@@ -40,14 +41,14 @@ export function NewChatChoices({ engine, mode, onEngineChange, onModeChange, chi
     const modeChoices = [{ id: LAST_USED, label: 'Last used' }, ...MODES];
 
     return (
-        <SettingsLayout.Section title="New chats">
+        <SettingsLayout.Section title={m.desktop_settings_extra_new_chats()}>
             <SettingsLayout.Card divided>
                 <SettingsLayout.Row
-                    title="Agent"
-                    description="The agent a new chat starts with. Last used keeps the one you picked in your previous chat."
+                    title={m.desktop_settings_extra_agent()}
+                    description={m.desktop_settings_extra_the_agent_a_new_chat_starts_with_last_used_keeps_the_one_you_picked_in_your_previous_chat()}
                 >
                     <Select
-                        aria-label="Agent"
+                        aria-label={m.desktop_settings_extra_agent()}
                         size="sm"
                         items={agentChoices}
                         selectedKey={selected ? engine : null}
@@ -62,7 +63,7 @@ export function NewChatChoices({ engine, mode, onEngineChange, onModeChange, chi
 
                 <SettingsLayout.Row
                     title="Autopilot"
-                    description="Whether a new chat decides on its own. Last used keeps the choice of your previous chat."
+                    description={m.desktop_settings_extra_whether_a_new_chat_decides_on_its_own_last_used_keeps_the_choice_of_your_previous_chat()}
                 >
                     <Select
                         aria-label="Autopilot"

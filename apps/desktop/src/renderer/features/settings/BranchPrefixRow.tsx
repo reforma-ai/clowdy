@@ -1,6 +1,7 @@
 import { Input } from '@clowdy/components/Input';
 import { SettingsLayout } from '@clowdy/components/SettingsLayout';
 import { Text } from '@clowdy/components/Text';
+import * as m from '@clowdy/i18n/messages';
 import { branchPrefixProblem, DEFAULT_BRANCH_PREFIX } from '@clowdy/protocol';
 import { useState } from 'react';
 
@@ -17,7 +18,7 @@ export function BranchPrefixRow() {
 
     return (
         <SettingsLayout.Row
-            title="Branch prefix"
+            title={m.desktop_settings_extra_branch_prefix()}
             description={`Branches of new worktrees are named like ${branchPrefix.value}/feature`}
             controlWidth
             footer={

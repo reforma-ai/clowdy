@@ -1,5 +1,5 @@
 import './styles';
-import { LocaleProvider } from '@clowdy/i18n/react';
+import { LocaleProvider, useAppLocale } from '@clowdy/i18n/react';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 
@@ -15,6 +15,7 @@ import type { AnnotationSurfaceChildBridge, AnnotationSurfaceModel } from '../sh
 
 const bridge = (window as unknown as { annotationSurface: AnnotationSurfaceChildBridge }).annotationSurface;
 function App() {
+    useAppLocale();
     const [model, setModel] = useState<AnnotationSurfaceModel>();
     const [text, setText] = useState('');
     const root = useRef<HTMLDivElement>(null);

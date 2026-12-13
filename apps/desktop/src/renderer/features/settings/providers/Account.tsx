@@ -5,6 +5,7 @@ import { Input } from '@clowdy/components/Input';
 import { Badge } from '@clowdy/components/Tag';
 import { Text } from '@clowdy/components/Text';
 import { Tooltip } from '@clowdy/components/Tooltip';
+import * as m from '@clowdy/i18n/messages';
 import { ArrowUpRight, AttentionCircle } from '@clowdy/icons/14';
 import { cn } from '@clowdy/lib';
 import { lazy, Suspense, useState } from 'react';
@@ -34,7 +35,7 @@ function CopyLinkButton({ url }: { url: string }) {
 
     return (
         <Button variant="inline" color="secondary" onPress={() => copyWithFeedback(url, markCopied)}>
-            {copied ? 'Copied' : 'Copy link'}
+            {copied ? 'Copied' : m.desktop_settings_account_copy_link()}
         </Button>
     );
 }
@@ -67,8 +68,8 @@ function PasteCodeBox({
             <Input
                 type="text"
                 size="sm"
-                aria-label={`Paste ${pasteCode.hint}`}
-                placeholder={`Paste ${pasteCode.hint}`}
+                aria-label={m.desktop_settings_account_paste({ hint: pasteCode.hint })}
+                placeholder={m.desktop_settings_account_paste({ hint: pasteCode.hint })}
                 value={code}
                 onChange={setCode}
                 onSubmit={submit}
@@ -86,7 +87,7 @@ function PasteCodeBox({
                 isPending={pending}
                 onPress={submit}
             >
-                Submit code
+                {m.desktop_settings_account_submit_code()}
             </Button>
         </div>
     );
@@ -103,7 +104,7 @@ function PasteCodeStatus({
     return (
         <div role="status">
             <Text variant="sm" color="secondary">
-                {`Code sent, waiting for ${agentName} to finish`}
+                {m.desktop_settings_account_wait_code({ name: agentName })}
             </Text>
             {/* What the program said about it, in its words: it goes on waiting when it does not like the code. */}
             {pasteCode.reply && (
@@ -137,7 +138,9 @@ export function SignInPlate({ session, paste, footer, className }: SignInPlatePr
             <div className={styles.panelText} role="status">
                 <div className={styles.panelHeading}>
                     <Text variant="sm" weight="medium">
-                        {starting ? 'Starting the sign-in…' : 'Continue in your browser'}
+                        {starting
+                            ? m.desktop_settings_account_starting()
+                            : m.desktop_settings_account_continue_browser()}
                     </Text>
                     {url && (
                         <Text as="span" variant="sm" color="secondary" className={styles.panelLink}>
@@ -152,7 +155,7 @@ export function SignInPlate({ session, paste, footer, className }: SignInPlatePr
                                     rel="noreferrer"
                                 >
                                     <ArrowUpRight aria-hidden />
-                                    Open page
+                                    {m.desktop_settings_account_open_page()}
                                 </Button>
                             ) : (
                                 <CopyLinkButton url={url} />
@@ -164,8 +167,8 @@ export function SignInPlate({ session, paste, footer, className }: SignInPlatePr
                 {!starting && (
                     <Text variant="sm" color="secondary">
                         {pasteCode
-                            ? 'Sign in on the page, then paste what it shows'
-                            : "Once you sign in, you'll be connected automatically"}
+                            ? m.desktop_settings_account_sign_in_paste()
+                            : m.desktop_settings_account_sign_in_auto()}
                     </Text>
                 )}
             </div>
@@ -174,9 +177,14 @@ export function SignInPlate({ session, paste, footer, className }: SignInPlatePr
                     {code && (
                         <div className={styles.code}>
                             <Text variant="sm" color="secondary">
-                                Enter this code on the page
+                                {m.desktop_settings_account_enter_code()}
                             </Text>
-                            <CopyButton value={code} variant="bordered" size="sm" tooltip="Copy the code">
+                            <CopyButton
+                                value={code}
+                                variant="bordered"
+                                size="sm"
+                                tooltip={m.desktop_settings_account_copy_code()}
+                            >
                                 {code}
                             </CopyButton>
                         </div>
@@ -228,7 +236,7 @@ export function AccountNotice({ agent, className }: { agent: AgentInfo; classNam
     const line = accountLine(agent);
     const detail = line.detail
         ?.replace(/^.*? is not installed:\s*(.)/i, (_, first: string) => first.toUpperCase())
-        .replace(/^.*?did not say who is signed in in time$/i, 'The sign-in check timed out')
+        .replace(/^.*?did not say who is signed in in time$/i, m.desktop_settings_account_sign_in_timeout())
         .replace(/^.*?did not say who is signed in:\s*(.)/i, (_, first: string) => first.toUpperCase())
         .trim();
     const failure =
@@ -289,7 +297,7 @@ export function SignInAction({ agent, commands }: AccountProps) {
         if (terminals.signIns.get(agent.id)?.isRunning) return null;
 
         return (
-            <Tooltip content="Opens a terminal on this machine with the sign-in command already run">
+            <Tooltip content={m.desktop_settings_account_terminal_desc()}>
                 <Button
                     variant={signedIn ? 'bordered' : 'filled'}
                     color={signedIn ? 'secondary' : 'contrast'}
@@ -297,7 +305,7 @@ export function SignInAction({ agent, commands }: AccountProps) {
                     isPending={commands.pending.has('signInTerminal')}
                     onPress={() => void commands.signInInTerminal()}
                 >
-                    Sign in in terminal
+                    {m.desktop_settings_account_terminal_sign_in()}
                 </Button>
             </Tooltip>
         );
@@ -323,7 +331,7 @@ export function SignInAction({ agent, commands }: AccountProps) {
             isPending={commands.pending.has('signIn')}
             onPress={() => void commands.signIn()}
         >
-            {signedIn ? 'Sign in again' : 'Sign in'}
+            {signedIn ? m.desktop_settings_account_sign_in_again() : m.desktop_settings_account_sign_in()}
         </Button>
     );
 }

@@ -1,6 +1,7 @@
 import { Button } from '@clowdy/components/Button';
 import { Scrollable } from '@clowdy/components/Scrollable';
 import { Text } from '@clowdy/components/Text';
+import * as m from '@clowdy/i18n/messages';
 import { Close } from '@clowdy/icons/14';
 import { SendBold, StopBold } from '@clowdy/icons/16';
 import { type RefObject, useEffect, useRef } from 'react';
@@ -77,7 +78,13 @@ export function DictationLive({ target }: { target: DictationTarget }) {
  * adds the text to the draft, and Send, which adds it and sends the message at once. While the clip is transcribed the voice stops and the button
  * that was pressed spins; Cancel drops the clip.
  */
-export function DictationBar({ target, sendLabel = 'Send' }: { target: DictationTarget; sendLabel?: string }) {
+export function DictationBar({
+    target,
+    sendLabel = m.desktop_conversation_send(),
+}: {
+    target: DictationTarget;
+    sendLabel?: string;
+}) {
     const bar = useRef<HTMLDivElement>(null);
     const primary = useRef<HTMLButtonElement>(null);
     const cancel = useRef<HTMLButtonElement>(null);
@@ -91,7 +98,13 @@ export function DictationBar({ target, sendLabel = 'Send' }: { target: Dictation
     if (!isDictating(phase)) return null;
 
     return (
-        <div ref={bar} className={styles.bar} data-phase={phase.kind} role="group" aria-label="Dictation">
+        <div
+            ref={bar}
+            className={styles.bar}
+            data-phase={phase.kind}
+            role="group"
+            aria-label={m.desktop_conversation_dictation()}
+        >
             <Button
                 ref={cancel}
                 variant="ghost"
@@ -99,8 +112,10 @@ export function DictationBar({ target, sendLabel = 'Send' }: { target: Dictation
                 size="sm"
                 iconOnly
                 rounded
-                aria-label={delivery ? 'Cancel transcription' : 'Cancel dictation'}
-                tooltip="Cancel"
+                aria-label={
+                    delivery ? m.desktop_conversation_cancel_transcription() : m.desktop_conversation_cancel_dictation()
+                }
+                tooltip={m.desktop_conversation_cancel()}
                 onPress={() => dictation.cancel()}
             >
                 <Close />
@@ -140,8 +155,8 @@ export function DictationBar({ target, sendLabel = 'Send' }: { target: Dictation
                 size="sm"
                 iconOnly
                 rounded
-                aria-label="Stop and add to draft"
-                tooltip="Stop and add to draft"
+                aria-label={m.desktop_conversation_stop_and_add_to_draft()}
+                tooltip={m.desktop_conversation_stop_and_add_to_draft()}
                 isDisabled={!recording && delivery !== 'draft'}
                 isPending={delivery === 'draft'}
                 onPress={() => void dictation.finish('draft')}
@@ -211,8 +226,8 @@ export function DictationError({ target }: { target: DictationTarget }) {
                 color="secondary"
                 size="xs"
                 iconOnly
-                aria-label="Dismiss"
-                tooltip="Dismiss"
+                aria-label={m.desktop_conversation_dismiss()}
+                tooltip={m.desktop_conversation_dismiss()}
                 onPress={() => dictation.cancel()}
             >
                 <Close />

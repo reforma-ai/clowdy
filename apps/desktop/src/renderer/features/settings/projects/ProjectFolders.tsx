@@ -2,6 +2,7 @@ import { Button } from '@clowdy/components/Button';
 import { SettingsLayout } from '@clowdy/components/SettingsLayout';
 import { Text } from '@clowdy/components/Text';
 import { Tooltip } from '@clowdy/components/Tooltip';
+import * as m from '@clowdy/i18n/messages';
 import { ArrowUpRight, Edit } from '@clowdy/icons/14';
 import { Github } from '@clowdy/icons/logo';
 import { useMemo, useState } from 'react';
@@ -75,8 +76,8 @@ export function ProjectFolders({ project, info, infoFailed }: ProjectFoldersProp
 
     return (
         <SettingsLayout.Section
-            title="Folders"
-            description="The agents work in the main folder, the first one, and reach the others too. Drag a folder to change the order."
+            title={m.desktop_settings_copy_folders()}
+            description={m.desktop_settings_project_folders_desc()}
         >
             <FolderList
                 separateCards
@@ -105,7 +106,7 @@ export function ProjectFolders({ project, info, infoFailed }: ProjectFoldersProp
 
             {infoFailed && (
                 <Text variant="sm" color="secondary" role="status">
-                    Couldn't check the folders
+                    {m.desktop_settings_project_folders_check_failed()}
                 </Text>
             )}
         </SettingsLayout.Section>
@@ -115,7 +116,7 @@ export function ProjectFolders({ project, info, infoFailed }: ProjectFoldersProp
 /** The personal space's folder, where Clowdy keeps it: shown, never changed. */
 function PersonalFolder({ project, views }: { project: Project; views: FolderView[] }) {
     return (
-        <SettingsLayout.Section title="Folder">
+        <SettingsLayout.Section title={m.desktop_settings_copy_folder()}>
             <FolderList
                 separateCards
                 items={views}
@@ -166,12 +167,12 @@ function LocateButton({ project, view, isDisabled }: { project: Project; view: F
     if (!window.desktop?.chooseDirectories) return null;
 
     return (
-        <Tooltip content="Pick where the folder is now">
+        <Tooltip content={m.desktop_settings_project_folder_pick()}>
             <Button
                 variant="filling"
                 color="secondary"
                 size="sm"
-                aria-label={`Locate ${view.name}`}
+                aria-label={m.desktop_settings_project_locate_folder({ name: view.name })}
                 isDisabled={isDisabled}
                 onPress={() => void locateFolderByDialog(root, project, view.folder)}
             >
@@ -185,13 +186,13 @@ function RenameFolderButton({ project, view }: { project: Project; view: FolderV
     const root = useRootStore();
 
     return (
-        <Tooltip content="Rename folder">
+        <Tooltip content={m.desktop_settings_project_folder_rename()}>
             <Button
                 variant="filling"
                 color="secondary"
                 size="sm"
                 iconOnly
-                aria-label={`Rename folder: ${view.name}`}
+                aria-label={m.desktop_settings_project_rename_named_folder({ name: view.name })}
                 onPress={() =>
                     openFolderSettings({
                         root,

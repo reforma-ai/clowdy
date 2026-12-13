@@ -1,5 +1,6 @@
 import { Button } from '@clowdy/components/Button';
 import { Tooltip } from '@clowdy/components/Tooltip';
+import * as m from '@clowdy/i18n/messages';
 import { MergeInto, WorktreeFolder } from '@clowdy/icons/14';
 
 import { type BranchPullRequestKey, useBranchPullRequests } from '../changes/branchPullRequests';
@@ -31,7 +32,7 @@ export function BranchPullRequestBadge({
                     className={className}
                     data-hover-only={hoverOnly || undefined}
                     role="img"
-                    aria-label="Thread works in a different worktree"
+                    aria-label={m.desktop_conversation_thread_works_in_a_different_worktree()}
                 >
                     <WorktreeFolder aria-hidden="true" />
                 </span>

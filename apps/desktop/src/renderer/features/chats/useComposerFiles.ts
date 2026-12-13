@@ -1,4 +1,5 @@
 import { toast } from '@clowdy/components/Toast';
+import * as m from '@clowdy/i18n/messages';
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { TransportError } from '../../daemon/transport';
@@ -71,9 +72,16 @@ export function useComposerFiles(
                     setPreviewFailures(current => new Set(current).add(checkKey));
                     if (error instanceof TransportError && error.status === 404) {
                         if (markMissing(file))
-                            toast.error({ title: `${file.name} is no longer available`, message: MISSING_ACTION });
+                            toast.error({
+                                title: m.desktop_conversation_name_is_no_longer_available({ name: file.name }),
+                                message: MISSING_ACTION,
+                            });
                     } else {
-                        toast.error({ message: `Could not check ${file.name}; try again when the connection returns` });
+                        toast.error({
+                            message: m.desktop_conversation_could_not_check_name_try_again_when_the_connection_returns({
+                                name: file.name,
+                            }),
+                        });
                     }
                 });
         }
@@ -100,7 +108,10 @@ export function useComposerFiles(
                 const reason = error instanceof Error ? error.message : 'The file could not be uploaded';
 
                 if (patchFile(targetKey, fileKey, { status: 'error', error: reason }))
-                    toast.error({ title: `${source.name} was not uploaded`, message: reason });
+                    toast.error({
+                        title: m.desktop_conversation_name_was_not_uploaded({ name: source.name }),
+                        message: reason,
+                    });
             }
         },
         [transport, projectId, key]
@@ -111,7 +122,8 @@ export function useComposerFiles(
             const targetKey = resolveKey?.() ?? key;
             const { accepted, refusals } = admitFiles(filesOf(targetKey), incoming);
 
-            for (const message of refusals) toast.warning({ title: 'File not attached', message });
+            for (const message of refusals)
+                toast.warning({ title: m.desktop_conversation_file_not_attached(), message });
 
             const added = accepted.map(draftFileOf);
 
@@ -184,19 +196,30 @@ export function useComposerFiles(
             let valid = true;
             for (const file of held) {
                 if (!file.attachment) {
-                    toast.error({ message: `Could not check ${file.name}; remove it and attach it again` });
+                    toast.error({
+                        message: m.desktop_conversation_could_not_check_name_remove_it_and_attach_it_again({
+                            name: file.name,
+                        }),
+                    });
                     return false;
                 }
                 try {
                     await transport.getAttachment(projectId, file.attachment.id);
                 } catch (error) {
                     if (!(error instanceof TransportError && error.status === 404)) {
-                        toast.error({ message: `Could not check ${file.name}; try again when the connection returns` });
+                        toast.error({
+                            message: m.desktop_conversation_could_not_check_name_try_again_when_the_connection_returns({
+                                name: file.name,
+                            }),
+                        });
                         return false;
                     }
                     valid = false;
                     if (markMissing(file))
-                        toast.error({ title: `${file.name} is no longer available`, message: MISSING_ACTION });
+                        toast.error({
+                            title: m.desktop_conversation_name_is_no_longer_available({ name: file.name }),
+                            message: MISSING_ACTION,
+                        });
                 }
             }
             return valid;

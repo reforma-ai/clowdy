@@ -6,10 +6,12 @@ import { useModalContext } from '@clowdy/components/Modal';
 import { Select } from '@clowdy/components/Select';
 import { Text } from '@clowdy/components/Text';
 import { toast } from '@clowdy/components/Toast';
+import * as m from '@clowdy/i18n/messages';
 import { type FormEvent, useEffect, useId, useRef, useState } from 'react';
 
 import { LOCAL_DAEMON_ID } from '../../shared/daemons';
 import { addFolders } from '../features/settings/projects/projectActions';
+import { displayError } from '../shared/i18nDaemon';
 import styles from './AddProjectForm.module.css';
 import { CloneProgress } from './CloneProgress';
 import { FolderList } from './FolderList';
@@ -39,7 +41,7 @@ export function AddProjectForm({ root, initialDaemonId }: { root: RootStore; ini
         };
     }, []);
     const [typedName, setTypedName] = useState<string | null>(null);
-    const [error, setError] = useState('');
+    const [error, setError] = useState<{ error: unknown }>();
     const [isPending, setIsPending] = useState(false);
     const machines = root.availableCreateMachines?.() ?? [];
     const initialMachine =
@@ -78,7 +80,7 @@ export function AddProjectForm({ root, initialDaemonId }: { root: RootStore; ini
             );
 
             if (!result.ok) {
-                toast.error({ title: "Couldn't add the space", message: result.error.message });
+                toast.error({ title: m.desktop_settings_space_add_failed(), message: displayError(result.error) });
 
                 return;
             }
@@ -87,12 +89,16 @@ export function AddProjectForm({ root, initialDaemonId }: { root: RootStore; ini
 
             toast.info({
                 message: result.data.existing
-                    ? `${result.data.project.name} has the same folders`
-                    : `Added ${result.data.project.name}`,
+                    ? m.desktop_settings_space_same_folders({ name: result.data.project.name })
+                    : m.desktop_settings_space_added({ name: result.data.project.name }),
             });
         });
     // A refusal names the folders as they were sent; once the list changes it no longer describes it.
-    const draft = useDraftFolders({ isOpen: () => active.current, onLate: joinLater, onEdit: () => setError('') });
+    const draft = useDraftFolders({
+        isOpen: () => active.current,
+        onLate: joinLater,
+        onEdit: () => setError(undefined),
+    });
     const { entries, folders, jobs, ready } = draft;
     // The name follows the first folder that is there; one that is still being cloned is the main one only when nothing else is.
     const mainName = (entries.find(entry => !entry.job) ?? entries[0])?.name ?? '';
@@ -119,7 +125,7 @@ export function AddProjectForm({ root, initialDaemonId }: { root: RootStore; ini
         }
 
         setIsPending(true);
-        setError('');
+        setError(undefined);
 
         const result = await inOrder(async () => {
             const added = await root.addProject(
@@ -136,7 +142,7 @@ export function AddProjectForm({ root, initialDaemonId }: { root: RootStore; ini
 
         if (!result.ok) {
             active.current = true;
-            setError(result.error.message);
+            setError({ error: result.error });
 
             return;
         }
@@ -144,7 +150,7 @@ export function AddProjectForm({ root, initialDaemonId }: { root: RootStore; ini
         modal.cancel();
 
         if (result.data.existing)
-            toast.info({ message: `Opened ${result.data.project.name}, it has the same folders` });
+            toast.info({ message: m.desktop_settings_space_opened_same_folders({ name: result.data.project.name }) });
     };
 
     const switchMachine = async (nextId: string) => {
@@ -152,7 +158,7 @@ export function AddProjectForm({ root, initialDaemonId }: { root: RootStore; ini
         setSelectedDaemonId(nextId);
         selectedDaemonRef.current = nextId;
         draft.reset();
-        setError('');
+        setError(undefined);
         const chosen = machines.find(m => m.daemonId === nextId);
         if (!chosen || chosen.isLocal || !chosen.connectionId || !chosen.machineId) {
             setTargetTransport(root.transport);
@@ -168,7 +174,7 @@ export function AddProjectForm({ root, initialDaemonId }: { root: RootStore; ini
             if (selectedDaemonRef.current === nextId) setTargetTransport(peer.gatedTransport);
         } catch (err) {
             if (selectedDaemonRef.current === nextId) {
-                setError(err instanceof Error ? err.message : 'Remote machine unavailable');
+                setError({ error: err });
             }
         } finally {
             if (selectedDaemonRef.current === nextId) setLoadingMachine(false);
@@ -192,7 +198,7 @@ export function AddProjectForm({ root, initialDaemonId }: { root: RootStore; ini
             })
             .catch(err => {
                 if (active.current && selectedDaemonRef.current === initialMachine) {
-                    setError(err instanceof Error ? err.message : 'Remote machine unavailable');
+                    setError({ error: err });
                 }
             })
             .finally(() => {
@@ -204,25 +210,25 @@ export function AddProjectForm({ root, initialDaemonId }: { root: RootStore; ini
 
     return (
         <form className={styles.form} onSubmit={event => void submit(event)}>
-            <Text variant="heading-3">Add space</Text>
+            <Text variant="heading-3">{m.desktop_settings_copy_add_space()}</Text>
 
             <FormField layout="vertical">
-                <FormField.Label>Name</FormField.Label>
+                <FormField.Label>{m.desktop_settings_copy_name()}</FormField.Label>
                 <Input
                     type="text"
-                    aria-label="Name"
+                    aria-label={m.desktop_settings_copy_name()}
                     value={typedName ?? mainName}
                     onChange={setTypedName}
-                    placeholder={mainName || 'Car Rental'}
+                    placeholder={mainName || m.desktop_settings_space_car_rental_example()}
                     autoFocus
                 />
             </FormField>
 
             {machines.length > 1 && (
                 <FormField layout="vertical">
-                    <FormField.Label>Machine</FormField.Label>
+                    <FormField.Label>{m.desktop_settings_copy_machine()}</FormField.Label>
                     <Select
-                        aria-label="Machine"
+                        aria-label={m.desktop_settings_copy_machine()}
                         items={machines}
                         selectedKey={selectedDaemonId}
                         onSelectionChange={(key: unknown) => {
@@ -236,7 +242,7 @@ export function AddProjectForm({ root, initialDaemonId }: { root: RootStore; ini
 
             <div className={styles.field} role="group" aria-labelledby={foldersId}>
                 <Text id={foldersId} variant="heading-5">
-                    Folders
+                    {m.desktop_settings_copy_folders()}
                 </Text>
                 <FolderList
                     items={entries}
@@ -250,13 +256,15 @@ export function AddProjectForm({ root, initialDaemonId }: { root: RootStore; ini
                     onAdd={draft.add}
                     onClone={draft.startClone}
                     transport={targetTransport}
-                    empty="Without folders, Clowdy creates one named after the space"
+                    empty={m.desktop_settings_space_folder_auto()}
                 />
             </div>
 
             {error && (
                 <Text color="danger" role="alert">
-                    {error}
+                    {typeof error.error === 'object' && error.error !== null && 'message' in error.error
+                        ? displayError(error.error)
+                        : m.desktop_settings_space_remote_unavailable()}
                 </Text>
             )}
 
@@ -268,7 +276,7 @@ export function AddProjectForm({ root, initialDaemonId }: { root: RootStore; ini
                 isDisabled={!canSubmit || loadingMachine}
                 isPending={isPending || loadingMachine}
             >
-                Add space
+                {m.desktop_settings_copy_add_space()}
             </Button>
         </form>
     );

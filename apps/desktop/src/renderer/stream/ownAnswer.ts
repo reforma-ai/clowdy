@@ -21,6 +21,8 @@ export interface OwnAnswer {
     render: (controls: OwnAnswerControls) => ReactNode;
     /** There is nothing to send: no words and no files. */
     empty: boolean;
+    /** Files are still uploading. */
+    uploading?: boolean;
     /** Why what is there cannot be sent yet (a file still going up, or one that did not), which is also the reason the send button is off. */
     blocked?: string;
     /** Puts the caret in the field. */

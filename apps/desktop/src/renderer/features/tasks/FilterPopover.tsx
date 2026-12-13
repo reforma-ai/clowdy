@@ -1,6 +1,7 @@
 import { Button } from '@clowdy/components/Button';
 import { ListBox, ListBoxHeader, ListBoxItem, ListBoxSection } from '@clowdy/components/List';
 import { Popover, PopoverScroll, PopoverTrigger } from '@clowdy/components/Popover';
+import * as m from '@clowdy/i18n/messages';
 import { Check, Robot2, Sliders, User } from '@clowdy/icons/14';
 import { useMemo } from 'react';
 
@@ -9,7 +10,7 @@ import { useProjectState } from '../../stores';
 import styles from './FilterPopover.module.css';
 import { LabelDot } from './LabelChips';
 import { StatusIcon } from './status';
-import { assigneeOptions, UNASSIGNED_ID } from './taskAssignees';
+import { assigneeOptions, currentAssigneeId, UNASSIGNED_ID } from './taskAssignees';
 import { facetCount, facetCounts, NO_FILTER, type TaskFilter } from './taskView';
 
 import type { TaskStatus } from '@clowdy/protocol';
@@ -86,7 +87,8 @@ export function FilterPopover({
 
     // Me first, then nobody, then the Space's other members: a local project has only the first two.
     const people = assigneeOptions(source, project.settings, true);
-    const isMe = (person: (typeof people)[number]) => person.id !== UNASSIGNED_ID && person.label === 'Me';
+    const me = currentAssigneeId(source);
+    const isMe = (person: (typeof people)[number]) => person.id === me;
     const assignees: Option[] = [
         ...people.filter(isMe),
         ...people.filter(person => person.id === UNASSIGNED_ID),
@@ -106,7 +108,7 @@ export function FilterPopover({
     const groups: { id: Facet; title: string; options: Option[] }[] = [
         {
             id: 'status',
-            title: 'Status',
+            title: m.desktop_workspace_status(),
             options: statuses.map(status => ({
                 key: keyOf('status', status.id),
                 name: status.name,
@@ -114,10 +116,10 @@ export function FilterPopover({
                 count: counts.statuses.get(status.id) ?? 0,
             })),
         },
-        { id: 'assignee', title: 'Assignee', options: assignees },
+        { id: 'assignee', title: m.desktop_workspace_assignee(), options: assignees },
         {
             id: 'label',
-            title: 'Labels',
+            title: m.desktop_workspace_labels(),
             options: labels.map(label => ({
                 key: keyOf('label', label.id),
                 name: label.name,
@@ -138,22 +140,24 @@ export function FilterPopover({
                 size="sm"
                 iconOnly={compact}
                 className={styles.trigger}
-                aria-label={facets > 0 ? `Filter, ${facets} on` : 'Filter'}
-                tooltip={commandTooltip('Filter', 'tasks.filter')}
+                aria-label={
+                    facets > 0 ? m.desktop_workspace_active_filters({ count: facets }) : m.desktop_workspace_filter()
+                }
+                tooltip={commandTooltip(m.desktop_workspace_filter(), 'tasks.filter')}
                 data-filter-trigger
             >
                 <Sliders />
-                {!compact && <span className={labelClassName}>Filter</span>}
+                {!compact && <span className={labelClassName}>{m.desktop_workspace_filter()}</span>}
                 {facets > 0 && (
                     <span className={styles.count} data-compact={compact || undefined} aria-hidden>
                         {facets}
                     </span>
                 )}
             </Button>
-            <Popover placement="bottom end" width={264} spacing="xs" aria-label="Filter tasks">
+            <Popover placement="bottom end" width={264} spacing="xs" aria-label={m.desktop_workspace_filter_tasks()}>
                 <PopoverScroll maxHeight="min(70vh, 40rem)">
                     <ListBox
-                        aria-label="Filter tasks"
+                        aria-label={m.desktop_workspace_filter_tasks()}
                         size="sm"
                         autoFocus
                         selectionMode="multiple"

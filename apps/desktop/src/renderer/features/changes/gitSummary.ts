@@ -1,22 +1,42 @@
+import * as m from '@clowdy/i18n/messages';
+
 import type { TextColor } from '@clowdy/components/Text';
 import type { GitChangeKind, GitHubAccess, GitHubRepo, GitPullRequestState } from '@clowdy/protocol';
 import type { BranchSummary } from './gitFacts';
 
 /** How a pull request's state is worded. */
 export const PULL_REQUEST_STATE_LABEL: Record<GitPullRequestState, string> = {
-    open: 'Open',
-    draft: 'Draft',
-    merged: 'Merged',
+    get open() {
+        return m.desktop_settings_copy_open();
+    },
+    get draft() {
+        return m.desktop_settings_copy_draft();
+    },
+    get merged() {
+        return m.desktop_workspace_merged_text();
+    },
     closed: 'Closed',
 };
 
 /** What a changed file is called and drawn as: the letter of its status in the colour that status has in the lists of a tool such as this, and its name for a tooltip and a screen reader. */
 export const CHANGE_KIND_VIEW: Record<GitChangeKind, { glyph: string; label: string; color: TextColor }> = {
-    added: { glyph: 'A', label: 'Added', color: 'success' },
+    added: {
+        glyph: 'A',
+        get label() {
+            return m.desktop_workspace_added();
+        },
+        color: 'success',
+    },
     modified: { glyph: 'M', label: 'Modified', color: 'warning' },
     deleted: { glyph: 'D', label: 'Deleted', color: 'danger' },
     renamed: { glyph: 'R', label: 'Renamed', color: 'accent' },
-    copied: { glyph: 'C', label: 'Copied', color: 'accent' },
+    copied: {
+        glyph: 'C',
+        get label() {
+            return m.common_copied();
+        },
+        color: 'accent',
+    },
     typechange: { glyph: 'T', label: 'Type changed', color: 'secondary' },
     conflicted: { glyph: 'U', label: 'Conflicted', color: 'danger' },
 };
@@ -37,7 +57,7 @@ export const additionsWords = (summary: BranchSummary) => (summary.additions ? `
 export const deletionsWords = (summary: BranchSummary) => (summary.deletions ? `−${summary.deletions}` : '');
 
 /** `13 files`, `1 file`. */
-export const filesWords = (count: number) => `${count} ${count === 1 ? 'file' : 'files'}`;
+export const filesWords = (count: number) => m.common_file_count({ count });
 
 /**
  * Actionable guidance when GitHub.com or a GitLab host (`provider`) cannot be asked: `gh` is missing or signed out (the default, Git and GitHub CLI), or a repository switched to the Clowdy GitHub App is not granted.

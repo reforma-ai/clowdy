@@ -61,7 +61,9 @@ const PAGES: readonly PageView[] = [
     },
     {
         id: 'chat',
-        label: 'Chat',
+        get label() {
+            return m.desktop_conversation_chat();
+        },
         get group() {
             return m.desktop_general();
         },
@@ -177,7 +179,9 @@ const PAGES: readonly PageView[] = [
         get label() {
             return m.desktop_providers();
         },
-        group: 'Agents',
+        get group() {
+            return m.desktop_conversation_agents();
+        },
         icon: <AiProviders size={14} />,
         render: () => <ProvidersPage />,
     },
@@ -186,12 +190,32 @@ const PAGES: readonly PageView[] = [
         get label() {
             return m.desktop_delegation();
         },
-        group: 'Agents',
+        get group() {
+            return m.desktop_conversation_agents();
+        },
         icon: <RobotMessage />,
         render: () => <DelegationPage />,
     },
-    { id: 'skills', label: 'Skills', group: 'Agents', icon: <Book />, render: () => <SkillsSection /> },
-    { id: 'mcp', label: 'MCPs', group: 'Agents', icon: <Mcp />, render: () => <McpSection /> },
+    {
+        id: 'skills',
+        get label() {
+            return m.desktop_settings_extra_skills();
+        },
+        get group() {
+            return m.desktop_conversation_agents();
+        },
+        icon: <Book />,
+        render: () => <SkillsSection />,
+    },
+    {
+        id: 'mcp',
+        label: 'MCPs',
+        get group() {
+            return m.desktop_conversation_agents();
+        },
+        icon: <Mcp />,
+        render: () => <McpSection />,
+    },
     {
         id: 'system-access',
         get label() {

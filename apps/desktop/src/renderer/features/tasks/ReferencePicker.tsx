@@ -1,3 +1,4 @@
+import * as m from '@clowdy/i18n/messages';
 import { useEffect, useMemo, useState } from 'react';
 
 import { PickerPopover } from '../../shared/PickerPopover';
@@ -81,7 +82,7 @@ export function ReferencePicker({ anchor, taken, onPick, onClose }: ReferencePic
 
     let empty = 'No matching files or folders';
 
-    if (!isPlaceReady(place)) empty = 'The worktree is not made yet';
+    if (!isPlaceReady(place)) empty = m.desktop_workspace_the_worktree_is_not_made_yet();
     else if (query.trim() === '') empty = 'Type a name to find a file or folder';
     else if (isSearching) empty = 'Searching…';
     else if (found.isFailed) empty = "Couldn't search the files";
@@ -90,8 +91,8 @@ export function ReferencePicker({ anchor, taken, onPick, onClose }: ReferencePic
         <PickerPopover
             anchor={anchor}
             options={options}
-            aria-label="Add file or folder"
-            placeholder="Find a file or folder…"
+            aria-label={m.desktop_workspace_add_file_or_folder()}
+            placeholder={m.desktop_workspace_find_a_file_or_folder()}
             empty={empty}
             onQueryChange={setQuery}
             onPick={path => onPick(referenceOf(place.folder.id, path, path.endsWith('/')))}

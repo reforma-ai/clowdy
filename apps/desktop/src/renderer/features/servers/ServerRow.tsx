@@ -1,6 +1,7 @@
 import { GridListItem, RowActionButton, RowControls } from '@clowdy/components/List';
 import { Shimmer } from '@clowdy/components/Shimmer';
 import { Text } from '@clowdy/components/Text';
+import * as m from '@clowdy/i18n/messages';
 import { Play, Stop } from '@clowdy/icons/12';
 import { ArrowUpRight, TerminalSquare } from '@clowdy/icons/14';
 import { cn } from '@clowdy/lib';
@@ -117,7 +118,7 @@ function Control({
                     data-action="start"
                     icon={<Play size={SERVER_CONTROL_GLYPH} />}
                     label={`Play ${name}`}
-                    tooltip="Play"
+                    tooltip={m.desktop_workspace_play()}
                     isDisabled={!row.canStart}
                     onPress={() => handlers.start(row)}
                 />
@@ -129,7 +130,7 @@ function Control({
                     data-action="stop"
                     icon={<Stop size={SERVER_CONTROL_GLYPH} />}
                     label={`Stop ${name}`}
-                    tooltip="Stop"
+                    tooltip={m.desktop_workspace_stop()}
                     isDisabled={!row.canStop}
                     onPress={() => handlers.stop(row)}
                 />
@@ -144,7 +145,7 @@ function Control({
                     // Only a link has the button: it has nothing else to say that it leaves for its address, where a server's whole row opens it.
                     icon={<ArrowUpRight />}
                     label={`Open ${name}`}
-                    tooltip="Open"
+                    tooltip={m.desktop_workspace_open()}
                     isDisabled={!row.canOpen || why !== undefined}
                     disabledReason={why}
                     onPress={() => handlers.open(row)}
@@ -158,7 +159,7 @@ function Control({
                     data-action="output"
                     icon={<TerminalSquare />}
                     label={`Show output of ${name}`}
-                    tooltip="Show output"
+                    tooltip={m.desktop_workspace_show_output()}
                     isDisabled={!row.canShowOutput}
                     onPress={() => handlers.output(row)}
                 />

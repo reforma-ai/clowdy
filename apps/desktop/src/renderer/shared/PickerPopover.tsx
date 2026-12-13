@@ -1,6 +1,7 @@
 import { Autocomplete, useAutocompleteEnterAction } from '@clowdy/components/Autocomplete';
 import { ListBox, ListBoxHeader, ListBoxItem, ListBoxSection } from '@clowdy/components/List';
 import { Popover } from '@clowdy/components/Popover';
+import * as m from '@clowdy/i18n/messages';
 import { Check } from '@clowdy/icons/14';
 import { cn } from '@clowdy/lib';
 import { type KeyboardEvent, type ReactNode, useLayoutEffect, useMemo, useRef, useState } from 'react';
@@ -216,7 +217,10 @@ export function PickerList({
                                             <>
                                                 {option.trailing}
                                                 {current.has(option.id) && (
-                                                    <Check className={styles.current} aria-label="Current" />
+                                                    <Check
+                                                        className={styles.current}
+                                                        aria-label={m.desktop_settings_extra_current()}
+                                                    />
                                                 )}
                                                 {option.shortcut && (
                                                     <kbd className={styles.shortcut} aria-hidden>

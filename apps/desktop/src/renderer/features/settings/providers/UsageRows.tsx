@@ -83,8 +83,8 @@ export function RefreshUsageButton({ isRefreshing, onRefresh, size = 'xs', class
             color="secondary"
             size={size}
             iconOnly
-            aria-label="Refresh usage"
-            tooltip="Refresh usage"
+            aria-label={m.desktop_settings_copy_refresh_usage()}
+            tooltip={m.desktop_settings_copy_refresh_usage()}
             isPending={isRefreshing}
             spinnerPlacement="none"
             className={className}
@@ -115,14 +115,14 @@ function UsageNote({ usage }: { usage: AgentUsage }) {
     if (state === 'error')
         return (
             <Text variant="sm" color="danger">
-                Couldn't read the usage
+                {m.desktop_settings_provider_usage_failed()}
             </Text>
         );
 
     // The daemon sends no windows and no words of its own when nobody is signed in.
     return windows.length === 0 ? (
         <Text variant="sm" color="secondary">
-            Sign in to see your limits
+            {m.desktop_settings_provider_usage_sign_in()}
         </Text>
     ) : null;
 }

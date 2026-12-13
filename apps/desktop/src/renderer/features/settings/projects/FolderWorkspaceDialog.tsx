@@ -7,6 +7,7 @@ import { DialogLayout, openFormDialog } from '@clowdy/components/modals';
 import { Text } from '@clowdy/components/Text';
 import { Textarea } from '@clowdy/components/Textarea';
 import { GITHUB_URL } from '@clowdy/constants';
+import * as m from '@clowdy/i18n/messages';
 import { AttentionCircle } from '@clowdy/icons/14';
 import { folderNames } from '@clowdy/protocol';
 import { reaction } from 'mobx';
@@ -172,22 +173,26 @@ function FolderWorkspaceForm({ root, projectId, folderId, name, section, draft }
                 // No Cancel: the window's close button, Escape and a click outside already close it.
                 !project?.personal && (
                     <Button type="submit" color="contrast" fullWidth isDisabled={!canSubmit} isPending={isPending}>
-                        Save
+                        {m.common_save()}
                     </Button>
                 )
             }
         >
             {project?.personal ? (
-                <Text color="secondary">Folder settings are unavailable in the personal space</Text>
+                <Text color="secondary">
+                    {m.desktop_settings_extra_folder_settings_are_unavailable_in_the_personal_space()}
+                </Text>
             ) : (
                 <>
                     {naming ? (
                         <FormField layout="vertical">
-                            <FormField.Label>Folder name</FormField.Label>
-                            <FormField.Description>Optional name shown in this space</FormField.Description>
+                            <FormField.Label>{m.desktop_settings_copy_folder_name()}</FormField.Label>
+                            <FormField.Description>
+                                {m.desktop_settings_extra_optional_name_shown_in_this_space()}
+                            </FormField.Description>
                             <Input
                                 type="text"
-                                aria-label="Folder name"
+                                aria-label={m.desktop_settings_copy_folder_name()}
                                 value={folderName}
                                 onChange={folderName => draft.update({ folderName })}
                                 placeholder={defaultName ?? name}
@@ -198,13 +203,13 @@ function FolderWorkspaceForm({ root, projectId, folderId, name, section, draft }
                     ) : (
                         <>
                             <FormField layout="vertical">
-                                <FormField.Label>Base branch</FormField.Label>
+                                <FormField.Label>{m.desktop_settings_copy_base_branch()}</FormField.Label>
                                 <FormField.Description>
                                     Empty uses the default branch of the repository
                                 </FormField.Description>
                                 <Input
                                     type="text"
-                                    aria-label="Base branch"
+                                    aria-label={m.desktop_settings_copy_base_branch()}
                                     value={fields.baseBranch}
                                     onChange={baseBranch => change({ baseBranch })}
                                     placeholder={
@@ -221,7 +226,7 @@ function FolderWorkspaceForm({ root, projectId, folderId, name, section, draft }
                             )}
 
                             <FormField layout="vertical">
-                                <FormField.Label>Files to copy</FormField.Label>
+                                <FormField.Label>{m.desktop_settings_extra_files_to_copy()}</FormField.Label>
                                 <FormField.Description>One path per line, such as .env or .env*</FormField.Description>
                                 <Textarea
                                     value={fields.files}
@@ -235,7 +240,7 @@ function FolderWorkspaceForm({ root, projectId, folderId, name, section, draft }
                             </FormField>
 
                             <FormField layout="vertical">
-                                <FormField.Label>Command</FormField.Label>
+                                <FormField.Label>{m.desktop_settings_copy_command()}</FormField.Label>
                                 <FormField.Description>
                                     Runs in the new worktree once the files are copied
                                 </FormField.Description>
@@ -273,7 +278,9 @@ function FolderWorkspaceForm({ root, projectId, folderId, name, section, draft }
                             <AlertIcon>
                                 <AttentionCircle />
                             </AlertIcon>
-                            <AlertDescription>This folder is no longer in the space</AlertDescription>
+                            <AlertDescription>
+                                {m.desktop_settings_extra_this_folder_is_no_longer_in_the_space()}
+                            </AlertDescription>
                         </Alert>
                     )}
                 </>

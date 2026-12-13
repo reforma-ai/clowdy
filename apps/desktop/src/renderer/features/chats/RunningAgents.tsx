@@ -4,11 +4,13 @@ import { Collapsible, CollapsibleMotionContent } from '@clowdy/components/Collap
 import { GridList, GridListItem, RowControls } from '@clowdy/components/List';
 import { Shimmer } from '@clowdy/components/Shimmer';
 import { Text } from '@clowdy/components/Text';
+import * as m from '@clowdy/i18n/messages';
 import { Robot2, Terminal } from '@clowdy/icons/14';
 import { isTerminalRunStatus, shownRunStatus } from '@clowdy/protocol';
 import { use, useState } from 'react';
 
 import { formatDuration, formatTime } from '../../shared';
+import { i18nDaemon } from '../../shared/i18nDaemon';
 import { RUN_STATUS_VIEW } from '../../shared/runStatus';
 import { useNow } from '../../shared/useNow';
 import { useProjectState, useProjectUi, useRootStore, useRunStream } from '../../stores';
@@ -106,7 +108,7 @@ function agentsSummary(rows: ReturnType<typeof summaryWork>['rows']): string {
 /** Show status and live metrics in the summary without repeating Working. */
 function summaryStatus(run: Run | undefined, progress: string) {
     const status = run && shownRunStatus(run);
-    const label = status ? RUN_STATUS_VIEW[status].label : 'Idle';
+    const label = status ? RUN_STATUS_VIEW[status].label : m.desktop_conversation_idle();
 
     if (status === 'succeeded')
         return {
@@ -162,8 +164,8 @@ function AgentRow({
     const progress = metrics.join(', ');
     const completedDetail = completed ? completedActivity(elapsed, run.finishedAt, calls) : undefined;
     const badge = summary ? summaryStatus(run, progress) : undefined;
-    const detail = badge ? badge.detail : waiting ? 'Waiting for you' : undefined;
-    const detailLabel = badge ? badge.label : waiting ? 'Waiting for you' : undefined;
+    const detail = badge ? badge.detail : waiting ? m.desktop_conversation_waiting_for_you() : undefined;
+    const detailLabel = badge ? badge.label : waiting ? m.desktop_conversation_waiting_for_you() : undefined;
     const name = agentRowLabel(run);
     const stoppable = !summary && isRunActive(run) && canStopAlone(run);
 
@@ -174,7 +176,7 @@ function AgentRow({
             detail={detail}
             detailTooltip={completedDetail || undefined}
             progress={badge ? badge.progress : progress}
-            action={stoppable ? 'Stop' : undefined}
+            action={stoppable ? m.desktop_conversation_stop() : undefined}
             onAction={stoppable ? stop : undefined}
             isActionPending={isStopping}
             onPress={() => {
@@ -191,13 +193,15 @@ function AgentRow({
 function threadStatus(run: Run): string | undefined {
     switch (shownRunStatus(run)) {
         case 'waiting_user':
-            return 'Waiting for you';
+            return m.desktop_conversation_waiting_for_you();
         case 'waiting_background':
-            return 'Waiting for background work';
+            return m.desktop_conversation_waiting_for_background_work();
         case 'queued':
-            return 'Waiting for a free slot';
+            return m.desktop_conversation_waiting_for_a_free_slot();
         case 'blocked':
-            return run.statusReason ? `Blocked: ${run.statusReason}` : 'Blocked';
+            return run.statusReason
+                ? `Blocked: ${i18nDaemon(run.statusReason, run.statusReasonMessage)}`
+                : m.desktop_conversation_blocked();
         default:
             return undefined;
     }
@@ -242,7 +246,7 @@ function ThreadRow({
             progress={badge ? badge.progress : progress}
             detail={detail}
             detailTooltip={completedDetail || undefined}
-            action={!summary && isRunActive(run) ? 'Stop' : undefined}
+            action={!summary && isRunActive(run) ? m.desktop_conversation_stop() : undefined}
             onAction={!summary && isRunActive(run) ? stop : undefined}
             isActionPending={isStopping}
             onPress={() => {
@@ -282,7 +286,7 @@ function BackgroundItems({ runId, items }: { runId: RunId; items: BackgroundItem
 
     return (
         <GridList
-            aria-label="Background work"
+            aria-label={m.desktop_conversation_background_work()}
             size="sm"
             keyboardNavigationBehavior="tab"
             className={styles.backgroundList}
@@ -365,11 +369,15 @@ export function RunningAgents({ chat }: { chat: Chat }) {
 
     if (variant === 'popover')
         return (
-            <SummaryStack label="Agents and background work">
+            <SummaryStack label={m.desktop_conversation_agents_and_background_work()}>
                 {summaryMotion.rows.length > 0 && (
-                    <SummaryGroup title="Agents" summary={agentsSummary(summary.rows)}>
+                    <SummaryGroup title={m.desktop_conversation_agents()} summary={agentsSummary(summary.rows)}>
                         <Collapsible as="Fragment" defaultOpen>
-                            <ComposerBannerList label="Agents" listRef={summaryMotion.listRef} onAction={() => {}}>
+                            <ComposerBannerList
+                                label={m.desktop_conversation_agents()}
+                                listRef={summaryMotion.listRef}
+                                onAction={() => {}}
+                            >
                                 {summaryMotion.rows.map(({ item: row, key, phase }) =>
                                     row.kind === 'agent' ? (
                                         <AgentRow key={row.id} run={row.run} now={now} motion={{ key, phase }} />
@@ -388,7 +396,10 @@ export function RunningAgents({ chat }: { chat: Chat }) {
                     </SummaryGroup>
                 )}
                 {summary.background.length > 0 && summary.orchestrator && (
-                    <SummaryGroup title="Background work" summary={`${summary.background.length} running`}>
+                    <SummaryGroup
+                        title={m.desktop_conversation_background_work()}
+                        summary={`${summary.background.length} running`}
+                    >
                         <BackgroundItems runId={summary.orchestrator.id} items={summary.background} />
                     </SummaryGroup>
                 )}
@@ -396,7 +407,7 @@ export function RunningAgents({ chat }: { chat: Chat }) {
         );
 
     return (
-        <ComposerBanner role="group" aria-label="Work in progress">
+        <ComposerBanner role="group" aria-label={m.desktop_conversation_work_in_progress()}>
             {rows.length > 0 && <AgentsHeader chatId={chat.id} count={rows.length} />}
             {rows.length > 0 && (
                 <ComposerBannerRows>

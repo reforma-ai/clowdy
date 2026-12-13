@@ -1,6 +1,7 @@
 import { Collapsible, CollapsibleTrigger } from '@clowdy/components/Collapsible';
 import { GridListItem } from '@clowdy/components/List';
 import { Text } from '@clowdy/components/Text';
+import * as m from '@clowdy/i18n/messages';
 import { use } from 'react';
 
 import { TaskPreview } from '../../shared/TaskPreview';
@@ -36,7 +37,7 @@ export function TasksBanner({ progress }: { progress: ChatProgress }) {
 
     const list = (
         <ComposerBannerList
-            label="Tasks in this chat"
+            label={m.desktop_conversation_tasks_in_this_chat()}
             onAction={id => {
                 ui.openTask(id);
                 closeSummary();
@@ -55,7 +56,7 @@ export function TasksBanner({ progress }: { progress: ChatProgress }) {
         >
             {rows.map(({ task, depth, hasChildren }, index) => {
                 const status = project.statuses.find(status => status.id === task.statusId);
-                const label = `${task.key} ${task.title}, ${status?.name ?? 'Unknown'}`;
+                const label = `${task.key} ${task.title}, ${status?.name ?? m.desktop_conversation_unknown()}`;
 
                 return (
                     <GridListItem
@@ -118,7 +119,11 @@ export function TasksBanner({ progress }: { progress: ChatProgress }) {
     // In the summary popover the tasks are a group of the summary's own format, with their rows listed.
     if (use(ComposerBannerVariantContext) === 'popover')
         return (
-            <SummaryGroup title="Tasks" summary={summary} label="Chat tasks">
+            <SummaryGroup
+                title={m.desktop_conversation_tasks()}
+                summary={summary}
+                label={m.desktop_conversation_chat_tasks()}
+            >
                 <Collapsible as="Fragment" defaultOpen>
                     {list}
                 </Collapsible>
@@ -126,7 +131,7 @@ export function TasksBanner({ progress }: { progress: ChatProgress }) {
         );
 
     return (
-        <ComposerBanner role="group" aria-label="Chat tasks">
+        <ComposerBanner role="group" aria-label={m.desktop_conversation_chat_tasks()}>
             <Collapsible as="Fragment" defaultOpen={false}>
                 {({ state }) => (
                     <>

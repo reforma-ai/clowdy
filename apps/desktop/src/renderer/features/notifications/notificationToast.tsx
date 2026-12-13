@@ -1,4 +1,5 @@
 import { toast } from '@clowdy/components/Toast';
+import * as m from '@clowdy/i18n/messages';
 
 import { ProjectIcon } from '../../shared/ProjectIcon';
 import { notificationPreferences } from './notificationPreferences';
@@ -44,10 +45,19 @@ function flush(): void {
                         : 'info',
             source: project && { label: project.name, icon: <ProjectIcon project={project} size={12} /> },
             title: notification.title,
-            message: notification.body,
+            message:
+                notification.body === 'Chat finished'
+                    ? m.desktop_conversation_chat_finished()
+                    : notification.body === 'Chat needs your attention'
+                      ? m.desktop_conversation_chat_needs_your_attention()
+                      : notification.body === 'Chat failed'
+                        ? m.desktop_conversation_chat_failed()
+                        : notification.body === 'Chat replied'
+                          ? m.desktop_conversation_chat_replied()
+                          : notification.body,
             timeout: 12_000,
             press: {
-                label: `Open chat: ${notification.title}`,
+                label: m.desktop_conversation_open_notification_chat({ title: notification.title }),
                 onPress: () => root.activity.open(notification.projectId, notification.chatId),
             },
         });

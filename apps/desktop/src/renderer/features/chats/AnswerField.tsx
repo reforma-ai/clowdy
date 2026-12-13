@@ -1,6 +1,7 @@
 import { Attachments, PreviewableAttachment } from '@clowdy/components/Attachment';
 import { Button } from '@clowdy/components/Button';
 import { type ComposerDoc, RichInput, type RichInputHandle } from '@clowdy/components/RichInput';
+import * as m from '@clowdy/i18n/messages';
 import { Clip } from '@clowdy/icons/14';
 import { type RefObject, useEffect, useRef, useState } from 'react';
 
@@ -88,8 +89,8 @@ export function AnswerField({ draftKey, chatId, folders, place, field, attach, c
                 serializeMention={serializeMention}
                 className={styles.input}
                 minHeight={MIN_HEIGHT}
-                aria-label="Your own answer"
-                placeholder={controls.placeholder ?? 'Write it here'}
+                aria-label={m.desktop_conversation_your_own_answer()}
+                placeholder={controls.placeholder ?? m.desktop_conversation_write_it_here()}
                 submitOnEnter
                 onSubmit={() => controls.onSubmit()}
                 // Files before text, as the message box does: a file copied in Finder also puts its name on the clipboard as text.
@@ -111,8 +112,8 @@ export function AnswerField({ draftKey, chatId, folders, place, field, attach, c
                     color="secondary"
                     size="xs"
                     iconOnly
-                    aria-label="Attach files"
-                    tooltip="Attach files"
+                    aria-label={m.desktop_conversation_attach_files()}
+                    tooltip={m.desktop_conversation_attach_files()}
                     onPress={() => picker.current?.click()}
                 >
                     <Clip />

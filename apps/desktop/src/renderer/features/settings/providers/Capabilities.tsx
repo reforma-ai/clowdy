@@ -1,4 +1,5 @@
 import { Text } from '@clowdy/components/Text';
+import * as m from '@clowdy/i18n/messages';
 import { COMMIT_MESSAGE_SETTING_ID } from '@clowdy/protocol';
 import { useEffect } from 'react';
 
@@ -44,7 +45,7 @@ export function Capabilities({ agent, canRead }: { agent: AgentInfo; canRead: bo
 
     if (!capabilities.length) return null;
     return (
-        <div className={styles.summary} aria-label="Capabilities" role="status">
+        <div className={styles.summary} aria-label={m.desktop_settings_copy_capabilities()} role="status">
             {capabilities.map(capability => (
                 <Text key={capability} variant="xs" color="secondary">
                     {capability}

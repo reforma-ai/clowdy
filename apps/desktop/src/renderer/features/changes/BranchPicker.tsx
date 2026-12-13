@@ -1,6 +1,7 @@
 import { Button } from '@clowdy/components/Button';
 import { Popover, PopoverTrigger } from '@clowdy/components/Popover';
 import { Text } from '@clowdy/components/Text';
+import * as m from '@clowdy/i18n/messages';
 import { ChevronDown } from '@clowdy/icons/8';
 import { Version } from '@clowdy/icons/14';
 import { observer } from 'mobx-react-lite';
@@ -189,7 +190,7 @@ export const BranchPickerView = observer(function BranchPickerView({
                 placement="bottom start"
                 width={288}
                 spacing="xs"
-                aria-label="Branches"
+                aria-label={m.desktop_workspace_branches()}
                 shouldCloseOnInteractOutside={element => !element.closest('[data-branch-context-menu]')}
             >
                 {content}

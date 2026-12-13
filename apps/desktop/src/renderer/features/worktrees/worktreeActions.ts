@@ -1,3 +1,4 @@
+import * as m from '@clowdy/i18n/messages';
 import { isTerminalRunStatus } from '@clowdy/protocol';
 
 import { ancestorChats, chatOfRun } from '../agents/agentTree';
@@ -259,13 +260,19 @@ export async function readRemoval(target: WorktreeTarget, preview: RemovalPrevie
     if (!samePath(worktree.path, target.path))
         throw new Error('The worktree location changed. Close and reopen this dialog');
     const chats = affectedChats(worktree, snapshot, target.folderId);
-    const hint = worktree.main ? 'This is the folder checkout' : (removeHint(worktree) ?? chats.blocker);
+    const hint = worktree.main
+        ? m.desktop_workspace_this_is_the_folder_checkout_text()
+        : (removeHint(worktree) ?? chats.blocker);
     if (hint) throw new Error(hint);
     const plan: RemovalPlan = forgotten
         ? {
               kind: 'record',
-              title: 'Finish removal',
-              confirmLabel: 'Finish removal',
+              get title() {
+                  return m.desktop_workspace_finish_removal_text();
+              },
+              get confirmLabel() {
+                  return m.desktop_workspace_finish_removal_text();
+              },
               notes: ['Git no longer lists this worktree. Any remaining files and the branch will be kept'],
               stranded: false,
           }

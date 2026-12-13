@@ -1,6 +1,7 @@
 import { Menu, MenuItem, MenuTrigger } from '@clowdy/components/List';
 import { Popover } from '@clowdy/components/Popover';
 import { Text } from '@clowdy/components/Text';
+import * as m from '@clowdy/i18n/messages';
 import { Check } from '@clowdy/icons/14';
 import { Github } from '@clowdy/icons/logo';
 
@@ -45,7 +46,7 @@ export function GitHubIdentityPicker({ identity }: { identity: GitHubIdentity })
                 />
                 <Popover placement="bottom start" spacing="xs" width={280}>
                     <Menu
-                        aria-label="GitHub identity"
+                        aria-label={m.desktop_workspace_github_identity()}
                         size="md"
                         selectionMode="single"
                         selectedKeys={selected ? [selected] : []}

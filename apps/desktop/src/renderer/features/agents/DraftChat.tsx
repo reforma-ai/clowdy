@@ -1,6 +1,7 @@
 import { Button } from '@clowdy/components/Button';
 import { ContentColumn } from '@clowdy/components/ContentColumn';
 import { Text } from '@clowdy/components/Text';
+import * as m from '@clowdy/i18n/messages';
 import { mainFolder } from '@clowdy/protocol';
 import { useEffect, useRef } from 'react';
 
@@ -30,7 +31,6 @@ import type { FolderId, FolderWorktrees } from '@clowdy/protocol';
 import type { DaemonMachineChoice } from '../../stores/RootStore';
 
 /** Why the place cannot be changed while the first message is still going out. Send already says that it is. */
-const PLACE_HELD = 'The place stays until this message is sent';
 
 /**
  * The new-chat row's page, a start page: the heading and the message box in the middle. No chat exists yet: the composer
@@ -231,7 +231,9 @@ export function DraftChat({
                                 ...(mainBranch.around && { around: mainBranch.around }),
                                 waiting:
                                     waiting ??
-                                    (ensuringMachine ? 'Preparing Space on the selected machine…' : undefined),
+                                    (ensuringMachine
+                                        ? m.desktop_conversation_preparing_space_on_the_selected_machine()
+                                        : undefined),
                                 onStarted: (chatId, key) => {
                                     const id = key?.slice(`@new-chat:${draftScopeId}:`.length) ?? draftId;
                                     const selected = ui.draft && ui.draftId === id;
@@ -272,7 +274,7 @@ export function DraftChat({
                                                 selectedDaemonId={selectedDaemonId ?? machineChoices[0].daemonId}
                                                 ensuring={Boolean(ensuringMachine)}
                                                 disabled={locked}
-                                                disabledReason={PLACE_HELD}
+                                                disabledReason={m.desktop_conversation_the_place_stays_until_this_message_is_sent()}
                                                 onPick={onPickMachine}
                                             />
                                         )}
@@ -282,7 +284,7 @@ export function DraftChat({
                                             selectedId={target.folder.id}
                                             missing={missing}
                                             disabled={locked}
-                                            disabledReason={PLACE_HELD}
+                                            disabledReason={m.desktop_conversation_the_place_stays_until_this_message_is_sent()}
                                             onPick={folder =>
                                                 ui.setDraftFolder(
                                                     folder.id === mainFolder(project.project).id ? null : folder.id
@@ -316,11 +318,13 @@ export function DraftChat({
                                         }
                                         main={mainBranch.controls}
                                         disabled={locked}
-                                        disabledReason={PLACE_HELD}
+                                        disabledReason={m.desktop_conversation_the_place_stays_until_this_message_is_sent()}
                                         onChoose={choice => ui.setDraftWorkspace(choice)}
                                         onManage={() => root.ui.openWorktreeSettings(project.id, target.folder.id)}
                                     />
-                                    {locked && !sending && <Text color="secondary">Message ready to retry</Text>}
+                                    {locked && !sending && (
+                                        <Text color="secondary">{m.desktop_conversation_message_ready_to_retry()}</Text>
+                                    )}
                                     {machineStatusError && (
                                         <Text color="danger" role="status">
                                             {machineStatusError}

@@ -1,3 +1,4 @@
+import * as m from '@clowdy/i18n/messages';
 import { capitalize, plural } from '@clowdy/lib';
 
 import { clowdyCommand } from './clowdyActivity';
@@ -107,16 +108,16 @@ export function clowdyGroupOf(calls: readonly ToolBody[]): string | undefined {
  * `read` (a look at the page) is what most calls end with, so it speaks only for a call that did nothing else. A call that does not say what it did is `used the browser`.
  */
 const BROWSER_CLAUSES: Record<string, (count: number) => string> = {
-    navigate: count => (count === 1 ? 'opened a page' : `opened ${count} pages`),
-    click: count => (count === 1 ? 'clicked' : `clicked ${count} times`),
-    drag: count => (count === 1 ? 'dragged' : `dragged ${count} times`),
-    type: count => (count === 1 ? 'typed' : `typed ${count} times`),
-    select: count => (count === 1 ? 'selected an option' : `selected ${count} options`),
-    scroll: count => (count === 1 ? 'scrolled' : `scrolled ${count} times`),
-    hover: count => (count === 1 ? 'hovered' : `hovered ${count} times`),
-    app: count => (count === 1 ? 'used an app' : `used an app ${count} times`),
-    wait: count => (count === 1 ? 'waited' : `waited ${count} times`),
-    read: count => (count === 1 ? 'looked at the page' : `looked at the page ${count} times`),
+    navigate: count => m.desktop_conversation_browser_clause_navigate({ count }),
+    click: count => m.desktop_conversation_browser_clause_click({ count }),
+    drag: count => m.desktop_conversation_browser_clause_drag({ count }),
+    type: count => m.desktop_conversation_browser_clause_type({ count }),
+    select: count => m.desktop_conversation_browser_clause_select({ count }),
+    scroll: count => m.desktop_conversation_browser_clause_scroll({ count }),
+    hover: count => m.desktop_conversation_browser_clause_hover({ count }),
+    app: count => m.desktop_conversation_browser_clause_app({ count }),
+    wait: count => m.desktop_conversation_browser_clause_wait({ count }),
+    read: count => m.desktop_conversation_browser_clause_read({ count }),
 };
 
 /** The clauses a browser call counts for: what it did besides looking, or the look alone, or `''` for a call that does not say. */
@@ -206,9 +207,10 @@ export function summarizeTools(calls: readonly ToolBody[]): string {
     }
 
     const clauses = [...tallies.values()].map(tally => {
-        if (tally.view) return `viewed ${plural(tally.calls, 'image', 'images')}`;
+        if (tally.view) return m.desktop_conversation_group_view_images({ count: tally.calls });
 
-        if (tally.browser !== undefined) return BROWSER_CLAUSES[tally.browser]?.(tally.calls) ?? 'used the browser';
+        if (tally.browser !== undefined)
+            return BROWSER_CLAUSES[tally.browser]?.(tally.calls) ?? m.desktop_conversation_used_the_browser();
 
         if (tally.clowdy) {
             const { verb, noun } = tally.clowdy;
@@ -218,25 +220,26 @@ export function summarizeTools(calls: readonly ToolBody[]): string {
 
         switch (tally.clause) {
             case 'run':
-                return `ran ${plural(tally.calls, 'command', 'commands')}`;
+                return m.desktop_conversation_group_run_commands({ count: tally.calls });
             case 'edit':
-                return `edited ${plural(tally.files.size, 'file', 'files')}`;
+                return m.desktop_conversation_group_edit_files({ count: tally.files.size });
             case 'explore': {
                 const parts = [
-                    tally.files.size > 0 && plural(tally.files.size, 'file', 'files'),
-                    tally.folders.size > 0 && plural(tally.folders.size, 'folder', 'folders'),
-                    tally.searches > 0 && plural(tally.searches, 'search', 'searches'),
+                    tally.files.size > 0 && m.desktop_conversation_group_count_file({ count: tally.files.size }),
+                    tally.folders.size > 0 && m.desktop_conversation_group_count_folder({ count: tally.folders.size }),
+                    tally.searches > 0 && m.desktop_conversation_group_count_search({ count: tally.searches }),
                 ];
 
-                return `explored ${parts.filter(Boolean).join(', ')}`;
+                return m.desktop_conversation_explored_parts({ parts: parts.filter(Boolean).join(', ') });
             }
             case 'other':
-                return `used ${plural(tally.calls, 'tool', 'tools')}`;
+                return m.desktop_conversation_group_use_tools({ count: tally.calls });
         }
     });
 
     // A run of browser calls, none of them done, says no more than the browser.
-    if (!clauses.length && calls.length && calls.every(call => isBrowserCall(call.name))) return 'Used the browser';
+    if (!clauses.length && calls.length && calls.every(call => isBrowserCall(call.name)))
+        return m.desktop_conversation_used_the_browser();
 
-    return clauses.length ? capitalize(clauses.join(', ')) : 'Tools';
+    return clauses.length ? capitalize(clauses.join(', ')) : m.desktop_conversation_tools();
 }

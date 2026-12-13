@@ -2,6 +2,7 @@ import { For } from '@clowdy/components/For';
 import { Menu, MenuHeader, MenuItem, MenuSection, MenuSeparator, SubmenuTrigger } from '@clowdy/components/List';
 import { Popover, PopoverScroll } from '@clowdy/components/Popover';
 import { toast } from '@clowdy/components/Toast';
+import * as m from '@clowdy/i18n/messages';
 import { ChevronRight } from '@clowdy/icons/8';
 import { Archive, Close, Copy, Folder, Follow, Globe, NewChat, Search, Terminal } from '@clowdy/icons/14';
 import { Github } from '@clowdy/icons/logo';
@@ -90,12 +91,12 @@ export function LocalProgramsItem() {
         <MenuItem
             id="local-programs"
             icon={<Follow aria-hidden="true" />}
-            textValue="Open in editor or file manager"
+            textValue={m.desktop_connections_open_in_editor_or_file_manager()}
             isDisabled
             stacked
             description={localOnlyHint()}
         >
-            Open in editor or file manager
+            {m.desktop_connections_open_in_editor_or_file_manager()}
         </MenuItem>
     );
 }
@@ -122,14 +123,18 @@ export function OpenInSubmenu({
                     <MenuItem
                         id="outside"
                         icon={<Follow aria-hidden="true" />}
-                        textValue="Open in…"
+                        textValue={m.desktop_connections_open_in_menu()}
                         isDisabled={actions.every(action => action.isDisabled)}
                         endAffix={<ChevronRight />}
                     >
-                        Open in…
+                        {m.desktop_connections_open_in_menu()}
                     </MenuItem>
                     <Popover spacing="xs">
-                        <Menu aria-label="Open in" size="sm" onAction={key => onAction(String(key))}>
+                        <Menu
+                            aria-label={m.desktop_workspace_open_in()}
+                            size="sm"
+                            onAction={key => onAction(String(key))}
+                        >
                             <For each={actions}>{actionItem}</For>
                         </Menu>
                     </Popover>
@@ -140,7 +145,7 @@ export function OpenInSubmenu({
     return separate ? (
         <>
             <MenuSeparator />
-            <MenuSection aria-label="Other programs">{items}</MenuSection>
+            <MenuSection aria-label={m.desktop_connections_other_programs()}>{items}</MenuSection>
         </>
     ) : (
         items
@@ -154,7 +159,7 @@ export function ExtraMenuSection({ extra }: { extra: readonly OpenMenuExtra[] })
     return (
         <>
             <MenuSeparator />
-            <MenuSection aria-label="More">
+            <MenuSection aria-label={m.desktop_conversation_more()}>
                 <For each={extra}>
                     {({ id, label, icon, isDanger }) => (
                         <MenuItem key={id} id={id} icon={icon} textValue={label} isDanger={isDanger}>
@@ -207,7 +212,7 @@ export function OpenWithMenu({
             : isHere
               ? () =>
                     void openInFiles(root, target.projectId, place, target.relative).then(
-                        opened => !opened && toast.error({ message: 'Couldn’t open this path' })
+                        opened => !opened && toast.error({ message: m.desktop_conversation_couldn_t_open_this_path() })
                     )
               : undefined,
         inBrowser: openInBrowser && (() => openInBrowser(target.path)),
@@ -232,38 +237,50 @@ export function OpenWithMenu({
     return (
         <PopoverScroll>
             <Menu aria-label={label} size="sm" onAction={key => run(String(key))}>
-                <MenuSection aria-label={onArchive ? 'Chats' : 'Open'}>
+                <MenuSection aria-label={onArchive ? m.desktop_settings_copy_chats() : m.desktop_settings_copy_open()}>
                     {(missing || notReady) && (
                         <MenuHeader>
                             {notReady
-                                ? 'Worktree not prepared yet'
+                                ? m.desktop_conversation_worktree_not_prepared_yet()
                                 : target.workspace
-                                  ? 'This worktree no longer exists'
-                                  : 'This folder no longer exists'}
+                                  ? m.desktop_conversation_this_worktree_no_longer_exists()
+                                  : m.desktop_conversation_this_folder_no_longer_exists()}
                         </MenuHeader>
                     )}
                     {repair?.locate && (
-                        <MenuItem id="locate" icon={<Search aria-hidden="true" />} textValue="Locate…">
-                            Locate…
+                        <MenuItem
+                            id="locate"
+                            icon={<Search aria-hidden="true" />}
+                            textValue={m.desktop_connections_locate()}
+                        >
+                            {m.desktop_connections_locate()}
                         </MenuItem>
                     )}
                     {repair?.remove && (
-                        <MenuItem id="remove" icon={<Close aria-hidden="true" />} textValue="Remove from space">
-                            Remove from space
+                        <MenuItem
+                            id="remove"
+                            icon={<Close aria-hidden="true" />}
+                            textValue={m.desktop_connections_remove_from_space()}
+                        >
+                            {m.desktop_connections_remove_from_space()}
                         </MenuItem>
                     )}
                     {onNewChat && (
                         <MenuItem
                             id="new-chat"
                             icon={<NewChat aria-hidden="true" />}
-                            textValue="New chat"
+                            textValue={m.desktop_conversation_new_chat()}
                             isDisabled={missing || notReady || !isPlaceReady(place)}
                         >
-                            New chat
+                            {m.desktop_conversation_new_chat()}
                         </MenuItem>
                     )}
                     {onArchive ? (
-                        <MenuItem id="archive" icon={<Archive aria-hidden="true" />} text="Archived chats" />
+                        <MenuItem
+                            id="archive"
+                            icon={<Archive aria-hidden="true" />}
+                            text={m.desktop_settings_copy_archived_chats()}
+                        />
                     ) : (
                         <For each={here}>{actionItem}</For>
                     )}
@@ -271,7 +288,7 @@ export function OpenWithMenu({
                 {onArchive ? (
                     <>
                         <MenuSeparator />
-                        <MenuSection aria-label="Open">
+                        <MenuSection aria-label={m.desktop_settings_copy_open()}>
                             <For each={here.filter(action => action.id === 'copyPath')}>{actionItem}</For>
                             <For each={here.filter(action => action.id !== 'copyPath')}>{actionItem}</For>
                             <OpenInSubmenu actions={outside} onAction={run} separate={false} />

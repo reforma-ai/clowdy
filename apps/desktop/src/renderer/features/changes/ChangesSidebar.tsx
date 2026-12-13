@@ -3,6 +3,7 @@ import { CopyButton } from '@clowdy/components/CopyButton';
 import { Panel, PanelHeader } from '@clowdy/components/Panel';
 import { Scrollable } from '@clowdy/components/Scrollable';
 import { Text } from '@clowdy/components/Text';
+import * as m from '@clowdy/i18n/messages';
 import { Globe, Version } from '@clowdy/icons/14';
 import { Github, Gitlab } from '@clowdy/icons/logo';
 import { observer } from 'mobx-react-lite';
@@ -153,7 +154,7 @@ const NativeChangesSidebar = observer(function NativeChangesSidebar({
     }, [history, facts.generation]);
 
     return (
-        <Panel side="right" className={styles.sidebar} aria-label="Changes sidebar">
+        <Panel side="right" className={styles.sidebar} aria-label={m.desktop_workspace_changes_sidebar()}>
             <PanelHeader className={canPickBranch ? viewStyles.pickerHeader : undefined}>
                 <div className={styles.branchControls}>
                     {canPickBranch ? (
@@ -173,8 +174,8 @@ const NativeChangesSidebar = observer(function NativeChangesSidebar({
                             size="xs"
                             variant="filling"
                             color="secondary"
-                            aria-label="Copy branch name"
-                            tooltip="Copy branch name"
+                            aria-label={m.desktop_workspace_copy_branch_name()}
+                            tooltip={m.desktop_workspace_copy_branch_name()}
                             tooltipPlacement="bottom"
                         />
                     )}
@@ -182,8 +183,14 @@ const NativeChangesSidebar = observer(function NativeChangesSidebar({
                 <PanelHeader.Actions>
                     {repository && (
                         <PanelHeader.Button
-                            aria-label={provider ? `Open the repository on ${provider}` : 'Open repository in browser'}
-                            tooltip={provider ? `Open on ${provider}` : 'Open repository in browser'}
+                            aria-label={
+                                provider
+                                    ? `Open the repository on ${provider}`
+                                    : m.desktop_connections_open_repository_in_browser()
+                            }
+                            tooltip={
+                                provider ? `Open on ${provider}` : m.desktop_connections_open_repository_in_browser()
+                            }
                             tooltipPlacement="bottom"
                             onPress={() => openEffects.openUrl(repository)}
                         >

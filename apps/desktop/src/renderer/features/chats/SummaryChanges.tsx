@@ -1,5 +1,6 @@
 import { GridList } from '@clowdy/components/List';
 import { Text } from '@clowdy/components/Text';
+import * as m from '@clowdy/i18n/messages';
 import { AttentionCircle, Commit, Diff, FilePlus, Message, Oclock, Upload } from '@clowdy/icons/14';
 
 import { useProjectState, useRootStore } from '../../stores';
@@ -25,8 +26,12 @@ import type { ReactNode } from 'react';
 import type { LastRunPlateData } from './LastRunPlate';
 
 const WORDS: SummaryWords = {
-    pending: 'No changes until the worktree is made',
-    reading: 'Reading the changes',
+    get pending() {
+        return m.desktop_conversation_no_changes_until_the_worktree_is_made();
+    },
+    get reading() {
+        return m.desktop_conversation_reading_the_changes();
+    },
     unreadable: "Couldn't read the changes",
 };
 
@@ -173,7 +178,8 @@ export function SummaryChanges({
             rows.push(
                 <SummaryRow key="base" icon={<Commit />}>
                     <span className={styles.note}>
-                        {baseStateWords(branch.baseState) ?? 'There is no base branch to compare with yet'}
+                        {baseStateWords(branch.baseState) ??
+                            m.desktop_conversation_there_is_no_base_branch_to_compare_with_yet()}
                     </span>
                 </SummaryRow>
             );
@@ -220,7 +226,10 @@ export function SummaryChanges({
     }
 
     return (
-        <SummaryGroup title="Workspace" summary={git.place.workspace ? 'Worktree' : 'Main worktree'}>
+        <SummaryGroup
+            title={m.desktop_conversation_workspace()}
+            summary={git.place.workspace ? m.desktop_conversation_worktree() : m.desktop_conversation_main_worktree()}
+        >
             <div
                 onKeyDown={event => {
                     if (event.key !== 'ContextMenu' && !(event.shiftKey && event.key === 'F10')) return;
@@ -240,7 +249,7 @@ export function SummaryChanges({
                 }}
             >
                 <WorkspaceMenuOwner>
-                    <GridList aria-label="Changes in this chat" size="sm">
+                    <GridList aria-label={m.desktop_conversation_changes_in_this_chat()} size="sm">
                         {parent && (
                             <SummaryRow
                                 icon={<Message aria-hidden="true" />}

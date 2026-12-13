@@ -1,5 +1,6 @@
 import { Button } from '@clowdy/components/Button';
 import { toast } from '@clowdy/components/Toast';
+import * as m from '@clowdy/i18n/messages';
 import { useCallback, useMemo, useRef } from 'react';
 
 import { useAgents, useChatStream, useProjectState, useProjectUi, useRootStore } from '../../stores';
@@ -78,7 +79,7 @@ export function ChatView({
         (found: boolean) => {
             if (!messageTarget) return;
             clearMessageTarget(messageTarget);
-            if (!found) toast.warning({ message: 'The quoted message is no longer available' });
+            if (!found) toast.warning({ message: m.desktop_conversation_the_quoted_message_is_no_longer_available() });
         },
         [messageTarget]
     );
