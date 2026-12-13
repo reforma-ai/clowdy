@@ -1,5 +1,7 @@
+import * as m from '@clowdy/i18n/messages';
 import { Close as CloseIcon } from '@clowdy/icons/14';
 import { cn } from '@clowdy/lib';
+import { observer } from 'mobx-react-lite';
 import { useEffect, useRef, useSyncExternalStore } from 'react';
 import {
     UNSTABLE_Toast as AriaToast,
@@ -47,22 +49,32 @@ interface ToastProgress {
     getSnapshot: () => { value: number | null };
 }
 
-function ToastProgressContent({ progress, title }: { progress: ToastProgress; title?: string }) {
+const ToastProgressContent = observer(function ToastProgressContent({
+    progress,
+    title,
+}: {
+    progress: ToastProgress;
+    title?: string;
+}) {
     const { value } = useSyncExternalStore(progress.subscribe, progress.getSnapshot);
-    const description = progress.format ? progress.format(value) : `${value} of ${progress.total} processed`;
+    const description = progress.format
+        ? progress.format(value)
+        : value === null
+          ? undefined
+          : m.common_items_processed({ count: value, total: progress.total });
     return (
         <>
-            {description !== title && <Text slot="description">{description}</Text>}
+            {description !== undefined && description !== title && <Text slot="description">{description}</Text>}
             <ProgressBar
                 className={styles.progress}
-                aria-label={title ?? 'Progress'}
+                aria-label={title ?? m.common_progress()}
                 value={value ?? undefined}
                 isIndeterminate={value === null}
                 maxValue={progress.total}
             />
         </>
     );
-}
+});
 
 const queue = new AriaToastQueue<ToastOptions>();
 
@@ -157,13 +169,15 @@ export function Toast({ wheelInversion, ...props }: ToastInput) {
     );
 }
 
-export function ToastRegion({
+export const ToastRegion = observer(function ToastRegion({
     wheelInversion,
     wrapToast,
 }: {
     wheelInversion?: (event: WheelEvent) => boolean | undefined;
     wrapToast?: (node: ReactElement) => ReactElement;
 } = {}) {
+    const closeLabel = m.common_close();
+    const sourceConnector = m.common_toast_source_connector();
     return (
         <AriaToastRegion queue={queue} className={styles.region} data-toast-region="">
             {({ toast: t }) => {
@@ -197,7 +211,7 @@ export function ToastRegion({
                                     <Show when={t.content.message != null || t.content.source != null}>
                                         <Text slot="description">
                                             {t.content.message}
-                                            {t.content.message != null && t.content.source != null && ' in '}
+                                            {t.content.message != null && t.content.source != null && sourceConnector}
                                             {t.content.source && (
                                                 <span className={styles.source}>
                                                     {t.content.source.icon != null && (
@@ -263,7 +277,7 @@ export function ToastRegion({
                             <Button
                                 iconOnly
                                 slot="close"
-                                aria-label="Close"
+                                aria-label={closeLabel}
                                 variant="filling"
                                 color="secondary"
                                 size="sm"
@@ -278,7 +292,7 @@ export function ToastRegion({
             }}
         </AriaToastRegion>
     );
-}
+});
 
 /** Simple imperative API: toast.show / .error / .success / .info / .warning */
 export const toast = {

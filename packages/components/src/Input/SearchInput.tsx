@@ -1,4 +1,6 @@
+import * as m from '@clowdy/i18n/messages';
 import { Close, Search } from '@clowdy/icons/14';
+import { observer } from 'mobx-react-lite';
 import { type KeyboardEvent, type ReactNode, type Ref, useState } from 'react';
 
 import { Button } from '../Button';
@@ -27,7 +29,7 @@ const ICON_SIZE_MAP: Record<InputSize, number> = {
  * Search field with a default search prefix icon and a clear suffix.
  * Pass `slot="prefix"` / `slot="suffix"` children to replace either default.
  */
-export function SearchInput({
+export const SearchInput = observer(function SearchInput({
     children,
     size = 'md',
     isDisabled,
@@ -76,7 +78,7 @@ export function SearchInput({
                 size="xs"
                 iconOnly
                 isDisabled={isDisabled}
-                tooltip="Clear"
+                tooltip={m.common_clear()}
                 onPress={clear}
             >
                 <Close aria-hidden size={iconSize} />
@@ -101,6 +103,6 @@ export function SearchInput({
             {suffix}
         </Input>
     );
-}
+});
 
 SearchInput.displayName = 'SearchInput';

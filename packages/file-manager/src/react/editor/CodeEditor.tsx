@@ -11,6 +11,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { basename, extname } from '../../paths';
 import styles from './CodeEditor.module.css';
+import { localizedEditorPhrases, observeEditorLocale } from './editorPhrases';
 import { baseExtensions } from './extensions';
 
 import type { EditorState, Extension, StateEffect } from '@codemirror/state';
@@ -86,6 +87,7 @@ export const CodeEditor = observer(function CodeEditor({ document, extensions }:
         const configure = (language: Extension) => {
             document.configure([
                 baseExtensions,
+                localizedEditorPhrases(),
                 language,
                 EditorView.contentAttributes.of({ 'aria-label': basename(document.path) }),
                 extensions ?? [],
@@ -98,6 +100,7 @@ export const CodeEditor = observer(function CodeEditor({ document, extensions }:
         shown.current = document;
         document.attach(view);
         restoreScroll(view, document);
+        const stopLocale = observeEditorLocale(view);
 
         if (language instanceof Promise) {
             void language.then(loaded => {
@@ -109,6 +112,7 @@ export const CodeEditor = observer(function CodeEditor({ document, extensions }:
 
         return () => {
             current = false;
+            stopLocale();
 
             if (shown.current === document) {
                 hide(view, document);

@@ -1,4 +1,6 @@
+import * as m from '@clowdy/i18n/messages';
 import { cn } from '@clowdy/lib';
+import { observer } from 'mobx-react-lite';
 
 import styles from './Spinner.module.css';
 
@@ -20,12 +22,18 @@ function SpinnerMark() {
     );
 }
 
-export function Spinner({ size = 'inherit', className, ...props }: SpinnerProps) {
+export const Spinner = observer(function Spinner({ size = 'inherit', className, ...props }: SpinnerProps) {
     return (
-        <div role="status" aria-label="Loading" className={cn(styles.root, className)} data-size={size} {...props}>
+        <div
+            role="status"
+            aria-label={m.common_loading()}
+            className={cn(styles.root, className)}
+            data-size={size}
+            {...props}
+        >
             <SpinnerMark />
         </div>
     );
-}
+});
 
 Spinner.displayName = 'Spinner';

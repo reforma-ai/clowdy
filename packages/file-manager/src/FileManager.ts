@@ -1,3 +1,4 @@
+import * as m from '@clowdy/i18n/messages';
 import { action, computed, observable, observableRef, runInAction } from 'mobx';
 
 import { Tabs } from './documents/Tabs';
@@ -112,7 +113,7 @@ export class FileManager {
         }
 
         return find.call(this.provider, query).catch((error: unknown) => {
-            this.notify('Couldn’t find files', error);
+            this.notify(m.common_couldn_t_find_files(), error);
 
             return [];
         });
@@ -165,7 +166,7 @@ export class FileManager {
         try {
             await this.tree.loadAbove(normalized);
         } catch (error) {
-            this.notify('Couldn’t list the folder', error);
+            this.notify(m.common_couldn_t_list_the_folder(), error);
         }
 
         this.#openAbove(normalized);
@@ -234,7 +235,12 @@ export class FileManager {
         try {
             await this.clipboard.write(targets);
         } catch (error) {
-            this.notify(`Couldn’t copy ${targets.length === 1 ? targets[0] : `${targets.length} items`}`, error);
+            this.notify(
+                targets.length === 1
+                    ? m.common_copy_failed({ name: targets[0]! })
+                    : m.common_copy_items_failed({ count: targets.length }),
+                error
+            );
         }
     }
 
@@ -254,13 +260,13 @@ export class FileManager {
         try {
             entries = await clipboard.read();
         } catch (error) {
-            this.notify('Couldn’t read the clipboard', error);
+            this.notify(m.common_couldn_t_read_the_clipboard(), error);
 
             return;
         }
 
         if (entries.length === 0) {
-            this.notify('Nothing to paste');
+            this.notify(m.common_nothing_to_paste());
 
             return;
         }
@@ -417,7 +423,7 @@ export class FileManager {
         const failed = loads.find(load => load.status === 'rejected');
 
         if (failed) {
-            this.notify('Couldn’t list files', failed.reason);
+            this.notify(m.common_couldn_t_list_files(), failed.reason);
         }
 
         return new Set(paths);
@@ -474,7 +480,7 @@ export class FileManager {
 
     #list(): Promise<void> {
         const listing = this.tree.refresh().catch((error: unknown) => {
-            this.notify('Couldn’t list files', error);
+            this.notify(m.common_couldn_t_list_files(), error);
         });
 
         this.#listing = listing;

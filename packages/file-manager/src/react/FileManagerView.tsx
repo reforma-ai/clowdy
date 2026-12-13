@@ -4,6 +4,7 @@ import { Panel, PanelHeader, PanelTab } from '@clowdy/components/Panel';
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup, usePanelRef } from '@clowdy/components/Resizable';
 import { Show } from '@clowdy/components/Show';
 import { Spinner } from '@clowdy/components/Spinner';
+import * as m from '@clowdy/i18n/messages';
 import { Folder } from '@clowdy/icons/14';
 import { cn } from '@clowdy/lib';
 import { observer } from 'mobx-react-lite';
@@ -74,7 +75,7 @@ export const FileManagerView = observer(function FileManagerView({
     onEntryDragStart,
     editorExtensions,
     scope,
-    filterPlaceholder = 'Filter files',
+    filterPlaceholder = m.common_filter_files(),
     emptyText,
     dndManager,
     sidebarOpen = true,
@@ -129,7 +130,7 @@ export const FileManagerView = observer(function FileManagerView({
             for (const root of rootsKey === '' ? [] : rootsKey.split('\n')) {
                 manager.tree
                     .loadDeep(root)
-                    .catch((error: unknown) => manager.notify('Couldn’t list the folder', error));
+                    .catch((error: unknown) => manager.notify(m.common_couldn_t_list_the_folder(), error));
             }
         }
     }, [manager, scope, ready, rootsKey]);
@@ -298,7 +299,7 @@ const FilterField = observer(function FilterField({
                 }
             }}
         >
-            {pending ? <Spinner slot="suffix" size="xs" aria-label="Searching" /> : null}
+            {pending ? <Spinner slot="suffix" size="xs" aria-label={m.common_searching()} /> : null}
         </SearchInput>
     );
 });
@@ -308,7 +309,7 @@ const FilterField = observer(function FilterField({
  * editor's tab strip while the sidebar is hidden, and at the end of the sidebar's own header while it is shown (the two bars are one height, and one the same
  * distance from the edge). Pressed while the sidebar is shown. One takes the other's place, so after a press from the keyboard the new one takes the focus.
  */
-function SidebarToggle({
+const SidebarToggle = observer(function SidebarToggle({
     open,
     preview = false,
     onPress,
@@ -324,8 +325,8 @@ function SidebarToggle({
             size="sm"
             iconOnly
             className={styles.toggle}
-            aria-label="File tree"
-            tooltip={open ? 'Hide the file tree' : 'Show the file tree'}
+            aria-label={m.common_file_tree()}
+            tooltip={open ? m.common_hide_the_file_tree() : m.common_show_the_file_tree()}
             tooltipPlacement="bottom"
             tooltipDisabled={preview}
             isPressed={open}
@@ -342,14 +343,14 @@ function SidebarToggle({
             <Folder />
         </Button>
     );
-}
+});
 
 /**
  * The sidebar's panel and the edge to drag it by. It is built each time the sidebar opens, which is when its width is read, with an id of its own each
  * time: the panel library keeps the last layout of every set of ids, in percentages, and would bring it back in place of the width, which is a different
  * size when the view was resized meanwhile.
  */
-function Sidebar({
+const Sidebar = observer(function Sidebar({
     panelRef,
     width,
     children,
@@ -363,7 +364,7 @@ function Sidebar({
 
     return (
         <>
-            <ResizableHandle aria-label="Resize the file tree" />
+            <ResizableHandle aria-label={m.common_resize_the_file_tree()} />
 
             <ResizablePanel
                 id={id}
@@ -377,4 +378,4 @@ function Sidebar({
             </ResizablePanel>
         </>
     );
-}
+});

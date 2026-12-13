@@ -1,3 +1,4 @@
+import * as m from '@clowdy/i18n/messages';
 import { Close } from '@clowdy/icons/14';
 import clsx from 'clsx';
 import { observer } from 'mobx-react-lite';
@@ -62,7 +63,7 @@ export const ModalTitle = observer(
                                 color="inherit"
                                 className={closeClassName}
                                 data-modal-close
-                                aria-label="Close"
+                                aria-label={m.common_close()}
                                 onPress={closeWithoutPointer}
                                 isDisabled={!modal.dismissable || modal.disabled}
                             >
@@ -79,7 +80,7 @@ export const ModalTitle = observer(
                         color="secondary"
                         className={closeClassName}
                         data-modal-close
-                        aria-label="Close"
+                        aria-label={m.common_close()}
                         onPress={closeWithoutPointer}
                         isDisabled={!modal.dismissable || modal.disabled}
                     >

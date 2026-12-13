@@ -7,6 +7,7 @@ import { PanelEmptyState, PanelLoadingState } from '@clowdy/components/Panel';
 import { Show } from '@clowdy/components/Show';
 import { Tab, TabStrip } from '@clowdy/components/TabStrip';
 import { ToggleButtonGroup, ToggleButtonGroupItem } from '@clowdy/components/ToggleButtonGroup';
+import * as m from '@clowdy/i18n/messages';
 import { CodeSlash, EditPen, Eye, Page } from '@clowdy/icons/14';
 import { observer } from 'mobx-react-lite';
 import { useCallback } from 'react';
@@ -42,7 +43,7 @@ const DocumentTab = observer(function DocumentTab({
             active={manager.tabs.active === document}
             dirty={document.dirty}
             deleted={document.deleted}
-            closeLabel={`Close ${name}`}
+            closeLabel={m.common_close_name({ name })}
             onSelect={() => manager.tabs.activate(document.path)}
             onClose={() => void closeTab(manager, document)}
         />
@@ -51,11 +52,11 @@ const DocumentTab = observer(function DocumentTab({
 
 const ViewToggle = observer(function ViewToggle({ document }: { document: TextDocument }) {
     const rich = document.renderedView === 'rich';
-    const label = rich ? 'Rich text' : 'Preview';
+    const label = rich ? m.common_rich_text() : m.common_preview();
 
     return (
         <ToggleButtonGroup
-            aria-label="View"
+            aria-label={m.common_view()}
             size="sm"
             className={styles.viewToggle}
             selectedKeys={[document.view]}
@@ -67,7 +68,7 @@ const ViewToggle = observer(function ViewToggle({ document }: { document: TextDo
                 }
             }}
         >
-            <ToggleButtonGroupItem value="source" iconOnly aria-label="Source" tooltip="Source">
+            <ToggleButtonGroupItem value="source" iconOnly aria-label={m.common_source()} tooltip={m.common_source()}>
                 <CodeSlash />
             </ToggleButtonGroupItem>
             <ToggleButtonGroupItem value={rich ? 'rich' : 'preview'} iconOnly aria-label={label} tooltip={label}>
@@ -110,38 +111,37 @@ const EditorTabs = observer(function EditorTabs({
     );
 });
 
-function ConflictBar({ document }: { document: TextDocument }) {
+const ConflictBar = observer(function ConflictBar({ document }: { document: TextDocument }) {
     return (
         <Alert color="warning" className={styles.bar}>
-            <AlertTitle>Changed on disk</AlertTitle>
+            <AlertTitle>{m.common_changed_on_disk()}</AlertTitle>
             <AlertDescription>
-                The file on disk is newer than your edits. Reload to discard your edits, or overwrite the file with
-                them.
+                {m.common_the_file_on_disk_is_newer_than_your_edits_reload_to_discard_your_edits_or_overwrite_the_file_with_them()}
             </AlertDescription>
             <AlertAction>
                 <Box direction="row" gap="sm">
                     <Button size="sm" variant="bordered" onPress={() => void document.reload()}>
-                        Reload
+                        {m.common_reload()}
                     </Button>
                     <Button size="sm" onPress={() => void document.overwrite()}>
-                        Overwrite
+                        {m.common_overwrite()}
                     </Button>
                 </Box>
             </AlertAction>
         </Alert>
     );
-}
+});
 
-function RichTextBlockedBar({ reason }: { reason: string }) {
+const RichTextBlockedBar = observer(function RichTextBlockedBar({ reason }: { reason: string }) {
     return (
         <Alert color="warning" className={styles.bar}>
-            <AlertTitle>Shown as source</AlertTitle>
+            <AlertTitle>{m.common_shown_as_source()}</AlertTitle>
             <AlertDescription>{reason}</AlertDescription>
         </Alert>
     );
-}
+});
 
-function BinaryPreview({ path, blob }: { path: string; blob: Blob }) {
+const BinaryPreview = observer(function BinaryPreview({ path, blob }: { path: string; blob: Blob }) {
     const kind = mediaKind(path);
     const attach = useCallback(
         (element: HTMLImageElement | HTMLMediaElement | HTMLIFrameElement | null) => {
@@ -164,8 +164,8 @@ function BinaryPreview({ path, blob }: { path: string; blob: Blob }) {
             when={kind}
             fallback={
                 <PanelEmptyState
-                    title="Binary file"
-                    description="This file isn’t UTF-8 text, so it can’t be edited here"
+                    title={m.common_binary_file()}
+                    description={m.common_this_file_isn_t_utf_8_text_so_it_can_t_be_edited_here()}
                 />
             }
         >
@@ -183,7 +183,7 @@ function BinaryPreview({ path, blob }: { path: string; blob: Blob }) {
             </Show>
         </Show>
     );
-}
+});
 
 /** The SVG with its unsaved edits, as an image: an image runs none of the file's scripts. */
 const SvgPreview = observer(function SvgPreview({ document }: { document: TextDocument }) {
@@ -212,12 +212,12 @@ const DocumentPane = observer(function DocumentPane({ document }: { document: Te
             <Show when={status === 'binary' && blob}>{file => <BinaryPreview path={document.path} blob={file} />}</Show>
             <Show when={status === 'tooLarge'}>
                 <PanelEmptyState
-                    title="Too large to open"
-                    description={`Files over ${sizeLimit(document.path) / 1024 / 1024} MB don’t open here`}
+                    title={m.common_too_large_to_open()}
+                    description={m.common_size_limit({ size: sizeLimit(document.path) / 1024 / 1024 })}
                 />
             </Show>
             <Show when={status === 'error'}>
-                <PanelEmptyState title="Couldn’t open this file" description={document.error} />
+                <PanelEmptyState title={m.common_couldn_t_open_this_file()} description={document.error} />
             </Show>
         </Box>
     );
@@ -249,8 +249,8 @@ export const EditorArea = observer(function EditorArea({
                 fallback={
                     <PanelEmptyState
                         icon={<Page width={24} height={24} className={styles.emptyIcon} />}
-                        title="Open file"
-                        description="Select a file from the tree"
+                        title={m.common_open_file()}
+                        description={m.common_select_a_file_from_the_tree()}
                     />
                 }
             >

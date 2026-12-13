@@ -1,3 +1,4 @@
+import * as m from '@clowdy/i18n/messages';
 import { Extension } from '@tiptap/core';
 import { Image } from '@tiptap/extension-image';
 import { TaskItem, TaskList } from '@tiptap/extension-list';
@@ -227,7 +228,9 @@ type MarkdownSupport = { supported: true } | { supported: false; reason: string;
 
 const SOURCE_ONLY: MarkdownSupport = {
     supported: false,
-    reason: 'This markdown file can only be edited in source mode',
+    get reason() {
+        return m.common_this_markdown_file_can_only_be_edited_in_source_mode();
+    },
 };
 
 /**
@@ -237,7 +240,13 @@ const SOURCE_ONLY: MarkdownSupport = {
  */
 export function markdownSupport(body: string): MarkdownSupport {
     if (new TextEncoder().encode(body).length > MARKDOWN_MAX_BYTES) {
-        return { supported: false, reason: 'The file is larger than 256 KB.', tooLarge: true };
+        return {
+            supported: false,
+            get reason() {
+                return m.common_the_file_is_larger_than_256_kb();
+            },
+            tooLarge: true,
+        };
     }
 
     const manager = markdownManager();

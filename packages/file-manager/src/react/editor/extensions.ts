@@ -1,4 +1,5 @@
 import { codeHighlighter } from '@clowdy/components/codeLanguages';
+import * as m from '@clowdy/i18n/messages';
 import { ChevronDown, ChevronRight } from '@clowdy/icons/8';
 import { closeBrackets, closeBracketsKeymap } from '@codemirror/autocomplete';
 import { defaultKeymap, history, historyKeymap, indentWithTab } from '@codemirror/commands';
@@ -51,7 +52,7 @@ const foldChevrons = { open: iconTemplate(ChevronDown), closed: iconTemplate(Che
 function foldMarker(open: boolean): HTMLElement {
     const marker = document.createElement('span');
 
-    marker.title = open ? 'Fold line' : 'Unfold line';
+    marker.title = open ? m.common_fold_line() : m.common_unfold_line();
     marker.append((open ? foldChevrons.open : foldChevrons.closed).cloneNode(true));
 
     return marker;

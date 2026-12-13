@@ -1,4 +1,6 @@
+import * as m from '@clowdy/i18n/messages';
 import { cn } from '@clowdy/lib';
+import { observer } from 'mobx-react-lite';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import { createContext, use, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
@@ -204,10 +206,10 @@ function navRuns(items: readonly SettingsNavItem[]): Array<{ group?: string; ite
     return runs;
 }
 
-function Sidebar({
+const Sidebar = observer(function Sidebar({
     title,
     className,
-    'aria-label': ariaLabel = 'Settings sections',
+    'aria-label': ariaLabel = m.common_settings_sections(),
     footer,
 }: SettingsLayoutSidebarProps) {
     const { items, selectedId, select } = useSettingsLayout();
@@ -256,7 +258,7 @@ function Sidebar({
             </Show>
         </div>
     );
-}
+});
 
 function Title() {
     const { items, selectedId, stack, reset } = useSettingsLayout();

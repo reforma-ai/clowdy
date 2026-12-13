@@ -1,4 +1,7 @@
-'use client';
+import * as m from '@clowdy/i18n/messages';
+import { observer } from 'mobx-react-lite';
+
+('use client');
 
 import { clamp, cn } from '@clowdy/lib';
 import { mergeAttributes, Node, textblockTypeInputRule } from '@tiptap/core';
@@ -391,7 +394,7 @@ export function shouldYieldRichInputAutofocus(ownRoot: Element | null): boolean 
 /**
  * TipTap composer input. Inline mention chrome comes from {@link RichInputProps.renderMention}.
  */
-export function RichInput({
+export const RichInput = observer(function RichInput({
     value,
     onChange,
     triggers = EMPTY_TRIGGERS,
@@ -871,7 +874,7 @@ export function RichInput({
                 placement={menu?.placement ?? 'auto'}
                 items={menu?.items ?? []}
                 selectedKey={menu?.selectedKey ?? null}
-                accessibilityLabel={menu?.accessibilityLabel ?? 'Suggestions'}
+                accessibilityLabel={menu?.accessibilityLabel ?? m.common_suggestions()}
                 onSelect={item => {
                     if (item.action) {
                         item.action({
@@ -887,4 +890,4 @@ export function RichInput({
             />
         </RichInputMentionContext>
     );
-}
+});

@@ -5,6 +5,7 @@ import {
     ScrollChromeRoot,
     useScrollChrome,
 } from '@clowdy/components/Scrollable';
+import * as m from '@clowdy/i18n/messages';
 import { cn, scrollParent } from '@clowdy/lib';
 import { defaultKeymap } from '@codemirror/commands';
 import { syntaxHighlighting } from '@codemirror/language';
@@ -14,9 +15,11 @@ import { Decoration, drawSelection, EditorView, highlightSpecialChars, keymap, l
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
 import { basename, extname } from '../../paths';
+import { localizedEditorPhrases, observeEditorLocale } from '../editor/editorPhrases';
 import styles from './DiffView.module.css';
 import { estimateDiffLines } from './estimateDiffLines';
 
+import type { AppLocale } from '@clowdy/i18n';
 import type { LanguageSupport } from '@codemirror/language';
 import type { Extension } from '@codemirror/state';
 
@@ -157,9 +160,10 @@ const allAdded = EditorView.decorations.compute(['doc'], state => {
 });
 
 function createState(
-    { path, original, modified }: Pick<DiffViewProps, 'path' | 'original' | 'modified'>,
+    { original, modified }: Pick<DiffViewProps, 'original' | 'modified'>,
     language: LanguageSupport | null,
-    host: Extension
+    host: Extension,
+    label: (locale: AppLocale) => string
 ): EditorState {
     const text = modified ?? '';
 
@@ -175,7 +179,7 @@ function createState(
             syntaxHighlighting(codeHighlighter),
             // Selecting all and moving the caret; every command that edits stands down in a read-only state.
             keymap.of(defaultKeymap),
-            EditorView.contentAttributes.of({ 'aria-label': `Changes in ${basename(path)}` }),
+            localizedEditorPhrases(label),
             language ?? [],
             original
                 ? unifiedMergeView({
@@ -212,6 +216,7 @@ export function DiffView({
 }: DiffViewProps) {
     const [view, setView] = useState<EditorView | null>(null);
     const hostRef = useRef<Extension>([]);
+    const label = useCallback((locale: AppLocale) => m.common_changes_in({ name: basename(path) }, { locale }), [path]);
 
     const getScrollElement = useCallback(() => view?.scrollDOM ?? null, [view]);
     const horizontalSource = useMemo(() => elementScrollAxisSource(getScrollElement, 'horizontal'), [getScrollElement]);
@@ -243,9 +248,10 @@ export function DiffView({
     // Before paint, so the box that stood in is not swapped for an empty editor for a frame.
     useLayoutEffect(() => {
         if (view && language !== undefined) {
-            view.setState(createState({ path, original, modified }, language, hostRef.current));
+            view.setState(createState({ original, modified }, language, hostRef.current, label));
+            return observeEditorLocale(view, label);
         }
-    }, [view, path, original, modified, language]);
+    }, [view, original, modified, language, label]);
 
     // After the state, so the first set of extensions lands on the state that was just built.
     useLayoutEffect(() => {

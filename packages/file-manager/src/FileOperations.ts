@@ -1,3 +1,4 @@
+import * as m from '@clowdy/i18n/messages';
 import { action, runInAction } from 'mobx';
 
 import { basename, dirname, isPathWithin, joinPath, normalizePath } from './paths';
@@ -82,10 +83,6 @@ function transferChanges(tree: FileTree, from: string, to: string, copy: boolean
     return changes;
 }
 
-function describe(paths: readonly string[]): string {
-    return paths.length === 1 ? paths[0]! : `${paths.length} items`;
-}
-
 /**
  * Creates, renames, moves, copies and deletes. Each action is one provider call, so a provider
  * that journals its calls (the sandbox's undo history) records one step per action. The tree and
@@ -107,11 +104,11 @@ export class FileOperations {
         const segments = trimmed.split('/');
 
         if (trimmed === '') {
-            return 'Enter a name';
+            return m.common_enter_a_name();
         }
 
         if (segments.some(segment => segment === '' || segment === '.' || segment === '..')) {
-            return `“${trimmed}” isn’t a valid name`;
+            return m.common_invalid_name({ name: trimmed });
         }
 
         const { tree } = this.#manager;
@@ -119,16 +116,16 @@ export class FileOperations {
 
         for (let index = 1; index < segments.length; index++) {
             if (tree.get(joinPath(parent, segments.slice(0, index).join('/')))?.kind === 'file') {
-                return `“${segments[index - 1]}” is a file`;
+                return m.common_is_file({ name: segments[index - 1]! });
             }
         }
 
         if (current !== undefined && path !== current && isPathWithin(path, current)) {
-            return `“${basename(current)}” can’t go inside itself`;
+            return m.common_inside_itself({ name: basename(current) });
         }
 
         if (path !== current && tree.get(path)) {
-            return `“${trimmed}” already exists`;
+            return m.common_already_exists({ name: trimmed });
         }
 
         return null;
@@ -145,7 +142,7 @@ export class FileOperations {
         const created = await this.#run(
             [{ type: 'created', path, kind: 'file', size: 0 }],
             () => this.#manager.provider.write(path, '', { expectedVersion: null }),
-            `Couldn’t create ${path}`
+            m.common_create_failed({ path: path })
         );
 
         return created ? path : null;
@@ -162,7 +159,7 @@ export class FileOperations {
         const created = await this.#run(
             [{ type: 'created', path, kind: 'directory' }],
             () => this.#manager.provider.createDirectory(path),
-            `Couldn’t create ${path}`
+            m.common_create_failed({ path: path })
         );
 
         return created ? path : null;
@@ -177,7 +174,7 @@ export class FileOperations {
             return null;
         }
 
-        return (await this.#transfer([{ from: source, to: target }], false, `Couldn’t rename ${source}`))
+        return (await this.#transfer([{ from: source, to: target }], false, m.common_rename_failed({ path: source })))
             ? target
             : null;
     }
@@ -196,13 +193,13 @@ export class FileOperations {
         }
 
         if (sources.some(path => isPathWithin(folder, path))) {
-            this.#manager.notify('A folder can’t move into itself');
+            this.#manager.notify(m.common_a_folder_can_t_move_into_itself());
 
             return false;
         }
 
         if (new Set(moves.map(move => move.to)).size < moves.length) {
-            this.#manager.notify('Items with the same name can’t move into one folder');
+            this.#manager.notify(m.common_items_with_the_same_name_can_t_move_into_one_folder());
 
             return false;
         }
@@ -213,7 +210,14 @@ export class FileOperations {
             return false;
         }
 
-        return this.#transfer(moves, taken.length > 0, `Couldn’t move ${describe(sources)}`, confirmReplace);
+        return this.#transfer(
+            moves,
+            taken.length > 0,
+            sources.length === 1
+                ? m.common_move_failed({ name: sources[0]! })
+                : m.common_move_items_failed({ count: sources.length }),
+            confirmReplace
+        );
     }
 
     /**
@@ -234,7 +238,7 @@ export class FileOperations {
             // The names taken in a folder are known once it is listed.
             await tree.load(folder);
         } catch (error) {
-            this.#manager.notify('Couldn’t list the folder', error);
+            this.#manager.notify(m.common_couldn_t_list_the_folder(), error);
 
             return [];
         }
@@ -243,13 +247,13 @@ export class FileOperations {
         const sources = requested.filter(path => tree.get(path));
 
         if (sources.length === 0) {
-            this.#manager.notify('The copied items no longer exist');
+            this.#manager.notify(m.common_the_copied_items_no_longer_exist());
 
             return [];
         }
 
         if (sources.some(path => isPathWithin(folder, path))) {
-            this.#manager.notify('A folder can’t be copied into itself');
+            this.#manager.notify(m.common_a_folder_can_t_be_copied_into_itself());
 
             return [];
         }
@@ -266,7 +270,9 @@ export class FileOperations {
         const copied = await this.#run(
             copies.flatMap(({ from, to }) => transferChanges(tree, from, to, true)),
             () => provider.copy(copies),
-            `Couldn’t copy ${describe(sources)}`
+            sources.length === 1
+                ? m.common_copy_failed({ name: sources[0]! })
+                : m.common_copy_items_failed({ count: sources.length })
         );
 
         return copied ? copies.map(copy => copy.to) : [];
@@ -289,7 +295,7 @@ export class FileOperations {
         try {
             await tree.load(folder);
         } catch (error) {
-            this.#manager.notify('Couldn’t list the folder', error);
+            this.#manager.notify(m.common_couldn_t_list_the_folder(), error);
 
             return [];
         }
@@ -327,7 +333,9 @@ export class FileOperations {
                     }
                 }
             },
-            `Couldn’t upload ${describe(uploads)}`
+            uploads.length === 1
+                ? m.common_upload_failed({ name: uploads[0]! })
+                : m.common_upload_items_failed({ count: uploads.length })
         );
 
         return uploaded ? uploads : [];
@@ -350,7 +358,7 @@ export class FileOperations {
         try {
             await tree.load(folder);
         } catch (error) {
-            this.#manager.notify('Couldn’t list the folder', error);
+            this.#manager.notify(m.common_couldn_t_list_the_folder(), error);
 
             return [];
         }
@@ -370,7 +378,9 @@ export class FileOperations {
                     folder,
                     copies.map(({ entry, name }) => ({ path: entry.path, name }))
                 ),
-            `Couldn’t paste ${describe(copies.map(copy => copy.path))}`
+            copies.length === 1
+                ? m.common_paste_failed({ name: copies[0]!.path })
+                : m.common_paste_items_failed({ count: copies.length })
         );
 
         if (!pasted) {
@@ -398,7 +408,9 @@ export class FileOperations {
         const deleted = await this.#run(
             targets.map(path => ({ type: 'deleted', path })),
             () => this.#manager.provider.delete(targets),
-            `Couldn’t delete ${describe(targets)}`
+            targets.length === 1
+                ? m.common_delete_failed({ name: targets[0]! })
+                : m.common_delete_items_failed({ count: targets.length })
         );
 
         if (deleted) {
@@ -444,7 +456,7 @@ export class FileOperations {
     /** Lists the tree again after a failed call, which the patch got ahead of. */
     #relist(): void {
         this.#manager.tree.refresh().catch((error: unknown) => {
-            this.#manager.notify('Couldn’t list files', error);
+            this.#manager.notify(m.common_couldn_t_list_files(), error);
         });
     }
 
