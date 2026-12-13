@@ -80,6 +80,7 @@ import { createOta, type RunningBundle } from './ota';
 import { createProtocolHandler } from './protocol';
 import { releaseConfig } from './releaseConfig';
 import { createRemoteService, KnownHosts } from './remote';
+import { buildDevServerPackage, devCheckoutVersion } from './remote/devPackage';
 import {
     APP_ORIGIN,
     APP_SCHEME,
@@ -705,15 +706,6 @@ function start(): void {
             bundle = await ota.choose();
         }
 
-        remote.setPackageSource({
-            repo: release.repo,
-            shellVersion: app.getVersion(),
-            bundleVersion: bundle.version,
-            protocol: PROTOCOL_VERSION,
-            publicKey: release.otaPublicKey,
-            fetch: (url, init) => net.fetch(url, init),
-        });
-
         // macOS shows it after the shell version: "Version 0.2.0 (Bundle 1234)".
         if (bundle.version) app.setAboutPanelOptions({ version: `Bundle ${bundle.version}` });
 
@@ -728,6 +720,25 @@ function start(): void {
             runtimeError ??= error;
 
             return undefined;
+        });
+        const devRepoRoot = !app.isPackaged ? path.resolve(app.getAppPath(), '../..') : undefined;
+        const devVersion =
+            devRepoRoot && (!release.otaPublicKey || !bundle.version)
+                ? await devCheckoutVersion(devRepoRoot)
+                : undefined;
+
+        remote.setPackageSource({
+            repo: release.repo,
+            shellVersion: app.getVersion(),
+            bundleVersion: bundle.version || devVersion || 0,
+            protocol: PROTOCOL_VERSION,
+            publicKey: release.otaPublicKey,
+            fetch: (url, init) => net.fetch(url, init),
+            ...(devRepoRoot &&
+                devVersion && {
+                    buildLocalPackage: (arch, signal) =>
+                        buildDevServerPackage(devRepoRoot, devVersion, arch, { bun: runtime?.bun, signal }),
+                }),
         });
         const context = currentContext(runtime);
         // The collaboration backends: saved remote ones now, the local one once the daemon is looked for (below).
@@ -761,6 +772,7 @@ function start(): void {
             toAppWindows(BACKEND_CHANNELS.changed, connections);
         });
         backends.onSignInChange(pending => toAppWindows(BACKEND_CHANNELS.signInChanged, pending));
+        void remote.connectAuto();
 
         const browserAgent = new BrowserAgent((id, phase) => browserControl.state(id, phase));
         const nativeComputer = new NativeComputer();

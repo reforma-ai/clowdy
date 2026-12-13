@@ -38,6 +38,11 @@ const refused: CommandResult = {
 
 const transport = {
     getAnnotationCaptureStatus: vi.fn(async (): Promise<'inactive' | 'active' | 'missing'> => 'active'),
+    getAnnotationDraft: vi.fn(
+        async (): Promise<{ state: 'unbound' | 'bound' | 'discarded'; chatId?: string }> => ({
+            state: 'unbound',
+        })
+    ),
     getAnnotationDraftState: vi.fn(async (_project: string, key: string) => ({
         revision: 0,
         annotations: [...annotationsOf(key)],
@@ -858,5 +863,42 @@ describe('the words of the new-chat page', () => {
         await mount(() => accepted(), undefined, 'p-one');
 
         expect(text()).toBe('Build the thing');
+    });
+
+    it('retries creating the chat without the draft key when another window already bound it', async () => {
+        const key = `@new-chat:p:${crypto.randomUUID()}`;
+        const draft = { key, doc: emptyComposerDoc(), change: () => {} };
+        transport.getAnnotationDraft.mockResolvedValueOnce({ state: 'bound', chatId: 'other-chat' });
+        let createAttempts = 0;
+        await mount(
+            input => {
+                if (input.type === 'chat.create') {
+                    createAttempts++;
+                    if (createAttempts === 1) {
+                        return {
+                            ok: false,
+                            requestId: input.requestId!,
+                            error: { code: 'invalid', message: 'The annotation draft does not belong to the new chat' },
+                        };
+                    }
+                    return accepted({ chat: made });
+                }
+                return accepted();
+            },
+            undefined,
+            'p',
+            undefined,
+            undefined,
+            draft
+        );
+        type('Send anyway');
+        await pressEnter();
+        const creates = sent.filter(
+            (input): input is Extract<Command, { type: 'chat.create' }> => input.type === 'chat.create'
+        );
+        expect(creates).toHaveLength(2);
+        expect(creates[0]?.annotationDraft?.draftId).toBe(key);
+        expect(creates[1]?.annotationDraft).toBeUndefined();
+        expect(started).toEqual(['c-new']);
     });
 });

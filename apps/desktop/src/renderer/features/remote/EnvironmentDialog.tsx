@@ -3,7 +3,7 @@ import { FormField } from '@clowdy/components/FormField';
 import { Input } from '@clowdy/components/Input';
 import { useModalContext } from '@clowdy/components/Modal';
 import { DialogLayout, openFormDialog } from '@clowdy/components/modals';
-import { Text } from '@clowdy/components/Text';
+import { inlineLink, Text } from '@clowdy/components/Text';
 import { toast } from '@clowdy/components/Toast';
 import { useState } from 'react';
 
@@ -202,6 +202,7 @@ function SetupGuide() {
             variant="inline"
             color="secondary"
             size="sm"
+            className={inlineLink}
             href="https://github.com/reforma-ai/clowdy/blob/next/apps/daemon/server/README.md#install"
             target="_blank"
             rel="noreferrer"

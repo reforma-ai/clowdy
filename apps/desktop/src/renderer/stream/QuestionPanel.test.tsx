@@ -557,5 +557,40 @@ describe('QuestionPanel', () => {
 
             expect(onAnswer).toHaveBeenCalledWith('Google, GitHub, SAML');
         });
+
+        it('uses custom question labels when supplied and falls back to Q1/Q2 or no badge by default', async () => {
+            const customMulti: Question = {
+                kind: 'question',
+                questionId: 'q1',
+                title: 'Round two',
+                options: [],
+                questions: [
+                    { id: 'five', label: 'Q5', prompt: 'Fifth?', options: [{ id: 'a', label: 'A' }] },
+                    { id: 'branch', label: 'Q3c', prompt: 'Branch?', options: [{ id: 'b', label: 'B' }] },
+                    { id: 'plain', prompt: 'Unlabelled?', options: [{ id: 'c', label: 'C' }] },
+                ],
+            };
+
+            await act(async () => root.render(<QuestionPanel question={customMulti} onAnswerQuestions={vi.fn()} />));
+
+            const badges = () => [...container.querySelectorAll<HTMLElement>('[class*="proseNumber"]')];
+            expect(badges().map(badge => badge.textContent)).toEqual(['Q5', 'Q3c', 'Q3']);
+
+            const singleLabeled: Question = {
+                kind: 'question',
+                questionId: 'q2',
+                title: 'Follow-up?',
+                options: [],
+                questions: [
+                    { id: 'follow', label: 'Follow-up', prompt: 'Follow-up?', options: [{ id: 'a', label: 'A' }] },
+                ],
+            };
+
+            await act(async () => root.render(<QuestionPanel question={singleLabeled} onAnswer={vi.fn()} />));
+            expect(badges().map(badge => badge.textContent)).toEqual(['Follow-up']);
+
+            await draw(undefined, vi.fn());
+            expect(badges()).toHaveLength(0);
+        });
     });
 });

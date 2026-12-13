@@ -9,7 +9,6 @@ import { discardAnnotationDraft } from './discardAnnotationDraft';
 const stub = (remove: (projectId: string, draftId: string) => Promise<void>) => ({
     deleteAnnotationDraft: remove,
     getAnnotationDraft: vi.fn(),
-    getProjectSnapshot: vi.fn(),
 });
 
 describe('discarding a new chat draft', () => {
@@ -67,38 +66,27 @@ describe('discarding a new chat draft', () => {
         expect(new NewChatDrafts('project').get(id)?.annotationCaptures).toEqual(['capture-1']);
     });
 
-    it('keeps a bound draft separate from changes in the existing chat', async () => {
+    it('removes the local draft when another window already bound or discarded it', async () => {
         const drafts = new NewChatDrafts('project');
-        const id = drafts.createOrOpen(null, null).id;
-        const key = `@new-chat:project:${id}`;
-        const remove = vi.fn().mockRejectedValue(new TransportError('Draft is bound', 409));
-        const transport = {
-            ...stub(remove),
+        const boundId = drafts.createOrOpen(null, null).id;
+        const boundKey = `@new-chat:project:${boundId}`;
+        const boundTransport = {
+            ...stub(vi.fn().mockRejectedValue(new TransportError('Draft is bound', 409))),
             getAnnotationDraft: vi.fn().mockResolvedValue({ state: 'bound', chatId: 'chat-1' }),
-            getProjectSnapshot: vi.fn().mockResolvedValue({ chats: [{ id: 'chat-1' }] }),
         };
-        setAnnotationDraft('chat-1', { annotations: [], annotationEdit: { text: 'existing edit' } });
-        expect(await discardAnnotationDraft(drafts, transport, 'project', id, key)).toBe(false);
-        expect(drafts.get(id)).toMatchObject({ boundChatId: 'chat-1', deleting: undefined });
-        expect(setAnnotationDraft(key, { annotations: [], annotationEdit: { text: 'late capture' } })).toBe(true);
-        const reloaded = new NewChatDrafts('project');
-        expect(reloaded.get(id)).toMatchObject({ boundChatId: 'chat-1', annotationEdit: { text: 'late capture' } });
-        expect((await import('./composerAnnotations')).annotationDraftOf('chat-1').annotationEdit).toEqual({
-            text: 'existing edit',
-        });
-    });
+        expect(await discardAnnotationDraft(drafts, boundTransport, 'project', boundId, boundKey)).toBe(true);
+        expect(drafts.get(boundId)).toBeUndefined();
 
-    it('retains the source draft when the bound chat has been deleted', async () => {
-        const drafts = new NewChatDrafts('project');
-        const id = drafts.createOrOpen(null, null).id;
-        const key = `@new-chat:project:${id}`;
-        const transport = {
-            ...stub(vi.fn().mockRejectedValue(new TransportError('Bound', 409))),
-            getAnnotationDraft: vi.fn().mockResolvedValue({ state: 'bound', chatId: 'deleted-chat' }),
-            getProjectSnapshot: vi.fn().mockResolvedValue({ chats: [] }),
+        const discardedId = drafts.createOrOpen(null, null).id;
+        const discardedKey = `@new-chat:project:${discardedId}`;
+        const discardedTransport = {
+            ...stub(vi.fn().mockRejectedValue(new TransportError('Draft is discarded', 409))),
+            getAnnotationDraft: vi.fn().mockResolvedValue({ state: 'discarded' }),
         };
-        expect(await discardAnnotationDraft(drafts, transport, 'project', id, key)).toBe(false);
-        expect(drafts.get(id)).toMatchObject({ boundChatId: 'deleted-chat', boundChatMissing: true });
+        expect(await discardAnnotationDraft(drafts, discardedTransport, 'project', discardedId, discardedKey)).toBe(
+            true
+        );
+        expect(drafts.get(discardedId)).toBeUndefined();
     });
 
     it('keeps deletion pending when binding lookup cannot be completed', async () => {

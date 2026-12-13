@@ -142,7 +142,6 @@ interface DraftJournal {
               operation?: Extract<Command, { type: 'chat.create' | 'chat.send' }>;
               firstMessage?: FirstMessage;
               deleting?: true;
-              boundChatId?: string;
               attachments?: readonly Attachment[];
               reply?: ReplyMessage;
           }
@@ -401,7 +400,6 @@ export function Composer({
     const checking = checkingKeys.current.has(key);
     const unresolved = Boolean(start?.journal?.get()?.operation || start?.journal?.get()?.firstMessage);
     const discarding = Boolean(start?.journal?.get()?.deleting);
-    const boundElsewhere = Boolean(start?.journal?.get()?.boundChatId);
     const draftLocked = Boolean(start && (inFlight || checking || unresolved || discarding));
     // The mode a new chat starts in: what was picked on this page for this project, else the initial mode or the last pick.
     const [rememberedMode, setRememberedMode] = useState(readRememberedMode);
@@ -528,19 +526,17 @@ export function Composer({
             : undefined;
     // An edit rewrites the chat from its message, which the daemon does only at rest (the Edit button says so): if the agent starts working while the frame is open,
     // Submit waits for it to stop, as it waits for a file, rather than sending what is refused.
-    const blocked = boundElsewhere
-        ? 'Move this draft to its chat before sending'
-        : discarding
-          ? 'Retry deleting the draft'
-          : editMode
-            ? running
-                ? 'Stop the agent to edit'
-                : uploadHint
-            : model.noProvider && !unresolved && !existingPending
-              ? NO_PROVIDER_HINT
-              : existingPending
-                ? undefined
-                : (uploadHint ?? (target ? undefined : start?.waiting));
+    const blocked = discarding
+        ? 'Retry deleting the draft'
+        : editMode
+          ? running
+              ? 'Stop the agent to edit'
+              : uploadHint
+          : model.noProvider && !unresolved && !existingPending
+            ? NO_PROVIDER_HINT
+            : existingPending
+              ? undefined
+              : (uploadHint ?? (target ? undefined : start?.waiting));
 
     // A message of this chat that has not reached the daemon (it could not be reached): the box is empty again, so it says what Send will do.
     const retryNote =
@@ -811,7 +807,7 @@ export function Composer({
     /** Sends the message; `mod` (Cmd/Ctrl+Enter) sends it the other way than Enter while the orchestrator works. */
     const send = async (from: ComposerDoc, mod = false) => {
         // A press while the same message is being checked or sent waits for that one: it would send the message twice.
-        if (boundElsewhere || checkingKeys.current.has(key)) return;
+        if (checkingKeys.current.has(key)) return;
         if (chat && !editMode && existingState(key).pendingQueueEdit) {
             await recoverQueuedEdit(key);
             return;
@@ -1132,7 +1128,43 @@ export function Composer({
                     )
                 )
                     throw new Error('Could not save the pending message');
-                const create = () => perform(root, command);
+                const create = async () => {
+                    const res = await root.command(command);
+                    if (
+                        !res.ok &&
+                        res.requestId !== 'unsent' &&
+                        'annotationDraft' in command &&
+                        command.annotationDraft &&
+                        !previous?.operation &&
+                        !heldAnnotations.length &&
+                        typeof transport.getAnnotationDraft === 'function'
+                    ) {
+                        const binding = await transport
+                            .getAnnotationDraft(start.projectId, sendKey)
+                            .catch(() => undefined);
+                        if (binding && binding.state !== 'unbound') {
+                            const { annotationDraft: _, ...withoutDraft } = command;
+                            const retry = {
+                                ...withoutDraft,
+                                ...(journal && { requestId: crypto.randomUUID() }),
+                            };
+                            if (
+                                journal &&
+                                !journal.set(
+                                    { ...retry, requestId: retry.requestId! },
+                                    undefined,
+                                    firstMessage,
+                                    attachments,
+                                    replied ?? previous?.reply
+                                )
+                            )
+                                throw new Error('Could not save the pending message');
+                            return perform(root, retry);
+                        }
+                    }
+                    if (!res.ok) toast.error({ message: res.error.message });
+                    return res;
+                };
                 const created = await (start.around ? start.around(create) : create());
                 const fresh = (created.ok ? created.data : {}) as { chat?: Chat; workspaceOrderPath?: string };
 

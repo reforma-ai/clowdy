@@ -838,7 +838,9 @@ The backend role (the collaboration backend: accounts, Organizations, Spaces, ta
                                audit [<org>], pairing-create <user>, machines, machine-grant <machine> <space>, ...
 
 The daemon's machine connection (pairs this host with backends, as an execution machine):
-  machine pair <url> <code> [name] [--ca <pem>] | memberships | leave <backend> | link <project> <backend> <space> | unlink <project>
+  remote [--url <url>] [--name <name>] [--ca <pem>]
+                               Authorize this machine via browser and print an XXXX-XXXX pairing code
+  machine remote | pair <url> <code> [name] [--ca <pem>] | memberships | leave <backend> | link <project> <backend> <space> | unlink <project>
 
 Commands without a role name (start, stop, restart, logs, run, backup) act on the daemon.
 
@@ -1201,11 +1203,16 @@ cmd_backend() {
 # Pairs this host's daemon with backends and links its projects to Spaces (`src/backend/worker/cli.ts`), on the daemon's data folder; the
 # running daemon picks a change up within seconds.
 cmd_machine() {
-    [ $# -gt 0 ] || usage_error 'machine needs a command: pair <url> <code> [name] [--ca <pem>], memberships, leave <backend>, link <project> <backend> <space>, unlink <project>'
+    [ $# -gt 0 ] || usage_error 'machine needs a command: remote [--url <url>] [--name <name>] [--ca <pem>], pair <url> <code> [name] [--ca <pem>], memberships, leave <backend>, link <project> <backend> <space>, unlink <project>'
     need_daemon_role
     CLOWDY_DATA_DIR=$(data_dir)
     export CLOWDY_DATA_DIR
     exec "$BUN" "$RELEASE_DIR/daemon/machine.js" "$@"
+}
+
+# Authorizes this host via the browser consent flow, pairs it with the backend, enables remote control, and prints an XXXX-XXXX code.
+cmd_remote() {
+    cmd_machine remote "$@"
 }
 
 # `roles` lists the roles and their services; `roles set <list>` starts the roles it adds and stops and disables those it leaves out. Data
@@ -1993,6 +2000,7 @@ main() {
     uninstall) cmd_uninstall "$@" ;;
     roles) cmd_roles "$@" ;;
     backend) cmd_backend "$@" ;;
+    remote) cmd_remote "$@" ;;
     machine) cmd_machine "$@" ;;
     print-unit) cmd_print_unit "$@" ;;
     prepare-data) cmd_prepare_data "$@" ;;

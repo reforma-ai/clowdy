@@ -331,4 +331,18 @@ describe('the store', () => {
 
         expect(again.list()).toHaveLength(8);
     });
+
+    test('persists autoConnect: false and omits it when enabled', async () => {
+        const dir = newFolder();
+        const store = new EnvironmentStore(dir);
+        const disabled = await store.save({ ...GOOD, autoConnect: false });
+        expect(disabled.autoConnect).toBe(false);
+
+        const reloaded = new EnvironmentStore(dir);
+        await reloaded.load();
+        expect(reloaded.get(disabled.id)?.autoConnect).toBe(false);
+
+        const enabled = await reloaded.save({ ...disabled, autoConnect: true });
+        expect(enabled.autoConnect).toBeUndefined();
+    });
 });

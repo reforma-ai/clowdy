@@ -7,7 +7,9 @@ import { afterEach, describe, expect, test } from 'vitest';
 import {
     baseArguments,
     bestKey,
+    cancelControlForwards,
     classifySsh,
+    closeControlMaster,
     configArguments,
     DISCOVERY_COMMAND,
     discoveryArguments,
@@ -20,6 +22,9 @@ import {
     parseHostKey,
     parseKeyscan,
     type SshExit,
+    type SshRunner,
+    sshControlDir,
+    sshControlSocket,
     sshEnvironment,
     sshPathOption,
     sshPaths,
@@ -151,6 +156,53 @@ describe('the arguments of every ssh run', () => {
         const args = baseArguments({ host: 'h', identityFile: '/keys/%d/%h' }, PATHS);
 
         expect(args[args.indexOf('-i') + 1]).toBe('/keys/%%d/%%h');
+    });
+
+    test('enables Clowdy-managed ControlMaster multiplexing per target when controlDir is set and isolates identity files', () => {
+        const dir = sshControlDir(temp(), 501, 'darwin');
+
+        expect(dir).toMatch(/clowdy-ssh-501$/);
+        const paths = sshPaths('/Users/me/Library/Application Support/Clowdy/remote/known_hosts', 'darwin', dir);
+        const socket = sshControlSocket(TARGET, paths);
+        const otherKey = sshControlSocket({ ...TARGET, identityFile: '/Users/me/.ssh/other' }, paths);
+
+        expect(socket).toBeDefined();
+        expect(socket).not.toBe(otherKey);
+        const text = baseArguments(TARGET, paths).join('\n');
+        expect(text).toContain('-o\nControlMaster=auto');
+        expect(text).toContain(`-o\nControlPath="${socket}"`);
+        expect(text).toContain('-o\nControlPersist=600');
+        expect(sshPaths('C:\\a\\known_hosts', 'win32', '/tmp/ignored').controlDir).toBeUndefined();
+    });
+
+    test('closeControlMaster and cancelControlForwards send the expected -O mux commands when controlDir is enabled', async () => {
+        const runs: string[][] = [];
+        const runner: SshRunner = {
+            run: async (_program, args) => {
+                runs.push([...args]);
+                return { code: 0, signal: null, stdout: '', stderr: '' };
+            },
+            start: () => {
+                throw new Error('unexpected start');
+            },
+        };
+        const dir = sshControlDir(temp(), 501, 'darwin');
+        const paths = sshPaths('/Users/me/known_hosts', 'darwin', dir);
+
+        await cancelControlForwards(runner, TARGET, paths, 51000, 4310, { remotePort: 45123, localPort: 6200 });
+        await closeControlMaster(runner, TARGET, paths);
+
+        expect(runs[0]).toEqual(
+            expect.arrayContaining([
+                '-O',
+                'cancel',
+                '-L',
+                '127.0.0.1:51000:127.0.0.1:4310',
+                '-R',
+                '127.0.0.1:45123:127.0.0.1:6200',
+            ])
+        );
+        expect(runs[1]).toEqual(expect.arrayContaining(['-O', 'exit', '--', 'build.example.com']));
     });
 
     test('scan a host with its own name and port', () => {

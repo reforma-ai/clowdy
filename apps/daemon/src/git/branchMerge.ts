@@ -339,6 +339,20 @@ export class GitBranchMerge {
 
         // Same lock order as GitSwitch. The target may move to another checkout while waiting.
         const repo = await switchRepositoryKey(cwd);
+        let updatedSource = false;
+        if (
+            request.action === 'merge' &&
+            request.autoUpdateSource &&
+            request.direction === 'into' &&
+            request.strategy !== 'rebase'
+        ) {
+            const preflight = await exclusive(this.#store, writeLine(place), this.#stopper.signal, () =>
+                exclusive(this.#store, repo, this.#stopper.signal, () => this.#updateSourceIfBehind(cwd, repo, request))
+            );
+            if ('result' in preflight) return preflight.result;
+            updatedSource = preflight.updated;
+        }
+
         const targetCheckout = () =>
             request.action === 'abort' && request.operation === 'rebase'
                 ? Promise.resolve(cwd)
@@ -352,7 +366,7 @@ export class GitBranchMerge {
 
                 switch (request.action) {
                     case 'merge':
-                        return this.#merge(cwd, targetPath, repo, request);
+                        return this.#merge(cwd, targetPath, repo, request, updatedSource);
                     case 'abort':
                         return this.#abort(targetPath, repo, request);
                     case 'push':
@@ -427,16 +441,120 @@ export class GitBranchMerge {
         return { state: 'clean', tree };
     }
 
+    async #updateSourceIfBehind(
+        cwd: string,
+        repo: string,
+        request: Extract<GitBranchMergeRequest, { action: 'merge' }>
+    ): Promise<{ updated: boolean } | { result: GitBranchMergeResult }> {
+        const env = await this.#environment.of(cwd);
+        if (request.autoSync && (await gitAnswer(cwd, ['remote', 'get-url', ORIGIN])) !== undefined) {
+            try {
+                await this.#network.run({ cwd, remote: ORIGIN }, 'read', env, (config, scoped, remote) =>
+                    runGitWrite(
+                        cwd,
+                        [...config, 'fetch', '--no-recurse-submodules', remote],
+                        scoped,
+                        this.#stopper.signal
+                    )
+                );
+            } catch {
+                // Fall back to the local target when origin cannot be reached; the sync step handles push errors.
+            }
+        }
+
+        const tips = await preview(cwd, request);
+        const { source, target, sourceCommit, targetCommit, commits } = tips;
+        if (commits === 0) return { updated: false };
+
+        let incomingCommit = targetCommit;
+        let incomingName = target;
+        if (request.autoSync) {
+            const originCommit = await gitAnswer(cwd, [
+                'rev-parse',
+                '--verify',
+                '--quiet',
+                `${REMOTE_HEADS}${target}^{commit}`,
+            ]);
+            if (
+                originCommit &&
+                originCommit !== targetCommit &&
+                (await gitRead(cwd, ['merge-base', '--is-ancestor', targetCommit, originCommit])).ok
+            ) {
+                incomingCommit = originCommit;
+                incomingName = `${ORIGIN}/${target}`;
+            }
+        }
+
+        const counts = await gitAnswer(cwd, [
+            'rev-list',
+            '--left-right',
+            '--count',
+            `${incomingCommit}...${sourceCommit}`,
+        ]);
+        const matched = /^(\d+)\s+(\d+)$/.exec(counts ?? '');
+        if (!matched) throw unavailable('git did not compare the branches');
+        const behind = Number(matched[1]);
+        if (behind === 0) return { updated: false };
+
+        if ((await checkoutOf(cwd, target)) === undefined) throw conflict(`Check out ${target} before merging into it`);
+
+        const [operation, changes] = await Promise.all([operationUnderWay(cwd), countChanges(cwd)]);
+        if (operation !== undefined) throw conflict(`${operation} is in progress in ${source}`);
+        if (changes === undefined) throw unavailable('git did not answer');
+        if (changes !== 0) throw conflict(`Commit or discard the changes in ${source} first`);
+
+        await this.#expectTarget(cwd, repo, source, sourceCommit);
+
+        const run = await runGitWrite(
+            cwd,
+            [
+                'merge',
+                '--no-edit',
+                '--no-autostash',
+                '--no-overwrite-ignore',
+                '--no-squash',
+                '--commit',
+                '-m',
+                `Merge branch '${incomingName}' into ${source}`,
+                '--',
+                incomingCommit,
+            ],
+            env,
+            this.#stopper.signal
+        );
+
+        const merged = run.code === 0 ? undefined : await mergeHead(cwd);
+        if (merged !== undefined) {
+            if (merged !== incomingCommit) throw conflict(`A different merge is in progress in ${source}`);
+            return {
+                result: await conflictResult(cwd, {
+                    ...tips,
+                    target: source,
+                    targetCommit: sourceCommit,
+                    sourceCommit: incomingCommit,
+                }),
+            };
+        }
+
+        checkGitWrite(run, this.#environment, 'merge', `update ${source} from ${incomingName}`);
+        return { updated: true };
+    }
+
     async #merge(
         cwd: string,
         targetPath: string | undefined,
         repo: string,
-        request: Extract<GitBranchMergeRequest, { action: 'merge' }>
+        request: Extract<GitBranchMergeRequest, { action: 'merge' }>,
+        updatedSource = false
     ): Promise<GitBranchMergeResult> {
         const tips = await preview(cwd, request);
         const { source, target, sourceCommit, targetCommit } = tips;
+        const allowMoved = request.recheck === true;
 
-        if (sourceCommit !== request.sourceCommit || targetCommit !== request.targetCommit)
+        if (
+            !allowMoved &&
+            ((!updatedSource && sourceCommit !== request.sourceCommit) || targetCommit !== request.targetCommit)
+        )
             throw conflict('A branch changed since the preview. Select the branch again to review the merge');
 
         if (tips.mode === 'up-to-date') return { state: 'done', target, commit: targetCommit, canPush: false };
@@ -455,7 +573,7 @@ export class GitBranchMerge {
 
         const checked = needsConflictCheck(plan, request) ? await this.#checkMerge(path, plan, env) : undefined;
         const currentMode = checked?.state === 'unchanged' ? 'up-to-date' : mode;
-        if (request.expectedMode !== undefined && currentMode !== request.expectedMode)
+        if (!allowMoved && !updatedSource && request.expectedMode !== undefined && currentMode !== request.expectedMode)
             throw conflict('The merge result changed since the preview. Select the branch again to review the merge');
         if (checked?.state === 'conflicts') throw mode === 'squash' ? squashConflict(plan) : outgoingConflict(plan);
         if (checked?.state === 'unchanged') return { state: 'done', target, commit: targetCommit, canPush: false };

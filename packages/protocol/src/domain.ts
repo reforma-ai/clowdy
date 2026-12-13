@@ -1016,6 +1016,8 @@ export interface QuestionOption {
 
 export interface QuestionEntry {
     id: string;
+    /** Optional badge label shown above the question instead of the default `Q1`, `Q2`, ... */
+    label?: string;
     prompt: string;
     description?: string;
     options: QuestionOption[];

@@ -4,7 +4,9 @@ import { isValidRemoteHost, type RemoteEnvironment, type RemoteFailure, type Rem
 import { parseDaemonInfo, parseHealth } from '../daemonProbe';
 import { type PortHolder, type ProbeAnswer } from './probe';
 import {
+    cancelControlForwards,
     classifySsh,
+    closeControlMaster,
     configArguments,
     discoveryArguments,
     discoveryInput,
@@ -261,6 +263,7 @@ export class RemoteConnection {
     /** Ends the connection: the tunnel is stopped and waited for. Safe to call again. */
     async stop(): Promise<void> {
         const processes = [...this.#processes];
+        const adopted = this.#adopted;
 
         this.dispose();
 
@@ -268,6 +271,19 @@ export class RemoteConnection {
             Promise.all([...processes.map(process => process.exited), this.#released]),
             new Promise(resolve => setTimeout(resolve, 4000).unref()),
         ]);
+
+        if (adopted) {
+            await cancelControlForwards(
+                this.deps.runner,
+                this.environment,
+                this.deps.paths,
+                adopted.localPort,
+                adopted.info.port,
+                adopted.relayPort !== undefined && adopted.reverseLocalPort !== undefined
+                    ? { remotePort: adopted.relayPort, localPort: adopted.reverseLocalPort }
+                    : undefined
+            );
+        }
 
         if (this.#status.state !== 'idle') this.#set({ state: 'idle' });
     }
@@ -701,6 +717,7 @@ export class RemoteConnection {
             lost.tunnel.kill();
             await lost.tunnel.exited;
         }
+        await closeControlMaster(this.deps.runner, this.environment, this.deps.paths);
 
         // The port the window knows stays the address to come back to, and no one else answers there meanwhile.
         const preferred = lost?.localPort;

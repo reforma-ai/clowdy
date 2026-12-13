@@ -10,7 +10,7 @@ import type { WorkerStore } from './store';
 const MAX_PAIR_ANSWER_BYTES = 64 * 1024;
 
 /** The answer's JSON, read up to a cap; an answer that is larger, or not JSON, is `{}` so the caller reports a refusal. */
-async function readCapped(response: Response): Promise<unknown> {
+export async function readCapped(response: Response): Promise<unknown> {
     const declared = Number(response.headers.get('content-length'));
     if (Number.isFinite(declared) && declared > MAX_PAIR_ANSWER_BYTES) {
         await response.body?.cancel().catch(() => undefined);
@@ -43,13 +43,14 @@ async function readCapped(response: Response): Promise<unknown> {
  */
 export async function pairWithBackend(
     store: WorkerStore,
-    input: { url: string; code: string; name?: string; ca?: string }
+    input: { url: string; code: string; name?: string; ca?: string; fetch?: typeof fetch }
 ): Promise<{ backendId: BackendId; machine: BackendMachine }> {
     const url = input.url.replace(/\/+$/, '');
     if (!validBackendUrl(url)) throw new Error('A backend URL is https, or http on this machine only');
     const platform = machinePlatform();
     if (!platform) throw new Error('This operating system cannot be a Clowdy machine');
-    const response = await fetch(`${url}/v1/pair`, {
+    const callFetch = input.fetch ?? fetch;
+    const response = await callFetch(`${url}/v1/pair`, {
         method: 'POST',
         headers: { 'content-type': 'application/json', 'x-clowdy-backend-protocol': String(BACKEND_PROTOCOL_VERSION) },
         body: JSON.stringify({

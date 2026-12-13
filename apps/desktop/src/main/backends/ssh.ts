@@ -2,11 +2,18 @@ import { SSH_FINGERPRINT_PROMPT } from '../../shared/backends';
 import { isValidRemoteHost, isValidRemotePort, isValidRemoteUser } from '../../shared/remote';
 import { resolveHost } from '../remote/connection';
 import { freeLoopbackPort, getLoopback } from '../remote/probe';
-import { classifySsh, nodeSshRunner, sshPaths, tunnelArguments } from '../remote/ssh';
+import {
+    classifySsh,
+    closeControlMaster,
+    nodeSshRunner,
+    sshControlDir,
+    sshPaths,
+    tunnelArguments,
+} from '../remote/ssh';
 import { confirmHostKey, KnownHosts, scanHostKeys } from '../remote/trust';
 
 import type { BackendSsh } from '../../shared/backends';
-import type { SshProcess, SshRunner } from '../remote/ssh';
+import type { SshPaths, SshProcess, SshRunner } from '../remote/ssh';
 
 export function checkBackendSsh(value: BackendSsh): BackendSsh {
     if (
@@ -30,9 +37,20 @@ export function checkBackendSsh(value: BackendSsh): BackendSsh {
 
 /** Backend-only tunnels. No daemon discovery, credential storage, shell commands or window switching. */
 export class BackendTunnels {
-    readonly #active = new Map<string, { process: SshProcess; url: string; alive: boolean; abort: AbortController }>();
+    readonly #active = new Map<
+        string,
+        {
+            process: SshProcess;
+            url: string;
+            alive: boolean;
+            abort: AbortController;
+            target: BackendSsh;
+            paths: SshPaths;
+        }
+    >();
     readonly #pending = new Map<string, Promise<string>>();
     readonly #versions = new Map<string, number>();
+    readonly #controlDir = sshControlDir();
     #closed = false;
     constructor(
         readonly known: KnownHosts,
@@ -69,7 +87,7 @@ export class BackendTunnels {
         }
         const port = Number(url.port || 80);
         if (!isValidRemotePort(port)) throw new Error('Enter a valid backend port');
-        const paths = sshPaths(this.known.file);
+        const paths = sshPaths(this.known.file, undefined, this.#controlDir);
         const host = await resolveHost(this.runner, paths, target, 15000);
         if (!(await this.known.has(host.name))) {
             if (host.config.proxied)
@@ -97,7 +115,14 @@ export class BackendTunnels {
         const localPort = await freeLoopbackPort();
         if (this.#closed || (this.#versions.get(id) ?? 0) !== version) throw new Error('SSH connection cancelled');
         const process = this.runner.start(tunnelArguments(target, paths, localPort, port));
-        const entry = { process, url: `http://127.0.0.1:${localPort}`, alive: true, abort: new AbortController() };
+        const entry = {
+            process,
+            url: `http://127.0.0.1:${localPort}`,
+            alive: true,
+            abort: new AbortController(),
+            target,
+            paths,
+        };
         this.#active.set(id, entry);
         let problem = 'The SSH tunnel closed';
         void process.exited.then(exit => {
@@ -133,6 +158,7 @@ export class BackendTunnels {
             entry.alive = false;
             entry.abort.abort();
             entry.process.kill();
+            void closeControlMaster(this.runner, entry.target, entry.paths);
             this.#active.delete(id);
         }
     }

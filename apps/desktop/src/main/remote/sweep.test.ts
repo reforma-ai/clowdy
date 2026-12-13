@@ -18,6 +18,16 @@ describe('recognising a tunnel an earlier run left', () => {
         expect(leftoverTunnels(processes, KNOWN).map(entry => entry.pid)).toEqual([1, 2, 3]);
     });
 
+    test('recognises persisted ControlMaster mux processes only inside this app controlDir', () => {
+        const controlDir = '/tmp/clowdy-ssh-501';
+        const processes: ProcessEntry[] = [
+            { pid: 4, command: `ssh: ${controlDir}/c-0123456789abcdef0123.sock [mux]` },
+            { pid: 5, command: 'ssh: /tmp/other-app/c-0123456789abcdef0123.sock [mux]' },
+        ];
+
+        expect(leftoverTunnels(processes, KNOWN, controlDir).map(entry => entry.pid)).toEqual([4]);
+    });
+
     test.each([
         ['a discovery run, which has no -N', tunnel().replace(' -N', '')],
         ['a tunnel of another app folder', tunnel().replace(KNOWN, '/Users/me/other/known_hosts')],

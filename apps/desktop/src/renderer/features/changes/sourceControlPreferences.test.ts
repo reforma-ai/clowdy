@@ -2,7 +2,11 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { FixtureTransport } from '../../daemon/fixtureTransport';
-import { currentPullRequestAttribution, savePullRequestAttribution } from './sourceControlPreferences';
+import {
+    currentPullRequestAttribution,
+    SourceControlPreferences,
+    savePullRequestAttribution,
+} from './sourceControlPreferences';
 
 const KEY = 'clowdy:pull-request-attribution';
 
@@ -44,5 +48,21 @@ describe('pull request attribution', () => {
         localStorage.setItem(KEY, 'false');
         await expect(currentPullRequestAttribution(transport)).rejects.toThrow('down');
         expect(localStorage.getItem(KEY)).toBe('false');
+    });
+});
+
+describe('source control preferences', () => {
+    it('enables Smart mode and Sync by default and persists toggles independently', () => {
+        const prefs = new SourceControlPreferences(window.localStorage);
+        expect(prefs.smartMode).toBe(true);
+        expect(prefs.autoSync).toBe(true);
+
+        prefs.setSmartMode(false);
+        expect(new SourceControlPreferences(window.localStorage).smartMode).toBe(false);
+        expect(new SourceControlPreferences(window.localStorage).autoSync).toBe(true);
+
+        prefs.setAutoSync(false);
+        expect(new SourceControlPreferences(window.localStorage).autoSync).toBe(false);
+        expect(new SourceControlPreferences(window.localStorage).smartMode).toBe(false);
     });
 });

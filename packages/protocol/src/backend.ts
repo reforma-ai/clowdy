@@ -3,6 +3,8 @@ import type { AiMember, Run, TaskAssignee, TaskEstimate, TaskPriority } from './
 
 /** Collaboration authority has an independent version from the execution daemon. */
 export const BACKEND_PROTOCOL_VERSION = 1;
+/** Hosted Clowdy Cloud origin used when no custom backend URL is given. */
+export const DEFAULT_CLOUD_BACKEND_URL = 'https://clowdy.max.reforma.dev';
 export type BackendId = string;
 export type BackendUserId = string;
 export type BackendTeamId = string;

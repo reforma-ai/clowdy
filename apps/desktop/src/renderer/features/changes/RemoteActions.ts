@@ -5,6 +5,7 @@ import { type Transport, TransportError } from '../../daemon/transport';
 import { type RemoteActionId, remoteNotice, syncBlock } from './changesActions';
 import { type PlaceFacts, placeRef } from './gitFacts';
 import { issuingChat, withIssuingChat } from './gitHubIdentityGate';
+import { enqueueRepoAction } from './repoQueue';
 import { sourceControlPreferences } from './sourceControlPreferences';
 
 import type { GitRemoteResult, GitSyncProgress, GitSyncResult, GitSyncTarget } from '@clowdy/protocol';
@@ -102,8 +103,12 @@ export class RemoteActions {
         const chat = issuingChat();
 
         if (id === 'update') {
+            const { key } = this.facts;
             const phase = observable.box<GitSyncProgress['phase'] | undefined>(undefined);
-            return this.#track({ id, phase }, this.#update(phase, report, chat));
+            return this.#track(
+                { id, phase },
+                enqueueRepoAction(this.transport, key.projectId, key.folderId, () => this.#update(phase, report, chat))
+            );
         }
 
         if (id === 'fetch') {
@@ -114,8 +119,7 @@ export class RemoteActions {
         const { key } = this.facts;
         const place = placeRef(key);
         const request: PendingRequest = { id };
-        const outcome = this.#track(
-            request,
+        const runAction = () =>
             this.#perform(
                 id,
                 chat,
@@ -130,7 +134,10 @@ export class RemoteActions {
                     }
                 },
                 report
-            )
+            );
+        const outcome = this.#track(
+            request,
+            id === 'fetch' ? runAction() : enqueueRepoAction(this.transport, key.projectId, key.folderId, runAction)
         );
         if (id === 'fetch') request.fetching = outcome;
         return outcome;
@@ -144,7 +151,9 @@ export class RemoteActions {
         const chat = issuingChat();
         return this.#track(
             { id: 'push' },
-            this.#perform('push', chat, () => this.transport.pushGit(key.projectId, placeRef(key), target), true)
+            enqueueRepoAction(this.transport, key.projectId, key.folderId, () =>
+                this.#perform('push', chat, () => this.transport.pushGit(key.projectId, placeRef(key), target), true)
+            )
         );
     }
 
@@ -211,16 +220,18 @@ export class RemoteActions {
         };
         return this.#track(
             request,
-            this.#perform(
-                'sync',
-                chat,
-                () =>
-                    this.transport.syncGit(key.projectId, placeRef(key), target, progress => {
-                        runInAction(() => request.phase.set(progress.phase));
-                        onProgress?.(progress);
-                    }),
-                report,
-                target.branch
+            enqueueRepoAction(this.transport, key.projectId, key.folderId, () =>
+                this.#perform(
+                    'sync',
+                    chat,
+                    () =>
+                        this.transport.syncGit(key.projectId, placeRef(key), target, progress => {
+                            runInAction(() => request.phase.set(progress.phase));
+                            onProgress?.(progress);
+                        }),
+                    report,
+                    target.branch
+                )
             )
         );
     }

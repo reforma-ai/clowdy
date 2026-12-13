@@ -71,6 +71,7 @@ clowdy-server backend admin users                     # also user-create, user-d
 clowdy-server backend admin org-create <name> <admin-user-id>   # an Organization with its first administrator
 clowdy-server backend admin member-set <org-id> <user-id> member <space-id>,<space-id>   # Selected Spaces; `all` for every Space
 clowdy-server backend admin pairing-create <user-id>  # a one-time code, 10 minutes
+clowdy-server remote [--url <backend-url>] [--name 'build host'] [--ca cert.pem]
 clowdy-server machine pair <backend-url> <code> 'build host' [--ca cert.pem]
 clowdy-server machine memberships
 ```
@@ -94,7 +95,8 @@ Commands without a role name act on the daemon, and refuse on a host whose roles
 | `clowdy-server roles`, `roles set <list> [--force]` | The roles of this host; start the roles added and stop those left out. |
 | `clowdy-server backend status\|start\|stop\|restart\|run\|logs\|backup [<file>]` | The same for the backend service. `backend backup` copies `backend.sqlite` into `<backend data>/backups/`. |
 | `clowdy-server backend admin <command>` | The backend's administrative CLI. |
-| `clowdy-server machine pair\|memberships\|leave\|link\|unlink` | This daemon's pairings with backends, and project links to Spaces. |
+| `clowdy-server remote [--url <url>] [--name <name>] [--ca <pem>]` | Authorize this host in a browser, pair it with the backend, and print an `XXXX-XXXX` pairing code. |
+| `clowdy-server machine remote\|pair\|memberships\|leave\|link\|unlink` | This daemon's pairings with backends, and project links to Spaces. |
 | `clowdy-server --version`, `help` | The version of this package; the command list. |
 
 Exit codes: 0 done, 1 failed, 2 usage, 3 refused because runs are active, 4 the new version did not start and the old one was put back (with the backend's pre-upgrade database when the new one had upgraded it), 5 the old version did not start either.
@@ -353,7 +355,7 @@ The service runs in the account's cgroup: stopping or restarting it ends its age
 
 ## Build and release
 
-`bun apps/daemon/scripts/server-bundle.ts <outdir> <version> <linux-x64|linux-arm64>` writes `clowdy-server-<version>-linux-<arch>.tar.gz` and its `.sha256` (`sha256sum -c` format). It downloads the pinned Bun and ripgrep once, checks them against the hashes in `apps/desktop/scripts/bun-runtime.ts` and `ripgrep.ts`, and reuses `apps/desktop/runtime/<target>`. The x64 package carries Bun's baseline build, which runs on CPUs without AVX2. Publishing the tarballs in the release workflow is not done yet.
+`bun apps/daemon/scripts/server-bundle.ts <outdir> <version> <linux-x64|linux-arm64>` writes `clowdy-server-<version>-linux-<arch>.tar.gz` and its `.sha256` (`sha256sum -c` format). It downloads the pinned Bun and ripgrep once, checks them against the hashes in `apps/desktop/scripts/bun-runtime.ts` and `ripgrep.ts`, and reuses `apps/desktop/runtime/<target>`. The x64 package carries Bun's baseline build, which runs on CPUs without AVX2. `.github/workflows/release-ota.yml` (`apps/desktop/scripts/publish-ota.ts`) builds, signs, and publishes these packages with `server-manifest-<version>.json` under release tag `server-<version>`.
 
 The files of the package:
 
@@ -397,6 +399,7 @@ There is no server package for macOS or Windows. On those systems the desktop ap
 ```sh
 bun apps/daemon/src/main.ts                                          # the daemon role, which is also the execution machine
 CLOWDY_BACKEND_DATA_DIR=<folder> bun apps/daemon/src/backend/main.ts  # the backend role
+bun apps/daemon/src/backend/worker/cli.ts remote [--url <url>] [--name '<name>']  # authorize, enable remote access, print pairing code
 bun apps/daemon/src/backend/worker/cli.ts pair <url> <code> '<name>'  # pair the daemon with a backend
 ```
 

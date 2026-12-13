@@ -95,34 +95,44 @@ function chipText(
  */
 export function personMarkdown(text: string, lookups: Lookups = {}): string {
     // The fence that is open: only the same character, at least as long, closes it.
-    let fence: string | undefined;
+    let fence: { marks: string; quoteDepth: number } | undefined;
     let jsonEnd = -1;
     const lines = text.split('\n');
+    const quotePrefixes = lines.map(line => /^(?:[ \t]*>[ \t]?)+/.exec(line)?.[0] ?? '');
     const lastContentLine = lines.findLastIndex(line => line.trim() !== '');
     const longestBacktickCloseAfter: number[] = [];
     let longestBacktickClose = 0;
     for (let index = lines.length - 1; index >= 0; index--) {
         longestBacktickCloseAfter[index] = longestBacktickClose;
-        const candidate = lines[index]!.trim();
+        const candidate = lines[index]!.slice(quotePrefixes[index]!.length).trim();
         if (/^`{4,}$/.test(candidate)) longestBacktickClose = Math.max(longestBacktickClose, candidate.length);
     }
 
     return lines
         .flatMap((line, index) => {
             if (index <= jsonEnd) return [];
-            const [, marks = '', rest = ''] = FENCE.exec(line) ?? [];
+            const prefix = quotePrefixes[index]!;
+            const quoteDepth = prefix.match(/>/g)?.length ?? 0;
+            const [, marks = '', rest = ''] = FENCE.exec(line.slice(prefix.length)) ?? [];
             // A backtick fence has no backtick in its info, or the line is a code span (```code```).
             const isFence = marks !== '' && !(marks[0] === '`' && rest.includes('`'));
 
+            if (fence && quoteDepth < fence.quoteDepth) fence = undefined;
             if (fence) {
-                if (isFence && marks[0] === fence[0] && marks.length >= fence.length && rest.trim() === '')
+                if (
+                    quoteDepth === fence.quoteDepth &&
+                    isFence &&
+                    marks[0] === fence.marks[0] &&
+                    marks.length >= fence.marks.length &&
+                    rest.trim() === ''
+                )
                     fence = undefined;
 
                 return line;
             }
 
             const trailingBackticks = marks.startsWith('`') && index === lastContentLine;
-            if (isFence && trailingBackticks && marks === '```' && rest.trim()) {
+            if (isFence && trailingBackticks && marks === '```' && rest.trim() && !prefix) {
                 // With no body, the Markdown parser would hide the whole line as fence metadata.
                 return `\`\`\`\n${rest}\n\`\`\``;
             }
@@ -130,7 +140,7 @@ export function personMarkdown(text: string, lookups: Lookups = {}): string {
             const unmatchedLongFence =
                 marks.startsWith('`') && marks.length > 3 && marks.length > longestBacktickCloseAfter[index]!;
             if (isFence && !trailingBackticks && !unmatchedLongFence) {
-                fence = marks;
+                fence = { marks, quoteDepth };
 
                 return line;
             }

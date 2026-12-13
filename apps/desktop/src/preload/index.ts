@@ -41,6 +41,7 @@ const remote: RemoteBridge = {
     install: (id, operationId) => ipcRenderer.invoke(REMOTE_CHANNELS.install, id, operationId),
     checkUpdate: id => ipcRenderer.invoke(REMOTE_CHANNELS.checkUpdate, id),
     update: (id, operationId) => ipcRenderer.invoke(REMOTE_CHANNELS.update, id, operationId),
+    uninstall: (id, purge) => ipcRenderer.invoke(REMOTE_CHANNELS.uninstall, id, purge),
     checkInstall: id => ipcRenderer.invoke(REMOTE_CHANNELS.checkInstall, id),
     onChange: listener => {
         const handler = (_event: unknown, value: unknown) => {

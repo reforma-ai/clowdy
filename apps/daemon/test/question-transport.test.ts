@@ -83,3 +83,52 @@ test('ask_user strips trailing "(Recommended)" text from labels and marks recomm
         ],
     });
 });
+
+test('ask_user preserves optional question label and rejects blank or multiline labels', async () => {
+    let captured: unknown;
+    const tool = askUserTool(
+        {
+            directQuestionDefault: true,
+            pauseQuestion: (_runId: string, payload: unknown) => {
+                captured = payload;
+            },
+        } as unknown as ToolDeps,
+        { id: 'run' } as Run
+    );
+    await tool
+        .execute(
+            {
+                questions: [
+                    { id: 'five', label: ' Q5 ', prompt: 'Fifth question', options: [{ id: 'a', label: 'A' }] },
+                    { id: 'branch', label: 'Q3c', prompt: 'Branch question', options: [{ id: 'b', label: 'B' }] },
+                    { id: 'default', prompt: 'Default label', options: [{ id: 'c', label: 'C' }] },
+                ],
+            },
+            AbortSignal.abort(),
+            true
+        )
+        .catch(() => undefined);
+
+    expect(captured).toMatchObject({
+        questions: [
+            { id: 'five', label: 'Q5', prompt: 'Fifth question' },
+            { id: 'branch', label: 'Q3c', prompt: 'Branch question' },
+            { id: 'default', prompt: 'Default label' },
+        ],
+    });
+    expect((captured as { questions: { label?: string }[] }).questions[2]?.label).toBeUndefined();
+
+    for (const invalidLabel of ['   ', 'Q1\nQ2']) {
+        await expect(
+            tool.execute(
+                {
+                    questions: [
+                        { id: 'bad', label: invalidLabel, prompt: 'Bad label', options: [{ id: 'a', label: 'A' }] },
+                    ],
+                },
+                AbortSignal.abort(),
+                true
+            )
+        ).rejects.toThrow('Invalid input for ask_user');
+    }
+});

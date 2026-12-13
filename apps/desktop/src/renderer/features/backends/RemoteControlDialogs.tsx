@@ -7,23 +7,28 @@ import { DialogLayout, openFormDialog } from '@clowdy/components/modals';
 import { Text } from '@clowdy/components/Text';
 import { toast } from '@clowdy/components/Toast';
 import { ToggleButtonGroup, ToggleButtonGroupItem } from '@clowdy/components/ToggleButtonGroup';
-import { Laptop, Mobile, Refresh } from '@clowdy/icons/14';
+import { GITHUB_URL } from '@clowdy/constants';
+import { ChevronDown, Laptop, Mobile, Refresh, Terminal } from '@clowdy/icons/14';
 import { observer } from 'mobx-react-lite';
 import { type FormEvent, type ReactNode, useEffect, useId, useRef, useState } from 'react';
 
 import { CLOUD_BACKEND_CONNECTION_ID } from '../../../shared/backends';
 import { useNow } from '../../shared/useNow';
+import { CopyField } from '../remote/CopyField';
 import { reasonOf } from '../remote/remoteActions';
 import { thisComputerInSentence, thisComputerName } from '../remote/remoteView';
-import { createControllerPairing, enableRemoteControl, redeemControllerPairing } from './backendActions';
-import { expiryLabel, isConnected, localPlatform } from './backendsView';
+import { createControllerPairing, createPairing, enableRemoteControl, redeemControllerPairing } from './backendActions';
+import { expiryLabel, isConnected, localPlatform, pairCommand } from './backendsView';
 import { CloudSignInHero } from './CloudSignInHero';
 import styles from './RemoteControlDialogs.module.css';
 import { useSignInPending } from './useSignInPending';
 
-import type { BackendControllerPairing, BackendMachineView } from '@clowdy/protocol';
+import type { BackendControllerPairing, BackendMachineView, BackendPairing } from '@clowdy/protocol';
 import type { BackendConnection } from '../../../shared/backends';
 import type { Backends } from './backendsStore';
+
+const LINUX_INSTALL_COMMAND = `v=$(curl -fsSL ${GITHUB_URL}/releases/download/ota/manifest.json | sed -n 's/.*\\\\"version\\\\":\\([0-9]*\\),\\\\"minShell\\\\".*/\\1/p') && arch=$(case $(uname -m) in aarch64|arm64) echo arm64;; *) echo x64;; esac) && d=$(mktemp -d) && curl -fsSL "${GITHUB_URL}/releases/download/server-$v/clowdy-server-$v-linux-$arch.tar.gz" | tar -xz -C "$d" && "$d"/clowdy-server-*/install.sh && rm -rf "$d"`;
+const LINUX_REMOTE_COMMAND = '~/.local/bin/clowdy-server remote';
 
 type Step = 'signin' | 'code';
 
@@ -115,7 +120,7 @@ export interface RemoteControlDialogProps {
 export function openRemoteControlDialog(props: RemoteControlDialogProps): void {
     openFormDialog({
         width: 440,
-        ariaLabel: props.initialPairing ? 'Approve on your device' : 'Sign in to Clowdy Cloud',
+        ariaLabel: props.initialPairing ? 'Pair a device' : 'Sign in to Clowdy Cloud',
         component: <RemoteControlFlow {...props} />,
     });
 }
@@ -167,7 +172,7 @@ const RemoteControlFlow = observer(function RemoteControlFlow({ store, initialPa
     return (
         <DialogLayout
             className={styles.form}
-            title="Approve on your device"
+            title="Pair a device"
             description={`Enter this code on another device to control ${computerPhrase} remotely`}
             actions={
                 <Button color="contrast" fullWidth onPress={() => modal.cancel()}>
@@ -206,14 +211,14 @@ const RemoteControlFlow = observer(function RemoteControlFlow({ store, initialPa
                                 value={pairing.code}
                                 variant="filling"
                                 color="secondary"
-                                size="xs"
+                                size="md"
                                 aria-label="Copy pairing code"
                                 tooltip="Copy code"
                             />
                             <Button
                                 variant="filling"
                                 color="secondary"
-                                size="xs"
+                                size="md"
                                 iconOnly
                                 aria-label="Generate new pairing code"
                                 tooltip="New code"
@@ -225,7 +230,7 @@ const RemoteControlFlow = observer(function RemoteControlFlow({ store, initialPa
                         </div>
                     </div>
                     <Text variant="sm" color="secondary" role="status">
-                        {`${expiryLabel(pairing.expiresAt, now)}. Enter this code on your other computer to connect.`}
+                        {expiryLabel(pairing.expiresAt, now)}
                     </Text>
                 </>
             ) : (
@@ -261,10 +266,139 @@ export function openConnectMachineDialog(props: ConnectMachineDialogProps): void
     const signedIn = Boolean(cloud && isConnected(cloud));
 
     openFormDialog({
-        width: 460,
+        width: 480,
         ariaLabel: signedIn ? 'Connect to another machine' : 'Sign in to Clowdy Cloud',
         component: <ConnectMachineFlow {...props} />,
     });
+}
+
+function PairingCodeGuide({ store, cloud }: { store: Backends; cloud: BackendConnection }) {
+    const [open, setOpen] = useState(false);
+    const [osTab, setOsTab] = useState<'desktop' | 'linux'>('desktop');
+    const [directPairing, setDirectPairing] = useState<BackendPairing>();
+    const [creatingDirect, setCreatingDirect] = useState(false);
+    const [directFailure, setDirectFailure] = useState('');
+    const now = useNow(15_000);
+
+    const generateDirect = async () => {
+        if (creatingDirect) return;
+        setCreatingDirect(true);
+        setDirectFailure('');
+        try {
+            setDirectPairing(await createPairing(store, cloud));
+        } catch (error) {
+            setDirectFailure(reasonOf(error));
+        } finally {
+            setCreatingDirect(false);
+        }
+    };
+
+    return (
+        <div className={styles.guideSection}>
+            <Button
+                variant="ghost"
+                size="sm"
+                className={styles.guideToggle}
+                aria-expanded={open}
+                onPress={() => setOpen(value => !value)}
+            >
+                Where do I get this code?
+                <ChevronDown className={open ? `${styles.chevron} ${styles.chevronOpen}` : styles.chevron} />
+            </Button>
+
+            {open && (
+                <div className={styles.guideCard}>
+                    <ToggleButtonGroup
+                        fullWidth
+                        size="sm"
+                        aria-label="Operating system"
+                        selectedKeys={[osTab]}
+                        onSelectionChange={keys => {
+                            if (keys.has('linux')) setOsTab('linux');
+                            else if (keys.has('desktop')) setOsTab('desktop');
+                        }}
+                    >
+                        <ToggleButtonGroupItem value="desktop">
+                            <Laptop />
+                            macOS / Windows
+                        </ToggleButtonGroupItem>
+                        <ToggleButtonGroupItem value="linux">
+                            <Terminal />
+                            Linux
+                        </ToggleButtonGroupItem>
+                    </ToggleButtonGroup>
+
+                    {osTab === 'desktop' ? (
+                        <ol className={styles.guideSteps}>
+                            <li>
+                                Open Clowdy on that computer and go to <strong>Settings &gt; Machines</strong>
+                            </li>
+                            <li>
+                                Turn on <strong>Remote access</strong> under <strong>This device</strong>
+                            </li>
+                            <li>
+                                Click <strong>Get pairing code</strong> to show the 8-character code
+                            </li>
+                        </ol>
+                    ) : (
+                        <>
+                            <div className={styles.guideBlock}>
+                                <Text variant="sm" weight="medium">
+                                    1. Install and start the autostarting server
+                                </Text>
+                                <CopyField label="Install Clowdy server" value={LINUX_INSTALL_COMMAND} />
+                            </div>
+
+                            <div className={styles.guideBlock}>
+                                <Text variant="sm" weight="medium">
+                                    2. Sign in and print a pairing code
+                                </Text>
+                                <CopyField label="Remote setup command" value={LINUX_REMOTE_COMMAND} />
+                                <Text variant="sm" color="secondary">
+                                    Prints a browser sign-in link with a verification code, pairs this machine, and
+                                    outputs an 8-character code to enter above
+                                </Text>
+                            </div>
+
+                            <div className={styles.guideDivider} />
+
+                            <div className={styles.guideBlock}>
+                                <Button
+                                    variant="bordered"
+                                    color="secondary"
+                                    size="sm"
+                                    isPending={creatingDirect}
+                                    onPress={() => void generateDirect()}
+                                >
+                                    {directPairing
+                                        ? 'Generate new direct pairing command'
+                                        : 'Or connect directly without a code'}
+                                </Button>
+                                {directPairing && (
+                                    <>
+                                        <CopyField
+                                            label="Direct pair command"
+                                            value={`~/.local/bin/${pairCommand(cloud.url, directPairing.code, {
+                                                pinnedCa: cloud.ca !== null,
+                                            })}`}
+                                        />
+                                        <Text variant="sm" color="secondary" role="status">
+                                            {`${expiryLabel(directPairing.expiresAt, now)}. Run this on Linux instead of step 2 to connect directly.`}
+                                        </Text>
+                                    </>
+                                )}
+                                {directFailure && (
+                                    <Text variant="sm" color="danger" role="alert">
+                                        {directFailure}
+                                    </Text>
+                                )}
+                            </div>
+                        </>
+                    )}
+                </div>
+            )}
+        </div>
+    );
 }
 
 const ConnectMachineFlow = observer(function ConnectMachineFlow({ store, onConnected }: ConnectMachineDialogProps) {
@@ -362,6 +496,7 @@ const ConnectMachineFlow = observer(function ConnectMachineFlow({ store, onConne
                         {failure}
                     </Text>
                 )}
+                {cloud && isConnected(cloud) && <PairingCodeGuide store={store} cloud={cloud} />}
             </form>
         </DialogLayout>
     );

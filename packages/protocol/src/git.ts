@@ -754,6 +754,10 @@ export type GitBranchMergeRequest =
           action: 'merge';
           /** Continue sync in the daemon even if the desktop disconnects. */
           autoSync?: boolean;
+          /** Re-read latest branch tips and merge automatically if still clean. */
+          recheck?: boolean;
+          /** Update the checked-out source branch from the target when behind before merging into it. */
+          autoUpdateSource?: boolean;
           sourceCommit: string;
           targetCommit: string;
           expectedMode?: GitBranchMergePreview['mode'];

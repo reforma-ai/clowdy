@@ -374,7 +374,11 @@ describe('browser activity in chat', () => {
             expect(bare.tabIndex).toBe(-1);
             await act(async () => title.click());
             expect(command).toHaveBeenCalledTimes(1);
-            expect(command).toHaveBeenLastCalledWith({ type: 'new', url: 'http://localhost:3000/dashboard' });
+            expect(command).toHaveBeenLastCalledWith({
+                type: 'revealOrOpen',
+                space: 'project-1',
+                url: 'http://localhost:3000/dashboard',
+            });
             expect(store.ui.forProject('project-1').sidePanelTab).toBe('browser');
             await act(async () => arrow.click());
             expect(command).toHaveBeenCalledTimes(2);

@@ -149,6 +149,10 @@ export function parseEnvironmentInput(
 
     const id = raw.id === undefined ? undefined : parseRemoteId(raw.id);
 
+    if (raw.autoConnect !== undefined && typeof raw.autoConnect !== 'boolean') {
+        throw new RemoteInputError('Invalid auto-connect setting');
+    }
+
     return {
         ...(id !== undefined && { id }),
         name,
@@ -160,6 +164,7 @@ export function parseEnvironmentInput(
         ...(port !== undefined && { port }),
         ...(identityFile !== undefined && { identityFile }),
         ...(dataDir !== undefined && { dataDir }),
+        ...(!direct && raw.autoConnect === false && { autoConnect: false }),
     };
 }
 

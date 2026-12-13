@@ -159,8 +159,14 @@ export interface BackendServiceDeps {
     openBrowser?: (url: string) => Promise<void>;
     /** Pauses between sign-in polls; tests make it immediate. */
     wait?: (ms: number, signal: AbortSignal) => Promise<void>;
+    /** Delay before rechecking an unreachable non-SSH backend (default 60s). */
+    reconnectIntervalMs?: number;
     log?: (message: string) => void;
 }
+
+/** Longest a credential change waits for a workspace's backend session to close. */
+const WORKSPACE_STOP_WAIT_MS = 3000;
+const RECONNECT_INTERVAL_MS = 60_000;
 
 interface SignInAttempt {
     flow: DesktopSignIn;
@@ -168,9 +174,6 @@ interface SignInAttempt {
     connectionId?: string;
     finished: Promise<BackendConnection>;
 }
-
-/** Longest a credential change waits for a workspace's backend session to close. */
-const WORKSPACE_STOP_WAIT_MS = 3000;
 
 /** Main-only lifecycle handle. It isolates adapters, but grants no additional workspace authority or scope. */
 export interface WorkspaceContext {
@@ -213,8 +216,10 @@ export class BackendService implements BackendsBridge {
     readonly #entries = new Map<string, Entry>();
     readonly #tokens = new Map<string, string>();
     readonly #checks = new Map<string, Promise<void>>();
+    readonly #retryTimers = new Map<string, ReturnType<typeof setTimeout>>();
     readonly #openBrowser: NonNullable<BackendServiceDeps['openBrowser']>;
     readonly #wait: BackendServiceDeps['wait'];
+    readonly #reconnectIntervalMs: number;
     #signIn: SignInAttempt | undefined;
     /** What the page may show of the waiting sign-in: its code, never its poll secret or state. */
     #pending: BackendSignInPending | null = null;
@@ -245,6 +250,7 @@ export class BackendService implements BackendsBridge {
         call = (target, request) => pool.call(target, request),
         openBrowser = () => Promise.reject(new Error("Couldn't open the browser")),
         wait,
+        reconnectIntervalMs = RECONNECT_INTERVAL_MS,
         log = () => undefined,
     }: BackendServiceDeps) {
         this.#tunnels = tunnels;
@@ -272,6 +278,7 @@ export class BackendService implements BackendsBridge {
         this.#daemon = daemon;
         this.#openBrowser = openBrowser;
         this.#wait = wait;
+        this.#reconnectIntervalMs = reconnectIntervalMs;
         this.#log = log;
     }
 
@@ -340,6 +347,8 @@ export class BackendService implements BackendsBridge {
 
     dispose(): void {
         this.#closed = true;
+        for (const timer of this.#retryTimers.values()) clearTimeout(timer);
+        this.#retryTimers.clear();
         for (const id of new Set(this.#workspaceOwners.values())) void this.stopWorkspace(id);
         this.#revision++;
         this.#abort.abort();
@@ -718,16 +727,19 @@ export class BackendService implements BackendsBridge {
     }
 
     #workspaceMutation<T>(id: string | undefined, operation: () => Promise<T>): Promise<T> {
-        if (!id) return operation();
+        if (!id) return this.#exclusive(operation);
         this.#invalidateWorkspace(id);
         this.#workspaceMutations.set(id, (this.#workspaceMutations.get(id) ?? 0) + 1);
-        return this.#stopWorkspaceBounded(id)
-            .then(operation)
-            .finally(() => {
-                const remaining = this.#workspaceMutations.get(id)! - 1;
-                if (remaining) this.#workspaceMutations.set(id, remaining);
-                else this.#workspaceMutations.delete(id);
-            });
+        const stopping = this.#stopWorkspaceBounded(id);
+        // Reserve the credential queue now so a later request cannot pass a pending edit, removal, or sign-out.
+        return this.#exclusive(async () => {
+            await stopping;
+            return operation();
+        }).finally(() => {
+            const remaining = this.#workspaceMutations.get(id)! - 1;
+            if (remaining) this.#workspaceMutations.set(id, remaining);
+            else this.#workspaceMutations.delete(id);
+        });
     }
 
     list(): Promise<BackendConnection[]> {
@@ -741,12 +753,10 @@ export class BackendService implements BackendsBridge {
     }
 
     async addRemote(input: BackendRemoteInput): Promise<BackendConnection> {
-        return this.#workspaceMutation(input?.id, async () => {
-            return this.#exclusive(() => {
-                this.#revision++;
-                void this.#signIn?.flow.cancel();
-                return this.#addRemote(input);
-            });
+        return this.#workspaceMutation(input?.id, () => {
+            this.#revision++;
+            void this.#signIn?.flow.cancel();
+            return this.#addRemote(input);
         });
     }
 
@@ -914,12 +924,10 @@ export class BackendService implements BackendsBridge {
     }
 
     async remove(id: string): Promise<void> {
-        return this.#workspaceMutation(id, async () => {
-            return this.#exclusive(() => {
-                this.#revision++;
-                void this.#signIn?.flow.cancel();
-                return this.#remove(id);
-            });
+        return this.#workspaceMutation(id, () => {
+            this.#revision++;
+            void this.#signIn?.flow.cancel();
+            return this.#remove(id);
         });
     }
 
@@ -1212,52 +1220,48 @@ export class BackendService implements BackendsBridge {
             if (id === LOCAL_BACKEND_CONNECTION_ID)
                 throw new BackendInputError('The backend of this computer needs no sign-in');
 
-            this.#remote(id);
-
+            const stored = this.#remote(id);
             if (this.#signIn?.connectionId === id) void this.#signIn.flow.cancel();
 
-            return this.#exclusive(async () => {
-                this.#revision++;
-                const stored = this.#remote(id);
-                let token = this.#tokens.get(id);
+            this.#revision++;
+            let token = this.#tokens.get(id);
 
-                if (!token) {
-                    try {
-                        token = await this.#secrets.get(id);
-                    } catch {
-                        // A credential this computer can no longer unlock cannot be sent to revoke it: only forget it here.
-                        this.#log(
-                            'Signing out forgets a credential that could not be unlocked; it stays valid until it expires'
-                        );
-                    }
+            if (!token) {
+                try {
+                    token = await this.#secrets.get(id);
+                } catch {
+                    // A credential this computer can no longer unlock cannot be sent to revoke it: only forget it here.
+                    this.#log(
+                        'Signing out forgets a credential that could not be unlocked; it stays valid until it expires'
+                    );
                 }
+            }
 
-                if (token) {
-                    const resolved = await this.#target(id);
-                    if ('failure' in resolved) throw new BackendInputError('Cannot verify the backend for sign-out');
-                    const outcome = await revokeOwnCredential(this.#call, resolved.target);
+            if (token) {
+                const resolved = await this.#target(id);
+                if ('failure' in resolved) throw new BackendInputError('Cannot verify the backend for sign-out');
+                const outcome = await revokeOwnCredential(this.#call, resolved.target);
 
-                    // Offline or refused: keep the credential, so Sign out can be tried again when the backend answers.
-                    if (outcome === 'failed') {
-                        throw new BackendInputError("Couldn't sign out on the backend. Try again when it answers");
-                    }
+                // Offline or refused: keep the credential, so Sign out can be tried again when the backend answers.
+                if (outcome === 'failed') {
+                    throw new BackendInputError("Couldn't sign out on the backend. Try again when it answers");
                 }
+            }
 
-                await this.#secrets.remove(id);
-                this.#tokens.delete(id);
-                this.#disconnect(id);
-                if (id === CLOUD_BACKEND_CONNECTION_ID && this.#cloud) {
-                    await this.#store.remove(id);
-                    this.#entries.delete(id);
-                    this.#emit();
-
-                    return this.#cloudConnection();
-                }
-                this.#entries.set(id, { ...this.#entry(id), status: 'signedOut', detail: SIGNED_OUT_DETAIL });
+            await this.#secrets.remove(id);
+            this.#tokens.delete(id);
+            this.#disconnect(id);
+            if (id === CLOUD_BACKEND_CONNECTION_ID && this.#cloud) {
+                await this.#store.remove(id);
+                this.#entries.delete(id);
                 this.#emit();
 
-                return this.#connection(stored);
-            });
+                return this.#cloudConnection();
+            }
+            this.#entries.set(id, { ...this.#entry(id), status: 'signedOut', detail: SIGNED_OUT_DETAIL });
+            this.#emit();
+
+            return this.#connection(stored);
         });
     }
 
@@ -1599,6 +1603,60 @@ export class BackendService implements BackendsBridge {
                 this.#log(`A change listener failed: ${error instanceof Error ? error.message : String(error)}`);
             }
         }
+        this.#syncRetryTimers();
+    }
+
+    #clearRetryTimer(id: string): void {
+        const timer = this.#retryTimers.get(id);
+        if (!timer) return;
+        clearTimeout(timer);
+        this.#retryTimers.delete(id);
+    }
+
+    #syncRetryTimer(id: string): void {
+        if (this.#closed || this.#blocked.has(id)) {
+            this.#clearRetryTimer(id);
+            return;
+        }
+        if (id === LOCAL_BACKEND_CONNECTION_ID) {
+            if (this.#local.status !== 'unreachable') {
+                this.#clearRetryTimer(id);
+                return;
+            }
+        } else {
+            const stored = id === CLOUD_BACKEND_CONNECTION_ID ? this.#cloudStored() : this.#store.get(id);
+            const entry = this.#entry(id);
+            if (!stored || stored.ssh || entry.status !== 'unreachable') {
+                this.#clearRetryTimer(id);
+                return;
+            }
+        }
+        if (this.#retryTimers.has(id)) return;
+        const timer = setTimeout(() => {
+            this.#retryTimers.delete(id);
+            if (this.#closed) return;
+            const stillUnreachable =
+                id === LOCAL_BACKEND_CONNECTION_ID
+                    ? this.#local.status === 'unreachable'
+                    : this.#entry(id).status === 'unreachable';
+            if (!stillUnreachable) return;
+            const task =
+                id === LOCAL_BACKEND_CONNECTION_ID
+                    ? this.#concurrent(() => this.#runLocal())
+                    : this.#concurrent(() => this.#check(id));
+            void task.catch(() => undefined);
+        }, this.#reconnectIntervalMs);
+        timer.unref();
+        this.#retryTimers.set(id, timer);
+    }
+
+    #syncRetryTimers(): void {
+        const ids = new Set<string>([
+            LOCAL_BACKEND_CONNECTION_ID,
+            ...this.#entries.keys(),
+            ...this.#retryTimers.keys(),
+        ]);
+        for (const id of ids) this.#syncRetryTimer(id);
     }
 
     #set(id: string, next: { status: BackendConnectionStatus; detail?: string }): void {
@@ -1874,6 +1932,7 @@ export class BackendService implements BackendsBridge {
             .finally(() => {
                 this.#localRun = undefined;
                 this.#emit();
+                this.#syncRetryTimer(LOCAL_BACKEND_CONNECTION_ID);
             });
 
         return this.#localRun;
@@ -1883,7 +1942,10 @@ export class BackendService implements BackendsBridge {
         let running = this.#checks.get(id);
 
         if (!running) {
-            running = this.#checkNow(id).finally(() => this.#checks.delete(id));
+            running = this.#checkNow(id).finally(() => {
+                this.#checks.delete(id);
+                this.#syncRetryTimer(id);
+            });
             this.#checks.set(id, running);
         }
 

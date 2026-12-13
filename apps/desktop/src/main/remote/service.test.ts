@@ -884,3 +884,114 @@ test('pairs connected SSH environments into the local backend and revokes remove
     await service.remove(env.id);
     expect(onMachineRemoved).toHaveBeenCalledWith('m_build');
 });
+
+test('supports local dev package builds without a publicKey for install and update', async () => {
+    const scripts: Record<string, Script> = {
+        build: { outcome: 'no-daemon' },
+    };
+    const commands: string[] = [];
+    const buildLocalPackage = vi.fn(async () => Buffer.from('dev-tarball'));
+    const { service, known } = await setup(
+        scripts,
+        {
+            ...runner,
+            run: async (_program, args) => {
+                if (args.includes('-G'))
+                    return { code: 0, signal: null, stdout: 'hostname build\nport 22\n', stderr: '' };
+                const cmd = args.at(-1)!;
+                commands.push(cmd);
+                return {
+                    code: 0,
+                    signal: null,
+                    stdout: cmd.includes('readlink') ? 'x64 41' : 'x64',
+                    stderr: '',
+                };
+            },
+        },
+        0
+    );
+    service.setPackageSource({
+        repo: 'example/repo',
+        shellVersion: '1.0.0',
+        bundleVersion: 42,
+        protocol: 1,
+        publicKey: '',
+        fetch: async () => new Response('unexpected'),
+        buildLocalPackage,
+    });
+    const env = await service.save({ host: 'build' });
+    await known.add('build', shownKey, env.id);
+    await service.connect(env.id);
+
+    scripts.build = { outcome: 'connected', port: 51000 };
+    await service.install(env.id);
+    expect(buildLocalPackage).toHaveBeenCalledWith('x64', expect.any(AbortSignal));
+    expect(service.state().statuses[env.id]?.state).toBe('connected');
+
+    await expect(service.checkUpdate(env.id)).resolves.toEqual({ version: 41, available: true });
+    await service.update(env.id);
+    expect(buildLocalPackage).toHaveBeenCalledTimes(2);
+    expect(commands.some(cmd => cmd.includes('--update-only'))).toBe(true);
+});
+
+test('uninstalls the server over SSH, clears local pairing, and leaves the host saved as no-daemon', async () => {
+    const scripts: Record<string, Script> = {
+        build: { outcome: 'connected', port: 51000, relayPort: 45100, reverseLocalPort: 5500 },
+    };
+    const commands: string[] = [];
+    const onMachineRemoved = vi.fn(async () => undefined);
+    const { service, known } = await setup(
+        scripts,
+        {
+            ...runner,
+            run: async (_program, args) => {
+                if (args.includes('-G'))
+                    return { code: 0, signal: null, stdout: 'hostname build\nport 22\n', stderr: '' };
+                commands.push(args.at(-1)!);
+                return { code: 0, signal: null, stdout: '', stderr: '' };
+            },
+        },
+        undefined,
+        {
+            reverseTarget: () => 5500,
+            pairDaemon: async () => ({ machineId: 'm_build' }),
+            onMachineRemoved,
+        }
+    );
+    const env = await service.save({ host: 'build' });
+    await known.add('build', shownKey, env.id);
+    await service.connect(env.id);
+    await vi.waitFor(() => expect(service.state().statuses[env.id]?.state).toBe('connected'));
+
+    scripts.build = { outcome: 'no-daemon' };
+    await service.uninstall(env.id, true);
+
+    expect(commands.some(cmd => cmd.includes('uninstall --yes --purge'))).toBe(true);
+    expect(onMachineRemoved).toHaveBeenCalledWith('m_build');
+    expect(service.state().environments).toHaveLength(1);
+    expect(service.state().statuses[env.id]).toMatchObject({ state: 'failed', failure: 'no-daemon' });
+});
+
+test('connectAuto connects active SSH hosts on startup, skips explicitly disconnected ones, and re-enables on Connect', async () => {
+    const scripts: Record<string, Script> = {
+        alpha: { outcome: 'connected', port: 51000 },
+        beta: { outcome: 'connected', port: 51001 },
+    };
+    const { service, store } = await setup(scripts);
+    const alpha = await service.save({ host: 'alpha' });
+    const beta = await service.save({ host: 'beta' });
+    await service.disconnect(beta.id);
+    expect(store.get(beta.id)?.autoConnect).toBe(false);
+
+    // Editing a disconnected host from the dialog omits autoConnect and must preserve autoConnect: false.
+    await service.save({ id: beta.id, host: 'beta', name: 'Beta renamed' });
+    expect(store.get(beta.id)?.autoConnect).toBe(false);
+
+    await service.connectAuto();
+    expect(service.state().statuses[alpha.id]?.state).toBe('connected');
+    expect(service.state().statuses[beta.id]).toBeUndefined();
+
+    await service.connect(beta.id);
+    expect(store.get(beta.id)?.autoConnect).toBeUndefined();
+    expect(service.state().statuses[beta.id]?.state).toBe('connected');
+});

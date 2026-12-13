@@ -28,28 +28,28 @@ export function EnvironmentNotice({ environment, status, isBusy, onTrust, onCanc
         case 'needs-trust':
             return (
                 <div className={styles.notice} data-notice="needs-trust">
+                    <div className={styles.fieldGroup}>
+                        <Text variant="xs" weight="medium" color="secondary">
+                            {`Server fingerprint (${status.keyType})`}
+                        </Text>
+                        <CopyField label="Fingerprint" value={status.fingerprint} />
+                    </div>
+                    <div className={styles.fieldGroup}>
+                        <Text variant="xs" color="secondary">
+                            To verify on the server, run this command
+                        </Text>
+                        <CopyField label="Command" value={fingerprintCommand(status.keyType)} />
+                    </div>
                     <Alert color="warning">
                         <AlertIcon>
                             <AttentionCircle />
                         </AlertIcon>
-                        <AlertTitle>Trust this server?</AlertTitle>
+                        <AlertTitle>{`Trust ${environment.host}?`}</AlertTitle>
                         <AlertDescription>
-                            This is the first time Clowdy connects to {environment.host}. Compare the fingerprint below
-                            with the one the server shows, and trust it only if they match. Clowdy remembers the key,
-                            and refuses to connect if it ever changes.
+                            Compare the fingerprint with your server before trusting it; future connections fail if the
+                            key changes
                         </AlertDescription>
                     </Alert>
-                    <dl className={styles.facts}>
-                        <dt>Host</dt>
-                        <dd>{environment.host}</dd>
-                        <dt>Key type</dt>
-                        <dd>{status.keyType}</dd>
-                    </dl>
-                    <CopyField label="Fingerprint" value={status.fingerprint} />
-                    <Text variant="sm" color="secondary">
-                        To see the server&apos;s own fingerprint, run this on the server
-                    </Text>
-                    <CopyField label="Command" value={fingerprintCommand(status.keyType)} />
                     <div className={styles.buttons}>
                         <Button
                             variant="filled"
@@ -60,7 +60,7 @@ export function EnvironmentNotice({ environment, status, isBusy, onTrust, onCanc
                         >
                             Trust and connect
                         </Button>
-                        <Button variant="filling" color="secondary" size="sm" isDisabled={isBusy} onPress={onCancel}>
+                        <Button variant="bordered" color="secondary" size="sm" isDisabled={isBusy} onPress={onCancel}>
                             Cancel
                         </Button>
                     </div>
