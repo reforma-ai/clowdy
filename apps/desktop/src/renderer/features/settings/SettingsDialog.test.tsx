@@ -76,7 +76,7 @@ describe('the Settings window', () => {
             'Spaces',
             'Worktrees',
             'Clowdy Cloud',
-            'Machines',
+            'Connections',
             'Providers',
             'Delegation',
             'Skills',

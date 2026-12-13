@@ -89,7 +89,7 @@ export const IPC_CHANNELS = {
     computerInfo: 'desktop:computer-info',
 } as const;
 
-/** Local hardware and OS specs shown in Settings > Machines. */
+/** Local hardware and OS specs shown in Settings > Connections. */
 export interface ComputerInfo {
     model?: string;
     chip?: string;

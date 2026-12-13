@@ -89,7 +89,7 @@ function machineSubtitle(
 }
 
 /**
- * Settings > Machines: shows this computer, lets you attach other devices to control it through Clowdy Cloud,
+ * Settings > Connections: shows this computer, lets you attach other devices to control it through Clowdy Cloud,
  * and lists every approved device that can control it.
  */
 export const MachinesPage = observer(function MachinesPage() {
