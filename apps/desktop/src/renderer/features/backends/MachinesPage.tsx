@@ -8,7 +8,6 @@ import { Switch } from '@clowdy/components/Switch';
 import { Text } from '@clowdy/components/Text';
 import { toast } from '@clowdy/components/Toast';
 import * as m from '@clowdy/i18n/messages';
-import { ChevronDown } from '@clowdy/icons/8';
 import { Desktop, Laptop, LinkChain, More, Mug, Plug, Plus, Refresh, TerminalSquare } from '@clowdy/icons/14';
 import { OsLinux, OsWindows } from '@clowdy/icons/assets';
 import { Apple } from '@clowdy/icons/logo';
@@ -19,7 +18,6 @@ import { CLOUD_BACKEND_CONNECTION_ID } from '../../../shared/backends';
 import { enrolledDaemonId } from '../../../shared/daemons';
 import { openAddProject } from '../../shell/projectDialogs';
 import { useOptionalRootStore } from '../../stores';
-import { openEnvironmentDialog } from '../remote/EnvironmentDialog';
 import { reasonOf } from '../remote/remoteActions';
 import { remoteEnvironments } from '../remote/remoteStore';
 import { thisComputerInSentence, thisComputerName } from '../remote/remoteView';
@@ -33,7 +31,7 @@ import {
 } from './backendActions';
 import { backends } from './backendsStore';
 import { isConnected, isThisComputer, localPlatform, machineDescription, platformLabel } from './backendsView';
-import { openConnectMachineDialog, openRemoteControlDialog } from './RemoteControlDialogs';
+import { type ConnectTab, openConnectMachineDialog, openRemoteControlDialog } from './RemoteControlDialogs';
 import { RemoteMachineSshRow } from './RemoteMachineSshRow';
 
 import type { BackendMachineController, BackendMachineView, SleepMode } from '@clowdy/protocol';
@@ -175,9 +173,18 @@ export const MachinesPage = observer(function MachinesPage() {
             remoteMachines.push({ connection, machine: item, teamName });
         }
     }
-    const connectOtherMachine = () => {
+    const sshBridge = remoteEnvironments.bridge;
+    const sshState = remoteEnvironments.state;
+    const sshEnvironments = remoteEnvironments.environments;
+    const hasPairing = Boolean(backends.bridge && cloud);
+    const hasSsh = Boolean(sshBridge);
+    const hasMachines = remoteMachines.length > 0 || sshEnvironments.length > 0;
+
+    const connectOtherMachine = (initialTab?: ConnectTab) => {
         openConnectMachineDialog({
             store: backends,
+            sshBridge,
+            initialTab,
             onConnected: (targetMachine, connection) => {
                 if (targetMachine.online && root?.openEnrolledDaemon) {
                     void root
@@ -293,17 +300,7 @@ export const MachinesPage = observer(function MachinesPage() {
         }
     };
 
-    const hasPairing = Boolean(backends.bridge && cloud);
-    const sshBridge = remoteEnvironments.bridge;
-    const sshState = remoteEnvironments.state;
-    const sshEnvironments = remoteEnvironments.environments;
-    const hasSsh = Boolean(sshBridge);
-    const hasMachines = remoteMachines.length > 0 || sshEnvironments.length > 0;
-
-    const connectSshMachine = () => {
-        if (!sshBridge) return;
-        openEnvironmentDialog({ bridge: sshBridge });
-    };
+    const connectSshMachine = () => connectOtherMachine('ssh');
 
     return (
         <SettingsLayout.Page description={m.desktop_machine_page_description()}>
@@ -469,40 +466,10 @@ export const MachinesPage = observer(function MachinesPage() {
                     description={m.desktop_connections_connect_to_another_computer_or_server_remotely()}
                     action={
                         hasMachines ? (
-                            <div className={styles.remoteSectionAction}>
-                                <MenuTrigger>
-                                    <Button variant="filling" color="secondary" size="sm">
-                                        <Plus size={14} aria-hidden />
-                                        {m.desktop_connections_connect_machine()}
-                                        <ChevronDown aria-hidden />
-                                    </Button>
-                                    <Popover placement="bottom end" width={200}>
-                                        <Menu
-                                            aria-label={m.desktop_connections_connect_machine()}
-                                            size="md"
-                                            onAction={key => {
-                                                if (key === 'pairing') connectOtherMachine();
-                                                else if (key === 'ssh') connectSshMachine();
-                                            }}
-                                        >
-                                            {hasPairing && (
-                                                <MenuItem
-                                                    id="pairing"
-                                                    text={m.desktop_connections_pairing_code()}
-                                                    icon={<LinkChain />}
-                                                />
-                                            )}
-                                            {hasSsh && (
-                                                <MenuItem
-                                                    id="ssh"
-                                                    text={m.desktop_connections_ssh_connection()}
-                                                    icon={<TerminalSquare />}
-                                                />
-                                            )}
-                                        </Menu>
-                                    </Popover>
-                                </MenuTrigger>
-                            </div>
+                            <Button variant="filling" color="secondary" size="sm" onPress={() => connectOtherMachine()}>
+                                <Plus size={14} aria-hidden />
+                                {m.desktop_connections_connect_machine()}
+                            </Button>
                         ) : undefined
                     }
                 >
@@ -532,7 +499,7 @@ export const MachinesPage = observer(function MachinesPage() {
                                         aria-label={m.desktop_connections_pairing_code()}
                                         className={styles.connectOptionCard}
                                         contentClassName={styles.connectOptionContent}
-                                        onPress={connectOtherMachine}
+                                        onPress={() => connectOtherMachine('desktop')}
                                     >
                                         <span className={styles.connectOptionIcon} aria-hidden>
                                             <LinkChain size={16} />
@@ -625,7 +592,7 @@ export const MachinesPage = observer(function MachinesPage() {
                                                     variant="bordered"
                                                     color="secondary"
                                                     size="sm"
-                                                    onPress={connectOtherMachine}
+                                                    onPress={() => connectOtherMachine('desktop')}
                                                 >
                                                     {m.desktop_connections_enter_code()}
                                                 </Button>

@@ -473,8 +473,16 @@ describe('Machines page', () => {
 
         await press(buttonNamed(section, 'Connect device'));
         await settle();
-        expect(text(document.body)).toContain('Pairing code');
-        expect(text(document.body)).toContain('SSH connection');
+        expect(document.body.querySelectorAll('[role="menuitem"]')).toHaveLength(0);
+        expect(buttonNamed(document.body, 'Desktop')).not.toBeNull();
+        expect(buttonNamed(document.body, 'Linux server')).not.toBeNull();
+        expect(buttonNamed(document.body, 'SSH')).not.toBeNull();
+
+        await press(buttonNamed(document.body, 'SSH'));
+        await settle();
+        expect(text(document.body)).toContain('Connect directly over SSH');
+        expect(document.body.querySelector('input[aria-label="Host"]')).not.toBeNull();
+        expect(document.body.querySelector('input[aria-label="Identity file"]')).not.toBeNull();
     });
 
     it('shows Keep this Mac awake when remote access is enabled and updates sleepMode', async () => {
