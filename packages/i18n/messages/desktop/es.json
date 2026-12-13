@@ -3780,5 +3780,8 @@
     "desktop_settings_provider_runs_installer": "Descarga y ejecuta el instalador del proveedor: {command}",
     "desktop_settings_provider_update_available_version": "Nueva versión: {version}",
     "desktop_settings_provider_finish_sign_in_terminal": "Termina de iniciar sesión en {name} desde la terminal",
-    "desktop_settings_provider_sign_in_ended": "El inicio de sesión terminó"
+    "desktop_settings_provider_sign_in_ended": "El inicio de sesión terminó",
+    "desktop_connections_server_url": "Dirección del servidor",
+    "desktop_connections_credential_or_ssh": "Credencial de miembro o SSH",
+    "desktop_connections_sign_in_to_v0": "Inicia sesión en {v0}"
 }

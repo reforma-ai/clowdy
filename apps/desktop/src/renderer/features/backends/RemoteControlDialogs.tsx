@@ -48,7 +48,9 @@ function CloudSignInStep({
     onSignedIn: (cloud: BackendConnection) => Promise<void> | void;
 }) {
     const titleId = useModalTitleId();
-    const cloud = store.connectionOf(CLOUD_BACKEND_CONNECTION_ID);
+    const cloud = store.activeRemote;
+    const isCloud = cloud?.id === CLOUD_BACKEND_CONNECTION_ID;
+    const targetId = cloud?.id ?? CLOUD_BACKEND_CONNECTION_ID;
     const [signingIn, setSigningIn] = useState(false);
     const [failure, setFailure] = useState<string | Error>('');
     const waitingRef = useRef(false);
@@ -71,7 +73,7 @@ function CloudSignInStep({
         setFailure('');
 
         try {
-            const result = await bridge.signIn({ connectionId: CLOUD_BACKEND_CONNECTION_ID });
+            const result = await bridge.signIn({ connectionId: targetId });
             waitingRef.current = false;
             if (cancelledRef.current || result.status !== 'connected') return;
             await onSignedIn(result);
@@ -96,14 +98,16 @@ function CloudSignInStep({
     return (
         <CloudSignInHero
             titleId={embedded ? undefined : titleId}
-            title={m.desktop_connections_sign_in_to_clowdy_cloud()}
+            title={
+                isCloud || !cloud
+                    ? m.desktop_connections_sign_in_to_clowdy_cloud()
+                    : m.desktop_connections_sign_in_to_v0({ v0: cloud.name })
+            }
             description={description}
             signingIn={signingIn}
             disabled={!bridge || !cloud}
-            verificationCode={
-                pending?.connectionId === CLOUD_BACKEND_CONNECTION_ID ? pending.verificationCode : undefined
-            }
-            loopback={pending?.connectionId === CLOUD_BACKEND_CONNECTION_ID ? pending.loopback : undefined}
+            verificationCode={pending?.connectionId === targetId ? pending.verificationCode : undefined}
+            loopback={pending?.connectionId === targetId ? pending.loopback : undefined}
             failure={failure ? reasonOf(failure) : ''}
             signInLabel={m.desktop_connections_sign_in_with_browser()}
             onSignIn={() => void startSignIn()}
@@ -135,7 +139,7 @@ export function openRemoteControlDialog(props: RemoteControlDialogProps): void {
 
 const RemoteControlFlow = observer(function RemoteControlFlow({ store, initialPairing }: RemoteControlDialogProps) {
     const { modal } = useModalContext();
-    const cloud = store.connectionOf(CLOUD_BACKEND_CONNECTION_ID);
+    const cloud = store.activeRemote;
 
     const [step, setStep] = useState<Step>(() => (initialPairing ? 'code' : 'signin'));
     const [machineId, setMachineId] = useState<string | undefined>(initialPairing?.machineId);
@@ -298,7 +302,7 @@ const ConnectMachineFlow = observer(function ConnectMachineFlow({
 }: ConnectMachineDialogProps) {
     const { modal } = useModalContext();
     const formId = useId();
-    const cloud = store.connectionOf(CLOUD_BACKEND_CONNECTION_ID);
+    const cloud = store.activeRemote;
     const hasPairing = Boolean(store.bridge && cloud);
     const hasSsh = Boolean(sshBridge);
     const defaultTab: ConnectTab =

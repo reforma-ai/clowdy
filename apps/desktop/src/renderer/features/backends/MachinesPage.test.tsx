@@ -235,7 +235,6 @@ describe('Machines page', () => {
         expect(text(thisMacCard)).not.toContain('Studio Mac');
         expect(text(thisMacCard)).not.toContain('This device');
         expect(container.querySelector('section[aria-label="Clowdy Cloud"]')).not.toBeNull();
-        expect(text(container)).toContain('Connect to a self-hosted server');
     });
 
     it('guides through Clowdy Cloud sign-in straight to pairing code generation when signed out', async () => {

@@ -75,9 +75,9 @@ afterEach(async () => {
     document.body.innerHTML = '';
 });
 
-describe('Clowdy Cloud page', () => {
-    it('hides the local computer connection, places Clowdy Cloud first, and puts custom servers under Self-hosted', async () => {
-        const bridge = mockBackends([LOCAL, TEAM_BACKEND, CLOUD_IN, DOWN]);
+describe('Cloud section', () => {
+    it('shows only one Cloud section and hides local and separate Self-hosted lists', async () => {
+        const bridge = mockBackends([LOCAL, CLOUD_OUT]);
         await draw(bridge);
 
         expect(row('This computer')).toBeNull();
@@ -86,43 +86,67 @@ describe('Clowdy Cloud page', () => {
         const sections = [...container.querySelectorAll<HTMLElement>('section[aria-labelledby]')].map(
             section => section.querySelector('h2')?.textContent
         );
-        expect(sections).toEqual(['Clowdy Cloud', 'Self-hosted']);
-        const selfHostedItems = [...container.querySelectorAll<HTMLElement>('li[aria-label]')].map(item =>
-            item.getAttribute('aria-label')
-        );
-        expect(selfHostedItems).toEqual(['Design team', 'Old server']);
-
-        expect(buttonNamed(row('Old server'), 'Manage server')).toBeUndefined();
-        await press(buttonNamed(row('Clowdy Cloud'), 'Manage account')!);
-        expect(bridge.openAdministration).toHaveBeenCalledWith(CLOUD_IN.id, undefined);
-        await press(buttonNamed(row('Design team'), 'Manage server')!);
-        expect(bridge.openAdministration).toHaveBeenCalledWith(TEAM_BACKEND.id, undefined);
+        expect(sections).toEqual(['Clowdy Cloud']);
+        expect(buttonNamed(container, 'Add server')).toBeUndefined();
+        expect(buttonNamed(container, 'Clowdy Cloud')).toBeDefined();
+        expect(buttonNamed(container, 'Self-hosted')).toBeDefined();
     });
 
-    it('hides the Self-hosted section behind a link when no custom servers are added', async () => {
-        await draw(mockBackends([LOCAL, CLOUD_OUT]));
+    it('lets you switch between Clowdy Cloud and Self-hosted when signed out and sign in inline', async () => {
+        const bridge = mockBackends([LOCAL, CLOUD_OUT]);
+        await draw(bridge);
 
-        expect(text(container)).not.toContain('Self-hosted');
-        expect(buttonNamed(container, 'Add server')).toBeUndefined();
-        const cloudSection = container.querySelector<HTMLElement>('section[aria-labelledby]')!;
-        expect(cloudSection.querySelector('h2')?.textContent).toBe('Clowdy Cloud');
-        expect(buttonNamed(cloudSection, 'Connect to a self-hosted server')).toBeDefined();
+        await press(buttonNamed(container, 'Self-hosted'));
+        await settle();
+
+        expect(text(container)).toContain('Connect to a self-hosted server');
+        await press(buttonNamed(row('Self-hosted'), 'Sign in'));
+        expect(text(container)).toContain('Enter the server address');
+
+        bridge.signIn.mockImplementationOnce(() => new Promise(() => undefined));
+        await type(
+            container.querySelector<HTMLInputElement>('input[aria-label="Server address"]')!,
+            ' https://backend.example:8443/ '
+        );
+        await press(buttonNamed(row('Self-hosted'), 'Sign in'));
+
+        expect(bridge.signIn).toHaveBeenCalledWith({
+            url: 'https://backend.example:8443',
+            name: 'backend.example:8443',
+        });
+
+        act(() =>
+            bridge.sendSignIn({
+                connectionId: null,
+                url: 'https://backend.example:8443',
+                verificationCode: 'SERV-1234',
+                expiresAt: 1,
+            })
+        );
+        expect(text(row('Self-hosted'))).toContain('Type this code in your browser: SERV-1234');
+        await press(buttonNamed(row('Self-hosted'), 'Cancel sign-in'));
+        expect(bridge.cancelSignIn).toHaveBeenCalledOnce();
+    });
+
+    it('shows a connected self-hosted server in place of Clowdy Cloud', async () => {
+        const bridge = mockBackends([LOCAL, CLOUD_OUT, TEAM_BACKEND]);
+        await draw(bridge);
+
+        const sections = [...container.querySelectorAll<HTMLElement>('section[aria-labelledby]')].map(
+            section => section.querySelector('h2')?.textContent
+        );
+        expect(sections).toEqual(['Design team']);
+        expect(text(row('Design team'))).toContain('https://backend.example:8443');
+        expect(text(row('Design team'))).toContain('Connected');
+        await press(buttonNamed(row('Design team'), 'Manage server')!);
+        expect(bridge.openAdministration).toHaveBeenCalledWith(TEAM_BACKEND.id, undefined);
     });
 
     it('says Clowdy Cloud is unavailable where the app has no bridge', async () => {
         await draw(undefined);
 
         expect(text(container)).toContain('Clowdy Cloud is unavailable');
-        expect(buttonNamed(container, 'Connect to a self-hosted server')).toBeUndefined();
         expect(buttonNamed(container, 'Add server')).toBeUndefined();
-    });
-
-    it('lists each self-hosted connection with status in words and address', async () => {
-        await draw(mockBackends([LOCAL, CLOUD_OUT, TEAM_BACKEND, DOWN]));
-
-        expect(text(row('Design team'))).toContain('https://backend.example:8443 as Max');
-        expect(text(row('Old server'))).toContain("Can't reach it");
-        expect(text(row('Old server'))).toContain('The connection timed out');
     });
 
     it('renders a sign-in hero card without Manage account when signed out, and switches to account controls once signed in', async () => {
@@ -135,8 +159,6 @@ describe('Clowdy Cloud page', () => {
         expect(text(row('Clowdy Cloud'))).not.toContain('clowdy.max.reforma.dev');
         expect(buttonNamed(row('Clowdy Cloud'), 'Sign in')).toBeDefined();
         expect(buttonNamed(row('Clowdy Cloud'), 'Manage account')).toBeUndefined();
-        expect(buttonNamed(row('Clowdy Cloud'), 'Rename Clowdy Cloud')).toBeUndefined();
-        expect(buttonNamed(row('Clowdy Cloud'), 'Remove Clowdy Cloud')).toBeUndefined();
 
         act(() => bridge.send([LOCAL, CLOUD_IN]));
         await settle();
@@ -148,7 +170,6 @@ describe('Clowdy Cloud page', () => {
         expect(row('Clowdy Cloud').querySelector('svg')).not.toBeNull();
         expect(buttonNamed(row('Clowdy Cloud'), 'Manage account')).toBeDefined();
         expect(buttonNamed(row('Clowdy Cloud'), 'Sign out')).toBeDefined();
-        expect(buttonNamed(row('Clowdy Cloud'), 'Remove Clowdy Cloud')).toBeUndefined();
     });
 
     it('falls back to Clowdy Cloud title instead of displaying a raw userId when name matches userId', async () => {
@@ -206,10 +227,15 @@ describe('Clowdy Cloud page', () => {
     });
 
     it('offers Retry only when a connection is not up', async () => {
-        await draw(mockBackends([LOCAL, CLOUD_IN, DOWN]));
-
+        const bridge = mockBackends([LOCAL, CLOUD_IN]);
+        await draw(bridge);
         expect(buttonNamed(row('Clowdy Cloud'), 'Retry')).toBeUndefined();
+
+        act(() => bridge.send([LOCAL, DOWN]));
+        await settle();
         expect(buttonNamed(row('Old server'), 'Retry')).toBeDefined();
+        expect(text(row('Old server'))).toContain("Can't reach it");
+        expect(text(row('Old server'))).toContain('The connection timed out');
     });
 
     it('checks a connection again on Retry', async () => {
@@ -231,40 +257,28 @@ describe('Clowdy Cloud page', () => {
         expect(row('Design team')).not.toBeNull();
     });
 
-    it('asks before it forgets a server, and says what stays', async () => {
-        const bridge = mockBackends([LOCAL, TEAM_BACKEND]);
+    it('asks before it forgets an unreachable custom server, and says what stays', async () => {
+        const bridge = mockBackends([LOCAL, DOWN]);
 
         await draw(bridge);
-        await press(buttonNamed(row('Design team'), 'Remove Design team'));
+        await press(buttonNamed(row('Old server'), 'Remove server'));
 
         const options = confirm.mock.calls.at(-1)![0] as OpenConfirmModalOptions;
 
-        expect(options.title).toBe('Remove Design team?');
+        expect(options.title).toBe('Remove Old server?');
         expect(options.message).toContain('Its data stays on the server');
         expect(bridge.remove).not.toHaveBeenCalled();
 
         await options.onConfirm();
 
-        expect(bridge.remove).toHaveBeenCalledWith('team');
-    });
-
-    it('renames a remote connection', async () => {
-        const bridge = mockBackends([LOCAL, TEAM_BACKEND]);
-
-        await draw(bridge);
-        await press(buttonNamed(row('Design team'), 'Rename Design team'));
-        await settle();
-        await type(field('Name'), 'Studio');
-        await press(document.body.querySelector('button[type="submit"]'));
-
-        expect(bridge.rename).toHaveBeenCalledWith('team', 'Studio');
+        expect(bridge.remove).toHaveBeenCalledWith('down');
     });
 });
 
 describe('Edit SSH backend', () => {
     const SSH = { ...TEAM_BACKEND, name: 'Lab', url: 'http://127.0.0.1:8443', ssh: { host: 'build-host' } };
-    const submit = () => press(document.body.querySelector('button[type="submit"]'));
-    const edit = async (connection: typeof SSH, button = 'Edit Lab') => {
+    const submit = () => press(document.body.querySelector('[role="dialog"] button[type="submit"]'));
+    const edit = async (connection: typeof SSH, button = 'Enter credential') => {
         const bridge = mockBackends([LOCAL, connection]);
 
         await draw(bridge);
@@ -274,57 +288,15 @@ describe('Edit SSH backend', () => {
         return bridge;
     };
 
-    it('renames without the credential and sends nothing to the backend', async () => {
-        const bridge = await edit(SSH);
-
-        expect(text(document.body)).toContain('Leave empty to keep the saved credential');
-        await type(field('Name'), 'Build lab');
-        await submit();
-
-        expect(bridge.rename).toHaveBeenCalledWith('team', 'Build lab');
-        expect(bridge.addRemote).not.toHaveBeenCalled();
-    });
-
-    it('keeps the saved credential for a new fingerprint on the same host, leaving the check to main', async () => {
-        const bridge = await edit(SSH);
-
-        await type(field('Verified host fingerprint'), 'SHA256:verified');
-        await submit();
-
-        expect(bridge.addRemote).toHaveBeenCalledWith(
-            expect.objectContaining({
-                id: 'team',
-                token: '',
-                ssh: { host: 'build-host' },
-                fingerprint: 'SHA256:verified',
-            })
+    it('offers Enter credential on an SSH card when credential is refused, with no browser sign-in', async () => {
+        const bridge = await edit(
+            { ...SSH, status: 'unauthorized', detail: 'The backend refused the credential' },
+            'Enter credential'
         );
-    });
 
-    it('asks for the credential again before a changed host or address is used', async () => {
-        const bridge = await edit(SSH);
-
-        await type(field('SSH host'), 'other-host');
-        expect(text(document.body)).toContain('Required when the host or address changes');
-        await submit();
-
-        expect(text(document.body)).toContain('Enter the member credential');
-        expect(bridge.addRemote).not.toHaveBeenCalled();
-
-        await type(field('Member credential'), 'secret');
-        await submit();
-
-        expect(bridge.addRemote).toHaveBeenCalledWith(
-            expect.objectContaining({ token: 'secret', ssh: { host: 'other-host' } })
-        );
-    });
-
-    it('offers Enter credential on a signed-out or refused SSH row, with no browser sign-in', async () => {
-        const bridge = await edit({ ...SSH, status: 'signedOut' }, 'Enter credential');
-
-        expect(text(row('Lab'))).toContain('Enter a member credential to connect');
+        expect(text(row('Lab'))).toContain('The backend refused the credential');
         expect(buttonNamed(row('Lab'), 'Sign in')).toBeUndefined();
-        expect(text(document.body)).toContain('Required: no credential is saved on this computer');
+        expect(text(document.body)).toContain('Required: the server refused the saved credential');
 
         await submit();
         expect(text(document.body)).toContain('Enter the member credential');
@@ -334,21 +306,12 @@ describe('Edit SSH backend', () => {
         await submit();
         expect(bridge.addRemote).toHaveBeenCalledWith(expect.objectContaining({ id: 'team', token: 'secret' }));
     });
-
-    it('says a refused credential needs a new one', async () => {
-        await edit(
-            { ...SSH, status: 'unauthorized', detail: 'The backend refused the credential' },
-            'Enter credential'
-        );
-
-        expect(text(document.body)).toContain('Required: the server refused the saved credential');
-    });
 });
 
 describe('Add server', () => {
     const open = async (bridge = mockBackends([LOCAL]), mode: 'browser' | 'credential' = 'credential') => {
         await draw(bridge);
-        await press(buttonNamed(container, 'Connect to a self-hosted server'));
+        await press(buttonNamed(container, 'Member credential or SSH'));
         await settle();
 
         if (mode === 'credential') {
@@ -358,7 +321,7 @@ describe('Add server', () => {
 
         return bridge;
     };
-    const submit = () => press(document.body.querySelector('button[type="submit"]'));
+    const submit = () => press(document.body.querySelector('[role="dialog"] button[type="submit"]'));
 
     it('adds SSH through the credential flow while preserving the remote address and explicit trust input', async () => {
         const bridge = await open(undefined, 'browser');
@@ -522,18 +485,17 @@ describe('Add server', () => {
 describe('Sign in and sign out', () => {
     const SIGNED_OUT = { ...TEAM_BACKEND, status: 'signedOut' as const, detail: 'Sign in to use this backend' };
 
-    it('offers Sign in, not Retry or Sign out, on a signed-out connection, and signs that connection in', async () => {
+    it('prefills a signed-out custom server on the Self-hosted tab, signs it in, and drops it if switched back to Clowdy Cloud', async () => {
         const bridge = mockBackends([LOCAL, CLOUD_OUT, SIGNED_OUT]);
 
         await draw(bridge);
 
-        expect(text(row('Design team'))).toContain('Signed out');
-        expect(buttonNamed(row('Design team'), 'Retry')).toBeUndefined();
-        expect(buttonNamed(row('Design team'), 'Sign out')).toBeUndefined();
-        expect(buttonNamed(row('Clowdy Cloud'), 'Sign out')).toBeUndefined();
+        expect(container.querySelector<HTMLInputElement>('input[aria-label="Server address"]')?.value).toBe(
+            'https://backend.example:8443'
+        );
 
         bridge.signIn.mockImplementationOnce(() => new Promise(() => undefined));
-        await press(buttonNamed(row('Design team'), 'Sign in'));
+        await press(buttonNamed(row('Self-hosted'), 'Sign in'));
 
         expect(bridge.signIn).toHaveBeenCalledWith({ connectionId: 'team' });
 
@@ -545,7 +507,11 @@ describe('Sign in and sign out', () => {
                 expiresAt: 1,
             })
         );
-        expect(text(row('Design team'))).toContain('Type this code in your browser: QRST-6789');
+        expect(text(row('Self-hosted'))).toContain('Type this code in your browser: QRST-6789');
+
+        await press(buttonNamed(container, 'Clowdy Cloud'));
+        await settle();
+        expect(bridge.remove).toHaveBeenCalledWith('team');
     });
 
     it('asks before it signs out, and says the sign-in is revoked and the machine kept', async () => {

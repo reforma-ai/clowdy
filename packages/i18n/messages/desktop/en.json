@@ -3772,5 +3772,8 @@
     "desktop_settings_provider_runs_installer": "Downloads and runs the vendor’s installer, {command}",
     "desktop_settings_provider_update_available_version": "Update available: {version}",
     "desktop_settings_provider_finish_sign_in_terminal": "Finish signing in to {name} in the terminal",
-    "desktop_settings_provider_sign_in_ended": "The sign-in ended"
+    "desktop_settings_provider_sign_in_ended": "The sign-in ended",
+    "desktop_connections_server_url": "Server address",
+    "desktop_connections_credential_or_ssh": "Member credential or SSH",
+    "desktop_connections_sign_in_to_v0": "Sign in to {v0}"
 }

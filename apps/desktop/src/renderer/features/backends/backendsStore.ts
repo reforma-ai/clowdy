@@ -1,6 +1,7 @@
 import * as m from '@clowdy/i18n/messages';
 import { makeAutoObservable, observable, runInAction } from 'mobx';
 
+import { CLOUD_BACKEND_CONNECTION_ID } from '../../../shared/backends';
 import { reasonOf } from '../remote/remoteActions';
 import { isConnected } from './backendsView';
 
@@ -80,6 +81,14 @@ export class Backends {
     /** The backends that answer: the ones whose machines and Spaces can be read. */
     get connected(): BackendConnection[] {
         return this.connections.filter(isConnected);
+    }
+
+    /** The active collaboration backend: a configured self-hosted server if present, otherwise Clowdy Cloud. */
+    get activeRemote(): BackendConnection | undefined {
+        const custom = this.connections.filter(
+            connection => connection.kind !== 'local' && connection.id !== CLOUD_BACKEND_CONNECTION_ID
+        );
+        return custom.find(isConnected) ?? custom[0] ?? this.connectionOf(CLOUD_BACKEND_CONNECTION_ID);
     }
 
     connectionOf(id: string): BackendConnection | undefined {

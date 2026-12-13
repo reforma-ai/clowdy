@@ -23,7 +23,7 @@ import { remoteEnvironments } from '../remote/remoteStore';
 import { thisComputerInSentence, thisComputerName } from '../remote/remoteView';
 import { formatAgo } from '../tasks/taskView';
 import styles from './Backends.module.css';
-import { CloudSection, SelfHostedSection } from './BackendsPage';
+import { CloudSection } from './BackendsPage';
 import {
     createControllerPairing,
     disableRemoteControl,
@@ -145,7 +145,7 @@ export const MachinesPage = observer(function MachinesPage() {
         };
     }, []);
 
-    const cloud = backends.connectionOf(CLOUD_BACKEND_CONNECTION_ID);
+    const cloud = backends.activeRemote;
     const cloudMachine = findMachineOn(cloud);
     const machine = cloudMachine ?? findFallbackLocalMachine();
     const computerTitle = thisComputerName();
@@ -688,7 +688,6 @@ export const MachinesPage = observer(function MachinesPage() {
                     )}
                 </SettingsLayout.Section>
             )}
-            <SelfHostedSection />
         </SettingsLayout.Page>
     );
 });

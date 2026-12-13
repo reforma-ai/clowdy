@@ -108,6 +108,20 @@
     white-space: nowrap;
 }
 
+.selfHostedHeroForm {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: var(--spacing-md);
+    width: 100%;
+    max-width: 22rem;
+}
+
+.selfHostedUrlField {
+    width: 100%;
+    text-align: left;
+}
+
 /* Keep names and statuses readable when the settings pane is narrow. */
 .title {
     display: flex;
