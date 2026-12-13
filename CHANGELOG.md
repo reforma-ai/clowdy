@@ -4,26 +4,28 @@ Major product additions by date, newest first. Dates describe implementation mil
 
 ## 2026-12-12
 
-- Added a Worktrees settings page for new-chat and branch defaults, folder setup, and worktree management by space (implemented on the development branch, awaiting integration).
+- Added Clowdy Cloud sign-in and remote device pairing in Settings (preview).
 
-- Updated `ask_user` to ask 1–4 questions at once with single- and multi-select options, per-question rich text and file attachments, Reforma-style bordered cards with a sticky footer, and inline answered cards showing picked rows at full strength (implemented on the development branch, awaiting integration).
+- Added a Worktrees settings page for new-chat and branch defaults, folder setup, and worktree management by space.
+
+- Updated `ask_user` to ask 1–4 questions at once with single- and multi-select options, per-question rich text and file attachments, Reforma-style bordered cards with a sticky footer, and inline answered cards showing picked rows at full strength.
 
 ## 2026-12-11
 
-- Unified enrolled machine workspaces onto the native daemon API over a multiplexed backend tunnel, giving enrolled chats and worktrees the standard Desktop chat composer, Files, Docs, Terminal, Changes, Cmd+K search, full-size attachments, and dev server controls (implemented on the development branch, awaiting integration).
-- Added per-worktree daemon binding in the desktop app, a machine selector when starting drafts, a small machine badge on non-local worktree groups, Space provisioning on first use, and direct opening of your own chats from shared tasks while teammates' chats stay private (implemented on the development branch, awaiting integration).
-- Worktree removal can also delete the branch from origin through an explicit switch, including in bulk cleanup. An enrolled workspace with Personal identity uses the machine’s configured GitHub or GitLab credentials. Team identity uses the authorized GitHub App (implemented on the development branch, awaiting integration).
-- Automatic Personal organizations and browser profile settings, with editable names, uploaded avatars, Gaze and optional Gravatar, appearance and session management (implemented, awaiting integration).
-- Per-chat fast mode on supported models, with a lightning toggle in the model picker (implemented, awaiting integration).
-- Optional parent-provider preference for delegated threads and workflow workers, with quota-aware fallback (implemented, awaiting integration).
+- Unified enrolled machine workspaces onto the native daemon API over a multiplexed backend tunnel, giving enrolled chats and worktrees the standard Desktop chat composer, Files, Docs, Terminal, Changes, Cmd+K search, full-size attachments, and dev server controls.
+- Added per-worktree daemon binding in the desktop app, a machine selector when starting drafts, a small machine badge on non-local worktree groups, Space provisioning on first use, and direct opening of your own chats from shared tasks while teammates' chats stay private.
+- Worktree removal can also delete the branch from origin through an explicit switch, including in bulk cleanup. An enrolled workspace with Personal identity uses the machine’s configured GitHub or GitLab credentials. Team identity uses the authorized GitHub App.
+- Automatic Personal organizations and browser profile settings, with editable names, uploaded avatars, Gaze and optional Gravatar, appearance and session management.
+- Per-chat fast mode on supported models, with a lightning toggle in the model picker.
+- Optional parent-provider preference for delegated threads and workflow workers, with quota-aware fallback.
 
 ## 2026-12-10
 
-- Automatic cleanup of clean, merged Clowdy chat worktrees after 12 idle hours in the archive, keeping branches and chat history (implemented, awaiting integration).
-- Persistent desktop connections for interactive requests and events, with bounded background traffic and incremental chat recovery after reconnect (implemented, awaiting integration; remote execution remains in preview).
-- Public backend account registration, verified email and password recovery, configurable Google and GitHub sign-in, self-service Organizations and redesigned authentication pages (implemented, awaiting integration).
-- Awaiting integration (`CLO-743`): recognize self-managed GitLab hosts from existing authenticated `glab` logins before opening Settings or Changes, with discovery refreshed for repository reads.
-- Agents can start existing local tasks in independent root chats, optionally with a new worktree and provider/model overrides (implemented, awaiting integration).
+- Automatic cleanup of clean, merged Clowdy chat worktrees after 12 idle hours in the archive, keeping branches and chat history.
+- Persistent desktop connections for interactive requests and events, with bounded background traffic and incremental chat recovery after reconnect (remote execution remains in preview).
+- Public backend account registration, verified email and password recovery, configurable Google and GitHub sign-in, self-service Organizations and redesigned authentication pages.
+- Recognize self-managed GitLab hosts from existing authenticated `glab` logins before opening Settings or Changes, with discovery refreshed for repository reads.
+- Agents can start existing local tasks in independent root chats, optionally with a new worktree and provider/model overrides.
 - Native GitLab integration through the GitLab CLI (`glab`): install and sign in from Settings for GitLab.com and self-managed hosts you add, merge request status and history with target branch, approvals and pipelines, Create MR and Publish repository to GitLab, nested groups included.
 - Managed branch stashes preserve uncommitted work when switching branches and can be inspected in the native diff viewer.
 - Reopen recently closed browser tabs with a keyboard shortcut.
