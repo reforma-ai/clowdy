@@ -29,6 +29,7 @@ import type { BackendConnection } from '../../../shared/backends';
 import type { Backends } from './backendsStore';
 
 const LINUX_INSTALL_COMMAND = 'curl -fsSL https://reforma-ai.github.io/clowdy/install.sh | bash';
+const LINUX_REMOTE_COMMAND = '~/.local/bin/clowdy-server remote';
 
 type Step = 'signin' | 'code';
 
@@ -497,62 +498,48 @@ const ConnectMachineFlow = observer(function ConnectMachineFlow({ store, onConne
                         </div>
                         {codeField}
                     </>
-                ) : useCodeOnLinux ? (
-                    <>
-                        <Text variant="sm" color="secondary">
-                            {m.desktop_connections_enter_the_pairing_code_shown_on_the_computer_you_want_to_connect_to()}
-                        </Text>
-                        {codeField}
-                        <div className={styles.guideLinkRow}>
-                            <Button
-                                variant="inline"
-                                color="secondary"
-                                size="sm"
-                                className={inlineLink}
-                                onPress={() => {
-                                    setUseCodeOnLinux(false);
-                                    setFailure('');
-                                }}
-                            >
-                                {m.desktop_pairing_guide_use_command_instead()}
-                            </Button>
-                        </div>
-                    </>
                 ) : (
                     <>
-                        <Text variant="sm" color="secondary">
-                            {m.desktop_pairing_guide_linux_intro()}
-                        </Text>
-
-                        <div className={styles.guideBlock}>
-                            <Text variant="sm" weight="medium">
-                                {m.desktop_pairing_guide_linux_step_install()}
-                            </Text>
-                            <CopyField label={m.desktop_connections_install_server()} value={LINUX_INSTALL_COMMAND} />
-                            <Text variant="xs" color="secondary">
-                                {m.desktop_pairing_guide_linux_skip_install()}
-                            </Text>
-                        </div>
-
-                        {cloud && isConnected(cloud) && (
+                        <div className={styles.guideCard}>
                             <div className={styles.guideBlock}>
                                 <Text variant="sm" weight="medium">
-                                    {m.desktop_pairing_guide_linux_step_pair()}
+                                    {m.desktop_pairing_guide_linux_step_install()}
                                 </Text>
-                                {directPairing ? (
-                                    <>
+                                <CopyField
+                                    label={m.desktop_connections_install_server()}
+                                    value={LINUX_INSTALL_COMMAND}
+                                />
+                                <Text variant="xs" color="secondary">
+                                    {m.desktop_pairing_guide_linux_skip_install()}
+                                </Text>
+                            </div>
+
+                            {useCodeOnLinux ? (
+                                <>
+                                    <div className={styles.guideBlock}>
+                                        <Text variant="sm" weight="medium">
+                                            {m.desktop_pairing_guide_linux_step_authorize()}
+                                        </Text>
                                         <CopyField
-                                            label={m.desktop_pairing_guide_direct_pair_command()}
-                                            value={`~/.local/bin/${pairCommand(cloud.url, directPairing.code, {
-                                                pinnedCa: cloud.ca !== null,
-                                            })}`}
+                                            label={m.desktop_pairing_guide_remote_setup_command()}
+                                            value={LINUX_REMOTE_COMMAND}
                                         />
+                                    </div>
+
+                                    <Text variant="sm" weight="medium">
+                                        {m.desktop_pairing_guide_linux_step_enter_code()}
+                                    </Text>
+                                </>
+                            ) : (
+                                cloud &&
+                                isConnected(cloud) && (
+                                    <div className={styles.guideBlock}>
                                         <div className={styles.guideFooter}>
-                                            <Text variant="xs" color="secondary" role="status">
-                                                {expiryLabel(directPairing.expiresAt, now)}
+                                            <Text variant="sm" weight="medium">
+                                                {m.desktop_pairing_guide_linux_step_pair()}
                                             </Text>
                                             <Button
-                                                variant="ghost"
+                                                variant="filling"
                                                 color="secondary"
                                                 size="xs"
                                                 icon={<Refresh />}
@@ -562,54 +549,77 @@ const ConnectMachineFlow = observer(function ConnectMachineFlow({ store, onConne
                                                 {m.desktop_pairing_guide_regenerate()}
                                             </Button>
                                         </div>
-                                    </>
-                                ) : creatingDirect ? (
-                                    <div className={styles.guideLoading}>
+                                        {directPairing ? (
+                                            <>
+                                                <CopyField
+                                                    label={m.desktop_pairing_guide_direct_pair_command()}
+                                                    value={`~/.local/bin/${pairCommand(cloud.url, directPairing.code, {
+                                                        pinnedCa: cloud.ca !== null,
+                                                    })}`}
+                                                />
+                                                <Text variant="xs" color="secondary" role="status">
+                                                    {expiryLabel(directPairing.expiresAt, now)}
+                                                </Text>
+                                            </>
+                                        ) : creatingDirect ? (
+                                            <div className={styles.guideLoading}>
+                                                <Spinner size="xs" aria-hidden="true" />
+                                                <Text variant="xs" color="secondary">
+                                                    {m.desktop_pairing_guide_preparing_command()}
+                                                </Text>
+                                            </div>
+                                        ) : (
+                                            directFailure && (
+                                                <Text variant="xs" color="danger" role="alert">
+                                                    {directFailure}
+                                                </Text>
+                                            )
+                                        )}
+                                    </div>
+                                )
+                            )}
+                        </div>
+
+                        {useCodeOnLinux ? (
+                            <>
+                                {codeField}
+                                <Text as="div" variant="sm" color="secondary" className={styles.guideLinkRow}>
+                                    <Button
+                                        variant="inline"
+                                        color="secondary"
+                                        className={inlineLink}
+                                        onPress={() => {
+                                            setUseCodeOnLinux(false);
+                                            setFailure('');
+                                        }}
+                                    >
+                                        {m.desktop_pairing_guide_use_command_instead()}
+                                    </Button>
+                                </Text>
+                            </>
+                        ) : (
+                            <>
+                                {directPairing && (
+                                    <div className={styles.waitingBar} role="status">
                                         <Spinner size="xs" aria-hidden="true" />
                                         <Text variant="sm" color="secondary">
-                                            {m.desktop_pairing_guide_preparing_command()}
+                                            {m.desktop_pairing_guide_waiting_for_server()}
                                         </Text>
                                     </div>
-                                ) : (
-                                    directFailure && (
-                                        <div className={styles.guideFooter}>
-                                            <Text variant="sm" color="danger" role="alert">
-                                                {directFailure}
-                                            </Text>
-                                            <Button
-                                                variant="bordered"
-                                                color="secondary"
-                                                size="xs"
-                                                onPress={() => void generateDirect()}
-                                            >
-                                                {m.desktop_pairing_guide_regenerate()}
-                                            </Button>
-                                        </div>
-                                    )
                                 )}
-                            </div>
-                        )}
 
-                        {directPairing && (
-                            <div className={styles.waitingBar} role="status">
-                                <Spinner size="xs" aria-hidden="true" />
-                                <Text variant="sm" color="secondary">
-                                    {m.desktop_pairing_guide_waiting_for_server()}
+                                <Text as="div" variant="sm" color="secondary" className={styles.guideLinkRow}>
+                                    <Button
+                                        variant="inline"
+                                        color="secondary"
+                                        className={inlineLink}
+                                        onPress={() => setUseCodeOnLinux(true)}
+                                    >
+                                        {m.desktop_pairing_guide_use_code_instead()}
+                                    </Button>
                                 </Text>
-                            </div>
+                            </>
                         )}
-
-                        <div className={styles.guideLinkRow}>
-                            <Button
-                                variant="inline"
-                                color="secondary"
-                                size="sm"
-                                className={inlineLink}
-                                onPress={() => setUseCodeOnLinux(true)}
-                            >
-                                {m.desktop_pairing_guide_use_code_instead()}
-                            </Button>
-                        </div>
                     </>
                 )}
             </form>

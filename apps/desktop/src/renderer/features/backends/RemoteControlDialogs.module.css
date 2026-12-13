@@ -3,7 +3,7 @@
 .form {
     display: flex;
     flex-direction: column;
-    gap: var(--spacing-lg);
+    gap: var(--spacing-xl);
 }
 
 .codeSection {
@@ -20,7 +20,6 @@
     border-radius: calc(var(--radius-lg) * var(--squircle-radius-factor));
     corner-shape: superellipse(var(--squircle-value));
     background: var(--color-secondary-muted-light);
-    border: 1px solid var(--color-border);
 }
 
 .guideLinkRow {
@@ -81,7 +80,7 @@
 .guideCard {
     display: flex;
     flex-direction: column;
-    gap: var(--spacing-lg);
+    gap: var(--spacing-xl);
     padding: var(--spacing-lg);
     border-radius: calc(var(--radius-lg) * var(--squircle-radius-factor));
     corner-shape: superellipse(var(--squircle-value));
@@ -108,7 +107,7 @@
 .guideBlock {
     display: flex;
     flex-direction: column;
-    gap: var(--spacing-xs);
+    gap: var(--spacing-sm);
 }
 
 .guideFooter {

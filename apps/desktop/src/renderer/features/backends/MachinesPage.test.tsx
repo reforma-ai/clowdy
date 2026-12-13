@@ -420,10 +420,13 @@ describe('Machines page', () => {
         await settle();
         expect(text(document.body)).toContain('curl -fsSL https://reforma-ai.github.io/clowdy/install.sh | bash');
         expect(text(document.body)).toContain(`~/.local/bin/clowdy-server machine pair ${CLOUD_IN.url} K7QX-92MD`);
-        expect(text(document.body)).toContain('Waiting for your server to connect…');
+        expect(text(document.body)).toContain('Waiting for connection…');
 
         await press(buttonNamed(document.body, 'Use a pairing code instead'));
         await settle();
+        expect(text(document.body)).toContain('1. Install Clowdy server');
+        expect(text(document.body)).toContain('~/.local/bin/clowdy-server remote');
+        expect(text(document.body)).toContain('3. Enter the 8-character code below');
         expect(document.body.querySelectorAll('[data-box]')).toHaveLength(8);
     });
 
