@@ -593,18 +593,33 @@ function start(): void {
             known: knownHosts,
             overrides: {
                 reverseTarget: () => backendsRef?.localBackendTarget()?.port,
+                daemonChanged: (environmentId, address) => {
+                    backendsRef?.updateSshDaemonAddress(environmentId, address);
+                },
+                daemonDisconnected: environmentId => {
+                    backendsRef?.unregisterSshDaemon(environmentId);
+                },
                 pairDaemon: async (environment, address) => {
                     if (!backendsRef || address.relayPort === undefined) return;
+                    const sshDaemon = daemonCaller({
+                        port: Number(new URL(address.url).port),
+                        token: address.token,
+                        protocol: PROTOCOL_VERSION,
+                    });
                     const result = await backendsRef.pairLocalDaemon({
-                        daemon: daemonCaller({
-                            port: Number(new URL(address.url).port),
-                            token: address.token,
-                            protocol: PROTOCOL_VERSION,
-                        }),
+                        daemon: sshDaemon,
                         name: environment.name,
                         relayPort: address.relayPort,
                     });
                     if (result.kind === 'failed') throw new Error(result.detail);
+                    await backendsRef.enrollSshDaemon({
+                        environmentId: environment.id,
+                        name: environment.name,
+                        address,
+                        daemon: sshDaemon,
+                        localMachineId: result.machineId,
+                        remoteMachineIds: environment.remoteMachineIds,
+                    });
                     return result.machineId ? { machineId: result.machineId } : undefined;
                 },
                 onMachineRemoved: async machineId => {
@@ -758,6 +773,7 @@ function start(): void {
             // The sign-in page is an app action: it always opens in the system browser, never the browser panel.
             openBrowser: url => shell.openExternal(url),
             known: knownHosts,
+            onSshRemoteMachineIds: (environmentId, ids) => remote.setRemoteMachineIds(environmentId, ids),
             log: message => console.info(`[backends] ${message}`),
         });
         backendsRef = backends;

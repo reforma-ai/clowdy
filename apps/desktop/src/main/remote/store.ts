@@ -116,6 +116,20 @@ export class EnvironmentStore {
         });
     }
 
+    async setRemoteMachineIds(id: string, nextIds: Record<string, string>): Promise<void> {
+        const sanitized = parseEnvironmentInput({ ...this.get(id), remoteMachineIds: nextIds });
+        if (!sanitized.remoteMachineIds) return;
+        await this.#change(() => {
+            const index = this.#environments.findIndex(env => env.id === id);
+            if (index === -1) return;
+            const current = this.#environments[index]!;
+            this.#environments[index] = {
+                ...current,
+                remoteMachineIds: { ...current.remoteMachineIds, ...sanitized.remoteMachineIds },
+            };
+        });
+    }
+
     #newId(): string {
         let id: string;
 

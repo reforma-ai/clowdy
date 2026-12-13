@@ -516,3 +516,76 @@ it('coalesces concurrent reconnect() calls onto a single #open() probe', async (
     expect(resolveCount).toBe(1);
     expect(connection.status).toBe('connected');
 });
+
+it('prefers a healthy direct loopback SSH tunnel over backend relay and falls back seamlessly', async () => {
+    const relayCalls: string[] = [];
+    const directCalls: { url: string; auth?: string; protocol?: string }[] = [];
+
+    const relayServer: Server = createServer((req, res) => {
+        relayCalls.push(req.url ?? '');
+        if (req.url?.endsWith('/health')) {
+            res.end('{"ok":true}');
+            return;
+        }
+        res.writeHead(200, { 'content-type': 'application/json' }).end('{"via":"relay"}');
+    });
+    const directServer: Server = createServer((req, res) => {
+        directCalls.push({
+            url: req.url ?? '',
+            auth: req.headers.authorization,
+            protocol: String(req.headers['x-clowdy-protocol'] ?? ''),
+        });
+        res.writeHead(200, { 'content-type': 'application/json' }).end('{"via":"direct-ssh"}');
+    });
+    await Promise.all([
+        new Promise<void>(resolve => relayServer.listen(0, '127.0.0.1', resolve)),
+        new Promise<void>(resolve => directServer.listen(0, '127.0.0.1', resolve)),
+    ]);
+    cleanup.push(async () => {
+        relayServer.closeAllConnections();
+        directServer.closeAllConnections();
+        await Promise.all([
+            new Promise<void>(resolve => relayServer.close(() => resolve())),
+            new Promise<void>(resolve => directServer.close(() => resolve())),
+        ]);
+    });
+
+    const relayPort = (relayServer.address() as { port: number }).port;
+    const directPort = (directServer.address() as { port: number }).port;
+    let directAddress: { url: string; token: string } | undefined = {
+        url: `http://127.0.0.1:${directPort}`,
+        token: 'ssh-direct-tok',
+    };
+
+    const connection = new WorkspaceConnection({
+        selection: { connectionId: 'cloud', backendId: 'b_cloud', userId: 'u1', machineId: 'm_ssh' },
+        resolve: async () => ({ url: `http://127.0.0.1:${relayPort}`, token: 'cloud-tok' }),
+        resolveDirect: () => directAddress,
+    });
+    cleanup.push(() => connection.stop());
+    await connection.start();
+    const local = connection.address!;
+
+    // Uses direct SSH tunnel for daemon routes while relay only checked health/authorization.
+    const first = await fetch(`${local.url}/v1/snapshot`, {
+        headers: { authorization: `Bearer ${local.token}`, origin: 'app://clowdy' },
+    });
+    expect(await first.json()).toEqual({ via: 'direct-ssh' });
+    expect(directCalls).toContainEqual({
+        url: '/v1/snapshot',
+        auth: 'Bearer ssh-direct-tok',
+        protocol: expect.any(String),
+    });
+    expect(relayCalls).toEqual(['/v1/machines/m_ssh/daemon/v1/health']);
+
+    // Disconnecting the direct SSH tunnel triggers seamless fallback to the Cloud relay.
+    directAddress = undefined;
+    connection.refreshDirect();
+    await vi.waitFor(async () => {
+        const res = await fetch(`${local.url}/v1/snapshot`, {
+            headers: { authorization: `Bearer ${local.token}`, origin: 'app://clowdy' },
+        });
+        expect(await res.json()).toEqual({ via: 'relay' });
+    });
+    expect(relayCalls).toContain('/v1/machines/m_ssh/daemon/v1/snapshot');
+});

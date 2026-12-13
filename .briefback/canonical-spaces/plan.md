@@ -121,7 +121,7 @@
 
 **Done when:** No UI path or protocol action creates or reverts to `"This computer only"` unlinked Spaces, Linear `external` and `SPACE_ATTACHMENTS_REFUSAL` are gone, and desktop + daemon tests/typecheck pass.
 **Verify:** `bun run --cwd packages/i18n build`, `bun test apps/daemon --timeout 20000`, `bun run --cwd apps/desktop typecheck`, `bun run --cwd apps/desktop test`
-**Commits:** Pending commit after checks pass.
+**Commits:** `c19fc9194` `refactor(spaces): remove This computer only mode, unlink routes, Linear external, and attachment refusal` — checked: `bun test --cwd apps/daemon test/backend-worker-routes.test.ts test/task-attachments.test.ts test/backend-tasks.test.ts test/cli.test.ts --timeout 20000` (86/86 total across latest runs), `bun run --cwd apps/desktop test -- src/renderer/features/backends src/renderer/features/tasks/ScreenBackend.test.tsx src/renderer/features/tasks/DetailPanel.test.tsx src/renderer/features/tasks/taskView.test.ts src/renderer/stores/RootStore.test.ts src/renderer/features/agents/EnrolledSpace.test.tsx src/renderer/daemon/backendWorkerTransport.test.ts src/renderer/daemon/interactiveSocket.test.ts` (346/346), `packages/i18n` build, protocol/daemon typechecks.
 
 ## Stage 4 — Cloud Config + Direct SSH Tunnel Bypass & Auto-Granted Machines
 
@@ -130,11 +130,11 @@
 
 **This stage:** When the user is signed into `backends.activeRemote` (`Clowdy Cloud` or self-hosted), automatically enroll connected SSH machines into that remote backend (using pairing codes over the SSH daemon port, offline-safe fallback to local backend when signed out), route `WorkspaceConnection` traffic directly through active SSH tunnels without hitting the Cloud relay, and automatically grant owner machines access to owner Spaces on each connected backend.
 
-- [ ] Complete
-  - [ ] Track active SSH daemon targets by `(sshEnvironmentId, DaemonAddress { url, token })` in Electron main (`RemoteService` -> `BackendService`) and record which remote `machineId` corresponds to an SSH environment
-  - [ ] Update `BackendService` / `RemoteService` (`main/index.ts`, `backends/service.ts`): when `activeRemote` is signed in, automatically pair an SSH host into `activeRemote` (creating a pairing code via `backends.request` and sending `POST /v1/backend-worker/pair` over the SSH daemon address); offline/signed-out keeps working via the local backend
-  - [ ] Update `WorkspaceConnection` (`apps/desktop/src/main/backends/workspaceConnection.ts` + `service.ts`) so HTTP, SSE, and WebSocket daemon requests for an `enrolled:<connId>:<machineId>` workspace prefer the live local SSH tunnel (`DaemonAddress`) when present, seamlessly falling back to the backend relay only when no direct SSH tunnel is active
-  - [ ] Auto-grant owner-owned machines (`POST /v1/machines/:id/spaces`) access to owner Spaces on both local and remote backends when a machine connects or a Space is created/loaded (respecting `backend/README.md` authorization so non-owner/shared-org teammates still require explicit grants)
+- [x] Complete
+  - [x] Track active SSH daemon targets by `(sshEnvironmentId, DaemonAddress { url, token })` in Electron main (`RemoteService` -> `BackendService`) and record which remote `machineId` corresponds to an SSH environment (`remoteMachineIds`)
+  - [x] Update `BackendService` / `RemoteService` (`main/index.ts`, `backends/service.ts`): when `activeRemote` is signed in, automatically pair an SSH host into `activeRemote` (creating a pairing code and sending `POST /v1/backend-worker/pair` over the SSH daemon address); offline/signed-out keeps working via the local backend
+  - [x] Update `WorkspaceConnection` (`apps/desktop/src/main/backends/workspaceConnection.ts` + `service.ts`) so HTTP, SSE, and WebSocket daemon requests for an `enrolled:<connId>:<machineId>` workspace prefer the live local SSH tunnel (`DaemonAddress`) when present, seamlessly falling back to the backend relay only when no direct SSH tunnel is active
+  - [x] Auto-grant owner-owned machines (`POST /v1/machines/:id/spaces`) access to owner Spaces on both local and remote backends when a machine connects or a Space is created/loaded (respecting `backend/README.md` authorization so non-owner/shared-org teammates never receive unauthorized grants)
 
 **Read**
 
@@ -151,7 +151,7 @@
 
 **Done when:** An SSH server connected while signed into Cloud appears on Cloud for Space coordination while its HTTP/SSE/WebSocket daemon traffic flows directly through the local SSH tunnel in `WorkspaceConnection` tests, and owner machines automatically receive Space grants.
 **Verify:** `bun run --cwd apps/desktop test -- src/main/backends src/main/remote`
-**Commits:** `f0389386e` `feat(backend): auto-migrate unlinked local spaces and move autopilot to backend tasks` — checked: `bun test --cwd apps/daemon test/autopilot.test.ts test/backend-worker-routes.test.ts --timeout 20000` (50/50), `bun run --cwd apps/desktop test -- src/main/backends/localMigration.test.ts src/main/backends/service.test.ts` (62/62), `bun run --cwd packages/protocol typecheck`, `bun run --cwd apps/daemon typecheck`, `bunx biome check`.
+**Commits:** Pending commit after checks pass.
 
 ## Stage 5 — Sync Git Folders, Lazy Single-Folder Worktree Provisioning & Move-to-Cloud UX
 
@@ -181,4 +181,4 @@
 
 **Done when:** Picking any connected machine (SSH with direct tunnel or Cloud-paired) and a git folder in `DraftChat` clones only that folder and opens a worktree on that machine, non-git folders show a clear explanation when remote is targeted, and a local-backend Space can be moved to Cloud in one click.
 **Verify:** `bun run --cwd packages/i18n build`, `bun run --cwd apps/desktop typecheck`, `bun run --cwd apps/desktop test`, and `bun test apps/daemon --timeout 20000`
-**Commits:** `f0389386e` `feat(backend): auto-migrate unlinked local spaces and move autopilot to backend tasks` — checked: `bun test --cwd apps/daemon test/autopilot.test.ts test/backend-worker-routes.test.ts --timeout 20000` (50/50), `bun run --cwd apps/desktop test -- src/main/backends/localMigration.test.ts src/main/backends/service.test.ts` (62/62), `bun run --cwd packages/protocol typecheck`, `bun run --cwd apps/daemon typecheck`, `bunx biome check`.
+**Commits:** None yet.

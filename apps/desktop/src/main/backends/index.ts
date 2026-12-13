@@ -52,6 +52,8 @@ export interface BackendsOptions {
     openBrowser?: (url: string) => Promise<void>;
     /** Shared known_hosts store; imports any legacy `<dir>/ssh_known_hosts` keys on startup. */
     known?: KnownHosts;
+    /** Persists discovered remote backend machine IDs for connected SSH hosts. */
+    onSshRemoteMachineIds?: (environmentId: string, bindings: Record<string, string>) => Promise<void> | void;
     log?: (message: string) => void;
 }
 
@@ -67,6 +69,7 @@ export async function createBackendService({
     storage,
     openBrowser,
     known,
+    onSshRemoteMachineIds,
     log = () => undefined,
 }: BackendsOptions): Promise<BackendService> {
     const store = new ConnectionStore(dir, log);
@@ -151,6 +154,7 @@ export async function createBackendService({
         startLocal,
         cloud: { name: CLOUD_BACKEND_NAME, url: cloudBackendUrl() },
         ...(openBrowser && { openBrowser }),
+        ...(onSshRemoteMachineIds && { onSshRemoteMachineIds }),
         log,
     });
 }

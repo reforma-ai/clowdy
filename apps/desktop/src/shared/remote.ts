@@ -27,6 +27,8 @@ export interface RemoteEnvironment {
     dataDir?: string;
     /** Whether to reconnect automatically when the app starts (defaults to true; set false by explicit Disconnect). */
     autoConnect?: boolean;
+    /** Recorded remote backend machine IDs for this SSH host (`backendId -> machineId`). */
+    remoteMachineIds?: Record<string, string>;
 }
 
 /** What the person fills in. */

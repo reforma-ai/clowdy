@@ -1100,3 +1100,148 @@ test('automatically retries an unreachable cloud backend on the reconnect interv
         instance.dispose();
     }
 });
+
+test('enrolls connected SSH machines into active remote, grants only owner Spaces, and routes via direct tunnel', async () => {
+    const grantedCalls: { machineId: string; spaceId: string; granted: boolean }[] = [];
+    const sshDaemonCalls: { method: string; path: string; body?: unknown }[] = [];
+    let sshPaired = false;
+
+    const remote = await backend('b_cloud');
+    const originalHandler = remote.server.listeners('request').at(-1) as (
+        request: IncomingMessage,
+        response: import('node:http').ServerResponse
+    ) => void;
+    remote.server.removeAllListeners('request');
+    remote.server.on('request', (request, response) => {
+        if (request.url === '/v1/pairings' && request.method === 'POST') {
+            response.writeHead(200, { 'content-type': 'application/json' });
+            response.end(JSON.stringify({ code: 'CLOUD_PAIR_1' }));
+            return;
+        }
+        if (request.url === '/v1/machines' && request.method === 'GET') {
+            response.writeHead(200, { 'content-type': 'application/json' });
+            response.end(
+                JSON.stringify([
+                    ...(sshPaired
+                        ? [{ id: 'm_ssh_cloud', ownerUserId: 'u1', spaceIds: [], workspace: { access: 'owner' } }]
+                        : []),
+                    { id: 'm_teammate', ownerUserId: 'u_teammate', spaceIds: [], workspace: { access: 'granted' } },
+                ])
+            );
+            return;
+        }
+        if (request.url === '/v1/spaces' && request.method === 'GET') {
+            response.writeHead(200, { 'content-type': 'application/json' });
+            response.end(JSON.stringify([{ id: 'spc_owner', teamId: 't_owner', name: 'Owner Space' }]));
+            return;
+        }
+        if (request.url === '/v1/spaces' && request.method === 'POST') {
+            response.writeHead(200, { 'content-type': 'application/json' });
+            response.end(JSON.stringify({ id: 'spc_new', teamId: 't_owner', name: 'New Space' }));
+            return;
+        }
+        const grantMatch = /^\/v1\/machines\/([^/]+)\/spaces$/.exec(request.url ?? '');
+        if (grantMatch && request.method === 'POST') {
+            const chunks: Buffer[] = [];
+            request.on('data', c => chunks.push(Buffer.from(c)));
+            request.on('end', () => {
+                const parsed = JSON.parse(Buffer.concat(chunks).toString('utf8')) as {
+                    spaceId: string;
+                    granted: boolean;
+                };
+                grantedCalls.push({ machineId: grantMatch[1]!, ...parsed });
+                response.writeHead(200, { 'content-type': 'application/json' });
+                response.end(JSON.stringify({ ok: true }));
+            });
+            return;
+        }
+        originalHandler(request, response);
+    });
+
+    const directServer = createServer((req, res) => {
+        if (req.url === '/v1/health') res.end('{"ok":true}');
+        else res.writeHead(200, { 'content-type': 'application/json' }).end('{"via":"ssh-tunnel"}');
+    });
+    await new Promise<void>(resolve => directServer.listen(0, '127.0.0.1', resolve));
+    const directPort = (directServer.address() as { port: number }).port;
+
+    const store = new ConnectionStore(dir);
+    await store.load();
+    await store.save({
+        id: 'cloud',
+        name: 'Clowdy Cloud',
+        url: remote.url,
+        ca: null,
+        backendId: 'b_cloud',
+        userId: 'u1',
+        userName: 'Alice',
+    });
+    const secrets = new BackendSecrets(path.join(dir, 'secrets'), storage);
+    await secrets.save('cloud', CLIENT);
+
+    const persistedIds: Record<string, string>[] = [];
+    const instance = new BackendService({
+        store,
+        secrets,
+        daemon: async () => fakeDaemon().call,
+        cloud: { url: remote.url },
+        wait: async () => undefined,
+        onSshRemoteMachineIds: (_envId, ids) => {
+            persistedIds.push(ids);
+        },
+        startLocal: async () => ({ kind: 'unavailable', detail: 'no local' }),
+    });
+    try {
+        await instance.start();
+        await instance.retry('cloud');
+
+        const bindings = await instance.enrollSshDaemon({
+            environmentId: 'env_gpu',
+            name: 'GPU Box',
+            address: { url: `http://127.0.0.1:${directPort}`, token: 'direct-tok', relayPort: 9999 },
+            localMachineId: 'm_local',
+            daemon: async (method, urlPath, body) => {
+                sshDaemonCalls.push({ method, path: urlPath, body });
+                if (method === 'GET' && urlPath === '/v1/backend-worker') {
+                    return { status: 200, body: { memberships: [], links: [] } };
+                }
+                if (method === 'POST' && urlPath === '/v1/backend-worker/pair') {
+                    sshPaired = true;
+                    return { status: 200, body: { machine: { id: 'm_ssh_cloud' } } };
+                }
+                return { status: 404, body: null };
+            },
+        });
+
+        expect(bindings).toEqual({ b_cloud: 'm_ssh_cloud' });
+        expect(persistedIds).toEqual([{ b_cloud: 'm_ssh_cloud' }]);
+        expect(sshDaemonCalls).toContainEqual({
+            method: 'POST',
+            path: '/v1/backend-worker/pair',
+            body: { url: remote.url, code: 'CLOUD_PAIR_1', name: 'GPU Box' },
+        });
+        expect(grantedCalls).toContainEqual({ machineId: 'm_ssh_cloud', spaceId: 'spc_owner', granted: true });
+        expect(grantedCalls.some(g => g.machineId === 'm_teammate')).toBe(false);
+
+        await instance.request({
+            connectionId: 'cloud',
+            method: 'POST',
+            path: '/v1/spaces',
+            body: { name: 'New Space' },
+        });
+        await vi.waitFor(() =>
+            expect(grantedCalls).toContainEqual({ machineId: 'm_ssh_cloud', spaceId: 'spc_new', granted: true })
+        );
+
+        const workspace = await instance.ensureWorkspace({ connectionId: 'cloud', machineId: 'm_ssh_cloud' });
+        const snapshot = await fetch(`${workspace.url}/v1/snapshot`, {
+            headers: { authorization: `Bearer ${workspace.token}`, origin: 'app://clowdy' },
+        });
+        expect(await snapshot.json()).toEqual({ via: 'ssh-tunnel' });
+        expect(remote.seen.some(r => r.url?.includes('/daemon/v1/snapshot'))).toBe(false);
+    } finally {
+        instance.dispose();
+        directServer.closeAllConnections();
+        await new Promise<void>(resolve => directServer.close(() => resolve()));
+    }
+});
