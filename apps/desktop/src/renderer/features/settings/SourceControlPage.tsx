@@ -192,10 +192,6 @@ export const SourceControlPage = observer(function SourceControlPage() {
                             onChange={enabled => sourceControlPreferences.setAutoSync(enabled)}
                         />
                     </SettingsLayout.Row>
-                </SettingsLayout.Card>
-            </SettingsLayout.Section>
-            <SettingsLayout.Section title="Smart mode">
-                <SettingsLayout.Card>
                     <SettingsLayout.Row
                         title="Smart mode"
                         description="Fetch origin before branch previews and update your branch from the target before merging into it"
