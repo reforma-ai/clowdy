@@ -215,11 +215,12 @@ export function RemoteMachineSshRow({
                             variant="bordered"
                             color="secondary"
                             size="sm"
+                            spinnerPlacement="start"
                             isPending={running === 'connect'}
                             isDisabled={isInstallationRunning}
                             onPress={() => void call('connect', () => bridge.connect(environment.id))}
                         >
-                            Connect
+                            {running === 'connect' ? 'Connecting' : 'Connect'}
                         </Button>
                     )}
                     {canRetry && !needsInstallCheck && (
@@ -227,11 +228,12 @@ export function RemoteMachineSshRow({
                             variant="bordered"
                             color="secondary"
                             size="sm"
+                            spinnerPlacement="start"
                             isPending={running === 'connect'}
                             isDisabled={isInstalling}
                             onPress={connect}
                         >
-                            Reconnect
+                            {running === 'connect' ? 'Connecting' : 'Reconnect'}
                         </Button>
                     )}
                     <MenuTrigger>
@@ -326,14 +328,15 @@ export function RemoteMachineSshRow({
                                 variant="filled"
                                 color="contrast"
                                 size="sm"
+                                spinnerPlacement="start"
                                 isPending={isInstalling || running === 'install' || checkingInstall}
                                 isDisabled={(running !== undefined && running !== 'install') || !installChecked}
                                 onPress={confirmInstallServer}
                             >
                                 {isInstalling || running === 'install'
-                                    ? 'Installing…'
+                                    ? 'Installing'
                                     : checkingInstall
-                                      ? 'Checking…'
+                                      ? 'Checking'
                                       : 'Install server'}
                             </Button>
                         </div>
@@ -348,11 +351,12 @@ export function RemoteMachineSshRow({
                                     variant="bordered"
                                     color="secondary"
                                     size="sm"
+                                    spinnerPlacement="start"
                                     isPending={checkingInstall}
                                     isDisabled={running !== undefined}
                                     onPress={() => setCheckAttempt(attempt => attempt + 1)}
                                 >
-                                    {checkingInstall ? 'Checking…' : 'Check again'}
+                                    {checkingInstall ? 'Checking' : 'Check again'}
                                 </Button>
                             )}
                         </div>
