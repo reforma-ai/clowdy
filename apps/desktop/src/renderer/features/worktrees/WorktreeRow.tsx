@@ -269,7 +269,7 @@ export function WorktreeRow({
                         <Button
                             ref={actionsRef}
                             variant="filling"
-                            size="xs"
+                            size="sm"
                             iconOnly
                             aria-label={`More for ${label}`}
                             tooltip="More"
@@ -331,7 +331,7 @@ export function WorktreeGroup({
         [scrollToFolder]
     );
     const setupAction = onSetup && (
-        <Button variant="filling" size="xs" aria-label={`Worktree settings for ${group.name}`} onPress={onSetup}>
+        <Button variant="filling" size="sm" aria-label={`Worktree settings for ${group.name}`} onPress={onSetup}>
             <Settings aria-hidden="true" />
             Worktree settings…
         </Button>
