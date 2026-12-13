@@ -3788,7 +3788,7 @@
     "desktop_git_smart_mode_description": "Clowdy делает Fetch из origin перед предпросмотром веток и обновляет текущую ветку из целевой перед слиянием",
     "desktop_pairing_guide_where_to_get_code": "Где получить этот код?",
     "desktop_pairing_guide_os": "Операционная система",
-    "desktop_pairing_guide_open_machines": "Откройте Clowdy на том компьютере и перейдите в {navigation}",
+    "desktop_pairing_guide_open_machines": "Откройте Clowdy на другом компьютере и перейдите в {navigation}",
     "desktop_pairing_guide_enable_remote_access": "Включите «{access}» в разделе «{device}»",
     "desktop_pairing_guide_show_pairing_code": "Нажмите «{action}», чтобы увидеть код из 8 символов",
     "desktop_pairing_guide_install_and_start": "1. Установите и запустите сервер с автозапуском",

@@ -3669,7 +3669,7 @@
     "desktop_git_smart_mode_description": "Fetch origin before branch previews and update your branch from the target before merging into it",
     "desktop_pairing_guide_where_to_get_code": "Where do I get this code?",
     "desktop_pairing_guide_os": "Operating system",
-    "desktop_pairing_guide_open_machines": "Open Clowdy on that computer and go to {navigation}",
+    "desktop_pairing_guide_open_machines": "Open Clowdy on another computer and go to {navigation}",
     "desktop_pairing_guide_enable_remote_access": "Turn on {access} under {device}",
     "desktop_pairing_guide_show_pairing_code": "Click {action} to show the 8-character code",
     "desktop_pairing_guide_install_and_start": "1. Install and start the autostarting server",

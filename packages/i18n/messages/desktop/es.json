@@ -3677,7 +3677,7 @@
     "desktop_git_smart_mode_description": "Hace un fetch de origin antes de mostrar la vista previa y actualiza tu rama con los cambios de la rama de destino antes de fusionar",
     "desktop_pairing_guide_where_to_get_code": "¿Dónde consigo este código?",
     "desktop_pairing_guide_os": "Sistema operativo",
-    "desktop_pairing_guide_open_machines": "Abre Clowdy en ese equipo y ve a {navigation}",
+    "desktop_pairing_guide_open_machines": "Abre Clowdy en otro equipo y ve a {navigation}",
     "desktop_pairing_guide_enable_remote_access": "Activa {access} en {device}",
     "desktop_pairing_guide_show_pairing_code": "Pulsa {action} para mostrar el código de 8 caracteres",
     "desktop_pairing_guide_install_and_start": "1. Instala e inicia el servidor con arranque automático",
