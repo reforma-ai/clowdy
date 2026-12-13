@@ -25,6 +25,8 @@ export interface RemoteEnvironment {
     identityFile?: string;
     /** The daemon's data folder on the host, when it is not the default `~/.local/share/clowdy/daemon`. */
     dataDir?: string;
+    /** Whether to reconnect automatically when the app starts (defaults to true; set false by explicit Disconnect). */
+    autoConnect?: boolean;
 }
 
 /** What the person fills in. */

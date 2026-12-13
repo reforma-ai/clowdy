@@ -137,7 +137,15 @@ export class RemoteService implements RemoteActions {
                 throw new RemoteInputError(
                     'Direct connections have been retired. Enroll the machine through a backend'
                 );
-            const saved = await store.save(input);
+            const rawInput = typeof input === 'object' && input !== null ? (input as Record<string, unknown>) : input;
+            const nextInput =
+                before?.autoConnect === false &&
+                typeof rawInput === 'object' &&
+                rawInput !== null &&
+                (rawInput as { autoConnect?: unknown }).autoConnect === undefined
+                    ? { ...rawInput, autoConnect: false }
+                    : input;
+            const saved = await store.save(nextInput);
 
             if (before && connectionKey(before) !== connectionKey(saved)) {
                 if (before.host !== saved.host || before.port !== saved.port) await known.removeEnvironment(saved.id);
@@ -184,9 +192,23 @@ export class RemoteService implements RemoteActions {
         this.#clearCheck(environmentId);
 
         return this.#serial(async () => {
+            const environment = this.#deps.store.get(environmentId);
+            if (!environment) throw new RemoteInputError('That environment does not exist');
+            if (environment.transport !== 'direct' && environment.autoConnect === false) {
+                await this.#deps.store.save({ ...environment, autoConnect: true });
+            }
             await this.#connect(environmentId);
         });
     };
+
+    /** Connects all saved SSH environments unless they were explicitly disconnected. */
+    async connectAuto(): Promise<void> {
+        if (this.#disposed) return;
+        const targets = this.#deps.store
+            .list()
+            .filter(env => env.transport !== 'direct' && env.autoConnect !== false && !this.#connections.has(env.id));
+        await Promise.all(targets.map(env => this.connect(env.id).catch(() => undefined)));
+    }
 
     install = (id: unknown, operationId?: unknown): Promise<void> => this.#runInstall(id, operationId, 'fresh');
     update = (id: unknown, operationId?: unknown): Promise<void> => this.#runInstall(id, operationId, 'update');
@@ -435,6 +457,9 @@ export class RemoteService implements RemoteActions {
             const environment = this.#deps.store.get(environmentId);
             await this.#end(environmentId);
             if (environment) await closeControlMaster(this.#deps.runner, environment, this.#deps.paths);
+            if (environment && environment.transport !== 'direct' && environment.autoConnect !== false) {
+                await this.#deps.store.save({ ...environment, autoConnect: false });
+            }
             this.#emit();
         });
     };

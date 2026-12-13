@@ -971,3 +971,27 @@ test('uninstalls the server over SSH, clears local pairing, and leaves the host 
     expect(service.state().environments).toHaveLength(1);
     expect(service.state().statuses[env.id]).toMatchObject({ state: 'failed', failure: 'no-daemon' });
 });
+
+test('connectAuto connects active SSH hosts on startup, skips explicitly disconnected ones, and re-enables on Connect', async () => {
+    const scripts: Record<string, Script> = {
+        alpha: { outcome: 'connected', port: 51000 },
+        beta: { outcome: 'connected', port: 51001 },
+    };
+    const { service, store } = await setup(scripts);
+    const alpha = await service.save({ host: 'alpha' });
+    const beta = await service.save({ host: 'beta' });
+    await service.disconnect(beta.id);
+    expect(store.get(beta.id)?.autoConnect).toBe(false);
+
+    // Editing a disconnected host from the dialog omits autoConnect and must preserve autoConnect: false.
+    await service.save({ id: beta.id, host: 'beta', name: 'Beta renamed' });
+    expect(store.get(beta.id)?.autoConnect).toBe(false);
+
+    await service.connectAuto();
+    expect(service.state().statuses[alpha.id]?.state).toBe('connected');
+    expect(service.state().statuses[beta.id]).toBeUndefined();
+
+    await service.connect(beta.id);
+    expect(store.get(beta.id)?.autoConnect).toBeUndefined();
+    expect(service.state().statuses[beta.id]?.state).toBe('connected');
+});

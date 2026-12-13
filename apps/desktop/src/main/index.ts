@@ -772,6 +772,7 @@ function start(): void {
             toAppWindows(BACKEND_CHANNELS.changed, connections);
         });
         backends.onSignInChange(pending => toAppWindows(BACKEND_CHANNELS.signInChanged, pending));
+        void remote.connectAuto();
 
         const browserAgent = new BrowserAgent((id, phase) => browserControl.state(id, phase));
         const nativeComputer = new NativeComputer();
