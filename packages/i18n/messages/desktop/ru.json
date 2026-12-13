@@ -1846,7 +1846,7 @@
             }
         }
     ],
-    "desktop_settings_activity_unread_count": "Непрочитанных: {count}",
+    "desktop_settings_activity_unread_count": "{count} непрочитано",
     "desktop_settings_activity_waiting_count": "Ждут вашего ответа: {count}",
     "desktop_settings_activity_badge": "Активность агентов: {status}",
     "desktop_settings_activity_mark_reply": "Отметить ответ в «{title}» как прочитанный",

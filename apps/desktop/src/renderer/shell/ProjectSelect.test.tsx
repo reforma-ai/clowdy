@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
 import { Modal } from '@clowdy/components/Modal';
+import { setLocale } from '@clowdy/i18n';
 import { observer } from 'mobx-react-lite';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
@@ -104,6 +105,7 @@ afterEach(async () => {
 
     vi.restoreAllMocks();
     act(() => root.unmount());
+    setLocale('en');
     container.remove();
     store.dispose();
     document.body.innerHTML = '';
@@ -337,6 +339,19 @@ describe('ProjectSelect', () => {
             expect(card()).toBe(shown);
             expect(shown.textContent).toContain('Clowdy');
             expect(cardFolders()).toEqual(['~/clowdy']);
+        });
+
+        it('localizes the activity footer and removes it when moving to an idle space', async () => {
+            await withActivity();
+            act(() => setLocale('ru'));
+            await point(items()[1], 1);
+
+            expect(card()?.querySelector('[data-separated]')?.textContent).toBe('1 агент, 1 непрочитано');
+
+            await point(items()[2], 2);
+
+            expect(cardFolders()).toEqual(['~/clowdy']);
+            expect(card()?.querySelector('[data-separated]')).toBeNull();
         });
 
         it('keeps the card across the gap between rows and drops it once the pointer is off the menu', async () => {
