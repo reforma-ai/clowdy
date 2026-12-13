@@ -206,14 +206,14 @@ const RemoteControlFlow = observer(function RemoteControlFlow({ store, initialPa
                                 value={pairing.code}
                                 variant="filling"
                                 color="secondary"
-                                size="xs"
+                                size="md"
                                 aria-label="Copy pairing code"
                                 tooltip="Copy code"
                             />
                             <Button
                                 variant="filling"
                                 color="secondary"
-                                size="xs"
+                                size="md"
                                 iconOnly
                                 aria-label="Generate new pairing code"
                                 tooltip="New code"
