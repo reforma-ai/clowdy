@@ -159,11 +159,11 @@ export function pairCommand(
     return pinnedCa ? `${command} --ca ca.pem` : command;
 }
 
-/** `Expires in 9 minutes`, or that it ran out. */
+/** `The code will expire in 9 minutes`, or that it ran out. */
 export function expiryLabel(expiresAt: number, now: number): string {
     const minutes = Math.ceil((expiresAt - now) / 60_000);
 
     if (minutes <= 0) return 'Code expired';
 
-    return minutes === 1 ? 'Expires in 1 minute' : `Expires in ${minutes} minutes`;
+    return minutes === 1 ? 'The code will expire in 1 minute' : `The code will expire in ${minutes} minutes`;
 }
