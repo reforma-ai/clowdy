@@ -727,16 +727,19 @@ export class BackendService implements BackendsBridge {
     }
 
     #workspaceMutation<T>(id: string | undefined, operation: () => Promise<T>): Promise<T> {
-        if (!id) return operation();
+        if (!id) return this.#exclusive(operation);
         this.#invalidateWorkspace(id);
         this.#workspaceMutations.set(id, (this.#workspaceMutations.get(id) ?? 0) + 1);
-        return this.#stopWorkspaceBounded(id)
-            .then(operation)
-            .finally(() => {
-                const remaining = this.#workspaceMutations.get(id)! - 1;
-                if (remaining) this.#workspaceMutations.set(id, remaining);
-                else this.#workspaceMutations.delete(id);
-            });
+        const stopping = this.#stopWorkspaceBounded(id);
+        // Reserve the credential queue now so a later request cannot pass a pending edit, removal, or sign-out.
+        return this.#exclusive(async () => {
+            await stopping;
+            return operation();
+        }).finally(() => {
+            const remaining = this.#workspaceMutations.get(id)! - 1;
+            if (remaining) this.#workspaceMutations.set(id, remaining);
+            else this.#workspaceMutations.delete(id);
+        });
     }
 
     list(): Promise<BackendConnection[]> {
@@ -750,12 +753,10 @@ export class BackendService implements BackendsBridge {
     }
 
     async addRemote(input: BackendRemoteInput): Promise<BackendConnection> {
-        return this.#workspaceMutation(input?.id, async () => {
-            return this.#exclusive(() => {
-                this.#revision++;
-                void this.#signIn?.flow.cancel();
-                return this.#addRemote(input);
-            });
+        return this.#workspaceMutation(input?.id, () => {
+            this.#revision++;
+            void this.#signIn?.flow.cancel();
+            return this.#addRemote(input);
         });
     }
 
@@ -923,12 +924,10 @@ export class BackendService implements BackendsBridge {
     }
 
     async remove(id: string): Promise<void> {
-        return this.#workspaceMutation(id, async () => {
-            return this.#exclusive(() => {
-                this.#revision++;
-                void this.#signIn?.flow.cancel();
-                return this.#remove(id);
-            });
+        return this.#workspaceMutation(id, () => {
+            this.#revision++;
+            void this.#signIn?.flow.cancel();
+            return this.#remove(id);
         });
     }
 
@@ -1221,52 +1220,48 @@ export class BackendService implements BackendsBridge {
             if (id === LOCAL_BACKEND_CONNECTION_ID)
                 throw new BackendInputError('The backend of this computer needs no sign-in');
 
-            this.#remote(id);
-
+            const stored = this.#remote(id);
             if (this.#signIn?.connectionId === id) void this.#signIn.flow.cancel();
 
-            return this.#exclusive(async () => {
-                this.#revision++;
-                const stored = this.#remote(id);
-                let token = this.#tokens.get(id);
+            this.#revision++;
+            let token = this.#tokens.get(id);
 
-                if (!token) {
-                    try {
-                        token = await this.#secrets.get(id);
-                    } catch {
-                        // A credential this computer can no longer unlock cannot be sent to revoke it: only forget it here.
-                        this.#log(
-                            'Signing out forgets a credential that could not be unlocked; it stays valid until it expires'
-                        );
-                    }
+            if (!token) {
+                try {
+                    token = await this.#secrets.get(id);
+                } catch {
+                    // A credential this computer can no longer unlock cannot be sent to revoke it: only forget it here.
+                    this.#log(
+                        'Signing out forgets a credential that could not be unlocked; it stays valid until it expires'
+                    );
                 }
+            }
 
-                if (token) {
-                    const resolved = await this.#target(id);
-                    if ('failure' in resolved) throw new BackendInputError('Cannot verify the backend for sign-out');
-                    const outcome = await revokeOwnCredential(this.#call, resolved.target);
+            if (token) {
+                const resolved = await this.#target(id);
+                if ('failure' in resolved) throw new BackendInputError('Cannot verify the backend for sign-out');
+                const outcome = await revokeOwnCredential(this.#call, resolved.target);
 
-                    // Offline or refused: keep the credential, so Sign out can be tried again when the backend answers.
-                    if (outcome === 'failed') {
-                        throw new BackendInputError("Couldn't sign out on the backend. Try again when it answers");
-                    }
+                // Offline or refused: keep the credential, so Sign out can be tried again when the backend answers.
+                if (outcome === 'failed') {
+                    throw new BackendInputError("Couldn't sign out on the backend. Try again when it answers");
                 }
+            }
 
-                await this.#secrets.remove(id);
-                this.#tokens.delete(id);
-                this.#disconnect(id);
-                if (id === CLOUD_BACKEND_CONNECTION_ID && this.#cloud) {
-                    await this.#store.remove(id);
-                    this.#entries.delete(id);
-                    this.#emit();
-
-                    return this.#cloudConnection();
-                }
-                this.#entries.set(id, { ...this.#entry(id), status: 'signedOut', detail: SIGNED_OUT_DETAIL });
+            await this.#secrets.remove(id);
+            this.#tokens.delete(id);
+            this.#disconnect(id);
+            if (id === CLOUD_BACKEND_CONNECTION_ID && this.#cloud) {
+                await this.#store.remove(id);
+                this.#entries.delete(id);
                 this.#emit();
 
-                return this.#connection(stored);
-            });
+                return this.#cloudConnection();
+            }
+            this.#entries.set(id, { ...this.#entry(id), status: 'signedOut', detail: SIGNED_OUT_DETAIL });
+            this.#emit();
+
+            return this.#connection(stored);
         });
     }
 
