@@ -50,7 +50,7 @@ export function InfoTab() {
             {chat ? (
                 <ComposerBannerVariantContext value="popover">
                     <Scrollable className={styles.scroll} contentClass={styles.content}>
-                        <SummaryContent key={chat.id} chat={chat} run={run} stream={stream} />
+                        <SummaryContent chat={chat} run={run} stream={stream} />
                     </Scrollable>
                 </ComposerBannerVariantContext>
             ) : (

@@ -1415,6 +1415,45 @@ describe('the rows of the changes group', () => {
         await vi.waitFor(() => expect(text('Changed files')).not.toContain('7.txt'));
     });
 
+    it('keeps commits and expanded files in place when switching chats in the same worktree', async () => {
+        await start({
+            tweak: data => {
+                withFixtureWorktrees(data);
+                delete placeOf(data, 'c-10').archivedAt;
+            },
+        });
+        await open();
+        const show = [...block('Changed files').querySelectorAll<HTMLElement>('[role="row"]')].find(row =>
+            row.textContent?.includes('Show all')
+        )!;
+        await press(show);
+        expect(show.textContent).toBe('Show fewer files');
+
+        const commits = block('Commits');
+        const files = block('Changed files');
+        const fileRows = [...files.querySelectorAll('[data-diff-row]')];
+        expect(fileRows.length).toBeGreaterThan(5);
+        const status = vi.spyOn(store.transport, 'getGitStatus');
+        const changes = vi.spyOn(store.transport, 'getGitChanges');
+
+        await draw('c-10');
+        await settle();
+
+        expect(block('Commits')).toBe(commits);
+        expect(block('Changed files')).toBe(files);
+        expect([...files.querySelectorAll('[data-diff-row]')]).toEqual(fileRows);
+        expect(show.textContent).toBe('Show fewer files');
+        expect(show.isConnected).toBe(true);
+        expect(status).not.toHaveBeenCalled();
+        expect(changes).not.toHaveBeenCalled();
+
+        await draw(CHECKOUT_CHAT_ID);
+        await settle();
+
+        expect(files.isConnected).toBe(false);
+        expect(changes).toHaveBeenCalledWith(FIXTURE_PROJECT_ID, { folderId: 'fld_car_rental' }, 'all');
+    });
+
     it('does not present file counts from a mismatched comparison', async () => {
         await start({
             wrap: base =>

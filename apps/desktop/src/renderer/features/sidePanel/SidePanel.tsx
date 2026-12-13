@@ -119,7 +119,8 @@ export function SidePanel({ expanded, animateOnMount }: { expanded: boolean; ani
             )}
             <section className={styles.plate} data-tab={chosen} aria-label={SIDE_PANEL_TAB_LABELS[chosen]}>
                 <div className={styles.content}>
-                    {chosen === 'info' && withPlace(<InfoTab />)}
+                    {chosen === 'info' &&
+                        withPlace(<InfoTab key={JSON.stringify([binding?.daemonId, activeProject?.id])} />)}
                     {(chosen === 'files' || chosen === 'docs') &&
                         withPlace(
                             <Suspense fallback={<PanelLoadingState />}>
