@@ -607,6 +607,13 @@ describe('the machine', () => {
     test('names the architecture as the packages do', () => {
         expect(['x64', 'arm64']).toContain(sh('host_arch').out.trim());
     });
+
+    test('documents remote setup command and forwards remote to machine CLI', () => {
+        expect(sh('cmd_help').out).toContain('remote [--url <url>]');
+        const called = sh('cmd_machine() { printf "%s\\n" "$*"; }; cmd_remote --name box');
+        expect(called.code).toBe(0);
+        expect(called.out.trim()).toBe('remote --name box');
+    });
 });
 
 test.each(['direct-enable', 'direct-disable', 'token-rotate', 'token-show'])(
