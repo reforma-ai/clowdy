@@ -3584,7 +3584,6 @@
     "desktop_worktree_finish_removal": "Finalizar la eliminación del worktree",
     "desktop_worktree_remove_record_named": "Eliminar el registro del worktree {name}",
     "desktop_worktree_remove_named": "Eliminar el worktree {name}",
-    "desktop_worktree_reopen_after_failure": "{error}. Cierra y vuelve a abrir este diálogo para intentarlo de nuevo.",
     "desktop_worktree_at_path": "en {path}",
     "desktop_worktree_removing_label": "Eliminando el worktree {name}",
     "desktop_worktree_finished_removal_label": "Eliminación finalizada del worktree {name}",

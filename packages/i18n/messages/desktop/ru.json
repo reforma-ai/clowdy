@@ -2981,14 +2981,14 @@
     "desktop_worktree_forget_missing": "Папка Worktree отсутствует. Запись о ней будет удалена из Git.",
     "desktop_worktree_remove_submodules": "Будут удалены извлечённые подмодули и все их незакоммиченные изменения",
     "desktop_worktree_remove_folder": "Папка Worktree будет удалена",
-    "desktop_worktree_branch_unmerged": "При удалении этой ветки несоединённые коммиты могут быть потеряны",
+    "desktop_worktree_branch_unmerged": "При удалении этой ветки неслитые коммиты могут быть потеряны",
     "desktop_worktree_branch_unknown": "Не удалось проверить, слита ли эта ветка. При её удалении коммиты могут быть потеряны.",
     "desktop_worktree_branch_base": "Это базовая ветка",
-    "desktop_worktree_remove_action": "Удалить Worktree",
+    "desktop_worktree_remove_action": "Удалить worktree",
     "desktop_worktree_stranded_warning": "Коммиты без ветки могут быть потеряны",
     "desktop_worktree_uncommitted_warning": "Незакоммиченные изменения будут потеряны",
     "desktop_worktree_detached_warning": "Коммиты без ветки могут быть потеряны",
-    "desktop_worktree_linked_archive": "Связанные чаты и их ветки будут архивированы",
+    "desktop_worktree_linked_archive": "Связанные чаты и их потоки будут архивированы",
     "desktop_worktree_skip_running": "Worktrees с работающими чатами будут пропущены",
     "desktop_worktree_changes_lost": [
         {
@@ -3649,9 +3649,9 @@
             "declarations": ["input count", "local category = count: plural"],
             "selectors": ["category"],
             "match": {
-                "category=one": "{count} ветка",
-                "category=few": "{count} ветки",
-                "category=*": "{count} веток"
+                "category=one": "{count} поток",
+                "category=few": "{count} потока",
+                "category=*": "{count} потоков"
             }
         }
     ],
@@ -3671,10 +3671,10 @@
     "desktop_worktree_origin_deletion_unconfirmed": "Не удалось подтвердить удаление в origin для операции {id}",
     "desktop_worktree_delete_chat_permanently": "Удалить чат навсегда",
     "desktop_worktree_delete_chats_permanently": "Удалить чаты навсегда",
-    "desktop_worktree_delete_thread_permanently": "Удалить ветку навсегда",
-    "desktop_worktree_delete_threads_permanently": "Удалить ветки навсегда",
-    "desktop_worktree_delete_chat_and_threads": "Удалить чат и его ветки навсегда",
-    "desktop_worktree_delete_chats_and_threads": "Удалить чаты и ветки навсегда",
+    "desktop_worktree_delete_thread_permanently": "Удалить поток навсегда",
+    "desktop_worktree_delete_threads_permanently": "Удалить потоки навсегда",
+    "desktop_worktree_delete_chat_and_threads": "Удалить чат и его потоки навсегда",
+    "desktop_worktree_delete_chats_and_threads": "Удалить чаты и потоки навсегда",
     "desktop_worktree_no_longer_listed": "Git больше не показывает этот worktree",
     "desktop_worktree_linked_chats_changed": "Чаты, связанные с этим worktree, изменились. Попробуйте снова.",
     "desktop_worktree_location_changed": "Расположение worktree изменилось. Закройте и снова откройте это окно.",
@@ -3704,7 +3704,6 @@
     "desktop_worktree_finish_removal": "Завершить удаление worktree",
     "desktop_worktree_remove_record_named": "Удалить запись о worktree {name}",
     "desktop_worktree_remove_named": "Удалить worktree {name}",
-    "desktop_worktree_reopen_after_failure": "{error}. Закройте и снова откройте это окно, чтобы повторить попытку.",
     "desktop_worktree_at_path": "по пути {path}",
     "desktop_worktree_removing_label": "Удаление worktree {name}",
     "desktop_worktree_finished_removal_label": "Завершено удаление worktree {name}",
