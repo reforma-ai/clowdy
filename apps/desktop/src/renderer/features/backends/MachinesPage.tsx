@@ -7,7 +7,7 @@ import { Switch } from '@clowdy/components/Switch';
 import { Text } from '@clowdy/components/Text';
 import { toast } from '@clowdy/components/Toast';
 import { ChevronDown } from '@clowdy/icons/8';
-import { Desktop, Laptop, LinkChain, More, Plus, Refresh, TerminalSquare } from '@clowdy/icons/14';
+import { Desktop, Laptop, LinkChain, More, Mug, Plug, Plus, Refresh, TerminalSquare } from '@clowdy/icons/14';
 import { OsLinux, OsWindows } from '@clowdy/icons/assets';
 import { Apple } from '@clowdy/icons/logo';
 import { observer } from 'mobx-react-lite';
@@ -34,7 +34,7 @@ import { isConnected, isThisComputer, localPlatform, machineDescription, platfor
 import { openConnectMachineDialog, openRemoteControlDialog } from './RemoteControlDialogs';
 import { RemoteMachineSshRow } from './RemoteMachineSshRow';
 
-import type { BackendMachineController, BackendMachineView } from '@clowdy/protocol';
+import type { BackendMachineController, BackendMachineView, SleepMode } from '@clowdy/protocol';
 import type { BackendConnection } from '../../../shared/backends';
 import type { ComputerInfo } from '../../../shared/bridge';
 
@@ -96,6 +96,22 @@ export const MachinesPage = observer(function MachinesPage() {
     const [openingPairing, setOpeningPairing] = useState(false);
     const [refreshing, setRefreshing] = useState(false);
     const [computerInfo, setComputerInfo] = useState<ComputerInfo>();
+    const [sleepMode, setSleepMode] = useState<SleepMode>();
+    const [savingSleep, setSavingSleep] = useState(false);
+
+    useEffect(() => {
+        if (!root?.transport) return;
+        let active = true;
+        void root.transport
+            .getPowerSettings()
+            .then(settings => {
+                if (active) setSleepMode(settings.sleepMode);
+            })
+            .catch(() => undefined);
+        return () => {
+            active = false;
+        };
+    }, [root]);
 
     useEffect(() => {
         let active = true;
@@ -254,6 +270,19 @@ export const MachinesPage = observer(function MachinesPage() {
         });
     };
 
+    const onToggleKeepAwake = async (next: boolean) => {
+        if (!root?.transport || savingSleep) return;
+        setSavingSleep(true);
+        try {
+            const updated = await root.transport.setSleepMode(next ? 'always' : 'while-working');
+            setSleepMode(updated.sleepMode);
+        } catch (error) {
+            toast.error({ message: reasonOf(error) });
+        } finally {
+            setSavingSleep(false);
+        }
+    };
+
     const hasPairing = Boolean(backends.bridge && cloud);
     const sshBridge = remoteEnvironments.bridge;
     const sshState = remoteEnvironments.state;
@@ -289,8 +318,9 @@ export const MachinesPage = observer(function MachinesPage() {
                         </div>
                         {backends.bridge && cloud && (
                             <>
-                                <SettingsLayout.Card>
+                                <SettingsLayout.Card divided>
                                     <SettingsLayout.Row
+                                        icon={<Plug size={16} />}
                                         title="Remote access"
                                         description={`Allow other devices to control ${computerPhrase}`}
                                     >
@@ -301,6 +331,20 @@ export const MachinesPage = observer(function MachinesPage() {
                                             onChange={next => void onToggleRemoteControl(next)}
                                         />
                                     </SettingsLayout.Row>
+                                    {remoteControlOn && (
+                                        <SettingsLayout.Row
+                                            icon={<Mug size={16} />}
+                                            title={`Keep ${computerPhrase} awake`}
+                                            description="Prevent idle sleep while remote access is enabled"
+                                        >
+                                            <Switch
+                                                size="sm"
+                                                isDisabled={!root?.transport || sleepMode === undefined || savingSleep}
+                                                isSelected={sleepMode === 'always'}
+                                                onChange={next => void onToggleKeepAwake(next)}
+                                            />
+                                        </SettingsLayout.Row>
+                                    )}
                                 </SettingsLayout.Card>
 
                                 {remoteControlOn &&

@@ -4,6 +4,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { RootStore, RootStoreProvider } from '../../stores';
 import { remoteEnvironments } from '../remote/remoteStore';
 import { BUILD, buttonNamed, mockBridge, press, settle } from '../remote/testing';
 import { Backends } from './backendsStore';
@@ -21,7 +22,7 @@ import {
 } from './testing';
 
 import type { OpenConfirmModalOptions } from '@clowdy/components/modals';
-import type { BackendMachineView, WorkerBackendMembership } from '@clowdy/protocol';
+import type { BackendMachineView, SleepMode, WorkerBackendMembership } from '@clowdy/protocol';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -208,6 +209,7 @@ describe('Machines page', () => {
         expect(text(container)).toContain('MacBook Pro');
         expect(text(container)).toContain('16-inch, 32 GB, M2 Max, macOS 27.3');
         expect(text(container)).toContain('Remote access');
+        expect(text(container)).not.toContain('Keep this Mac awake');
         expect(text(container)).not.toContain('Pair a device');
         expect(text(container)).not.toContain('Paired devices');
         expect(buttonNamed(container, 'Add device')).toBeUndefined();
@@ -401,5 +403,54 @@ describe('Machines page', () => {
         await settle();
         expect(text(document.body)).toContain('Pairing code');
         expect(text(document.body)).toContain('SSH connection');
+    });
+
+    it('shows Keep this Mac awake when remote access is enabled and updates sleepMode', async () => {
+        const enrolledMine = machine({
+            id: 'machine_me',
+            name: 'Studio Mac',
+            arch: 'arm64',
+            controllerRequired: true,
+            controllers: [],
+        });
+        await draw(
+            [LOCAL, CLOUD_IN],
+            [enrolledMine],
+            [{ backendId: 'backend_cloud', url: CLOUD_IN.url, machineId: 'machine_me', pinnedCa: false }]
+        );
+
+        daemon.transport.getPowerSettings = vi.fn(async () => ({ sleepMode: 'while-working' as SleepMode }));
+        daemon.transport.setSleepMode = vi.fn(async sleepMode => ({ sleepMode }));
+
+        const rootStore = new RootStore(daemon.transport);
+        try {
+            act(() =>
+                root.render(
+                    <RootStoreProvider value={rootStore}>
+                        <MachinesPage />
+                    </RootStoreProvider>
+                )
+            );
+            await settle();
+
+            const switches = [...container.querySelectorAll<HTMLInputElement>('input[role="switch"]')];
+            expect(switches).toHaveLength(2);
+            const awakeSwitch = switches[1]!;
+            expect(text(container)).toContain('Keep this Mac awake');
+            expect(text(container)).toContain('Prevent idle sleep while remote access is enabled');
+            expect(awakeSwitch.checked).toBe(false);
+
+            await press(awakeSwitch);
+            await settle();
+            expect(daemon.transport.setSleepMode).toHaveBeenCalledWith('always');
+            expect(awakeSwitch.checked).toBe(true);
+
+            await press(awakeSwitch);
+            await settle();
+            expect(daemon.transport.setSleepMode).toHaveBeenCalledWith('while-working');
+            expect(awakeSwitch.checked).toBe(false);
+        } finally {
+            rootStore.dispose();
+        }
     });
 });
