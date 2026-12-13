@@ -1,4 +1,6 @@
 // @vitest-environment happy-dom
+
+import { CommitPull, CommitPush } from '@clowdy/icons/14';
 import { commitScope } from '@clowdy/protocol';
 import { observer } from 'mobx-react-lite';
 import { act } from 'react';
@@ -1361,6 +1363,10 @@ describe('the rows of the changes group', () => {
         expect(scroll).toHaveBeenCalledOnce();
         expect((scroll.mock.instances[0] as HTMLElement).contains(block('Commits'))).toBe(true);
         expect(rowIn('Workspace', 'Show branch commits').textContent).toContain('30 commits (4 files)');
+        const { renderToStaticMarkup } = await import('react-dom/server');
+        expect(rowIn('Workspace', 'Show branch commits').querySelector('svg')?.outerHTML).toBe(
+            renderToStaticMarkup(<CommitPush />).replace(/^<span[^>]*>|<\/span>$/g, '')
+        );
         expect(rowIn('Changed files', 'Open src/booking/price.ts in Changes')).toBeTruthy();
         await press(rowIn('Changed files', 'Open notes.md in Changes'));
         expect(model().scope).toBe('all');
@@ -1570,6 +1576,31 @@ describe('the rows of the changes group', () => {
         expect(railLines()).toEqual([]);
         expect(commitLines()).toEqual([]);
         expect(text('Workspace')).not.toContain('Everything is committed');
+    });
+
+    it('uses CommitPull for merge-from-base rows', async () => {
+        await start({
+            wrap: base =>
+                overrideTransport(base, {
+                    getGitStatus: async (...args) => {
+                        const status = await base.getGitStatus(...args);
+                        return status.isRepository && status.base.state === 'ready'
+                            ? {
+                                  ...status,
+                                  upstream: { name: 'origin/clowdy/ab12cd34', ahead: 0, behind: 0 },
+                                  base: { ...status.base, behind: 7 },
+                              }
+                            : status;
+                    },
+                }),
+        });
+        await open();
+        const mergeRow = rowIn('Workspace', 'Open Changes, 7 commits to merge from main');
+        expect(mergeRow).toBeTruthy();
+        const { renderToStaticMarkup } = await import('react-dom/server');
+        expect(mergeRow.querySelector('svg')?.outerHTML).toBe(
+            renderToStaticMarkup(<CommitPull />).replace(/^<span[^>]*>|<\/span>$/g, '')
+        );
     });
 });
 

@@ -1,7 +1,17 @@
 import { GridList } from '@clowdy/components/List';
 import { Text } from '@clowdy/components/Text';
 import * as m from '@clowdy/i18n/messages';
-import { AttentionCircle, Commit, Diff, FilePlus, Message, Oclock, Upload } from '@clowdy/icons/14';
+import {
+    AttentionCircle,
+    Commit,
+    CommitPull,
+    CommitPush,
+    Diff,
+    FilePlus,
+    Message,
+    Oclock,
+    Upload,
+} from '@clowdy/icons/14';
 
 import { useProjectState, useRootStore } from '../../stores';
 import { baseDisplayName } from '../changes/baseName';
@@ -163,7 +173,7 @@ export function SummaryChanges({
             rows.push(
                 <SummaryRow
                     key="commits"
-                    icon={<Commit />}
+                    icon={<CommitPush />}
                     detail={<Counts additions={additionsWords(branch)} deletions={deletionsWords(branch)} />}
                     pressLabel="Show branch commits"
                     onPress={onCommits}
@@ -216,7 +226,7 @@ export function SummaryChanges({
             rows.push(
                 <SummaryRow
                     key="sync"
-                    icon={<Upload />}
+                    icon={summary.syncKind === 'update' || summary.syncKind === 'pull' ? <CommitPull /> : <Upload />}
                     pressLabel={`Open Changes, ${summary.syncLine}`}
                     onPress={() => openChanges()}
                 >
