@@ -13,6 +13,7 @@ import { commandTooltip } from '../../hotkeys';
 import { useRunLabel } from '../../shared';
 import { useProjectState, useProjectUi, useRootStore } from '../../stores';
 import { backends } from '../backends/backendsStore';
+import { resolveBackendFolderId } from '../backends/spaceSync';
 import { localChatResolver } from '../backends/taskChatActivity';
 import { openChat, openRun as openRunInAgents } from '../chats/archiveChat';
 import { AssigneeProperty } from './AssigneeProperty';
@@ -306,11 +307,21 @@ export function DetailPanel({ task, crumbs, taskRuns, titleRef, onOpenSubtasks, 
                                     return;
                                 }
                                 try {
+                                    const sourceFolders = [...(source.folders?.values() ?? [])];
+                                    const localFolders = project.project.folders ?? [];
+                                    const firstFolderId = localFolders[0]?.id;
+                                    const resolvedFolderId =
+                                        (firstFolderId
+                                            ? resolveBackendFolderId(sourceFolders, localFolders, firstFolderId)
+                                            : undefined) ??
+                                        sourceFolders.find(f => Boolean(f.git?.url))?.id ??
+                                        sourceFolders[0]?.id;
                                     const ensured = await root.ensureEnrolledSpace({
                                         connectionId: choice.connectionId,
                                         machineId,
                                         backendId: choice.backendId,
                                         spaceId: source.target.spaceId,
+                                        ...(resolvedFolderId && { folderIds: [resolvedFolderId] }),
                                     });
                                     await openChat(root, ensured.state, ui, chatId);
                                 } catch (error) {

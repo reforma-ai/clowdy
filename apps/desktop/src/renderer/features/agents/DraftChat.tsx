@@ -1,7 +1,7 @@
 import { ContentColumn } from '@clowdy/components/ContentColumn';
 import { Text } from '@clowdy/components/Text';
 import * as m from '@clowdy/i18n/messages';
-import { mainFolder } from '@clowdy/protocol';
+import { folderNames, mainFolder } from '@clowdy/protocol';
 import { useEffect, useRef } from 'react';
 
 import { usePlaceTransport } from '../../daemon/usePlaceTransport';
@@ -26,7 +26,7 @@ import { WorkspaceChips } from './WorkspaceChips';
 import { effectiveChoice } from './workspaceChoice';
 import { worktreeCards, worktreeKey } from './worktreeCards';
 
-import type { FolderId, FolderWorktrees } from '@clowdy/protocol';
+import type { FolderId, FolderWorktrees, ProjectFolder } from '@clowdy/protocol';
 import type { DaemonMachineChoice } from '../../stores/RootStore';
 
 /** Why the place cannot be changed while the first message is still going out. Send already says that it is. */
@@ -45,19 +45,27 @@ import type { DaemonMachineChoice } from '../../stores/RootStore';
 export function DraftChat({
     missing,
     sidebarWorktrees,
+    spaceFolders,
+    remoteNoGitIds,
+    disableRemoteReason,
     machineChoices,
     selectedDaemonId,
     ensuringMachine,
     machineStatusError,
     onPickMachine,
+    onEnsureFolder,
 }: {
     missing: ReadonlySet<FolderId>;
     sidebarWorktrees?: readonly FolderWorktrees[];
+    spaceFolders?: readonly ProjectFolder[];
+    remoteNoGitIds?: ReadonlySet<FolderId>;
+    disableRemoteReason?: string;
     machineChoices?: readonly DaemonMachineChoice[];
     selectedDaemonId?: string;
     ensuringMachine?: string | null;
     machineStatusError?: string | null;
     onPickMachine?: (choice: DaemonMachineChoice) => void;
+    onEnsureFolder?: (folder: ProjectFolder) => void;
 }) {
     const root = useRootStore();
     const project = useProjectState();
@@ -258,23 +266,64 @@ export function DraftChat({
                                                 ensuring={Boolean(ensuringMachine)}
                                                 disabled={locked}
                                                 disabledReason={m.desktop_conversation_the_place_stays_until_this_message_is_sent()}
+                                                disableRemoteReason={disableRemoteReason}
                                                 onPick={onPickMachine}
                                             />
                                         )}
-                                    {folders.length > 1 && (
-                                        <DraftFolderSelect
-                                            folders={folders}
-                                            selectedId={target.folder.id}
-                                            missing={missing}
-                                            disabled={locked}
-                                            disabledReason={m.desktop_conversation_the_place_stays_until_this_message_is_sent()}
-                                            onPick={folder =>
-                                                ui.setDraftFolder(
-                                                    folder.id === mainFolder(project.project).id ? null : folder.id
-                                                )
-                                            }
-                                        />
-                                    )}
+                                    {(spaceFolders ?? folders).length > 1 &&
+                                        (() => {
+                                            const menuFolders =
+                                                spaceFolders && spaceFolders.length > 0 ? spaceFolders : folders;
+                                            const isRemote = Boolean(
+                                                selectedDaemonId &&
+                                                    !machineChoices?.find(
+                                                        choice => choice.daemonId === selectedDaemonId
+                                                    )?.isLocal
+                                            );
+                                            const activeNames = folderNames(folders);
+                                            const menuNames = folderNames(menuFolders);
+                                            const currentActiveIndex = folders.findIndex(
+                                                f => f.id === target.folder.id
+                                            );
+                                            const currentActiveName =
+                                                currentActiveIndex !== -1 ? activeNames[currentActiveIndex] : undefined;
+                                            const selectedMenuFolder =
+                                                menuFolders.find(f => f.id === target.folder.id) ??
+                                                (currentActiveName
+                                                    ? menuFolders.find((_, i) => menuNames[i] === currentActiveName)
+                                                    : undefined) ??
+                                                target.folder;
+                                            return (
+                                                <DraftFolderSelect
+                                                    folders={menuFolders}
+                                                    selectedId={selectedMenuFolder.id}
+                                                    missing={missing}
+                                                    remoteNoGitIds={remoteNoGitIds}
+                                                    isRemoteMachine={isRemote}
+                                                    disabled={locked}
+                                                    disabledReason={m.desktop_conversation_the_place_stays_until_this_message_is_sent()}
+                                                    onPick={picked => {
+                                                        const direct = folders.find(f => f.id === picked.id);
+                                                        const pickedIndex = menuFolders.indexOf(picked);
+                                                        const pickedName =
+                                                            pickedIndex !== -1 ? menuNames[pickedIndex] : undefined;
+                                                        const byName = pickedName
+                                                            ? folders.find((_, i) => activeNames[i] === pickedName)
+                                                            : undefined;
+                                                        const resolved = direct ?? byName;
+                                                        if (resolved) {
+                                                            ui.setDraftFolder(
+                                                                resolved.id === mainFolder(project.project).id
+                                                                    ? null
+                                                                    : resolved.id
+                                                            );
+                                                            return;
+                                                        }
+                                                        onEnsureFolder?.(picked);
+                                                    }}
+                                                />
+                                            );
+                                        })()}
                                     <WorkspaceChips
                                         worktreeStart={root.worktreeStart}
                                         folderHead={folderHead}

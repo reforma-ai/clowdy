@@ -169,6 +169,7 @@ export class BackendTaskSource {
     /** Who wrote each comment read so far, by comment id: the local comment has no user id, the backend's has. */
     readonly commentAuthors = observable.map<string, BackendActor>({}, { deep: false });
     readonly folderNames = observable.map<string, string>({}, { deep: false });
+    readonly folders = observable.map<string, BackendFolder>({}, { deep: false });
     #watchers = 0;
     #timer: ReturnType<typeof setTimeout> | undefined;
     #reads = 0;
@@ -253,6 +254,7 @@ export class BackendTaskSource {
         this.failure = m.desktop_connections_space_unavailable();
         this.assignees = [];
         this.folderNames.clear();
+        this.folders.clear();
         this.machineNames.clear();
         this.commentAuthors.clear();
     }
@@ -345,7 +347,11 @@ export class BackendTaskSource {
 
             if (folders.status === 'fulfilled') {
                 this.folderNames.clear();
-                folders.value.forEach(folder => this.folderNames.set(folder.id, folder.name));
+                this.folders.clear();
+                folders.value.forEach(folder => {
+                    this.folderNames.set(folder.id, folder.name);
+                    this.folders.set(folder.id, folder);
+                });
             }
 
             if (assignees.status === 'fulfilled') this.assignees = assignees.value;
@@ -395,6 +401,7 @@ export class BackendTaskSource {
         this.loaded = false;
         this.assignees = [];
         this.folderNames.clear();
+        this.folders.clear();
         this.machineNames.clear();
         this.commentAuthors.clear();
     }

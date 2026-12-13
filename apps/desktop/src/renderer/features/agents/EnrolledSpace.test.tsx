@@ -19,6 +19,7 @@ import { addFolders } from '../settings/projects/projectActions';
 import { useProjectsInfo } from '../settings/projects/useProjectsInfo';
 import { SettingsWindow } from '../settings/SettingsWindow';
 import { DraftChat } from './DraftChat';
+import { DraftFolderSelect } from './DraftFolderSelect';
 import { DraftMachineSelect } from './DraftMachineSelect';
 import { WorktreeCardHeader } from './WorktreeCardHeader';
 
@@ -652,6 +653,93 @@ describe('Enrolled machines in one Space', () => {
             projectId: 'prj_remote_new',
             folders: [{ id: 'fld_remote_new' }, { path: '/srv/gpu-data' }],
         });
+        root.dispose();
+    });
+
+    it('forwards selected folderIds on ensureEnrolledSpace and disables non-git folders/remotes in selectors', async () => {
+        const ensureBodies: unknown[] = [];
+        const { root, backends, bridge } = createMultiMachineSetup();
+        const origRequest = bridge.request.bind(bridge);
+        vi.spyOn(bridge, 'request').mockImplementation(async req => {
+            if (req.method === 'POST' && req.path === '/v1/machines/machine_build/spaces/space_site/ensure') {
+                ensureBodies.push(req.body);
+            }
+            return origRequest(req);
+        });
+
+        await backends.start(bridge).loaded;
+        await backends.refreshDirectory(backends.connectionOf('team')!);
+        await root.load();
+
+        await root.ensureEnrolledSpace({
+            connectionId: 'team',
+            machineId: 'machine_build',
+            backendId: 'backend_team',
+            spaceId: 'space_site',
+            folderIds: ['bf_only'],
+        });
+        expect(ensureBodies).toEqual([{ folderIds: ['bf_only'] }]);
+
+        const host = document.createElement('div');
+        document.body.append(host);
+        const uiRoot = createRoot(host);
+        const onPickMachine = vi.fn();
+        const onPickFolder = vi.fn();
+        act(() => {
+            uiRoot.render(
+                <>
+                    <DraftMachineSelect
+                        choices={[
+                            {
+                                daemonId: 'local',
+                                name: 'This computer',
+                                isLocal: true,
+                                online: true,
+                                linked: true,
+                                status: 'connected',
+                            },
+                            {
+                                daemonId: 'enrolled:team:machine_build',
+                                name: 'Build box',
+                                isLocal: false,
+                                online: true,
+                                linked: true,
+                                status: 'connected',
+                                connectionId: 'team',
+                                machineId: 'machine_build',
+                                backendId: 'backend_team',
+                                spaceId: 'space_site',
+                            },
+                        ]}
+                        selectedDaemonId="local"
+                        disableRemoteReason="Needs a folder with a git remote"
+                        onPick={onPickMachine}
+                    />
+                    <DraftFolderSelect
+                        folders={[
+                            { id: 'f_git', path: '/work/app' },
+                            { id: 'f_notes', path: '/work/notes' },
+                        ]}
+                        selectedId="f_git"
+                        missing={new Set()}
+                        remoteNoGitIds={new Set(['f_notes'])}
+                        isRemoteMachine
+                        onPick={onPickFolder}
+                    />
+                </>
+            );
+        });
+
+        const machineTrigger = host.querySelector('[aria-label="Machine: This computer"]') as HTMLButtonElement;
+        act(() => machineTrigger.click());
+        expect(document.body.textContent).toContain('Needs a folder with a git remote');
+
+        const folderTrigger = host.querySelector('[aria-label="Folder: app"]') as HTMLButtonElement;
+        act(() => folderTrigger.click());
+        expect(document.body.textContent).toContain('No git remote, runs on this computer only');
+
+        act(() => uiRoot.unmount());
+        host.remove();
         root.dispose();
     });
 });

@@ -4,6 +4,7 @@ import { toast } from '@clowdy/components/Toast';
 import * as m from '@clowdy/i18n/messages';
 
 import { displayError } from '../../shared/i18nDaemon';
+import { resolveBackendFolderId } from '../backends/spaceSync';
 
 import type { CommandResult, Task, TaskId } from '@clowdy/protocol';
 import type { CommandInput } from '../../daemon/transport';
@@ -121,6 +122,17 @@ export function startTask(
             ui.openTaskDraft(task.id, taskDraftDoc(task), { mode: 'new' }, ready.isLocal ? null : ready.daemonId);
             if (!ready.isLocal && !ready.binding?.state && ready.connectionId && ready.machineId) {
                 const spaceId = ready.spaceId ?? project.source.target?.spaceId;
+                const sourceFolders = [...(project.source.folders?.values() ?? [])];
+                const localFolders = project.project.folders ?? [];
+                const gitFolderIds = new Set(sourceFolders.filter(f => Boolean(f.git?.url)).map(f => f.id));
+                const matchedFolderIds = localFolders
+                    .map(folder => resolveBackendFolderId(sourceFolders, localFolders, folder.id))
+                    .filter((id): id is string => Boolean(id));
+                const resolvedFolderId =
+                    matchedFolderIds.find(id => gitFolderIds.has(id)) ??
+                    matchedFolderIds[0] ??
+                    sourceFolders.find(f => Boolean(f.git?.url))?.id ??
+                    sourceFolders[0]?.id;
                 if (spaceId && typeof root?.ensureEnrolledSpace === 'function') {
                     void root
                         .ensureEnrolledSpace({
@@ -128,6 +140,7 @@ export function startTask(
                             machineId: ready.machineId,
                             backendId: ready.backendId ?? project.source.target?.backendId,
                             spaceId,
+                            ...(resolvedFolderId && { folderIds: [resolvedFolderId] }),
                         })
                         .catch(() => undefined);
                 } else if (typeof root?.openEnrolledDaemon === 'function') {

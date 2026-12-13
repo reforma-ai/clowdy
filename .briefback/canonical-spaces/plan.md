@@ -151,7 +151,7 @@
 
 **Done when:** An SSH server connected while signed into Cloud appears on Cloud for Space coordination while its HTTP/SSE/WebSocket daemon traffic flows directly through the local SSH tunnel in `WorkspaceConnection` tests, and owner machines automatically receive Space grants.
 **Verify:** `bun run --cwd apps/desktop test -- src/main/backends src/main/remote`
-**Commits:** Pending commit after checks pass.
+**Commits:** `3011e0007` `feat(remote): enroll SSH machines to active remote, bypass Cloud relay via direct SSH tunnel, and auto-grant owner spaces` — checked: `bun run --cwd apps/desktop test -- src/main/backends src/main/remote` (28 files, 582/582), `bunx biome check`.
 
 ## Stage 5 — Sync Git Folders, Lazy Single-Folder Worktree Provisioning & Move-to-Cloud UX
 
@@ -160,10 +160,10 @@
 
 **This stage:** Make "pick any device in a Space and start a worktree there" work end-to-end: sync Space git folder URLs to `space_folders`, pass only the selected folder ID to `ensure` so only that folder clones on demand, disable/explain non-git folders (and `Personal`) when targeting remote machines, and let users migrate a local-backend Space to `activeRemote` (Cloud) from Settings so both SSH and Cloud-paired machines appear in the same Space.
 
-- [ ] Complete
-  - [ ] Sync local Space folders with an `origin` git remote URL (`git remote get-url origin`) to `POST /v1/spaces/:space/folders` (and delete removed folders via `DELETE /v1/spaces/:space/folders/:folder`) on Space creation, folder add/remove, and background reconciliation
-  - [ ] Update `DraftChat.tsx`, `DraftMachineSelect`, `DraftFolderSelect`, `tasks/Screen.tsx`, `tasks/DetailPanel.tsx`, and `RootStore.ensureEnrolledSpace`: pass selected `folderIds` to `POST /v1/machines/:id/spaces/:space/ensure` when starting/picking a folder on a remote machine; show clear tooltip/disabled state when the chosen folder (or all folders, e.g. `Personal`) lacks a git remote
-  - [ ] Update `SpaceBackendDialog.tsx` (`SpaceBackendSection.tsx` in Space Settings) to support migrating an existing local-backend Space (tasks, folders, statuses, comments, labels, attachments) into `backends.activeRemote` (`Clowdy Cloud` / Self-hosted) in one click so local Spaces can use Cloud-paired + SSH machines together
+- [x] Complete
+  - [x] Sync local Space folders with an `origin` git remote URL (`git remote get-url origin`) to `POST /v1/spaces/:space/folders` (and delete removed folders via `DELETE /v1/spaces/:space/folders/:folder`) on Space creation, folder add/remove, and background reconciliation
+  - [x] Update `DraftChat.tsx`, `DraftMachineSelect`, `DraftFolderSelect`, `tasks/Screen.tsx`, `tasks/DetailPanel.tsx`, and `RootStore.ensureEnrolledSpace`: pass selected `folderIds` to `POST /v1/machines/:id/spaces/:space/ensure` when starting/picking a folder on a remote machine; show clear tooltip/disabled state when the chosen folder (or all folders, e.g. `Personal`) lacks a git remote
+  - [x] Update `SpaceBackendDialog.tsx` (`SpaceBackendSection.tsx` in Space Settings) to support migrating an existing local-backend Space (tasks, folders, statuses, comments, labels, attachments) into `backends.activeRemote` (`Clowdy Cloud` / Self-hosted) in one click so local Spaces can use Cloud-paired + SSH machines together
 
 **Read**
 

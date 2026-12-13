@@ -184,6 +184,57 @@ describe('startTask', () => {
         });
     });
 
+    it('passes the resolved git folder ID when starting a task on an unprovisioned remote machine', () => {
+        const ensureEnrolledSpace = vi.fn().mockResolvedValue(undefined);
+        const foldersMap = new Map([
+            ['bf_docs', { id: 'bf_docs', name: 'docs', git: null }],
+            ['bf_api', { id: 'bf_api', name: 'api', git: { url: 'git@github.com:acme/api.git' } }],
+        ]);
+        const multiFolderProject = {
+            id: 'p1',
+            backendOnly: true,
+            project: {
+                name: 'Platform',
+                folders: [
+                    { id: 'fld_docs', path: '/work/docs' },
+                    { id: 'fld_api', path: '/work/api' },
+                ],
+            },
+            tasks: new Map([[task.id, task]]),
+            source: {
+                target: { backendId: 'backend_team', spaceId: 'space_site' },
+                folders: foldersMap,
+                supports: () => true,
+            },
+        } as unknown as ProjectState;
+        const ui = { openTaskDraft: vi.fn() } as unknown as ProjectUi;
+        const mockRoot = {
+            backends: { connections: [{ backendId: 'backend_team', user: { id: 'u1', name: 'Max' } }] },
+            spaceMachineChoices: () => [
+                {
+                    daemonId: 'enrolled:team:m1',
+                    isLocal: false,
+                    online: true,
+                    status: 'connected',
+                    connectionId: 'team',
+                    machineId: 'm1',
+                    backendId: 'backend_team',
+                    spaceId: 'space_site',
+                },
+            ],
+            ensureEnrolledSpace,
+        } as unknown as Parameters<typeof startTask>[3];
+
+        expect(startTask(multiFolderProject, ui, 't-1', mockRoot)).toBe(true);
+        expect(ensureEnrolledSpace).toHaveBeenCalledWith({
+            connectionId: 'team',
+            machineId: 'm1',
+            backendId: 'backend_team',
+            spaceId: 'space_site',
+            folderIds: ['bf_api'],
+        });
+    });
+
     it('skips an offline bound proxy machine and picks a connected machine for backend-only Spaces', () => {
         const remoteOnly = {
             id: '["team","space_site"]',

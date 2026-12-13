@@ -1,0 +1,227 @@
+import { describe, expect, it, vi } from 'vitest';
+
+import { migrateSpaceToBackend } from './backendActions';
+import { Backends } from './backendsStore';
+import { isPortableGitUrl, portableGitUrl, resolveBackendFolderId, syncLocalSpaceFolders } from './spaceSync';
+import { LOCAL, mockBackends, mockDaemon, ok, TEAM_BACKEND } from './testing';
+
+import type { BackendFolder } from '@clowdy/protocol';
+
+describe('spaceSync', () => {
+    it('accepts only portable HTTPS/SSH git URLs without embedded credentials', () => {
+        expect(isPortableGitUrl('https://github.com/reforma-ai/clowdy.git')).toBe(true);
+        expect(isPortableGitUrl('ssh://git@github.com:22/reforma-ai/clowdy.git')).toBe(true);
+        expect(isPortableGitUrl('git@github.com:reforma-ai/clowdy.git')).toBe(true);
+        expect(isPortableGitUrl('https://user:secret@github.com/org/repo.git')).toBe(false);
+        expect(isPortableGitUrl('/Users/max/work/clowdy')).toBe(false);
+        expect(portableGitUrl('git@github.com:acme/app.git')).toBe('git@github.com:acme/app.git');
+        expect(portableGitUrl('/local/path')).toBeNull();
+    });
+
+    it('resolves local folder IDs to backend folder IDs by git URL first and then name', () => {
+        const backendFolders: BackendFolder[] = [
+            { id: 'bf_web', spaceId: 's_local', name: 'web-renamed', git: { url: 'git@github.com:acme/web.git' } },
+            { id: 'bf_api', spaceId: 's_local', name: 'api', git: null },
+        ];
+        const localFolders = [
+            { id: 'fld_1', path: '/src/web' },
+            { id: 'fld_2', path: '/src/api' },
+        ];
+        const urls = new Map<string, string | null>([
+            ['fld_1', 'git@github.com:acme/web.git'],
+            ['fld_2', null],
+        ]);
+
+        expect(resolveBackendFolderId(backendFolders, localFolders, 'fld_1', urls)).toBe('bf_web');
+        expect(resolveBackendFolderId(backendFolders, localFolders, 'fld_2', urls)).toBe('bf_api');
+        expect(resolveBackendFolderId(backendFolders, localFolders, 'bf_web', urls)).toBe('bf_web');
+    });
+
+    it('creates missing folders, updates changed git URLs, deletes removed names, and refreshes taskSource', async () => {
+        const requests: Array<{ method: string; path: string; body?: unknown }> = [];
+        const existing: BackendFolder[] = [
+            { id: 'bf_web', spaceId: 's_local', name: 'web', git: null },
+            { id: 'bf_old', spaceId: 's_local', name: 'legacy', git: null },
+        ];
+        const bridge = mockBackends([LOCAL], {
+            'GET /v1/spaces/s_local/folders': ok(existing),
+            'POST /v1/spaces/s_local/folders': req => {
+                requests.push({ method: req.method, path: req.path, body: req.body });
+                const body = req.body as { name: string; gitUrl?: string | null };
+                return ok({
+                    id: `bf_${body.name}`,
+                    name: body.name,
+                    git: body.gitUrl ? { url: body.gitUrl } : null,
+                });
+            },
+            'PATCH /v1/spaces/s_local/folders/bf_web': req => {
+                requests.push({ method: req.method, path: req.path, body: req.body });
+                const body = req.body as { name?: string; gitUrl?: string | null };
+                return ok({ id: 'bf_web', name: body.name ?? 'web', git: body.gitUrl ? { url: body.gitUrl } : null });
+            },
+            'DELETE /v1/spaces/s_local/folders/bf_old': req => {
+                requests.push({ method: req.method, path: req.path });
+                return ok({ deleted: true });
+            },
+        });
+        const daemon = mockDaemon({
+            memberships: [{ backendId: LOCAL.backendId!, url: LOCAL.url, machineId: 'm_mac', pinnedCa: false }],
+            links: [{ projectId: 'p1', backendId: LOCAL.backendId!, spaceId: 's_local' }],
+        });
+        const store = new Backends();
+        const { stop, loaded } = store.start(bridge, daemon.transport);
+        await loaded;
+        await store.refreshWorker();
+
+        const refreshSource = vi.fn();
+        await syncLocalSpaceFolders({
+            backends: store,
+            project: {
+                id: 'p1',
+                folders: [
+                    { id: 'fld_1', path: '/Users/max/work/web' },
+                    { id: 'fld_2', path: '/Users/max/work/docs' },
+                ],
+            },
+            folderRemoteUrls: new Map<string, string | null>([
+                ['fld_1', 'git@github.com:acme/web.git'],
+                ['fld_2', null],
+            ]),
+            removedFolderNames: ['legacy'],
+            refreshSource,
+        });
+
+        expect(requests).toEqual([
+            {
+                method: 'PATCH',
+                path: '/v1/spaces/s_local/folders/bf_web',
+                body: { name: 'web', gitUrl: 'git@github.com:acme/web.git' },
+            },
+            {
+                method: 'POST',
+                path: '/v1/spaces/s_local/folders',
+                body: { name: 'docs' },
+            },
+            {
+                method: 'DELETE',
+                path: '/v1/spaces/s_local/folders/bf_old',
+            },
+        ]);
+        expect(refreshSource).toHaveBeenCalledTimes(1);
+        stop();
+    });
+});
+
+describe('migrateSpaceToBackend', () => {
+    it('copies tasks, folders, comments, labels, and binary attachments to the new backend Space and relinks', async () => {
+        const importedPayloads: unknown[] = [];
+        const uploadedPaths: string[] = [];
+        const createdFolders: unknown[] = [];
+
+        const bridge = mockBackends([LOCAL, TEAM_BACKEND], {
+            'GET /v1/spaces/s_local/tasks': ok({
+                prefix: 'WEB',
+                statuses: [{ id: 'st_todo', name: 'To do', category: 'todo' }],
+                labels: [{ id: 'lb_bug', name: 'Bug', color: 'red' }],
+                tasks: [
+                    {
+                        id: 'tsk_1',
+                        number: 1,
+                        title: 'Ship Cloud',
+                        description: 'Details',
+                        statusId: 'st_todo',
+                        createdAt: 10,
+                        updatedAt: 20,
+                        labelIds: ['lb_bug'],
+                    },
+                ],
+                counts: { active: 1, archived: 0 },
+            }),
+            'GET /v1/spaces/s_local/ai-members': ok([]),
+            'GET /v1/spaces/s_local/folders': ok([{ id: 'bf_src', name: 'web', git: null }]),
+            'GET /v1/spaces/s_local/archive?limit=100': ok({ tasks: [], nextCursor: null }),
+            'GET /v1/spaces/s_local/tasks/tsk_1': ok({
+                task: {
+                    id: 'tsk_1',
+                    number: 1,
+                    title: 'Ship Cloud',
+                    description: 'Details',
+                    statusId: 'st_todo',
+                    createdAt: 10,
+                    updatedAt: 20,
+                    labelIds: ['lb_bug'],
+                    locations: [],
+                },
+                comments: [{ id: 'cmt_1', taskId: 'tsk_1', body: 'Ready', createdAt: 15 }],
+                attachments: [{ id: 'att_1', name: 'spec.png', mediaType: 'image/png', bytes: 4 }],
+            }),
+            'GET /v1/teams': ok([{ id: 't1', name: 'Design', role: 'owner' }]),
+            'POST /v1/spaces': ok({ id: 's_cloud', teamId: 't1', name: 'Website' }),
+            'GET /v1/machines': ok([{ id: 'm_mac', ownerUserId: 'user_max', name: 'Mac' }]),
+            'POST /v1/machines/m_mac/spaces': ok({ ok: true }),
+            'POST /v1/spaces/s_cloud/folders': req => {
+                createdFolders.push(req.body);
+                return ok({ id: 'bf_dst', name: 'web', git: { url: 'git@github.com:acme/web.git' } });
+            },
+            'POST /v1/spaces/s_cloud/import': req => {
+                importedPayloads.push(req.body);
+                return ok({ imported: 1 });
+            },
+            'POST /v1/spaces/s_cloud/tasks/tsk_1/attachments?name=spec.png': req => {
+                uploadedPaths.push(req.path);
+                return ok({ id: 'att_2', name: 'spec.png', mediaType: 'image/png', bytes: 4 });
+            },
+        });
+        bridge.readBinary.mockResolvedValue({
+            ok: true,
+            status: 200,
+            mediaType: 'image/png',
+            bytes: new Uint8Array([1, 2, 3, 4]).buffer,
+        });
+
+        const daemon = mockDaemon({
+            memberships: [
+                { backendId: LOCAL.backendId!, url: LOCAL.url, machineId: 'm_mac', pinnedCa: false },
+                { backendId: TEAM_BACKEND.backendId!, url: TEAM_BACKEND.url, machineId: 'm_mac', pinnedCa: false },
+            ],
+            links: [{ projectId: 'p1', backendId: LOCAL.backendId!, spaceId: 's_local' }],
+        });
+        Object.assign(daemon.transport, {
+            getProjectsInfo: vi.fn(async () => [
+                {
+                    projectId: 'p1',
+                    folders: [{ folderId: 'fld_1', remoteUrl: 'git@github.com:acme/web.git', exists: true }],
+                    workspaces: [],
+                },
+            ]),
+            getRootSnapshot: vi.fn(async () => ({
+                projects: [{ id: 'p1', name: 'Website', folders: [{ id: 'fld_1', path: '/src/web' }] }],
+                chats: [],
+                runs: [],
+                settings: {},
+            })),
+        });
+
+        const store = new Backends();
+        const { stop, loaded } = store.start(bridge, daemon.transport);
+        await loaded;
+        await store.refreshWorker();
+
+        const result = await migrateSpaceToBackend(store, {
+            projectId: 'p1',
+            projectName: 'Website',
+            targetConnection: TEAM_BACKEND,
+            teamId: 't1',
+        });
+
+        expect(result).toEqual({ ok: true });
+        expect(createdFolders).toEqual([{ name: 'web', gitUrl: 'git@github.com:acme/web.git' }]);
+        expect(importedPayloads).toHaveLength(1);
+        expect(uploadedPaths).toEqual(['/v1/spaces/s_cloud/tasks/tsk_1/attachments?name=spec.png']);
+        expect(daemon.linkProjectToBackend).toHaveBeenCalledWith('p1', {
+            backendId: TEAM_BACKEND.backendId,
+            spaceId: 's_cloud',
+        });
+        stop();
+    });
+});

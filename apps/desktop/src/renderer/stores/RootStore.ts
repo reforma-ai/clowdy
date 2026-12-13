@@ -6,6 +6,7 @@ import { DaemonRegistry } from '../daemon/registry';
 import { chatOfRun, visibleChats } from '../features/agents/agentTree';
 import { prepareLocalSpace, prepareSpaceForMachine } from '../features/backends/backendActions';
 import { keyOf, readSharedSpaces, type SharedSpace } from '../features/backends/sharedSpaceDirectory';
+import { portableGitUrl, syncLocalSpaceFolders } from '../features/backends/spaceSync';
 import { BackendTaskSource, isTaskCommand } from '../features/backends/taskSource';
 import { keepEqual } from '../features/changes/keepEqual';
 import { currentPullRequestAttribution } from '../features/changes/sourceControlPreferences';
@@ -367,9 +368,19 @@ export class RootStore {
     readonly #peerAgentsInflight = new Map<string, Promise<void>>();
     readonly #peerAgentsScheduled = new Set<string>();
     readonly #peerResyncSeq = new Map<string, number>();
+    readonly #syncedSpaceFolders = new Map<string, string>();
     readonly #pendingSpaceEnsure = new Map<
         string,
-        Map<string, { connectionId: string; machineId: string; backendId?: string; spaceId: string }>
+        Map<
+            string,
+            {
+                connectionId: string;
+                machineId: string;
+                backendId?: string;
+                spaceId: string;
+                folderIds?: readonly string[];
+            }
+        >
     >();
     readonly #transportStreams = new WeakMap<Transport, StreamStore>();
     readonly #transportModels = new WeakMap<Transport, ModelsStore>();
@@ -1534,9 +1545,27 @@ export class RootStore {
                         id,
                         dir.machines.map(m => [m.id, m.online, m.spaceIds, m.workspace?.access]),
                     ]),
+                    [...this.#states.values()].map(state => [
+                        state.id,
+                        state.project.folders.map(folder => `${folder.id}:${folder.path}`),
+                    ]),
                 ]),
             () => {
-                this.#states.forEach(state => this.#syncSource(state));
+                this.#states.forEach(state => {
+                    this.#syncSource(state);
+                    if (!state.backendOnly) {
+                        const link = backends.linkOf(state.id);
+                        const signature = link
+                            ? `${link.backendId}:${link.spaceId}:${state.project.folders.map(f => `${f.id}:${f.path}`).join('|')}`
+                            : undefined;
+                        if (signature && this.#syncedSpaceFolders.get(state.id) !== signature) {
+                            this.#syncedSpaceFolders.set(state.id, signature);
+                            void this.syncProjectFolders(state.project);
+                        } else if (!signature) {
+                            this.#syncedSpaceFolders.delete(state.id);
+                        }
+                    }
+                });
                 this.#connectSpaceEnrolledPeers(this.selectedProjectId);
                 void this.refreshSharedSpaces(true);
             },
@@ -1798,7 +1827,30 @@ export class RootStore {
             // The command went through; the `project.upserted` event adds the project.
         }
 
+        if (backend) void this.syncProjectFolders(project);
+
         return { ...result, data: { project, existing: existing === true } };
+    }
+
+    /** Reconciles the local Space's folder names and portable `origin` git URLs with its linked backend. */
+    async syncProjectFolders(
+        project: Pick<Project, 'id' | 'folders' | 'personal'>,
+        options?: { removedFolderNames?: readonly string[] }
+    ): Promise<void> {
+        if (!this.#backends || this.disposed) return;
+        const infos = await this.transport.getProjectsInfo?.(project.id).catch(() => undefined);
+        if (this.disposed) return;
+        const info = infos?.find(candidate => candidate.projectId === project.id) ?? infos?.[0];
+        const folderRemoteUrls = new Map(
+            (info?.folders ?? []).map(folder => [folder.folderId, portableGitUrl(folder.remoteUrl)])
+        );
+        await syncLocalSpaceFolders({
+            backends: this.#backends,
+            project,
+            folderRemoteUrls,
+            removedFolderNames: options?.removedFolderNames,
+            refreshSource: () => void this.#states.get(project.id)?.source?.refresh(),
+        });
     }
 
     /**
@@ -1838,14 +1890,17 @@ export class RootStore {
         machineId,
         backendId,
         spaceId,
+        folderIds,
     }: {
         connectionId: string;
         machineId: string;
         backendId?: string;
         spaceId: string;
+        folderIds?: readonly string[];
     }): Promise<{ peer: EnrolledDaemonSession; project: Project; state: ProjectState }> {
         const daemonId = enrolledDaemonId(connectionId, machineId);
-        const key = `${daemonId}:${spaceId}`;
+        const normalizedFolderIds = folderIds?.length ? [...new Set(folderIds)].sort() : undefined;
+        const key = `${daemonId}:${spaceId}:${normalizedFolderIds?.join(',') ?? 'all'}`;
         const inflight = this.#enrolledEnsuring.get(key);
         if (inflight) return inflight;
 
@@ -1860,11 +1915,11 @@ export class RootStore {
                     connectionId,
                     'POST',
                     `/v1/machines/${machineId}/spaces/${spaceId}/ensure`,
-                    {}
+                    normalizedFolderIds ? { folderIds: normalizedFolderIds } : {}
                 );
                 const peer = await this.openEnrolledDaemon({ connectionId, machineId, backendId });
                 if (peer.phase !== 'ready') throw new Error(peer.loadError || 'This remote machine is unavailable');
-                if (!peer.projects.some(candidate => candidate.id === ensured.projectId)) {
+                if (normalizedFolderIds || !peer.projects.some(candidate => candidate.id === ensured.projectId)) {
                     await this.#resyncPeer(peer);
                 }
                 const project = peer.projects.find(candidate => candidate.id === ensured.projectId);
@@ -1886,7 +1941,7 @@ export class RootStore {
     }
 
     /** Retries opening (and ensuring, when a Space needs provisioning) an enrolled daemon, including after a cold offline start. */
-    async retryEnrolledDaemon(daemonId: string, uiProjectId?: ProjectId): Promise<void> {
+    async retryEnrolledDaemon(daemonId: string, uiProjectId?: ProjectId, folderIds?: readonly string[]): Promise<void> {
         const session = this.enrolled.get(daemonId);
         const parsed = parseEnrolledDaemonId(daemonId);
         const connectionId = session?.connectionId ?? parsed?.connectionId;
@@ -1909,6 +1964,7 @@ export class RootStore {
                 machineId,
                 backendId: backendId ?? space.backendId,
                 spaceId: space.spaceId,
+                ...(folderIds?.length && { folderIds: [...folderIds] }),
             });
         }
         this.daemons.applyWorkspaceStatus({ daemonId, status: 'connecting' });
@@ -1947,7 +2003,7 @@ export class RootStore {
                     (!item.backendId || candidate.backendId === item.backendId) && candidate.spaceId === item.spaceId
             );
             const project = link && peer.projects.find(candidate => candidate.id === link.projectId);
-            if (project) {
+            if (project && !item.folderIds?.length) {
                 await this.#ensurePeerProjectLoaded(peer, project);
             } else if (this.#backends) {
                 await this.ensureEnrolledSpace(item);

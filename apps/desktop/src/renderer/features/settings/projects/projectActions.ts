@@ -86,6 +86,21 @@ function folderEntries(folders: readonly ProjectFolder[], added: readonly string
     return [...folders.map(folder => ({ id: folder.id })), ...added.map(path => ({ path }))];
 }
 
+/** Pushes folder additions/removals to the Space's linked backend (removing deleted folder names there as well). */
+function syncFoldersChange(
+    root: RootStore,
+    previous: Project,
+    nextFolders: readonly ProjectFolder[],
+    removedFolderNames?: readonly string[]
+): void {
+    const updated = root.projectById?.(previous.id) ??
+        root.projects.find(candidate => candidate.id === previous.id) ?? {
+            ...previous,
+            folders: [...nextFolders],
+        };
+    void root.syncProjectFolders?.(updated, removedFolderNames?.length ? { removedFolderNames } : undefined);
+}
+
 /**
  * Adds the folders the person picked after the project's own, with no dialog: the main folder stays, so the agents go on where they are.
  * A folder the project has already is skipped. The daemon checks the rest, and a refusal is a toast.
@@ -101,11 +116,13 @@ export async function addFolders(root: RootStore, project: Project, picked: read
 
     if (added.length === 0) return;
 
-    await perform(root, {
+    const result = await perform(root, {
         type: 'project.update',
         projectId: current.id,
         folders: folderEntries(current.folders, added),
     });
+
+    if (result.ok) syncFoldersChange(root, current, current.folders);
 }
 
 /**
@@ -118,7 +135,8 @@ function confirmNewMain(
     root: RootStore,
     project: Project,
     change: (folders: readonly ProjectFolder[]) => ProjectFolder[],
-    dialog: { title: string; message: string; confirmLabel: string }
+    dialog: { title: string; message: string; confirmLabel: string },
+    removedFolderNames?: readonly string[]
 ): Promise<boolean> {
     return new Promise(resolve => {
         let saved = false;
@@ -132,16 +150,18 @@ function confirmNewMain(
                         root.projectById?.(project.id) ??
                         root.projects.find(candidate => candidate.id === project.id) ??
                         project;
+                    const nextFolders = change(folders);
                     const result = await root.command({
                         type: 'project.update',
                         projectId: project.id,
-                        folders: folderEntries(change(folders)),
+                        folders: folderEntries(nextFolders),
                     });
 
                     // The dialog shows a thrown message as an error and stays open.
                     if (!result.ok) throw new Error(displayError(result.error));
 
                     saved = true;
+                    syncFoldersChange(root, project, nextFolders, removedFolderNames);
                 },
             },
             { onClose: () => resolve(saved) }
@@ -198,19 +218,31 @@ export async function removeFolder(
     const change = (current: readonly ProjectFolder[]) => current.filter(other => other.id !== folder.id);
     const isMain = folder.id === mainFolder(project).id;
 
-    if (!isMain && chats === 0)
-        return (await perform(root, { type: 'project.update', projectId: project.id, folders: folderEntries(folders) }))
-            .ok;
+    if (!isMain && chats === 0) {
+        const result = await perform(root, {
+            type: 'project.update',
+            projectId: project.id,
+            folders: folderEntries(folders),
+        });
+        if (result.ok) syncFoldersChange(root, project, folders, [name]);
+        return result.ok;
+    }
 
     const message = isMain
         ? newMainMessage(project.name, mainFolder({ folders }).path, folder.path)
         : removedFolderMessage(chats, name, names[0] ?? mainFolder(project).path);
 
-    return confirmNewMain(root, project, change, {
-        title: m.desktop_remove_name({ name }),
-        message,
-        confirmLabel: m.desktop_remove_folder(),
-    });
+    return confirmNewMain(
+        root,
+        project,
+        change,
+        {
+            title: m.desktop_remove_name({ name }),
+            message,
+            confirmLabel: m.desktop_remove_folder(),
+        },
+        [name]
+    );
 }
 
 /**

@@ -3,6 +3,7 @@ import { FormField } from '@clowdy/components/FormField';
 import { ListBoxItem } from '@clowdy/components/List';
 import { useModalContext } from '@clowdy/components/Modal';
 import { DialogLayout, openFormDialog } from '@clowdy/components/modals';
+import { Radio, RadioGroup } from '@clowdy/components/Radio';
 import { Select } from '@clowdy/components/Select';
 import { Text } from '@clowdy/components/Text';
 import { toast } from '@clowdy/components/Toast';
@@ -11,7 +12,7 @@ import { useEffect, useState } from 'react';
 
 import { reasonOf } from '../remote/remoteActions';
 import styles from './Backends.module.css';
-import { type LinkResult, readSpaceChoices, selectAuthorizedSpace } from './backendActions';
+import { type LinkResult, migrateSpaceToBackend, readSpaceChoices, selectAuthorizedSpace } from './backendActions';
 import { connectionName } from './backendsView';
 
 import type { BackendSpace, BackendTeam } from '@clowdy/protocol';
@@ -73,21 +74,40 @@ function useChoices(store: Backends, connection: BackendConnection | undefined) 
     return state;
 }
 
-function SpaceBackendForm({ store, projectId }: SpaceBackendDialogProps) {
+function SpaceBackendForm({ store, projectId, projectName }: SpaceBackendDialogProps) {
     const { modal } = useModalContext();
+    const currentLink = store.linkOf(projectId);
     const connections = store.connected;
-    const [connectionId, setConnectionId] = useState<string | undefined>(connections[0]?.id);
+    const defaultConnection =
+        (currentLink
+            ? connections.find(candidate => candidate.backendId && candidate.backendId !== currentLink.backendId)
+            : undefined) ?? connections[0];
+    const [connectionId, setConnectionId] = useState<string | undefined>(defaultConnection?.id);
     const connection = connections.find(candidate => candidate.id === connectionId);
-    const { spaces, error, loading } = useChoices(store, connection);
+    const { spaces, teams, error, loading } = useChoices(store, connection);
+    const [mode, setMode] = useState<'move' | 'existing'>('move');
     const [spaceKey, setSpaceKey] = useState<string>();
+    const [teamId, setTeamId] = useState<string>();
     const [failure, setFailure] = useState<() => string>();
     const [isPending, setIsPending] = useState(false);
+
+    const canMove = Boolean(
+        currentLink &&
+            connection &&
+            connection.kind !== 'local' &&
+            connection.backendId &&
+            connection.backendId !== currentLink.backendId
+    );
+    const effectiveMode = canMove ? mode : 'existing';
+    const adminTeams = teams.filter(team => team.role !== 'member');
+    const selectedTeamId = adminTeams.some(team => team.id === teamId) ? teamId : adminTeams[0]?.id;
     const spaceItems = spaces.map(space => ({ id: space.id, label: space.name }));
+    const teamItems = adminTeams.map(team => ({ id: team.id, label: team.name }));
 
     const submit = async () => {
         if (isPending || !connection) return;
 
-        if (!spaceKey) {
+        if (effectiveMode === 'existing' && !spaceKey) {
             setFailure(() => m.desktop_connections_choose_a_space);
             return;
         }
@@ -95,10 +115,18 @@ function SpaceBackendForm({ store, projectId }: SpaceBackendDialogProps) {
         setIsPending(true);
         setFailure(undefined);
 
-        const result: LinkResult = await selectAuthorizedSpace(store, projectId, {
-            connection,
-            space: { id: spaceKey },
-        });
+        const result: LinkResult =
+            effectiveMode === 'move'
+                ? await migrateSpaceToBackend(store, {
+                      projectId,
+                      projectName,
+                      targetConnection: connection,
+                      teamId: selectedTeamId,
+                  })
+                : await selectAuthorizedSpace(store, projectId, {
+                      connection,
+                      space: { id: spaceKey! },
+                  });
 
         if (result.ok) {
             toast.success({ message: m.desktop_connections_now_using_v0({ v0: connectionName(connection) }) });
@@ -110,15 +138,30 @@ function SpaceBackendForm({ store, projectId }: SpaceBackendDialogProps) {
         setIsPending(false);
     };
 
+    const description =
+        effectiveMode === 'move' && connection
+            ? m.desktop_connections_move_space_description({ v0: connectionName(connection) })
+            : m.desktop_connections_existing_tasks_stay_on_their_current_backend();
+    const submitLabel =
+        effectiveMode === 'move' && connection
+            ? m.desktop_connections_move_to_v0({ v0: connectionName(connection) })
+            : m.desktop_connections_use_this_backend();
+
     return (
         <DialogLayout
             className={styles.form}
             title={m.desktop_connections_change_backend()}
-            description={m.desktop_connections_existing_tasks_stay_on_their_current_backend()}
+            description={description}
             onSubmit={() => void submit()}
             actions={
-                <Button type="submit" color="contrast" fullWidth isPending={isPending} isDisabled={!connection}>
-                    {m.desktop_connections_use_this_backend()}
+                <Button
+                    type="submit"
+                    color="contrast"
+                    fullWidth
+                    isPending={isPending}
+                    isDisabled={!connection || (effectiveMode === 'move' && (loading || error !== undefined))}
+                >
+                    {submitLabel}
                 </Button>
             }
         >
@@ -139,30 +182,65 @@ function SpaceBackendForm({ store, projectId }: SpaceBackendDialogProps) {
 
                                 setConnectionId(key);
                                 setSpaceKey(undefined);
+                                setTeamId(undefined);
                                 setFailure(undefined);
                             }}
                         >
                             {choice => <ListBoxItem id={choice.id} text={choice.label} />}
                         </Select>
                     </FormField>
-                    <FormField layout="vertical">
-                        <FormField.Label>Space</FormField.Label>
-                        <Select
-                            aria-label={m.desktop_connections_backend_space()}
-                            items={spaceItems}
-                            selectedKey={spaceKey}
-                            isDisabled={loading || error !== undefined}
-                            placeholder={
-                                loading ? m.desktop_settings_copy_loading() : m.desktop_connections_choose_a_space()
-                            }
-                            onSelectionChange={(key: unknown) => {
-                                if (typeof key === 'string') setSpaceKey(key);
+                    {canMove && (
+                        <RadioGroup
+                            size="sm"
+                            aria-label={m.desktop_connections_change_backend()}
+                            value={mode}
+                            onChange={value => {
+                                setMode(value as 'move' | 'existing');
                                 setFailure(undefined);
                             }}
                         >
-                            {choice => <ListBoxItem id={choice.id} text={choice.label} />}
-                        </Select>
-                    </FormField>
+                            <Radio value="move">{m.desktop_connections_move_to_new_space()}</Radio>
+                            <Radio value="existing">{m.desktop_connections_use_existing_space()}</Radio>
+                        </RadioGroup>
+                    )}
+                    {effectiveMode === 'move' ? (
+                        adminTeams.length > 1 && (
+                            <FormField layout="vertical">
+                                <FormField.Label>{m.desktop_connections_team()}</FormField.Label>
+                                <Select
+                                    aria-label={m.desktop_connections_team()}
+                                    items={teamItems}
+                                    selectedKey={selectedTeamId}
+                                    isDisabled={loading || error !== undefined}
+                                    onSelectionChange={(key: unknown) => {
+                                        if (typeof key === 'string') setTeamId(key);
+                                        setFailure(undefined);
+                                    }}
+                                >
+                                    {choice => <ListBoxItem id={choice.id} text={choice.label} />}
+                                </Select>
+                            </FormField>
+                        )
+                    ) : (
+                        <FormField layout="vertical">
+                            <FormField.Label>Space</FormField.Label>
+                            <Select
+                                aria-label={m.desktop_connections_backend_space()}
+                                items={spaceItems}
+                                selectedKey={spaceKey}
+                                isDisabled={loading || error !== undefined}
+                                placeholder={
+                                    loading ? m.desktop_settings_copy_loading() : m.desktop_connections_choose_a_space()
+                                }
+                                onSelectionChange={(key: unknown) => {
+                                    if (typeof key === 'string') setSpaceKey(key);
+                                    setFailure(undefined);
+                                }}
+                            >
+                                {choice => <ListBoxItem id={choice.id} text={choice.label} />}
+                            </Select>
+                        </FormField>
+                    )}
                     {error && (
                         <Text variant="sm" color="danger" role="alert">
                             {m.desktop_connections_couldn_t_read_the_backend_v0({ v0: reasonOf(error) })}

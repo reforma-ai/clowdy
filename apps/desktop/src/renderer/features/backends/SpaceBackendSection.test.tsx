@@ -111,4 +111,15 @@ describe('Space backend section', () => {
         expect(document.body.textContent).toContain('Existing tasks stay on their current backend');
         expect(document.body.querySelector('[aria-label="Backend"]')).not.toBeNull();
     });
+
+    it('defaults to Move to new Space when switching a local Space to a remote backend', async () => {
+        await draw([{ projectId: 'p1', backendId: 'backend_local', spaceId: 's1' }]);
+        await press(buttonNamed(container, 'Change'));
+        await settle();
+
+        expect(Modal.opened).toHaveLength(1);
+        expect(document.body.textContent).toContain('Move to new Space');
+        expect(document.body.textContent).toContain('Link existing Space');
+        expect(buttonNamed(document.body, 'Move to Design team')).not.toBeUndefined();
+    });
 });
