@@ -946,11 +946,7 @@ export function AgentList({
             messageOf(draft.doc) !== '' ||
             Boolean(draft.attachments?.length) ||
             Boolean(
-                draft.annotations?.length ||
-                    draft.annotationEdit ||
-                    draft.annotationCaptures?.length ||
-                    draft.deleting ||
-                    draft.boundChatId
+                draft.annotations?.length || draft.annotationEdit || draft.annotationCaptures?.length || draft.deleting
             ) ||
             filesOf(draftKey).length > 0 ||
             ui.pendingFilesFor(draft.id).length > 0;
@@ -976,7 +972,6 @@ export function AgentList({
                         !draft.operation &&
                         !draft.firstMessage &&
                         !draft.createdChat &&
-                        !draft.boundChatId &&
                         isUntouched(draft) &&
                         !draft.attachments?.length &&
                         !draft.annotations?.length &&

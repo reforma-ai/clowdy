@@ -25,6 +25,7 @@ import { confirmAbortMerge } from './confirmAbortMerge';
 import { forgeWords } from './forgeWords';
 import { showGitFailure } from './GitFailureDialog';
 import { type GitPlaceKey, gitFactsOf, placeRef } from './gitFacts';
+import { enqueueRepoAction } from './repoQueue';
 import { sourceControlPreferences } from './sourceControlPreferences';
 
 import type {
@@ -46,7 +47,7 @@ type MergeOutcome =
     | Extract<GitBranchMergeResult, { state: 'conflicts' | 'done' }>
     | { state: 'sync-conflicts'; target: string; targetPath: string; conflicts: number };
 type MergeAction =
-    | Extract<GitBranchMergeRequest, { action: 'merge' | 'abort' }>
+    | Extract<GitBranchMergeRequest, { action: 'abort' }>
     | { action: 'sync'; target: string; commit: string };
 
 interface MergeOptions {
@@ -134,7 +135,7 @@ function mergeBlock(
         return { message: m.desktop_git_merge_requires_fast_forward({ target }) };
     if (direction === 'into' && !targetPath)
         return {
-            message: m.desktop_git_checkout_to_merge({ target }),
+            message: m.desktop_git_checkout_to_merge_reopen({ target }),
             ...(request && {
                 hint: `If ${target} is on your remote, you can create a ${request} targeting it instead`,
             }),
@@ -168,8 +169,6 @@ function FailureText({ failure }: { failure: Failure }) {
         </Alert>
     );
 }
-
-const runningMerges = new Set<string>();
 
 export function openBranchMergeDialog(options: MergeOptions): void {
     openFormDialog({
@@ -213,11 +212,13 @@ function BranchMergeDialog({
     const pickerAnchor = useRef<HTMLButtonElement | HTMLAnchorElement | null>(null);
     const [pickerOpen, setPickerOpen] = useState(false);
 
-    const fetchOrigin = direction === 'from' && hasOrigin;
     const autoSync = sourceControlPreferences.autoSync;
+    const smartMode = sourceControlPreferences.smartMode;
+    const includeOrigin = direction === 'from' && hasOrigin;
+    const fetchOrigin = includeOrigin && smartMode;
     const choices = useMemo(
-        () => choicesOf(listing, current, fetchOrigin && !fetchFailed),
-        [listing, current, fetchOrigin, fetchFailed]
+        () => choicesOf(listing, current, includeOrigin && !fetchFailed),
+        [listing, current, includeOrigin, fetchFailed]
     );
     const { projectId } = placeKey;
     const choice = choices.find(candidate => candidate.id === selected);
@@ -301,8 +302,8 @@ function BranchMergeDialog({
                 }
 
                 const cached = cachedBranchListing(transport, placeKey);
-                if (cached) apply(cached, preferredCheckout, fetchOrigin);
-                let originAvailable = fetchOrigin;
+                if (cached) apply(cached, preferredCheckout, includeOrigin);
+                let originAvailable = includeOrigin;
                 if (fetchOrigin) {
                     const fetching = remote.run('fetch', { report: false });
 
@@ -356,6 +357,7 @@ function BranchMergeDialog({
             previewRound.current++;
         };
     }, [
+        includeOrigin,
         fetchOrigin,
         placeKey,
         projectId,
@@ -393,13 +395,10 @@ function BranchMergeDialog({
     const run = async (request: MergeAction) => {
         if (pending) return;
 
-        let action = request.action;
-        setPending(action);
+        setPending(request.action);
         setFailure(undefined);
 
         const sync = async (branch: string, commit: string) => {
-            action = 'sync';
-            setPending(action);
             const synced = await transport.syncGit(
                 projectId,
                 placeRef(placeKey),
@@ -428,46 +427,27 @@ function BranchMergeDialog({
         };
 
         try {
-            if (request.action === 'sync') {
-                await sync(request.target, request.commit);
-                return;
-            }
-
-            const response = await transport.branchMergeGit(projectId, placeRef(placeKey), request);
-
-            switch (response.state) {
-                case 'conflicts':
-                    setResult(response);
+            await enqueueRepoAction(transport, projectId, placeKey.folderId, async () => {
+                if (request.action === 'sync') {
+                    await sync(request.target, request.commit);
                     return;
+                }
 
-                case 'done':
-                    if (response.canPush && (autoSync || direction === 'into')) {
-                        setResult(response);
-                        if (autoSync) await sync(response.target, response.commit);
-                        return;
-                    }
-                    modal.cancel();
-                    toast.success({ message: mergeMessage(response.target) });
-                    return;
+                const response = await transport.branchMergeGit(projectId, placeRef(placeKey), request);
+                if (response.state !== 'aborted') throw new Error(m.desktop_git_apply_branch_action_failed());
 
-                case 'aborted':
-                    modal.cancel();
-                    toast.info({
-                        message:
-                            response.operation === 'rebase'
-                                ? m.desktop_git_rebase_aborted({ target: response.target })
-                                : m.desktop_git_merge_aborted({ target: response.target }),
-                    });
-                    return;
-
-                default:
-                    throw new Error(m.desktop_git_apply_branch_action_failed());
-            }
+                modal.cancel();
+                toast.info({
+                    message:
+                        response.operation === 'rebase'
+                            ? m.desktop_git_rebase_aborted({ target: response.target })
+                            : m.desktop_git_merge_aborted({ target: response.target }),
+                });
+            });
         } catch (error) {
-            if (action === 'merge') setPreview(undefined);
             const cause = failureOf(error);
             setFailure(
-                action === 'sync'
+                request.action === 'sync'
                     ? { ...cause, message: m.desktop_git_sync_failed_reason({ reason: cause.message }) }
                     : cause
             );
@@ -487,13 +467,12 @@ function BranchMergeDialog({
 
     const merge = () => {
         if (!selection || !preview || !canMerge) return;
-        const key = `${projectId}/${placeKey.folderId}/${preview.target}`;
-        if (runningMerges.has(key)) return;
-        runningMerges.add(key);
         const request = {
             action: 'merge' as const,
             ...selection,
             ...(autoSync && { autoSync: true }),
+            recheck: true,
+            ...(direction === 'into' && smartMode && { autoUpdateSource: true }),
             sourceCommit: preview.sourceCommit,
             targetCommit: preview.targetCommit,
             expectedMode: preview.mode,
@@ -512,80 +491,30 @@ function BranchMergeDialog({
                 initialStrategy: strategy,
                 initialFailure,
             });
-        let phase: string =
+        const activeLabel =
             strategy === 'rebase' ? m.desktop_workspace_rebasing_branches() : m.desktop_workspace_merging_branches();
+        let phase: string = activeLabel;
         const progress = toast.progress({ title: phase, total: 1, initialValue: null, format: () => phase });
         modal.cancel();
         void (async () => {
             let outcome: MergeOutcome | undefined;
             let notice: (() => void) | undefined;
             try {
-                const response = await transport.branchMergeGit(projectId, placeRef(placeKey), request);
-                if (response.state === 'conflicts') {
-                    outcome = response;
-                    const conflicts = response;
-                    notice = () =>
-                        toast.warning({
-                            title:
-                                strategy === 'rebase'
-                                    ? m.desktop_workspace_rebase_attention()
-                                    : m.desktop_workspace_merge_attention(),
-                            message: conflicts.conflicts
-                                ? `${conflicts.conflicts} ${conflicts.conflicts === 1 ? 'conflict' : 'conflicts'} in ${conflicts.target}`
-                                : m.desktop_git_paused_in({ target: conflicts.target }),
-                            timeout: 0,
-                            action: {
-                                get label() {
-                                    return m.desktop_workspace_details();
-                                },
-                                onPress: () => reopen(conflicts),
-                            },
-                        });
-                } else if (response.state === 'done') {
-                    outcome = response;
-                    if (response.sync?.state === 'failed') {
-                        const failure = response.sync;
-                        notice = () =>
-                            toast.error({
-                                title: m.desktop_workspace_sync_failed(),
-                                message: failure.message,
-                                timeout: 0,
-                                action: {
-                                    get label() {
-                                        return m.desktop_workspace_details();
-                                    },
-                                    onPress: () =>
-                                        reopen(response, {
-                                            ...failure,
-                                            message: m.desktop_git_sync_failed_reason({ reason: failure.message }),
-                                        }),
-                                },
-                            });
-                    } else if (response.canPush && autoSync) {
-                        phase = 'Syncing changes';
-                        progress.update(null);
-                        const synced =
-                            response.sync ??
-                            (await transport.syncGit(
-                                projectId,
-                                placeRef(placeKey),
-                                { branch: response.target, commit: response.commit, destination: true },
-                                next => {
-                                    phase = SYNC_WORDS[next.phase];
-                                    if (next.phase === 'push') outcome = { ...response, commit: next.commit };
-                                    progress.update(null);
-                                }
-                            ));
-                        if (synced.state === 'conflicts') {
-                            const conflicts: MergeOutcome = {
-                                state: 'sync-conflicts',
-                                target: synced.branch,
-                                targetPath: synced.path,
-                                conflicts: synced.conflicts,
-                            };
+                await enqueueRepoAction(
+                    transport,
+                    projectId,
+                    placeKey.folderId,
+                    async () => {
+                        const response = await transport.branchMergeGit(projectId, placeRef(placeKey), request);
+                        if (response.state === 'conflicts') {
+                            outcome = response;
+                            const conflicts = response;
                             notice = () =>
                                 toast.warning({
-                                    title: m.desktop_workspace_sync_needs_attention(),
+                                    title:
+                                        strategy === 'rebase'
+                                            ? m.desktop_workspace_rebase_attention()
+                                            : m.desktop_workspace_merge_attention(),
                                     message: conflicts.conflicts
                                         ? `${conflicts.conflicts} ${conflicts.conflicts === 1 ? 'conflict' : 'conflicts'} in ${conflicts.target}`
                                         : m.desktop_git_paused_in({ target: conflicts.target }),
@@ -597,27 +526,97 @@ function BranchMergeDialog({
                                         onPress: () => reopen(conflicts),
                                     },
                                 });
-                        } else
-                            notice = () =>
-                                toast.success({
-                                    message: synced.pushed
-                                        ? `${mergeMessage(response.target)} and pushed to origin`
-                                        : mergeMessage(response.target),
-                                });
-                    } else if (response.canPush && direction === 'into') {
-                        notice = () =>
-                            toast.success({
-                                message: mergeMessage(response.target),
-                                timeout: 0,
-                                action: {
-                                    get label() {
-                                        return m.desktop_workspace_sync();
-                                    },
-                                    onPress: () => reopen(response),
-                                },
-                            });
-                    } else notice = () => toast.success({ message: mergeMessage(response.target) });
-                } else throw new Error(m.desktop_git_apply_branch_action_failed());
+                        } else if (response.state === 'done') {
+                            outcome = response;
+                            if (response.sync?.state === 'failed') {
+                                const failure = response.sync;
+                                notice = () =>
+                                    toast.error({
+                                        title: m.desktop_workspace_sync_failed(),
+                                        message: failure.message,
+                                        timeout: 0,
+                                        action: {
+                                            get label() {
+                                                return m.desktop_workspace_details();
+                                            },
+                                            onPress: () =>
+                                                reopen(response, {
+                                                    ...failure,
+                                                    message: m.desktop_git_sync_failed_reason({
+                                                        reason: failure.message,
+                                                    }),
+                                                }),
+                                        },
+                                    });
+                            } else if (response.canPush && autoSync) {
+                                phase = m.desktop_workspace_syncing();
+                                progress.update(null);
+                                const synced =
+                                    response.sync ??
+                                    (await transport.syncGit(
+                                        projectId,
+                                        placeRef(placeKey),
+                                        { branch: response.target, commit: response.commit, destination: true },
+                                        next => {
+                                            phase = SYNC_WORDS[next.phase];
+                                            if (next.phase === 'push') outcome = { ...response, commit: next.commit };
+                                            progress.update(null);
+                                        }
+                                    ));
+                                if (synced.state === 'conflicts') {
+                                    const conflicts: MergeOutcome = {
+                                        state: 'sync-conflicts',
+                                        target: synced.branch,
+                                        targetPath: synced.path,
+                                        conflicts: synced.conflicts,
+                                    };
+                                    notice = () =>
+                                        toast.warning({
+                                            title: m.desktop_workspace_sync_needs_attention(),
+                                            message: conflicts.conflicts
+                                                ? `${conflicts.conflicts} ${conflicts.conflicts === 1 ? 'conflict' : 'conflicts'} in ${conflicts.target}`
+                                                : m.desktop_git_paused_in({ target: conflicts.target }),
+                                            timeout: 0,
+                                            action: {
+                                                get label() {
+                                                    return m.desktop_workspace_details();
+                                                },
+                                                onPress: () => reopen(conflicts),
+                                            },
+                                        });
+                                } else
+                                    notice = () =>
+                                        toast.success({
+                                            message: synced.pushed
+                                                ? `${mergeMessage(response.target)} and pushed to origin`
+                                                : mergeMessage(response.target),
+                                        });
+                            } else if (response.canPush && direction === 'into') {
+                                notice = () =>
+                                    toast.success({
+                                        message: mergeMessage(response.target),
+                                        timeout: 0,
+                                        action: {
+                                            get label() {
+                                                return m.desktop_workspace_sync();
+                                            },
+                                            onPress: () => reopen(response),
+                                        },
+                                    });
+                            } else notice = () => toast.success({ message: mergeMessage(response.target) });
+                        } else throw new Error(m.desktop_git_apply_branch_action_failed());
+                    },
+                    {
+                        onQueued: () => {
+                            phase = m.desktop_git_waiting_in_queue();
+                            progress.update(null);
+                        },
+                        onStart: () => {
+                            phase = activeLabel;
+                            progress.update(null);
+                        },
+                    }
+                );
             } catch (error) {
                 const cause = failureOf(error);
                 const saved = outcome;
@@ -651,7 +650,6 @@ function BranchMergeDialog({
                         },
                     });
             } finally {
-                runningMerges.delete(key);
                 gitFactsOf(transport).refreshFolder(placeKey);
                 progress.close();
                 notice?.();
@@ -720,7 +718,7 @@ function BranchMergeDialog({
         color: 'contrast',
         fullWidth: true,
         isDisabled: !result && !canMerge,
-        isPending: pending === 'merge' || pending === 'sync',
+        isPending: pending === 'sync',
         onPress:
             result?.state === 'done'
                 ? () => void run({ action: 'sync', target: result.target, commit: result.commit })
@@ -732,13 +730,17 @@ function BranchMergeDialog({
         <DialogLayout
             title={
                 <span className={styles.title}>
-                    {strategy === 'rebase'
-                        ? m.desktop_workspace_rebase_branches({ target, source })
-                        : done
-                          ? strategy === 'squash'
-                              ? m.desktop_workspace_squashed_branches({ source, target })
-                              : m.desktop_workspace_merged_branches({ source, target })
-                          : m.desktop_workspace_merge_branches({ source, target })}
+                    {result?.state === 'conflicts' && result.target === source
+                        ? m.desktop_git_update_source_from_target({ source, target })
+                        : strategy === 'rebase'
+                          ? done
+                              ? m.desktop_git_rebased_branch({ target, source })
+                              : m.desktop_workspace_rebase_branches({ target, source })
+                          : done
+                            ? strategy === 'squash'
+                                ? m.desktop_workspace_squashed_branches({ source, target })
+                                : m.desktop_workspace_merged_branches({ source, target })
+                            : m.desktop_workspace_merge_branches({ source, target })}
                 </span>
             }
         >

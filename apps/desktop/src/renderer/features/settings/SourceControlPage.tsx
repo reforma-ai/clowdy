@@ -191,12 +191,22 @@ export const SourceControlPage = observer(function SourceControlPage() {
                 <SettingsLayout.Card>
                     <SettingsLayout.Row
                         title={m.desktop_settings_extra_sync_after_commit_and_merge()}
-                        description={m.desktop_settings_extra_bring_in_new_commits_from_origin_and_send_yours_after_committing_or_merging_branches()}
+                        description={m.desktop_git_sync_after_branch_actions()}
                     >
                         <Switch
                             size="sm"
                             isSelected={sourceControlPreferences.autoSync}
                             onChange={enabled => sourceControlPreferences.setAutoSync(enabled)}
+                        />
+                    </SettingsLayout.Row>
+                    <SettingsLayout.Row
+                        title={m.desktop_git_smart_mode()}
+                        description={m.desktop_git_smart_mode_description()}
+                    >
+                        <Switch
+                            size="sm"
+                            isSelected={sourceControlPreferences.smartMode}
+                            onChange={enabled => sourceControlPreferences.setSmartMode(enabled)}
                         />
                     </SettingsLayout.Row>
                 </SettingsLayout.Card>

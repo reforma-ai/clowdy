@@ -1439,8 +1439,8 @@
             "declarations": ["input count", "local category = count: plural"],
             "selectors": ["category"],
             "match": {
-                "category=one": "Expires in {count} minute",
-                "category=*": "Expires in {count} minutes"
+                "category=one": "The code will expire in {count} minute",
+                "category=*": "The code will expire in {count} minutes"
             }
         }
     ],
@@ -3653,5 +3653,39 @@
     "desktop_project_ai_members_backend_changed": "The Space backend changed",
     "desktop_project_ai_members_admin_required": "Only Organization administrators can manage AI members",
     "desktop_project_ai_members_saving": "AI members are being updated",
-    "desktop_project_ai_members_unavailable": "AI member management unavailable"
+    "desktop_project_ai_members_unavailable": "AI member management unavailable",
+    "desktop_machine_page_description": "Control this computer remotely, or connect and run agents on other machines",
+    "desktop_machine_devices_can_control": "Devices that can control {computer} appear here",
+    "desktop_machine_use_pairing_code": "Use a pairing code to connect another device",
+    "desktop_machine_get_pairing_code": "Get pairing code",
+    "desktop_git_checkout_to_merge_reopen": "Check out {target} in the main worktree or another worktree, then reopen this dialog",
+    "desktop_git_update_source_from_target": "Update {source} from {target}",
+    "desktop_git_rebased_branch": "Rebased {target} onto {source}",
+    "desktop_git_waiting_in_queue": "Waiting in queue",
+    "desktop_ssh_uninstalling": "Uninstalling",
+    "desktop_ssh_install_to_run_remotely": "Install Clowdy server to run Spaces and agents on this machine",
+    "desktop_git_sync_after_branch_actions": "Bring in new commits from origin and push yours when committing, updating, or merging branches",
+    "desktop_git_smart_mode": "Smart mode",
+    "desktop_git_smart_mode_description": "Fetch origin before branch previews and update your branch from the target before merging into it",
+    "desktop_pairing_guide_where_to_get_code": "Where do I get this code?",
+    "desktop_pairing_guide_os": "Operating system",
+    "desktop_pairing_guide_open_machines": "Open Clowdy on that computer and go to {navigation}",
+    "desktop_pairing_guide_enable_remote_access": "Turn on {access} under {device}",
+    "desktop_pairing_guide_show_pairing_code": "Click {action} to show the 8-character code",
+    "desktop_pairing_guide_install_and_start": "1. Install and start the autostarting server",
+    "desktop_pairing_guide_sign_in_and_print": "2. Sign in and print a pairing code",
+    "desktop_pairing_guide_remote_setup_command": "Remote setup command",
+    "desktop_pairing_guide_sign_in_link_explanation": "Prints a browser sign-in link with a verification code, pairs this machine, and outputs an 8-character code to enter above",
+    "desktop_pairing_guide_new_direct_command": "Generate new direct pairing command",
+    "desktop_pairing_guide_connect_directly": "Or connect directly without a code",
+    "desktop_pairing_guide_direct_pair_command": "Direct pair command",
+    "desktop_pairing_guide_direct_pair_expiry": "{expiry}. Run this on Linux instead of step 2 to connect directly.",
+    "desktop_ssh_uninstall_from": "Uninstall Clowdy server from {name}?",
+    "desktop_ssh_uninstall_explanation": "Stops and removes the Clowdy server service and binaries on {host}",
+    "desktop_ssh_uninstall_delete_data": "Also delete server chats, tasks, and credentials",
+    "desktop_ssh_uninstall_purge_description": "Deletes ~/.local/share/clowdy/daemon and server config. Project folders are preserved.",
+    "desktop_ssh_uninstall_keep_description": "Keeps existing chats and credentials on the host; check above to reinstall automatically later",
+    "desktop_ssh_uninstall_server": "Uninstall server",
+    "desktop_ssh_uninstall_server_menu": "Uninstall server…",
+    "desktop_ssh_uninstalling_server": "Uninstalling server…"
 }

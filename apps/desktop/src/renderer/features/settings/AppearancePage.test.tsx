@@ -159,6 +159,8 @@ describe('AppearancePage', () => {
         ['Yellow', 'Bright primary'],
         ['Mint', 'Bright primary'],
         ['Purple', 'Bright primary'],
+        ['Muted green', 'Muted green'],
+        ['Muted accent', 'Muted accent'],
         ['__proto__', 'Bright primary'],
         ['Default', 'Default'],
     ])('restores the saved color %s as %s', (saved, expected) => {

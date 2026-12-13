@@ -1,4 +1,3 @@
-import { Button } from '@clowdy/components/Button';
 import { ContentColumn } from '@clowdy/components/ContentColumn';
 import { Text } from '@clowdy/components/Text';
 import * as m from '@clowdy/i18n/messages';
@@ -183,20 +182,6 @@ export function DraftChat({
                         {!!savedDraft?.annotationCaptures?.length && (
                             <div role="status">
                                 <Text color="secondary">{m.desktop_draft_held_screenshot()}</Text>
-                            </div>
-                        )}
-                        {savedDraft?.boundChatId && (
-                            <div role="status">
-                                <Text color="secondary">
-                                    {savedDraft.boundChatMissing
-                                        ? 'The chat for this draft was deleted. Copy unsent text and recreate comments in a new chat'
-                                        : 'This draft was started in another window. Copy unsent text and recreate comments in that chat'}
-                                </Text>
-                                {!savedDraft.boundChatMissing && (
-                                    <Button variant="inline" onPress={() => ui.openChat(savedDraft.boundChatId!)}>
-                                        {m.desktop_open_chat()}
-                                    </Button>
-                                )}
                             </div>
                         )}
                         <Composer

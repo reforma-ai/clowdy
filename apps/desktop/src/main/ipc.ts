@@ -570,6 +570,11 @@ function registerRemoteIpc(ipcMain: Pick<IpcMain, 'handle'>, trustedOrigin: stri
         assertTrustedSender(event, trustedOrigin);
         return remote.install(id, operationId);
     });
+
+    ipcMain.handle(REMOTE_CHANNELS.uninstall, (event, id: unknown, purge: unknown) => {
+        assertTrustedSender(event, trustedOrigin);
+        return remote.uninstall(id, purge);
+    });
 }
 
 /** How long a search may run before the page gives up on a result that never arrives. */

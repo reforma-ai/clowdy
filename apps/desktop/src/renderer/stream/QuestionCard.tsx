@@ -5,7 +5,7 @@ import { use, useMemo } from 'react';
 import { CancelledAnswerContext, OwnAnswerContext } from './ownAnswerContext';
 import styles from './QuestionCard.module.css';
 import { AnsweredQuestion, CancelledQuestionOptions, QuestionPanel, QuestionProse } from './QuestionPanel';
-import { askQuestionCopy, normalizeQuestions } from './questionModel';
+import { askQuestionCopy, normalizeQuestions, questionBadgeLabel } from './questionModel';
 
 import type { StreamItemBody } from '@clowdy/protocol';
 
@@ -59,7 +59,7 @@ export function QuestionCard({ question, itemId, onAnswer, onAnswerQuestions }: 
                         title={askQuestionCopy(q.prompt, false).title}
                         description={q.description}
                         itemId={index === 0 ? itemId : undefined}
-                        number={questions.length > 1 ? index + 1 : undefined}
+                        label={questionBadgeLabel(q, index, questions.length)}
                     />
                 ))}
                 <Text variant="sm" color="secondary" className={styles.note}>

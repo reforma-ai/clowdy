@@ -1,5 +1,5 @@
 import * as m from '@clowdy/i18n/messages';
-import { TaskPlaned, TaskProgress, TaskResult } from '@clowdy/icons/14';
+import { Completed, TaskPlaned, TaskProgress } from '@clowdy/icons/14';
 import { cn } from '@clowdy/lib';
 import { useRef } from 'react';
 import { type AnimateOptions, Streamdown } from 'streamdown';
@@ -16,7 +16,7 @@ const STREAM_FADE = { animation: 'fadeIn', sep: 'word', duration: 150, stagger: 
 
 const RECAP_STATUS = {
     x: {
-        Icon: TaskResult,
+        Icon: Completed,
         get label() {
             return m.desktop_conversation_done();
         },

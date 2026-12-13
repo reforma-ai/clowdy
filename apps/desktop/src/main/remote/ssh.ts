@@ -1,5 +1,7 @@
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
+import { chmodSync, lstatSync, mkdirSync } from 'node:fs';
+import path from 'node:path';
 
 import type { RemoteEnvironment, RemoteFailure } from '../../shared/remote';
 
@@ -21,13 +23,68 @@ export interface SshPaths {
     knownHosts: string;
     /** `/dev/null`, or `NUL` on Windows. */
     nullDevice: string;
+    /** Private `0o700` socket folder for Clowdy-managed SSH ControlMaster multiplexing (POSIX only). */
+    controlDir?: string;
 }
 
-export function sshPaths(knownHosts: string, platform: NodeJS.Platform = process.platform): SshPaths {
+const SSH_CONTROL_PERSIST_SECONDS = 600;
+
+/**
+ * Ensures a short user-private directory for OpenSSH ControlPath sockets so paths stay well under macOS's 104-byte UNIX
+ * socket limit and cannot be swapped or read by other local users.
+ */
+export function sshControlDir(
+    root = '/tmp',
+    uid = process.getuid?.(),
+    platform: NodeJS.Platform = process.platform
+): string | undefined {
+    if (platform === 'win32' || uid === undefined) return undefined;
+
+    const dir = path.posix.join(root, `clowdy-ssh-${uid}`);
+
+    try {
+        mkdirSync(dir, { recursive: true, mode: 0o700 });
+        const info = lstatSync(dir);
+
+        if (info.isSymbolicLink() || !info.isDirectory() || info.uid !== uid) return undefined;
+
+        if ((info.mode & 0o077) !== 0) chmodSync(dir, 0o700);
+
+        return dir;
+    } catch {
+        return undefined;
+    }
+}
+
+export function sshPaths(
+    knownHosts: string,
+    platform: NodeJS.Platform = process.platform,
+    controlDir?: string
+): SshPaths {
     // On Windows the path goes inside `-o`, which ssh parses as a configuration line: forward slashes need no escape there.
     return platform === 'win32'
         ? { knownHosts: knownHosts.replaceAll('\\', '/'), nullDevice: 'NUL' }
-        : { knownHosts, nullDevice: '/dev/null' };
+        : { knownHosts, nullDevice: '/dev/null', ...(controlDir && { controlDir }) };
+}
+
+/** Deterministic per-target ControlPath inside `paths.controlDir`, scoped to knownHosts, target and identityFile. */
+export function sshControlSocket(target: SshTarget, paths: SshPaths): string | undefined {
+    if (!paths.controlDir) return undefined;
+
+    const digest = createHash('sha256')
+        .update(
+            JSON.stringify([
+                paths.knownHosts,
+                target.host,
+                target.user ?? '',
+                target.port ?? 22,
+                target.identityFile ?? '',
+            ])
+        )
+        .digest('hex')
+        .slice(0, 20);
+
+    return `${paths.controlDir}/c-${digest}.sock`;
 }
 
 /** The part of an environment that decides how `ssh` is started. */
@@ -252,7 +309,7 @@ function identityArgument(file: string): string {
  * caller adds; no prompt can open (`BatchMode`); and a config file cannot hand out the agent, a display or a control socket.
  * `IgnoreUnknown` comes first so an older OpenSSH that does not know `KnownHostsCommand` still runs.
  */
-export function commonOptions({ knownHosts, nullDevice }: SshPaths): string[] {
+export function commonOptions({ knownHosts, nullDevice }: SshPaths, controlSocket?: string): string[] {
     const options: string[] = [
         'IgnoreUnknown=KnownHostsCommand',
         'BatchMode=yes',
@@ -273,8 +330,13 @@ export function commonOptions({ knownHosts, nullDevice }: SshPaths): string[] {
         'ForwardX11Trusted=no',
         // Not `yes`: that would clear the one `-L` as well. `no` keeps it when the config says `ClearAllForwardings yes`.
         'ClearAllForwardings=no',
-        'ControlMaster=no',
-        'ControlPath=none',
+        ...(controlSocket
+            ? [
+                  'ControlMaster=auto',
+                  sshPathOption('ControlPath', controlSocket),
+                  `ControlPersist=${SSH_CONTROL_PERSIST_SECONDS}`,
+              ]
+            : ['ControlMaster=no', 'ControlPath=none']),
         'LogLevel=ERROR',
         'PermitLocalCommand=no',
         'RemoteCommand=none',
@@ -290,11 +352,49 @@ export function commonOptions({ knownHosts, nullDevice }: SshPaths): string[] {
  */
 export function baseArguments(target: SshTarget, paths: SshPaths): string[] {
     return [
-        ...commonOptions(paths),
+        ...commonOptions(paths, sshControlSocket(target, paths)),
         ...(target.identityFile ? ['-i', identityArgument(target.identityFile), '-o', 'IdentitiesOnly=yes'] : []),
         ...(target.port === undefined ? [] : ['-p', String(target.port)]),
         ...(target.user ? ['-l', target.user] : []),
     ];
+}
+
+/** Closes any persisted OpenSSH ControlMaster for `target` without touching the remote host. */
+export async function closeControlMaster(runner: SshRunner, target: SshTarget, paths: SshPaths): Promise<void> {
+    if (!sshControlSocket(target, paths)) return;
+
+    await runner
+        .run('ssh', [...baseArguments(target, paths), '-O', 'exit', '--', target.host], { timeoutMs: 2000 })
+        .catch(() => undefined);
+}
+
+/** Cancels active port forwards on a persisted ControlMaster so the master connection stays warm without holding ports. */
+export async function cancelControlForwards(
+    runner: SshRunner,
+    target: SshTarget,
+    paths: SshPaths,
+    localPort: number,
+    remotePort: number,
+    reverse?: ReverseForward
+): Promise<void> {
+    if (!sshControlSocket(target, paths)) return;
+
+    await runner
+        .run(
+            'ssh',
+            [
+                ...baseArguments(target, paths),
+                '-O',
+                'cancel',
+                '-L',
+                `127.0.0.1:${localPort}:127.0.0.1:${remotePort}`,
+                ...(reverse ? ['-R', `127.0.0.1:${reverse.remotePort}:127.0.0.1:${reverse.localPort}`] : []),
+                '--',
+                target.host,
+            ],
+            { timeoutMs: 2000 }
+        )
+        .catch(() => undefined);
 }
 
 /**

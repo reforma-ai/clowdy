@@ -9,7 +9,7 @@
     align-items: center;
     justify-content: space-between;
     gap: var(--spacing-md);
-    padding: var(--spacing-lg) var(--spacing-xl);
+    padding: var(--spacing-lg) var(--spacing-lg) var(--spacing-lg) var(--spacing-xl);
     border-radius: calc(var(--radius-lg) * var(--squircle-radius-factor));
     corner-shape: superellipse(var(--squircle-value));
     background: var(--color-secondary-muted-light);
@@ -52,4 +52,62 @@
     justify-content: flex-end;
     gap: var(--spacing-md);
     width: 100%;
+}
+
+.guideSection {
+    display: flex;
+    flex-direction: column;
+    gap: var(--spacing-sm);
+}
+
+.guideToggle {
+    align-self: flex-start;
+    padding-inline: 0;
+    color: var(--color-secondary-muted-text);
+}
+
+.chevron {
+    transition: transform 150ms ease;
+}
+
+.chevronOpen {
+    transform: rotate(180deg);
+}
+
+.guideCard {
+    display: flex;
+    flex-direction: column;
+    gap: var(--spacing-md);
+    padding: var(--spacing-lg);
+    border-radius: calc(var(--radius-lg) * var(--squircle-radius-factor));
+    corner-shape: superellipse(var(--squircle-value));
+    background: var(--color-secondary-muted-light);
+    border: 1px solid var(--color-border);
+}
+
+.guideSteps {
+    margin: 0;
+    padding-left: var(--spacing-xl);
+    display: flex;
+    flex-direction: column;
+    gap: var(--spacing-xs);
+    color: var(--color-secondary-muted-text);
+    font-size: var(--text-sm-size);
+    line-height: var(--text-sm-line);
+}
+
+.guideSteps strong {
+    color: var(--color-text);
+    font-weight: 500;
+}
+
+.guideBlock {
+    display: flex;
+    flex-direction: column;
+    gap: var(--spacing-xs);
+}
+
+.guideDivider {
+    height: 1px;
+    background: var(--color-border);
 }

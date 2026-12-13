@@ -448,8 +448,9 @@ describe('a stopped Autopilot orchestrator', () => {
             stopsWith([{ title: 'Build it' }], async function* (turn) {
                 if (turn.number === 1) {
                     yield* turn.call('ask_user', {
-                        title: 'Which colour?',
-                        options: [{ id: 'blue', label: 'Blue' }],
+                        questions: [
+                            { id: 'colour', prompt: 'Which colour?', options: [{ id: 'blue', label: 'Blue' }] },
+                        ],
                     });
                 }
             })

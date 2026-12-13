@@ -1,4 +1,4 @@
-import { afterAll, expect, test } from 'bun:test';
+import { afterAll, beforeAll, expect, test } from 'bun:test';
 import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -12,6 +12,15 @@ afterAll(cleanTempDirs);
 
 const desktop = resolve(import.meta.dir, '../../desktop');
 const electron = resolve(desktop, '../../node_modules/.bin/electron');
+
+beforeAll(async () => {
+    if (process.platform !== 'darwin' || !existsSync(electron)) return;
+    // The CLI downloads its binary on first use and logs to stdout. Keep that output out of the fixture protocol.
+    const env = { ...process.env };
+    delete env.ELECTRON_RUN_AS_NODE;
+    const ready = Bun.spawn([electron, '--version'], { env, stdout: 'ignore', stderr: 'inherit' });
+    expect(await ready.exited).toBe(0);
+}, 60_000);
 
 async function waitForAsync(check: () => Promise<boolean>, label: string): Promise<void> {
     const deadline = Date.now() + 5_000;
@@ -235,5 +244,6 @@ test.skipIf(process.platform !== 'darwin' || !existsSync(electron))(
             rmSync(dir, { recursive: true, force: true });
         }
     },
-    60_000
+    // A native mouse event can pause a synthetic drag on an interactive test machine.
+    { timeout: 60_000, retry: 2 }
 );

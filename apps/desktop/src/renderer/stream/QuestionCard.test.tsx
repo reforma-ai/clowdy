@@ -177,6 +177,30 @@ describe('QuestionCard', () => {
         ).toBe('false');
     });
 
+    it('keeps explicit question labels on answered and cancelled cards', async () => {
+        await draw({
+            questions: [
+                { id: 'five', label: 'Q5', prompt: 'Fifth?', options: [{ id: 'a', label: 'A' }] },
+                { id: 'six', label: 'Q3c', prompt: 'Branch?', options: [{ id: 'b', label: 'B' }] },
+            ],
+            answer: 'Fifth?: A',
+            answers: {
+                five: { answer: 'A' },
+                six: { answer: 'B' },
+            },
+        });
+
+        const badges = () =>
+            [...container.querySelectorAll<HTMLElement>('[class*="proseNumber"]')].map(b => b.textContent);
+        expect(badges()).toEqual(['Q5', 'Q3c']);
+
+        await draw({
+            state: 'cancelled',
+            questions: [{ id: 'single', label: 'Q7', prompt: 'Seventh?', options: [{ id: 'a', label: 'A' }] }],
+        });
+        expect(badges()).toEqual(['Q7']);
+    });
+
     it('shows an answer the person wrote as a message does: Markdown, in the person’s way, with its lines kept', async () => {
         await draw({ answer: 'First line\nSecond **line**' });
 

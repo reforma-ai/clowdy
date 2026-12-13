@@ -1,5 +1,6 @@
 import { hostname } from 'node:os';
 import path from 'node:path';
+import { DEFAULT_CLOUD_BACKEND_URL } from '@clowdy/protocol';
 
 import { CLOUD_BACKEND_NAME } from '../../shared/backends';
 import { type DaemonContext, type DaemonRuntime, findRunning } from '../daemon';
@@ -24,7 +25,7 @@ export { BackendService } from './service';
 
 declare const __CLOWDY_CLOUD_URL__: string | undefined;
 
-export const DEFAULT_CLOUD_BACKEND_URL = 'https://clowdy.max.reforma.dev';
+export { DEFAULT_CLOUD_BACKEND_URL } from '@clowdy/protocol';
 
 /** The default Clowdy Cloud URL, overridable via `CLOWDY_CLOUD_URL` or build-time `__CLOWDY_CLOUD_URL__`. */
 export function cloudBackendUrl(env: NodeJS.ProcessEnv = process.env): string {

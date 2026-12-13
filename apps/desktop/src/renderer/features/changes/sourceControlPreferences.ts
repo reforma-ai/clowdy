@@ -12,6 +12,7 @@ const COLLAPSE_DIFFS_KEY = 'clowdy:collapse-diffs-by-default';
 const HIDE_VIEWED_KEY = 'clowdy:hide-viewed-by-default';
 const WRAP_LINES_KEY = 'clowdy:wrap-lines-by-default';
 const AUTO_SYNC_KEY = 'clowdy:push-after-commit-and-merge';
+const SMART_MODE_KEY = 'clowdy:smart-mode';
 const PR_ATTRIBUTION_KEY = 'clowdy:pull-request-attribution';
 
 /** Source Control preferences for this device, shared by all projects. */
@@ -21,6 +22,7 @@ export class SourceControlPreferences {
     hideViewed: boolean;
     wrapLines: boolean;
     autoSync: boolean;
+    smartMode: boolean;
     readonly #storage: KeyValueStorage | undefined;
 
     constructor(storage?: KeyValueStorage) {
@@ -29,6 +31,7 @@ export class SourceControlPreferences {
         this.hideViewed = readStored(storage, HIDE_VIEWED_KEY) === true;
         this.wrapLines = readStored(storage, WRAP_LINES_KEY) === true;
         this.autoSync = readStored(storage, AUTO_SYNC_KEY) !== false;
+        this.smartMode = readStored(storage, SMART_MODE_KEY) !== false;
         makeAutoObservable(this);
     }
 
@@ -50,6 +53,11 @@ export class SourceControlPreferences {
     setAutoSync(enabled: boolean): void {
         this.autoSync = enabled;
         writeStored(this.#storage, AUTO_SYNC_KEY, enabled);
+    }
+
+    setSmartMode(enabled: boolean): void {
+        this.smartMode = enabled;
+        writeStored(this.#storage, SMART_MODE_KEY, enabled);
     }
 }
 

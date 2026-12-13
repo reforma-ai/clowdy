@@ -3,7 +3,7 @@ import path from 'node:path';
 
 import { freeLoopbackPort, getLoopback, holdLoopbackPort } from './probe';
 import { RemoteService, type RemoteServiceDeps } from './service';
-import { nodeSshRunner, sshPaths } from './ssh';
+import { nodeSshRunner, sshControlDir, sshPaths } from './ssh';
 import { EnvironmentStore } from './store';
 import { sweepLeftoverTunnels } from './sweep';
 import { KnownHosts } from './trust';
@@ -39,8 +39,9 @@ export async function createRemoteService({
     overrides,
 }: RemoteOptions): Promise<RemoteService> {
     const known = overrides?.known ?? sharedKnown ?? new KnownHosts(path.join(dir, 'known_hosts'));
+    const controlDir = overrides?.paths ? undefined : sshControlDir(undefined, undefined, platform);
 
-    await sweepLeftoverTunnels(known.file, { log });
+    await sweepLeftoverTunnels(known.file, { log, controlDir });
 
     const store = new EnvironmentStore(dir, { platform, home: homedir(), log });
 
@@ -50,7 +51,7 @@ export async function createRemoteService({
         store,
         known,
         runner: nodeSshRunner(),
-        paths: sshPaths(known.file, platform),
+        paths: sshPaths(known.file, platform, controlDir),
         get: getLoopback,
         freePort: freeLoopbackPort,
         hold: holdLoopbackPort,

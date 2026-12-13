@@ -95,6 +95,7 @@ function machineSubtitle(
 export const MachinesPage = observer(function MachinesPage() {
     const root = useOptionalRootStore();
     const [openingPairing, setOpeningPairing] = useState(false);
+    const [togglingRemote, setTogglingRemote] = useState(false);
     const [refreshing, setRefreshing] = useState(false);
     const [computerInfo, setComputerInfo] = useState<ComputerInfo>();
     const [sleepMode, setSleepMode] = useState<SleepMode>();
@@ -192,7 +193,7 @@ export const MachinesPage = observer(function MachinesPage() {
     };
 
     const openPairingCode = async () => {
-        if (!cloud || !cloudMachine || openingPairing) return;
+        if (!cloud || !cloudMachine || openingPairing || togglingRemote) return;
         setOpeningPairing(true);
         try {
             const pairing = await createControllerPairing(backends, cloud, cloudMachine.id);
@@ -214,8 +215,19 @@ export const MachinesPage = observer(function MachinesPage() {
         }
     };
 
-    const confirmTurnOffRemoteControl = () => {
-        if (!cloud || !cloudMachine) return;
+    const confirmTurnOffRemoteControl = async () => {
+        if (!cloud || !cloudMachine || togglingRemote) return;
+        if (controllers.length === 0) {
+            setTogglingRemote(true);
+            try {
+                await disableRemoteControl(backends, cloud, cloudMachine);
+            } catch (error) {
+                toast.error({ message: reasonOf(error) });
+            } finally {
+                setTogglingRemote(false);
+            }
+            return;
+        }
         openConfirmModal({
             title: m.desktop_connections_turn_off_remote_connections_to_v0({ v0: computerPhrase }),
             message: m.desktop_connections_connected_devices_will_lose_remote_access_to_v0_immediately({
@@ -232,22 +244,22 @@ export const MachinesPage = observer(function MachinesPage() {
 
     const onToggleRemoteControl = async (next: boolean) => {
         if (!next) {
-            confirmTurnOffRemoteControl();
+            void confirmTurnOffRemoteControl();
             return;
         }
         if (!cloud || !isConnected(cloud)) {
             openRemoteControlDialog({ store: backends });
             return;
         }
-        if (openingPairing) return;
-        setOpeningPairing(true);
+        if (togglingRemote || openingPairing) return;
+        setTogglingRemote(true);
         try {
             const enabled = await enableRemoteControl(backends, cloud);
             openRemoteControlDialog({ store: backends, initialPairing: enabled });
         } catch (error) {
             toast.error({ message: reasonOf(error) });
         } finally {
-            setOpeningPairing(false);
+            setTogglingRemote(false);
         }
     };
 
@@ -294,9 +306,7 @@ export const MachinesPage = observer(function MachinesPage() {
     };
 
     return (
-        <SettingsLayout.Page
-            description={m.desktop_connections_control_this_computer_remotely_and_manage_your_machines()}
-        >
+        <SettingsLayout.Page description={m.desktop_machine_page_description()}>
             <SettingsLayout.Card as="section" divided={false} aria-label={name}>
                 <SettingsLayout.Block className={styles.deviceCard}>
                     <div className={styles.computerHeader}>
@@ -328,6 +338,7 @@ export const MachinesPage = observer(function MachinesPage() {
                                     <Switch
                                         size="sm"
                                         isDisabled={openingPairing}
+                                        isPending={togglingRemote}
                                         isSelected={remoteControlOn}
                                         onChange={next => void onToggleRemoteControl(next)}
                                     />
@@ -353,12 +364,10 @@ export const MachinesPage = observer(function MachinesPage() {
                                     <SettingsLayout.Card divided={false} className={styles.pairEmptyCard}>
                                         <Laptop size={20} className={styles.pairEmptyIcon} aria-hidden />
                                         <Text variant="md" weight="medium">
-                                            {m.desktop_connections_pair_a_device()}
+                                            {m.desktop_machine_devices_can_control({ computer: computerPhrase })}
                                         </Text>
                                         <Text variant="xs" color="secondary">
-                                            {m.desktop_connections_use_a_pairing_code_to_access_v0_from_another_device({
-                                                v0: computerPhrase,
-                                            })}
+                                            {m.desktop_machine_use_pairing_code()}
                                         </Text>
                                         <Button
                                             variant="ghost"
@@ -368,8 +377,7 @@ export const MachinesPage = observer(function MachinesPage() {
                                             isPending={openingPairing}
                                             onPress={() => void openPairingCode()}
                                         >
-                                            <Plus size={14} aria-hidden />
-                                            {m.desktop_connections_add_device()}
+                                            {m.desktop_machine_get_pairing_code()}
                                         </Button>
                                     </SettingsLayout.Card>
                                 ) : (
@@ -523,17 +531,20 @@ export const MachinesPage = observer(function MachinesPage() {
                                         fullWidth
                                         aria-label={m.desktop_connections_pairing_code()}
                                         className={styles.connectOptionCard}
+                                        contentClassName={styles.connectOptionContent}
                                         onPress={connectOtherMachine}
                                     >
                                         <span className={styles.connectOptionIcon} aria-hidden>
-                                            <LinkChain size={14} />
+                                            <LinkChain size={16} />
                                         </span>
-                                        <Text variant="sm" weight="medium">
-                                            {m.desktop_connections_pairing_code()}
-                                        </Text>
-                                        <Text variant="xs" color="secondary">
-                                            {m.desktop_connections_connect_to_another_clowdy_installation()}
-                                        </Text>
+                                        <span className={styles.connectOptionBody}>
+                                            <Text variant="sm" weight="medium">
+                                                {m.desktop_connections_pairing_code()}
+                                            </Text>
+                                            <Text variant="xs" color="secondary">
+                                                {m.desktop_connections_connect_to_another_clowdy_installation()}
+                                            </Text>
+                                        </span>
                                     </Button>
                                 )}
                                 {hasSsh && (
@@ -544,17 +555,20 @@ export const MachinesPage = observer(function MachinesPage() {
                                         fullWidth
                                         aria-label="SSH"
                                         className={styles.connectOptionCard}
+                                        contentClassName={styles.connectOptionContent}
                                         onPress={connectSshMachine}
                                     >
                                         <span className={styles.connectOptionIcon} aria-hidden>
-                                            <TerminalSquare size={14} />
+                                            <TerminalSquare size={16} />
                                         </span>
-                                        <Text variant="sm" weight="medium">
-                                            SSH
-                                        </Text>
-                                        <Text variant="xs" color="secondary">
-                                            {m.desktop_connections_connect_directly_to_a_remote_server()}
-                                        </Text>
+                                        <span className={styles.connectOptionBody}>
+                                            <Text variant="sm" weight="medium">
+                                                SSH
+                                            </Text>
+                                            <Text variant="xs" color="secondary">
+                                                {m.desktop_connections_connect_directly_to_a_remote_server()}
+                                            </Text>
+                                        </span>
                                     </Button>
                                 )}
                             </div>
@@ -667,13 +681,16 @@ export const MachinesPage = observer(function MachinesPage() {
                                         status={remoteEnvironments.statusOf(environment.id)}
                                         isInstalling={sshState?.installingId === environment.id}
                                         isUpdating={sshState?.updatingId === environment.id}
+                                        isUninstalling={sshState?.uninstallingId === environment.id}
                                         updateResult={
                                             sshState?.updateResult?.id === environment.id
                                                 ? sshState.updateResult
                                                 : undefined
                                         }
                                         isInstallationRunning={
-                                            sshState?.installingId !== undefined || sshState?.updatingId !== undefined
+                                            sshState?.installingId !== undefined ||
+                                            sshState?.updatingId !== undefined ||
+                                            sshState?.uninstallingId !== undefined
                                         }
                                     />
                                 ))}

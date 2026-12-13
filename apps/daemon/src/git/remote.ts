@@ -268,97 +268,104 @@ export class GitRemote {
             if (!born) throw invalid(`${branch} has no commits yet`);
 
             const repo = await switchRepositoryKey(place.path);
-            const before = await this.#syncHead(place, repo, branch);
-            await this.#runRemote(place, 'update', 'read', ['fetch', ...NO_SUBMODULES, ORIGIN]);
-            await rememberFetch(place.path);
-            await this.#syncHead(place, repo, branch, before);
-
-            const underway = await this.#conflictCount(place);
-
-            if (underway !== undefined) return { state: 'conflicts', action: 'update', conflicts: underway };
-
-            let localOnly: string | undefined;
-            const resolveBase = async () => mergeBaseOf(place, { ...(await baseOptions()), syncBase, localOnly });
-            let base = await resolveBase();
-
-            if (base.state === 'no_base') throw invalid('There is no branch to update from');
-
-            if (base.state === 'no_merge_base') throw invalid(`${branch} shares no history with ${base.name}`);
-
-            if (base.state !== 'ready') throw invalid(`${branch} has no commits yet`);
-
-            const baseBranch = base.name.startsWith(`${ORIGIN}/`) ? base.name.slice(ORIGIN.length + 1) : base.name;
-
-            if (branch === baseBranch || branch === base.name) throw invalid(`Already on ${branch}`);
-
-            const sync =
-                syncBase || base.name.startsWith(`${ORIGIN}/`)
-                    ? await this.#advanceUpdateBase(place, baseBranch, base.commit, syncBase)
-                    : undefined;
-            if (sync === 'local') {
-                localOnly = baseBranch;
-                base = await resolveBase();
-                if (base.state !== 'ready' || base.name !== baseBranch)
-                    throw conflict(`${baseBranch} changed while updating; try again`);
-            }
-            const baseWarning = sync === 'local' ? undefined : sync;
-
-            const counts = await gitAnswer(place.path, [
-                'rev-list',
-                '--left-right',
-                '--count',
-                `${base.commit}...${before}`,
-            ]);
-            const [behind, ahead] = (counts ?? '').split(/\s+/).map(Number);
-
-            if (
-                counts === undefined ||
-                behind === undefined ||
-                ahead === undefined ||
-                Number.isNaN(behind) ||
-                Number.isNaN(ahead)
-            )
-                throw unavailable('git did not answer');
-
-            let updatedHead: { branch: string; commit: string } | undefined;
-            if (behind > 0) {
-                const env = await this.environment.of(place.path);
+            return exclusive(this.#store, repo, this.#stopper.signal, async () => {
+                const before = await this.#syncHead(place, repo, branch);
+                await this.#runRemote(place, 'update', 'read', ['fetch', ...NO_SUBMODULES, ORIGIN]);
+                await rememberFetch(place.path);
                 await this.#syncHead(place, repo, branch, before);
-                const latestBase = await resolveBase();
-                if (latestBase.state !== 'ready' || latestBase.name !== base.name || latestBase.commit !== base.commit)
-                    throw conflict('The comparison base changed; refresh and try again');
-                const stopped = await this.#merge(
-                    place,
-                    'update',
-                    base.commit,
-                    ['--no-squash', '-m', `Merge branch '${base.name.replace(/^origin\//, '')}' into ${branch}`],
-                    env
-                );
 
-                if (stopped) return { state: 'conflicts', action: 'update', conflicts: stopped.conflicts };
+                const underway = await this.#conflictCount(place);
 
-                // A repository can leave a clean merge unfinished with --no-commit.
-                const unfinished = await this.#conflictCount(place);
-                if (unfinished !== undefined) return { state: 'conflicts', action: 'update', conflicts: unfinished };
+                if (underway !== undefined) return { state: 'conflicts', action: 'update', conflicts: underway };
 
-                const commit = await this.#syncHead(place, repo, branch);
-                if (commit !== before) {
-                    await this.#checkMergedTip(place, branch, commit, [before, base.commit]);
-                    updatedHead = { branch, commit };
+                let localOnly: string | undefined;
+                const resolveBase = async () => mergeBaseOf(place, { ...(await baseOptions()), syncBase, localOnly });
+                let base = await resolveBase();
+
+                if (base.state === 'no_base') throw invalid('There is no branch to update from');
+
+                if (base.state === 'no_merge_base') throw invalid(`${branch} shares no history with ${base.name}`);
+
+                if (base.state !== 'ready') throw invalid(`${branch} has no commits yet`);
+
+                const baseBranch = base.name.startsWith(`${ORIGIN}/`) ? base.name.slice(ORIGIN.length + 1) : base.name;
+
+                if (branch === baseBranch || branch === base.name) throw invalid(`Already on ${branch}`);
+
+                const sync =
+                    syncBase || base.name.startsWith(`${ORIGIN}/`)
+                        ? await this.#advanceUpdateBase(place, baseBranch, base.commit, syncBase)
+                        : undefined;
+                if (sync === 'local') {
+                    localOnly = baseBranch;
+                    base = await resolveBase();
+                    if (base.state !== 'ready' || base.name !== baseBranch)
+                        throw conflict(`${baseBranch} changed while updating; try again`);
                 }
-            }
+                const baseWarning = sync === 'local' ? undefined : sync;
 
-            const upstream = await this.#upstream(place);
+                const counts = await gitAnswer(place.path, [
+                    'rev-list',
+                    '--left-right',
+                    '--count',
+                    `${base.commit}...${before}`,
+                ]);
+                const [behind, ahead] = (counts ?? '').split(/\s+/).map(Number);
 
-            return {
-                state: 'done',
-                action: 'update',
-                pulled: updatedHead ? behind : 0,
-                ...(updatedHead && ahead > 0 && { merged: true as const }),
-                ...(updatedHead && { updatedHead }),
-                ...(baseWarning && { baseWarning }),
-                ...(upstream && { upstream }),
-            };
+                if (
+                    counts === undefined ||
+                    behind === undefined ||
+                    ahead === undefined ||
+                    Number.isNaN(behind) ||
+                    Number.isNaN(ahead)
+                )
+                    throw unavailable('git did not answer');
+
+                let updatedHead: { branch: string; commit: string } | undefined;
+                if (behind > 0) {
+                    const env = await this.environment.of(place.path);
+                    await this.#syncHead(place, repo, branch, before);
+                    const latestBase = await resolveBase();
+                    if (
+                        latestBase.state !== 'ready' ||
+                        latestBase.name !== base.name ||
+                        latestBase.commit !== base.commit
+                    )
+                        throw conflict('The comparison base changed; refresh and try again');
+                    const stopped = await this.#merge(
+                        place,
+                        'update',
+                        base.commit,
+                        ['--no-squash', '-m', `Merge branch '${base.name.replace(/^origin\//, '')}' into ${branch}`],
+                        env
+                    );
+
+                    if (stopped) return { state: 'conflicts', action: 'update', conflicts: stopped.conflicts };
+
+                    // A repository can leave a clean merge unfinished with --no-commit.
+                    const unfinished = await this.#conflictCount(place);
+                    if (unfinished !== undefined)
+                        return { state: 'conflicts', action: 'update', conflicts: unfinished };
+
+                    const commit = await this.#syncHead(place, repo, branch);
+                    if (commit !== before) {
+                        await this.#checkMergedTip(place, branch, commit, [before, base.commit]);
+                        updatedHead = { branch, commit };
+                    }
+                }
+
+                const upstream = await this.#upstream(place);
+
+                return {
+                    state: 'done',
+                    action: 'update',
+                    pulled: updatedHead ? behind : 0,
+                    ...(updatedHead && ahead > 0 && { merged: true as const }),
+                    ...(updatedHead && { updatedHead }),
+                    ...(baseWarning && { baseWarning }),
+                    ...(upstream && { upstream }),
+                };
+            });
         });
     }
 
@@ -509,12 +516,16 @@ export class GitRemote {
             return await this.#alone(place, async () => {
                 if (destination && (await checkoutOf(source.path, branch)) !== path)
                     throw conflict(`The checkout of ${branch} changed. Try again`);
+                if (!(await workingTreeRoot(place.path)) || (await switchRepositoryKey(place.path)) !== repo)
+                    throw conflict(`The checkout of ${branch} moved`);
 
-                const result = await this.#syncBranch(place, repo, target, progress);
+                return exclusive(this.#store, repo, this.#stopper.signal, async () => {
+                    const result = await this.#syncBranch(place, repo, target, progress);
 
-                if (result.state === 'done') await this.#advanceDefaultBranch(place, branch);
+                    if (result.state === 'done') await this.#advanceDefaultBranch(place, branch);
 
-                return result;
+                    return result;
+                });
             });
         } finally {
             await finished(place);

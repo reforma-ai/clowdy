@@ -114,8 +114,8 @@ describe('wording', () => {
     });
 
     it('counts the minutes a code has left', () => {
-        expect(expiryLabel(NOW + 9 * 60_000 - 1000, NOW)).toBe('Expires in 9 minutes');
-        expect(expiryLabel(NOW + 30_000, NOW)).toBe('Expires in 1 minute');
+        expect(expiryLabel(NOW + 9 * 60_000 - 1000, NOW)).toBe('The code will expire in 9 minutes');
+        expect(expiryLabel(NOW + 30_000, NOW)).toBe('The code will expire in 1 minute');
         expect(expiryLabel(NOW - 1, NOW)).toBe('Code expired');
     });
 

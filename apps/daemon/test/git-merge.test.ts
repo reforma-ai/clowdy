@@ -1,5 +1,5 @@
 import { afterAll, afterEach, expect, test } from 'bun:test';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, unlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { ROUTES } from '@clowdy/protocol';
 
@@ -631,4 +631,62 @@ test('rejects revision expressions, remote destinations, moved refs and a change
     git(path, 'switch', '-q', '-c', 'same-tip');
     expect((await call(merge(selection, refreshed))).status).toBe(409);
     expect(git(path, 'rev-parse', 'refs/heads/next')).toBe(plan.targetCommit);
+});
+
+test('rechecks moved branch tips and auto-updates source when behind before merging into target', async () => {
+    const path = makeRepo(tempDir('git-merge'));
+    identify(path);
+    const target = join(tempDir('git-merge'), 'next');
+    git(path, 'worktree', 'add', '-q', '-b', 'next', target);
+    const { result, preview, merge } = await open(path);
+    const selection = { direction: 'into', branch: 'next', current: 'main' } as const;
+
+    commitFile(path, 'main-1.txt');
+    const plan = await preview(selection);
+    expect(plan.mode).toBe('fast-forward');
+
+    // Another commit lands on next and another commit lands on main after the preview.
+    const movedTarget = commitFile(target, 'next-1.txt');
+    const secondSource = commitFile(path, 'main-2.txt');
+
+    const merged = await result({
+        ...merge(selection, plan),
+        recheck: true,
+        autoUpdateSource: true,
+    });
+    expect(merged).toMatchObject({ state: 'done', target: 'next', canPush: false });
+    // main was updated from next first, then next fast-forwarded to main's merge commit.
+    expect(git(path, 'rev-parse', 'HEAD')).toBe(git(target, 'rev-parse', 'HEAD'));
+    expect(git(target, 'merge-base', '--is-ancestor', movedTarget, 'HEAD')).toBe('');
+    expect(git(target, 'rev-list', '--parents', '-1', 'HEAD').split(' ').slice(1)).toEqual([secondSource, movedTarget]);
+});
+
+test('returns conflicts on source when auto-updating before an outgoing merge hits conflicts', async () => {
+    const path = makeRepo(tempDir('git-merge'));
+    identify(path);
+    const target = join(tempDir('git-merge'), 'next');
+    git(path, 'worktree', 'add', '-q', '-b', 'next', target);
+    const { result, preview, merge } = await open(path);
+    const selection = { direction: 'into', branch: 'next', current: 'main' } as const;
+
+    const sourceTip = commitFile(path, 'shared.txt', 'from main\n');
+    const plan = await preview(selection);
+    const targetTip = commitFile(target, 'shared.txt', 'from next\n');
+
+    const outcome = await result({
+        ...merge(selection, plan),
+        recheck: true,
+        autoUpdateSource: true,
+    });
+    expect(outcome).toMatchObject({
+        state: 'conflicts',
+        target: 'main',
+        commit: sourceTip,
+        sourceCommit: targetTip,
+        targetPath: realpathSync(path),
+        conflicts: 1,
+    });
+    expect(git(target, 'rev-parse', 'HEAD')).toBe(targetTip);
+    expect(left(target)).toEqual([]);
+    expect(left(path)).toEqual(['AA shared.txt']);
 });

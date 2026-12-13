@@ -1439,8 +1439,8 @@
             "declarations": ["input count", "local category = count: plural"],
             "selectors": ["category"],
             "match": {
-                "category=one": "Caduca en {count} minuto",
-                "category=*": "Caduca en {count} minutos"
+                "category=one": "El código caducará en {count} minuto",
+                "category=*": "El código caducará en {count} minutos"
             }
         }
     ],
@@ -3652,5 +3652,39 @@
     "desktop_project_ai_members_backend_changed": "Cambió el servidor del Space",
     "desktop_project_ai_members_admin_required": "Solo los administradores de la organización pueden gestionar miembros de IA",
     "desktop_project_ai_members_saving": "Se están actualizando los miembros de IA",
-    "desktop_project_ai_members_unavailable": "La gestión de miembros de IA no está disponible"
+    "desktop_project_ai_members_unavailable": "La gestión de miembros de IA no está disponible",
+    "desktop_machine_page_description": "Controla este equipo a distancia o conéctate a otros equipos para ejecutar agentes",
+    "desktop_machine_devices_can_control": "Aquí aparecen los dispositivos que pueden controlar {computer}",
+    "desktop_machine_use_pairing_code": "Usa un código de vinculación para conectar otro dispositivo",
+    "desktop_machine_get_pairing_code": "Obtener código de vinculación",
+    "desktop_git_checkout_to_merge_reopen": "Activa {target} en el worktree principal o en otro worktree y vuelve a abrir este diálogo",
+    "desktop_git_update_source_from_target": "Actualizar {source} desde {target}",
+    "desktop_git_rebased_branch": "{target} se rebasó sobre {source}",
+    "desktop_git_waiting_in_queue": "En cola",
+    "desktop_ssh_uninstalling": "Desinstalando",
+    "desktop_ssh_install_to_run_remotely": "Instala el servidor de Clowdy para ejecutar Spaces y agentes en este equipo",
+    "desktop_git_sync_after_branch_actions": "Trae los commits nuevos de origin y envía los tuyos al confirmar cambios, actualizar o fusionar ramas",
+    "desktop_git_smart_mode": "Modo inteligente",
+    "desktop_git_smart_mode_description": "Descarga los cambios de origin antes de previsualizar las ramas y actualiza tu rama desde la de destino antes de fusionar",
+    "desktop_pairing_guide_where_to_get_code": "¿Dónde consigo este código?",
+    "desktop_pairing_guide_os": "Sistema operativo",
+    "desktop_pairing_guide_open_machines": "Abre Clowdy en ese equipo y ve a {navigation}",
+    "desktop_pairing_guide_enable_remote_access": "Activa {access} en {device}",
+    "desktop_pairing_guide_show_pairing_code": "Pulsa {action} para mostrar el código de 8 caracteres",
+    "desktop_pairing_guide_install_and_start": "1. Instala e inicia el servidor con arranque automático",
+    "desktop_pairing_guide_sign_in_and_print": "2. Inicia sesión y muestra un código de vinculación",
+    "desktop_pairing_guide_remote_setup_command": "Comando de configuración remota",
+    "desktop_pairing_guide_sign_in_link_explanation": "Muestra un enlace para iniciar sesión en el navegador con un código de verificación, vincula este equipo y muestra el código de 8 caracteres que debes introducir arriba",
+    "desktop_pairing_guide_new_direct_command": "Generar un nuevo comando de conexión directa",
+    "desktop_pairing_guide_connect_directly": "O conéctate directamente sin código",
+    "desktop_pairing_guide_direct_pair_command": "Comando de conexión directa",
+    "desktop_pairing_guide_direct_pair_expiry": "{expiry}. Ejecuta este comando en Linux en lugar del paso 2 para conectarte directamente.",
+    "desktop_ssh_uninstall_from": "¿Desinstalar el servidor de Clowdy de {name}?",
+    "desktop_ssh_uninstall_explanation": "Detiene y elimina el servicio y los binarios del servidor de Clowdy en {host}",
+    "desktop_ssh_uninstall_delete_data": "Eliminar también los chats, las tareas y las credenciales del servidor",
+    "desktop_ssh_uninstall_purge_description": "Elimina ~/.local/share/clowdy/daemon y la configuración del servidor. Conserva las carpetas de los proyectos.",
+    "desktop_ssh_uninstall_keep_description": "Conserva los chats y las credenciales en el servidor. Marca la casilla para reinstalar automáticamente más adelante.",
+    "desktop_ssh_uninstall_server": "Desinstalar servidor",
+    "desktop_ssh_uninstall_server_menu": "Desinstalar servidor…",
+    "desktop_ssh_uninstalling_server": "Desinstalando el servidor…"
 }

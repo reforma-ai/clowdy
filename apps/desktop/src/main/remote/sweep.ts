@@ -10,13 +10,21 @@ export interface ProcessEntry {
  * the app survives it), and the forward to the daemon would stay up with no one to supervise it. They are recognised by
  * their command line, which holds this app's own `known_hosts` path and one `-L` from a loopback port to a loopback port.
  */
-export function leftoverTunnels(processes: readonly ProcessEntry[], knownHosts: string): ProcessEntry[] {
+export function leftoverTunnels(
+    processes: readonly ProcessEntry[],
+    knownHosts: string,
+    controlDir?: string
+): ProcessEntry[] {
     return processes.filter(
         ({ command }) =>
-            /^(\S*[\\/])?ssh(\.exe)?\s/.test(command) &&
-            command.includes(knownHosts) &&
-            / -N /.test(command) &&
-            / -L 127\.0\.0\.1:\d+:127\.0\.0\.1:\d+ /.test(command)
+            (/^(\S*[\\/])?ssh(\.exe)?\s/.test(command) &&
+                command.includes(knownHosts) &&
+                / -N /.test(command) &&
+                / -L 127\.0\.0\.1:\d+:127\.0\.0\.1:\d+ /.test(command)) ||
+            (Boolean(controlDir) &&
+                command.startsWith('ssh: ') &&
+                command.includes(controlDir as string) &&
+                command.endsWith('[mux]'))
     );
 }
 
@@ -44,6 +52,7 @@ export function listProcesses(platform: NodeJS.Platform = process.platform): Pro
 }
 
 export interface SweepOptions {
+    controlDir?: string;
     list?: () => Promise<ProcessEntry[]>;
     kill?: (pid: number) => void;
     log?: (message: string) => void;
@@ -55,11 +64,11 @@ export interface SweepOptions {
  */
 export async function sweepLeftoverTunnels(
     knownHosts: string,
-    { list = listProcesses, kill = pid => process.kill(pid, 'SIGTERM'), log }: SweepOptions = {}
+    { controlDir, list = listProcesses, kill = pid => process.kill(pid, 'SIGTERM'), log }: SweepOptions = {}
 ): Promise<number> {
     let ended = 0;
 
-    for (const { pid } of leftoverTunnels(await list(), knownHosts)) {
+    for (const { pid } of leftoverTunnels(await list(), knownHosts, controlDir)) {
         try {
             kill(pid);
             ended++;

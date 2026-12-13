@@ -802,7 +802,9 @@ test('native options HTTP accessor returns only finite confirmation metadata and
         ca: null,
     });
     worker.link(project.id, 'native-preview-test', 'space');
-    expect((await h.fetch(path)).status).toBe(400);
+    const linked = await h.fetch(path);
+    expect(linked.status).toBe(200);
+    expect(await linked.json()).toEqual(answer);
 });
 
 test('lost native command receipt reuses the durable intent before resolving or touching a replacement worktree', async () => {

@@ -396,4 +396,48 @@ describe('NewChatDrafts', () => {
             stop();
         });
     });
+
+    it('drops empty legacy bound drafts and rekeys non-empty ones on restore', () => {
+        const storage = memory();
+        storage.setItem(
+            'new-chat-drafts:legacy',
+            JSON.stringify([
+                {
+                    id: 'empty-bound',
+                    folderId: null,
+                    workspace: null,
+                    doc: emptyComposerDoc(),
+                    boundChatId: 'chat-1',
+                    annotationCaptures: ['pin-1'],
+                },
+                {
+                    id: 'text-bound',
+                    folderId: null,
+                    workspace: null,
+                    doc: text('Unsent words'),
+                    boundChatId: 'chat-2',
+                    boundChatMissing: true,
+                    annotationEdit: { text: 'stale' },
+                },
+            ])
+        );
+        const drafts = new NewChatDrafts('legacy', storage);
+        expect(drafts.drafts).toHaveLength(1);
+        expect(drafts.get('empty-bound')).toBeUndefined();
+        expect(drafts.get('text-bound')).toBeUndefined();
+        expect(drafts.drafts[0]).toMatchObject({
+            doc: text('Unsent words'),
+        });
+        expect(drafts.drafts[0]!.id).not.toBe('text-bound');
+        expect(drafts.drafts[0]!.annotationEdit).toBeUndefined();
+        expect(new NewChatDrafts('legacy', storage).drafts).toHaveLength(1);
+    });
+
+    it('does not reuse a draft that is being discarded', () => {
+        const drafts = new NewChatDrafts('p', memory());
+        const draft = drafts.createOrOpen(null, null);
+        expect(drafts.beginDiscard(draft.id)).toBe(true);
+        const replacement = drafts.createOrOpen(null, null);
+        expect(replacement.id).not.toBe(draft.id);
+    });
 });
