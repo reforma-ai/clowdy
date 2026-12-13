@@ -4,7 +4,9 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { buttonNamed, press, settle } from '../remote/testing';
+import { RootStore, RootStoreProvider } from '../../stores';
+import { remoteEnvironments } from '../remote/remoteStore';
+import { BUILD, buttonNamed, mockBridge, press, settle } from '../remote/testing';
 import { Backends } from './backendsStore';
 import { MachinesPage } from './MachinesPage';
 import {
@@ -20,7 +22,7 @@ import {
 } from './testing';
 
 import type { OpenConfirmModalOptions } from '@clowdy/components/modals';
-import type { BackendMachineView, WorkerBackendMembership } from '@clowdy/protocol';
+import type { BackendMachineView, SleepMode, WorkerBackendMembership } from '@clowdy/protocol';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -50,6 +52,7 @@ const OTHER = machine({ id: 'machine_other', name: 'Build box', platform: 'linux
 let container: HTMLDivElement;
 let root: Root;
 let stop: () => void;
+let stopRemote: (() => void) | undefined;
 let bridge: MockBackends;
 let daemon: MockDaemon;
 
@@ -69,7 +72,7 @@ async function draw(
         'GET /v1/teams': ok([]),
         'POST /v1/controller-pairings/redeem': req => {
             const body = req.body as { code?: string };
-            if (body?.code === 'BAD1-CODE')
+            if (body?.code === 'BAD1-CODE' || body?.code === 'BAD1CODE')
                 return { ok: false, status: 401, error: 'unauthorized', message: 'The pairing code is not valid' };
             const redeemed: BackendMachineView = {
                 ...OTHER,
@@ -162,6 +165,8 @@ afterEach(async () => {
     vi.restoreAllMocks();
     act(() => root.unmount());
     stop?.();
+    stopRemote?.();
+    stopRemote = undefined;
     container.remove();
     document.body.innerHTML = '';
 });
@@ -204,6 +209,7 @@ describe('Machines page', () => {
         expect(text(container)).toContain('MacBook Pro');
         expect(text(container)).toContain('16-inch, 32 GB, M2 Max, macOS 27.3');
         expect(text(container)).toContain('Remote access');
+        expect(text(container)).not.toContain('Keep this Mac awake');
         expect(text(container)).not.toContain('Pair a device');
         expect(text(container)).not.toContain('Paired devices');
         expect(buttonNamed(container, 'Add device')).toBeUndefined();
@@ -312,7 +318,11 @@ describe('Machines page', () => {
         expect(remoteSwitch().checked).toBe(false);
     });
 
-    it('connects to another machine using a pairing code after cloud sign-in and displays errors inline', async () => {
+    it('connects to another machine using the 8-character pairing code boxes after cloud sign-in', async () => {
+        const ssh = mockBridge({ environments: [], statuses: {} });
+        const startedRemote = remoteEnvironments.start(ssh);
+        stopRemote = startedRemote.stop;
+        await startedRemote.loaded;
         await draw([LOCAL, CLOUD_OUT], [MINE]);
 
         bridge.signIn.mockImplementation(async () => {
@@ -320,33 +330,46 @@ describe('Machines page', () => {
             return CLOUD_IN;
         });
 
-        expect(text(container)).toContain('No other machines connected');
-        await press(buttonNamed(container, 'Connect to a machine'));
+        expect(text(container)).toContain('Connect to a machine');
+        expect(text(container)).toContain('Pairing code');
+        expect(text(container)).toContain('SSH');
+
+        await press(buttonNamed(container, 'Pairing code'));
         await settle();
         expect(text(document.body)).toContain('Sign in to Clowdy Cloud');
 
         await press(buttonNamed(document.body, 'Sign in with browser'));
         await settle();
         expect(text(document.body)).toContain('Connect to another machine');
+        expect(document.body.querySelectorAll('[data-box]')).toHaveLength(8);
+        expect(document.body.querySelectorAll('[data-separator]')).toHaveLength(1);
 
         const input = document.body.querySelector<HTMLInputElement>('input[aria-label="Pairing code"]')!;
         const { type } = await import('../remote/testing');
-        await type(input, 'BAD1-CODE');
+        await type(input, 'BAD1CODE');
         await press(buttonNamed(document.body, 'Connect'));
         await settle();
         expect(document.body.querySelector('[role="alert"]')?.textContent).toContain('The pairing code is not valid');
 
-        await type(input, 'ABCD-2345');
+        await type(input, 'ABCD2345');
         await press(buttonNamed(document.body, 'Connect'));
         await settle();
         expect(toasts.success).toHaveBeenCalledWith({ message: 'Connected to Build box' });
         const remoteRow = container.querySelector('li[aria-label="Build box"]');
         expect(text(remoteRow)).toContain('Build box');
         expect(text(remoteRow)).toContain('Online');
-        expect(text(remoteRow)).toContain('Linux');
+        expect(text(remoteRow)).toContain('Linux, Paired');
     });
 
-    it('opens the pairing code modal directly when signed in and flags locked remote machines', async () => {
+    it('lists SSH and paired machines in one unified Remote machines list and lets you add either from the menu', async () => {
+        const ssh = mockBridge({
+            environments: [BUILD],
+            statuses: { [BUILD.id]: { state: 'connected', serverVersion: '1', protocol: 1 } },
+        });
+        const startedRemote = remoteEnvironments.start(ssh);
+        stopRemote = startedRemote.stop;
+        await startedRemote.loaded;
+
         const locked = machine({
             id: 'machine_locked',
             name: 'Office Mac',
@@ -362,10 +385,72 @@ describe('Machines page', () => {
             ]
         );
 
-        const remoteRow = container.querySelector('li[aria-label="Office Mac"]')!;
+        const section = container.querySelector('section[aria-label="Remote machines"]')!;
+        const sshRow = section.querySelector('li[aria-label="Build server"]')!;
+        expect(text(sshRow)).toContain('deploy@build.example.com:22, SSH');
+        expect(text(sshRow)).toContain('Online');
+
+        const remoteRow = section.querySelector('li[aria-label="Office Mac"]')!;
         expect(text(remoteRow)).toContain('Pairing code required');
         await press(buttonNamed(remoteRow, 'Enter code'));
         await settle();
         expect(text(document.body)).toContain('Connect to another machine');
+        expect(document.body.querySelectorAll('[data-box]')).toHaveLength(8);
+        await press(buttonNamed(document.body, 'Cancel'));
+        await settle();
+
+        await press(buttonNamed(section, 'Connect machine'));
+        await settle();
+        expect(text(document.body)).toContain('Pairing code');
+        expect(text(document.body)).toContain('SSH connection');
+    });
+
+    it('shows Keep this Mac awake when remote access is enabled and updates sleepMode', async () => {
+        const enrolledMine = machine({
+            id: 'machine_me',
+            name: 'Studio Mac',
+            arch: 'arm64',
+            controllerRequired: true,
+            controllers: [],
+        });
+        await draw(
+            [LOCAL, CLOUD_IN],
+            [enrolledMine],
+            [{ backendId: 'backend_cloud', url: CLOUD_IN.url, machineId: 'machine_me', pinnedCa: false }]
+        );
+
+        daemon.transport.getPowerSettings = vi.fn(async () => ({ sleepMode: 'while-working' as SleepMode }));
+        daemon.transport.setSleepMode = vi.fn(async sleepMode => ({ sleepMode }));
+
+        const rootStore = new RootStore(daemon.transport);
+        try {
+            act(() =>
+                root.render(
+                    <RootStoreProvider value={rootStore}>
+                        <MachinesPage />
+                    </RootStoreProvider>
+                )
+            );
+            await settle();
+
+            const switches = [...container.querySelectorAll<HTMLInputElement>('input[role="switch"]')];
+            expect(switches).toHaveLength(2);
+            const awakeSwitch = switches[1]!;
+            expect(text(container)).toContain('Keep this Mac awake');
+            expect(text(container)).toContain('Prevent idle sleep while remote access is enabled');
+            expect(awakeSwitch.checked).toBe(false);
+
+            await press(awakeSwitch);
+            await settle();
+            expect(daemon.transport.setSleepMode).toHaveBeenCalledWith('always');
+            expect(awakeSwitch.checked).toBe(true);
+
+            await press(awakeSwitch);
+            await settle();
+            expect(daemon.transport.setSleepMode).toHaveBeenCalledWith('while-working');
+            expect(awakeSwitch.checked).toBe(false);
+        } finally {
+            rootStore.dispose();
+        }
     });
 });

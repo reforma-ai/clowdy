@@ -1,10 +1,13 @@
 import { Button } from '@clowdy/components/Button';
+import { Menu, MenuItem, MenuTrigger } from '@clowdy/components/List';
 import { openConfirmModal } from '@clowdy/components/modals';
+import { Popover } from '@clowdy/components/Popover';
 import { SettingsLayout } from '@clowdy/components/SettingsLayout';
 import { Switch } from '@clowdy/components/Switch';
 import { Text } from '@clowdy/components/Text';
 import { toast } from '@clowdy/components/Toast';
-import { Laptop, Plus, Refresh } from '@clowdy/icons/14';
+import { ChevronDown } from '@clowdy/icons/8';
+import { Desktop, Laptop, LinkChain, More, Mug, Plug, Plus, Refresh, TerminalSquare } from '@clowdy/icons/14';
 import { OsLinux, OsWindows } from '@clowdy/icons/assets';
 import { Apple } from '@clowdy/icons/logo';
 import { observer } from 'mobx-react-lite';
@@ -14,7 +17,9 @@ import { CLOUD_BACKEND_CONNECTION_ID } from '../../../shared/backends';
 import { enrolledDaemonId } from '../../../shared/daemons';
 import { openAddProject } from '../../shell/projectDialogs';
 import { useOptionalRootStore } from '../../stores';
+import { openEnvironmentDialog } from '../remote/EnvironmentDialog';
 import { reasonOf } from '../remote/remoteActions';
+import { remoteEnvironments } from '../remote/remoteStore';
 import { thisComputerInSentence, thisComputerName } from '../remote/remoteView';
 import { formatAgo } from '../tasks/taskView';
 import styles from './Backends.module.css';
@@ -27,9 +32,9 @@ import {
 import { backends } from './backendsStore';
 import { isConnected, isThisComputer, localPlatform, machineDescription, platformLabel } from './backendsView';
 import { openConnectMachineDialog, openRemoteControlDialog } from './RemoteControlDialogs';
-import { RowTitle } from './RowTitle';
+import { RemoteMachineSshRow } from './RemoteMachineSshRow';
 
-import type { BackendMachineController, BackendMachineView } from '@clowdy/protocol';
+import type { BackendMachineController, BackendMachineView, SleepMode } from '@clowdy/protocol';
 import type { BackendConnection } from '../../../shared/backends';
 import type { ComputerInfo } from '../../../shared/bridge';
 
@@ -91,6 +96,22 @@ export const MachinesPage = observer(function MachinesPage() {
     const [openingPairing, setOpeningPairing] = useState(false);
     const [refreshing, setRefreshing] = useState(false);
     const [computerInfo, setComputerInfo] = useState<ComputerInfo>();
+    const [sleepMode, setSleepMode] = useState<SleepMode>();
+    const [savingSleep, setSavingSleep] = useState(false);
+
+    useEffect(() => {
+        if (!root?.transport) return;
+        let active = true;
+        void root.transport
+            .getPowerSettings()
+            .then(settings => {
+                if (active) setSleepMode(settings.sleepMode);
+            })
+            .catch(() => undefined);
+        return () => {
+            active = false;
+        };
+    }, [root]);
 
     useEffect(() => {
         let active = true;
@@ -249,6 +270,31 @@ export const MachinesPage = observer(function MachinesPage() {
         });
     };
 
+    const onToggleKeepAwake = async (next: boolean) => {
+        if (!root?.transport || savingSleep) return;
+        setSavingSleep(true);
+        try {
+            const updated = await root.transport.setSleepMode(next ? 'always' : 'while-working');
+            setSleepMode(updated.sleepMode);
+        } catch (error) {
+            toast.error({ message: reasonOf(error) });
+        } finally {
+            setSavingSleep(false);
+        }
+    };
+
+    const hasPairing = Boolean(backends.bridge && cloud);
+    const sshBridge = remoteEnvironments.bridge;
+    const sshState = remoteEnvironments.state;
+    const sshEnvironments = remoteEnvironments.environments;
+    const hasSsh = Boolean(sshBridge);
+    const hasMachines = remoteMachines.length > 0 || sshEnvironments.length > 0;
+
+    const connectSshMachine = () => {
+        if (!sshBridge) return;
+        openEnvironmentDialog({ bridge: sshBridge });
+    };
+
     return (
         <SettingsLayout.Page description={DESCRIPTION}>
             <SettingsLayout.Section
@@ -272,8 +318,9 @@ export const MachinesPage = observer(function MachinesPage() {
                         </div>
                         {backends.bridge && cloud && (
                             <>
-                                <SettingsLayout.Card>
+                                <SettingsLayout.Card divided>
                                     <SettingsLayout.Row
+                                        icon={<Plug size={16} />}
                                         title="Remote access"
                                         description={`Allow other devices to control ${computerPhrase}`}
                                     >
@@ -284,11 +331,25 @@ export const MachinesPage = observer(function MachinesPage() {
                                             onChange={next => void onToggleRemoteControl(next)}
                                         />
                                     </SettingsLayout.Row>
+                                    {remoteControlOn && (
+                                        <SettingsLayout.Row
+                                            icon={<Mug size={16} />}
+                                            title={`Keep ${computerPhrase} awake`}
+                                            description="Prevent idle sleep while remote access is enabled"
+                                        >
+                                            <Switch
+                                                size="sm"
+                                                isDisabled={!root?.transport || sleepMode === undefined || savingSleep}
+                                                isSelected={sleepMode === 'always'}
+                                                onChange={next => void onToggleKeepAwake(next)}
+                                            />
+                                        </SettingsLayout.Row>
+                                    )}
                                 </SettingsLayout.Card>
 
                                 {remoteControlOn &&
                                     (controllers.length === 0 ? (
-                                        <SettingsLayout.Card className={styles.pairEmptyCard}>
+                                        <SettingsLayout.Card divided={false} className={styles.pairEmptyCard}>
                                             <Laptop size={20} className={styles.pairEmptyIcon} aria-hidden />
                                             <Text variant="md" weight="medium">
                                                 Pair a device
@@ -297,7 +358,7 @@ export const MachinesPage = observer(function MachinesPage() {
                                                 {`Use a pairing code to access ${computerPhrase} from another device`}
                                             </Text>
                                             <Button
-                                                variant="transparent"
+                                                variant="filling"
                                                 color="secondary"
                                                 size="sm"
                                                 isPending={openingPairing}
@@ -318,7 +379,8 @@ export const MachinesPage = observer(function MachinesPage() {
                                                 </div>
                                                 <div className={styles.devicesActions}>
                                                     <Button
-                                                        variant="ghost"
+                                                        variant="filling"
+                                                        color="secondary"
                                                         size="xs"
                                                         iconOnly
                                                         aria-label="Refresh devices"
@@ -328,7 +390,7 @@ export const MachinesPage = observer(function MachinesPage() {
                                                         <Refresh size={14} aria-hidden />
                                                     </Button>
                                                     <Button
-                                                        variant="transparent"
+                                                        variant="filling"
                                                         color="secondary"
                                                         size="sm"
                                                         isPending={openingPairing}
@@ -383,100 +445,217 @@ export const MachinesPage = observer(function MachinesPage() {
                     </SettingsLayout.Block>
                 </SettingsLayout.Card>
             </SettingsLayout.Section>
-            {backends.bridge && cloud && (
-                <SettingsLayout.Section
-                    title="Other machines"
-                    description="Connect to another computer using its pairing code"
-                    action={
-                        remoteMachines.length > 0 ? (
-                            <Button variant="bordered" color="secondary" size="sm" onPress={connectOtherMachine}>
-                                Connect to a machine
-                            </Button>
-                        ) : undefined
-                    }
-                >
-                    {remoteMachines.length === 0 ? (
-                        <SettingsLayout.Card>
-                            <SettingsLayout.Row
-                                title="No other machines connected"
-                                description={
-                                    isConnected(cloud)
-                                        ? 'Enter a pairing code from another computer to control it remotely'
-                                        : 'Sign in to Clowdy Cloud and enter a pairing code from another computer'
-                                }
-                            >
-                                <Button variant="filled" color="contrast" size="sm" onPress={connectOtherMachine}>
-                                    Connect to a machine
-                                </Button>
-                            </SettingsLayout.Row>
-                        </SettingsLayout.Card>
-                    ) : (
-                        <SettingsLayout.Card as="ul" divided>
-                            {remoteMachines.map(({ connection, machine: item, teamName }) => {
-                                const ItemIcon = PLATFORM_ICONS[item.platform];
-                                const access = item.workspace?.access;
-                                const canControl = access === 'owner' || access === 'granted';
-                                const needsCode = Boolean(item.controllerRequired && !canControl);
-                                const details = [
-                                    machineDescription(item, backends.now),
-                                    teamName,
-                                    needsCode ? 'Pairing code required' : undefined,
-                                ]
-                                    .filter(Boolean)
-                                    .join(', ');
+            {(hasPairing || hasSsh) && (
+                <SettingsLayout.Card as="section" divided={false} aria-label="Remote machines">
+                    <SettingsLayout.Block className={styles.deviceCard}>
+                        <div className={styles.pairedHeader}>
+                            <Text variant="heading-5">Remote machines</Text>
+                            {hasMachines && (
+                                <MenuTrigger>
+                                    <Button variant="filling" color="secondary" size="sm">
+                                        <Plus size={14} aria-hidden />
+                                        Connect machine
+                                        <ChevronDown aria-hidden />
+                                    </Button>
+                                    <Popover placement="bottom end" width={200}>
+                                        <Menu
+                                            aria-label="Connect machine"
+                                            size="md"
+                                            onAction={key => {
+                                                if (key === 'pairing') connectOtherMachine();
+                                                else if (key === 'ssh') connectSshMachine();
+                                            }}
+                                        >
+                                            {hasPairing && (
+                                                <MenuItem id="pairing" text="Pairing code" icon={<LinkChain />} />
+                                            )}
+                                            {hasSsh && (
+                                                <MenuItem id="ssh" text="SSH connection" icon={<TerminalSquare />} />
+                                            )}
+                                        </Menu>
+                                    </Popover>
+                                </MenuTrigger>
+                            )}
+                        </div>
+                        {remoteEnvironments.readFailed && sshEnvironments.length === 0 && (
+                            <Text variant="xs" color="danger" role="alert">
+                                Couldn&apos;t read saved SSH machines
+                            </Text>
+                        )}
+                        {!hasMachines ? (
+                            <SettingsLayout.Card divided={false} className={styles.remoteEmptyCard}>
+                                <div className={styles.remoteEmptyHeader}>
+                                    <Desktop size={20} className={styles.pairEmptyIcon} aria-hidden />
+                                    <Text variant="md" weight="medium">
+                                        Connect to a machine
+                                    </Text>
+                                    <Text variant="xs" color="secondary">
+                                        Work on another computer or server remotely
+                                    </Text>
+                                </div>
+                                <div className={styles.connectOptions}>
+                                    {hasPairing && (
+                                        <Button
+                                            variant="bordered"
+                                            color="secondary"
+                                            size="unset"
+                                            fullWidth
+                                            aria-label="Pairing code"
+                                            className={styles.connectOptionCard}
+                                            onPress={connectOtherMachine}
+                                        >
+                                            <span className={styles.connectOptionIcon} aria-hidden>
+                                                <LinkChain size={14} />
+                                            </span>
+                                            <Text variant="sm" weight="medium">
+                                                Pairing code
+                                            </Text>
+                                            <Text variant="xs" color="secondary">
+                                                Connect to another Clowdy installation
+                                            </Text>
+                                        </Button>
+                                    )}
+                                    {hasSsh && (
+                                        <Button
+                                            variant="bordered"
+                                            color="secondary"
+                                            size="unset"
+                                            fullWidth
+                                            aria-label="SSH"
+                                            className={styles.connectOptionCard}
+                                            onPress={connectSshMachine}
+                                        >
+                                            <span className={styles.connectOptionIcon} aria-hidden>
+                                                <TerminalSquare size={14} />
+                                            </span>
+                                            <Text variant="sm" weight="medium">
+                                                SSH
+                                            </Text>
+                                            <Text variant="xs" color="secondary">
+                                                Connect directly to a remote server
+                                            </Text>
+                                        </Button>
+                                    )}
+                                </div>
+                            </SettingsLayout.Card>
+                        ) : (
+                            <SettingsLayout.Card as="ul" divided>
+                                {remoteMachines.map(({ connection, machine: item, teamName }) => {
+                                    const ItemIcon = PLATFORM_ICONS[item.platform];
+                                    const access = item.workspace?.access;
+                                    const canControl = access === 'owner' || access === 'granted';
+                                    const needsCode = Boolean(item.controllerRequired && !canControl);
+                                    const details = [
+                                        machineDescription(item, backends.now),
+                                        teamName,
+                                        needsCode ? 'Pairing code required' : 'Paired',
+                                    ]
+                                        .filter(Boolean)
+                                        .join(', ');
 
-                                return (
-                                    <SettingsLayout.Row
-                                        key={`${connection.id}:${item.id}`}
-                                        as="li"
-                                        aria-label={item.name}
-                                        title={
-                                            <RowTitle
-                                                icon={<ItemIcon size={14} aria-hidden />}
-                                                name={item.name}
-                                                chips={[
-                                                    {
-                                                        label: item.online ? 'Online' : 'Offline',
-                                                        tone: item.online ? 'success' : 'neutral',
-                                                    },
-                                                ]}
-                                            />
-                                        }
-                                        description={details}
-                                    >
-                                        {needsCode ? (
-                                            <Button
-                                                variant="bordered"
-                                                color="secondary"
-                                                size="sm"
-                                                onPress={connectOtherMachine}
-                                            >
-                                                Enter code
-                                            </Button>
-                                        ) : (
-                                            root &&
-                                            item.online &&
-                                            canControl && (
-                                                <Button
-                                                    variant="bordered"
-                                                    color="secondary"
-                                                    size="sm"
-                                                    onPress={() =>
-                                                        openAddProject(root, {
-                                                            daemonId: enrolledDaemonId(connection.id, item.id),
-                                                        })
-                                                    }
+                                    return (
+                                        <li
+                                            key={`${connection.id}:${item.id}`}
+                                            className={styles.pairedRow}
+                                            aria-label={item.name}
+                                        >
+                                            <div className={styles.pairedDevice}>
+                                                <div className={styles.pairedBadge} aria-hidden>
+                                                    <ItemIcon size={16} />
+                                                </div>
+                                                <div className={styles.pairedIdentity}>
+                                                    <Text variant="sm" weight="medium" truncate>
+                                                        {item.name}
+                                                    </Text>
+                                                    <Text variant="xs" color="secondary" truncate>
+                                                        {details}
+                                                    </Text>
+                                                </div>
+                                            </div>
+                                            <div className={styles.pairedMeta}>
+                                                <span
+                                                    className={styles.statusIndicator}
+                                                    data-tone={item.online ? 'success' : 'neutral'}
                                                 >
-                                                    Add space
-                                                </Button>
-                                            )
-                                        )}
-                                    </SettingsLayout.Row>
-                                );
-                            })}
-                        </SettingsLayout.Card>
-                    )}
-                </SettingsLayout.Section>
+                                                    <span className={styles.statusDot} aria-hidden />
+                                                    {item.online ? 'Online' : 'Offline'}
+                                                </span>
+                                                {needsCode ? (
+                                                    <Button
+                                                        variant="bordered"
+                                                        color="secondary"
+                                                        size="sm"
+                                                        onPress={connectOtherMachine}
+                                                    >
+                                                        Enter code
+                                                    </Button>
+                                                ) : (
+                                                    root &&
+                                                    item.online &&
+                                                    canControl && (
+                                                        <MenuTrigger>
+                                                            <Button
+                                                                variant="filling"
+                                                                color="secondary"
+                                                                size="sm"
+                                                                iconOnly
+                                                                aria-label={`${item.name} actions`}
+                                                            >
+                                                                <More size={14} aria-hidden />
+                                                            </Button>
+                                                            <Popover placement="bottom end" width={180}>
+                                                                <Menu
+                                                                    aria-label={`${item.name} actions`}
+                                                                    size="md"
+                                                                    onAction={key => {
+                                                                        if (key === 'add-space') {
+                                                                            openAddProject(root, {
+                                                                                daemonId: enrolledDaemonId(
+                                                                                    connection.id,
+                                                                                    item.id
+                                                                                ),
+                                                                            });
+                                                                        }
+                                                                    }}
+                                                                >
+                                                                    <MenuItem
+                                                                        id="add-space"
+                                                                        text="Add space"
+                                                                        icon={<Plus />}
+                                                                    />
+                                                                </Menu>
+                                                            </Popover>
+                                                        </MenuTrigger>
+                                                    )
+                                                )}
+                                            </div>
+                                        </li>
+                                    );
+                                })}
+                                {sshBridge &&
+                                    sshEnvironments.map(environment => (
+                                        <RemoteMachineSshRow
+                                            key={environment.id}
+                                            bridge={sshBridge}
+                                            environment={environment}
+                                            status={remoteEnvironments.statusOf(environment.id)}
+                                            isInstalling={sshState?.installingId === environment.id}
+                                            isUpdating={sshState?.updatingId === environment.id}
+                                            updateResult={
+                                                sshState?.updateResult?.id === environment.id
+                                                    ? sshState.updateResult
+                                                    : undefined
+                                            }
+                                            isInstallationRunning={
+                                                sshState?.installingId !== undefined ||
+                                                sshState?.updatingId !== undefined
+                                            }
+                                        />
+                                    ))}
+                            </SettingsLayout.Card>
+                        )}
+                    </SettingsLayout.Block>
+                </SettingsLayout.Card>
             )}
         </SettingsLayout.Page>
     );

@@ -1,7 +1,7 @@
 import { Button } from '@clowdy/components/Button';
+import { CodeInput } from '@clowdy/components/CodeInput';
 import { CopyButton } from '@clowdy/components/CopyButton';
 import { FormField } from '@clowdy/components/FormField';
-import { Input } from '@clowdy/components/Input';
 import { useModalContext, useModalTitleId } from '@clowdy/components/Modal';
 import { DialogLayout, openFormDialog } from '@clowdy/components/modals';
 import { Text } from '@clowdy/components/Text';
@@ -261,7 +261,7 @@ export function openConnectMachineDialog(props: ConnectMachineDialogProps): void
     const signedIn = Boolean(cloud && isConnected(cloud));
 
     openFormDialog({
-        width: 440,
+        width: 460,
         ariaLabel: signedIn ? 'Connect to another machine' : 'Sign in to Clowdy Cloud',
         component: <ConnectMachineFlow {...props} />,
     });
@@ -273,6 +273,7 @@ const ConnectMachineFlow = observer(function ConnectMachineFlow({ store, onConne
     const cloud = store.connectionOf(CLOUD_BACKEND_CONNECTION_ID);
     const [step, setStep] = useState<Step>(() => (cloud && isConnected(cloud) ? 'code' : 'signin'));
     const [code, setCode] = useState('');
+    const codeRef = useRef('');
     const [connecting, setConnecting] = useState(false);
     const [failure, setFailure] = useState('');
 
@@ -286,15 +287,15 @@ const ConnectMachineFlow = observer(function ConnectMachineFlow({ store, onConne
         );
     }
 
-    const submit = async (event: FormEvent): Promise<void> => {
-        event.preventDefault();
-        if (!cloud || !isConnected(cloud) || !code.trim() || connecting) return;
+    const submitCode = async (rawCode: string): Promise<void> => {
+        const trimmed = rawCode.trim();
+        if (!cloud || !isConnected(cloud) || trimmed.length < 8 || connecting) return;
         setConnecting(true);
         setFailure('');
 
         try {
             const machine = await redeemControllerPairing(store, cloud, {
-                code: code.trim(),
+                code: trimmed,
                 name: thisComputerName(),
                 platform: localPlatform(),
             });
@@ -308,12 +309,23 @@ const ConnectMachineFlow = observer(function ConnectMachineFlow({ store, onConne
         }
     };
 
+    const submit = (event: FormEvent): void => {
+        event.preventDefault();
+        void submitCode(code);
+    };
+
     const actions: ReactNode = (
         <>
             <Button variant="bordered" color="secondary" isDisabled={connecting} onPress={() => modal.cancel()}>
                 Cancel
             </Button>
-            <Button type="submit" form={formId} color="contrast" isDisabled={!code.trim()} isPending={connecting}>
+            <Button
+                type="submit"
+                form={formId}
+                color="contrast"
+                isDisabled={code.trim().length < 8}
+                isPending={connecting}
+            >
                 Connect
             </Button>
         </>
@@ -325,24 +337,24 @@ const ConnectMachineFlow = observer(function ConnectMachineFlow({ store, onConne
             description="Enter the pairing code shown on the computer you want to connect to"
             actions={actions}
         >
-            <form id={formId} className={styles.form} onSubmit={event => void submit(event)}>
-                <FormField layout="vertical">
+            <form id={formId} className={styles.form} onSubmit={submit}>
+                <FormField layout="vertical" isInvalid={Boolean(failure)}>
                     <FormField.Label>Pairing code</FormField.Label>
-                    <Input
-                        type="text"
-                        size="md"
+                    <CodeInput
                         aria-label="Pairing code"
-                        placeholder="XXXX-XXXX"
+                        mode="alphanumeric"
+                        length={8}
+                        groupSize={4}
                         value={code}
                         onChange={value => {
+                            codeRef.current = value;
                             setCode(value);
                             if (failure) setFailure('');
                         }}
+                        onSubmit={() => void submitCode(codeRef.current)}
                         autoFocus
-                        autoComplete="off"
-                        autoCapitalize="characters"
-                        maxLength={16}
-                        isDisabled={connecting}
+                        isReadOnly={connecting}
+                        isInvalid={Boolean(failure)}
                     />
                 </FormField>
                 {failure && (

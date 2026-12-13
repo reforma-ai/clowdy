@@ -93,4 +93,38 @@ describe('CodeInput', () => {
 
         expect(onSubmit).toHaveBeenCalledOnce();
     });
+
+    it('should support grouped 8-character alphanumeric pairing codes', async () => {
+        function PairingHarness() {
+            const [value, setValue] = useState('');
+            return (
+                <CodeInput
+                    aria-label="Authentication code"
+                    mode="alphanumeric"
+                    length={8}
+                    groupSize={4}
+                    value={value}
+                    onChange={setValue}
+                />
+            );
+        }
+
+        await act(async () => root.render(<PairingHarness />));
+        expect(input().inputMode).toBe('text');
+        expect(host.querySelectorAll('[data-separator]')).toHaveLength(1);
+        expect(host.querySelectorAll('[data-box]')).toHaveLength(8);
+
+        await type('gaw6-u78f');
+        expect(input().value).toBe('GAW6U78F');
+        expect([...host.querySelectorAll('[data-box]')].map(box => box.textContent)).toEqual([
+            'G',
+            'A',
+            'W',
+            '6',
+            'U',
+            '7',
+            '8',
+            'F',
+        ]);
+    });
 });

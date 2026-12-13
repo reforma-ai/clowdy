@@ -172,6 +172,7 @@
 .deviceCard {
     display: flex;
     flex-direction: column;
+    padding: var(--spacing-lg);
     gap: var(--spacing-lg);
 }
 
@@ -284,4 +285,94 @@
     align-items: center;
     gap: var(--spacing-md);
     flex-shrink: 0;
+}
+
+.remoteEmptyCard {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: var(--spacing-xl);
+    padding: var(--spacing-32) var(--spacing-xl) var(--spacing-xl);
+    text-align: center;
+}
+
+.remoteEmptyHeader {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: var(--spacing-xs);
+}
+
+.connectOptions {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+    gap: var(--spacing-md);
+    width: 100%;
+}
+
+.connectOptionCard {
+    --clowdy-button-bg: var(--color-background);
+    --clowdy-button-bg--hover: var(--color-secondary-muted-light);
+
+    flex-direction: column;
+    align-items: flex-start;
+    justify-content: flex-start;
+    gap: var(--spacing-xs);
+    padding: var(--spacing-lg);
+    border-radius: calc(var(--radius-xl) * var(--squircle-radius-factor));
+    corner-shape: superellipse(var(--squircle-value));
+    white-space: normal;
+    text-align: left;
+}
+
+.connectOptionIcon {
+    display: inline-flex;
+    margin-bottom: var(--spacing-xs);
+    color: var(--color-text);
+}
+
+.statusIndicator {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--spacing-sm);
+    white-space: nowrap;
+
+    @ruleset typography-text-xs;
+
+    color: var(--color-secondary-muted-text);
+}
+
+.statusIndicator[data-tone='success'] {
+    color: var(--color-success-text);
+}
+
+.statusIndicator[data-tone='warning'] {
+    color: var(--color-warning-text);
+}
+
+.statusIndicator[data-tone='danger'] {
+    color: var(--color-danger-text);
+}
+
+.statusIndicator[data-tone='accent'] {
+    color: var(--color-accent-text);
+}
+
+.statusDot {
+    width: 6px;
+    height: 6px;
+    border-radius: var(--radius-full);
+    background-color: currentColor;
+}
+
+.sshItem {
+    display: flex;
+    flex-direction: column;
+}
+
+.sshDetails {
+    display: flex;
+    flex-direction: column;
+    gap: var(--spacing-md);
+    padding: 0 var(--spacing-xl) var(--spacing-lg);
 }

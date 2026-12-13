@@ -110,6 +110,8 @@ function Block({ as: Tag = 'div', className, ...props }: SettingsBlockProps) {
 }
 
 export interface SettingsRowProps extends Omit<HTMLAttributes<HTMLElement>, 'title'> {
+    /** Leading icon placed beside the row's title and description. */
+    icon?: ReactNode;
     title: ReactNode;
     description?: ReactNode;
     /**
@@ -131,6 +133,7 @@ export interface SettingsRowProps extends Omit<HTMLAttributes<HTMLElement>, 'tit
 
 /** One setting: what it is, a line on what it does, and its control at the end, as in macOS and iOS settings. */
 function Row({
+    icon,
     title,
     description,
     children,
@@ -147,6 +150,18 @@ function Row({
     const titleId = useId();
     const descriptionId = useId();
     const labelled = { 'aria-labelledby': titleId, 'aria-describedby': description ? descriptionId : undefined };
+    const textContent = (
+        <div className={styles.text}>
+            <Text id={titleId} variant="sm" weight="medium">
+                {title}
+            </Text>
+            {description && (
+                <Text id={descriptionId} variant="sm" color="secondary">
+                    {description}
+                </Text>
+            )}
+        </div>
+    );
 
     return (
         <Element
@@ -156,16 +171,16 @@ function Row({
             data-stacked={stacked || undefined}
             data-control-width={controlWidth ? '' : undefined}
         >
-            <div className={styles.text}>
-                <Text id={titleId} variant="sm" weight="medium">
-                    {title}
-                </Text>
-                {description && (
-                    <Text id={descriptionId} variant="sm" color="secondary">
-                        {description}
-                    </Text>
-                )}
-            </div>
+            {icon ? (
+                <div className={styles.leading}>
+                    <span className={styles.rowIcon} aria-hidden>
+                        {icon}
+                    </span>
+                    {textContent}
+                </div>
+            ) : (
+                textContent
+            )}
             {children && (
                 <Provider
                     values={[
