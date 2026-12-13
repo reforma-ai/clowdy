@@ -2620,7 +2620,7 @@
     "desktop_show_older_messages": "Показать ранние сообщения",
     "desktop_not_final_result": "Промежуточный результат",
     "desktop_message_from": "Сообщение от",
-    "desktop_open_in_ask": "Открыть в разделе «Спросить»",
+    "desktop_open_in_ask": "Открыть в «Ask»",
     "desktop_image_display_failed": "Не удалось показать изображение {number}",
     "desktop_image_loading": "Загрузка изображения {number}",
     "desktop_github_access_problem": "Проблема с доступом к GitHub",
