@@ -13,6 +13,7 @@ import { probeInstallTarget } from './installProbe';
 import { closeControlMaster, RemoteError } from './ssh';
 import { type EnvironmentStore } from './store';
 import { confirmHostKey } from './trust';
+import { uninstallServer } from './uninstall';
 import { probeUpdateTarget } from './updateProbe';
 import { connectionKey, isRemoteId, parseFingerprint, parseRemoteId, RemoteInputError } from './validate';
 
@@ -31,6 +32,7 @@ export interface RemoteActions {
     checkInstall: (id: unknown) => Promise<void>;
     checkUpdate: (id: unknown) => Promise<{ version: number; available: boolean }>;
     update: (id: unknown, operationId?: unknown) => Promise<void>;
+    uninstall: (id: unknown, purge?: unknown) => Promise<void>;
 }
 
 export interface RemoteServiceDeps extends Omit<ConnectionDeps, 'timings'> {
@@ -73,6 +75,7 @@ export class RemoteService implements RemoteActions {
     #installations = new Map<string, 'pending' | 'failed' | 'succeeded'>();
     #installingId?: string;
     #updatingId?: string;
+    #uninstallingId?: string;
     #updateResult?: NonNullable<RemoteState['updateResult']>;
 
     setPackageSource(source: PackageSource): void {
@@ -93,6 +96,7 @@ export class RemoteService implements RemoteActions {
             statuses,
             ...(this.#installingId !== undefined && { installingId: this.#installingId }),
             ...(this.#updatingId !== undefined && { updatingId: this.#updatingId }),
+            ...(this.#uninstallingId !== undefined && { uninstallingId: this.#uninstallingId }),
             ...(this.#updateResult !== undefined && { updateResult: this.#updateResult }),
             ...(this.#installations.size > 0 && { installations: Object.fromEntries(this.#installations) }),
         };
@@ -169,7 +173,12 @@ export class RemoteService implements RemoteActions {
 
     connect = async (id: unknown): Promise<void> => {
         const environmentId = parseRemoteId(id);
-        if (this.#installPending && (this.#installingId === environmentId || this.#updatingId === environmentId))
+        if (
+            this.#installPending &&
+            (this.#installingId === environmentId ||
+                this.#updatingId === environmentId ||
+                this.#uninstallingId === environmentId)
+        )
             throw new RemoteInputError('Disconnect to cancel the installation first');
         if (!this.#deps.store.get(environmentId)) throw new RemoteInputError('That environment does not exist');
         this.#clearCheck(environmentId);
@@ -182,6 +191,60 @@ export class RemoteService implements RemoteActions {
     install = (id: unknown, operationId?: unknown): Promise<void> => this.#runInstall(id, operationId, 'fresh');
     update = (id: unknown, operationId?: unknown): Promise<void> => this.#runInstall(id, operationId, 'update');
 
+    #hasPackageSource(): this is { readonly packageSource: PackageSource } {
+        return Boolean(
+            this.#packageSource &&
+                this.#packageSource.bundleVersion &&
+                (this.#packageSource.publicKey || this.#packageSource.buildLocalPackage)
+        );
+    }
+
+    uninstall = async (id: unknown, purge: unknown = false): Promise<void> => {
+        if (purge !== undefined && typeof purge !== 'boolean') throw new RemoteInputError('Invalid uninstall request');
+        const environmentId = parseRemoteId(id);
+        if (this.#installPending) throw new RemoteInputError('Another server operation is already in progress');
+        this.#installPending = true;
+        this.#uninstallingId = environmentId;
+        this.#clearCheck(environmentId);
+        const generation = this.#generation(environmentId);
+        this.#emit();
+        try {
+            return await this.#serial(async () => {
+                if (this.#disposed || generation !== this.#generation(environmentId))
+                    throw new RemoteInputError('Uninstall was cancelled');
+                const environment = this.#deps.store.get(environmentId);
+                if (!environment) throw new RemoteInputError('That environment does not exist');
+                if (environment.transport === 'direct') throw new RemoteInputError('Uninstall this server manually');
+                const abort = new AbortController();
+                this.#installAbort = abort;
+                this.#emit();
+                try {
+                    await this.#end(environmentId);
+                    await uninstallServer(
+                        environment,
+                        this.#deps.runner,
+                        this.#deps.paths,
+                        this.#deps.known,
+                        Boolean(purge),
+                        abort.signal
+                    );
+                    abort.signal.throwIfAborted();
+                    const machineId = this.#machineIds.get(environmentId);
+                    this.#machineIds.delete(environmentId);
+                    this.#pairedSignatures.delete(environmentId);
+                    if (machineId) await this.#deps.onMachineRemoved?.(machineId);
+                    await this.#connect(environmentId);
+                } finally {
+                    this.#installAbort = undefined;
+                }
+            });
+        } finally {
+            this.#installPending = false;
+            this.#uninstallingId = undefined;
+            this.#emit();
+        }
+    };
+
     checkUpdate = (id: unknown): Promise<{ version: number; available: boolean }> =>
         this.#serial(async () => {
             const environmentId = parseRemoteId(id);
@@ -190,7 +253,7 @@ export class RemoteService implements RemoteActions {
             if (!environment || status?.state !== 'connected')
                 throw new RemoteInputError('Connect to the server before checking for updates');
             if (environment.transport === 'direct') throw new RemoteInputError('Update this server manually');
-            if (!this.#packageSource || !this.#packageSource.publicKey || !this.#packageSource.bundleVersion)
+            if (!this.#packageSource || !this.#hasPackageSource())
                 throw new Error('Automatic server updates are unavailable in this development build');
             const { version, available } = await probeUpdateTarget(
                 environment,
@@ -244,7 +307,7 @@ export class RemoteService implements RemoteActions {
                 }
                 if (environment.transport === 'direct')
                     throw new RemoteInputError('Install or update this server manually');
-                if (!this.#packageSource || !this.#packageSource.publicKey || !this.#packageSource.bundleVersion) {
+                if (!this.#packageSource || !this.#hasPackageSource()) {
                     throw new Error(
                         mode === 'update'
                             ? 'Automatic server updates are unavailable in this development build'
@@ -359,7 +422,11 @@ export class RemoteService implements RemoteActions {
         const environmentId = parseRemoteId(id);
         this.#bumpGeneration(environmentId);
         this.#clearCheck(environmentId);
-        if (this.#installingId === environmentId || this.#updatingId === environmentId) {
+        if (
+            this.#installingId === environmentId ||
+            this.#updatingId === environmentId ||
+            this.#uninstallingId === environmentId
+        ) {
             this.#installAbort?.abort();
         }
         this.#connections.get(environmentId)?.dispose();

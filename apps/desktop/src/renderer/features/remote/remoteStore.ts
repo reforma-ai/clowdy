@@ -5,6 +5,7 @@ import type { RemoteBridge, RemoteEnvironment, RemoteState, RemoteStatus } from 
 const IDLE: RemoteStatus = { state: 'idle' };
 
 export type RemoteInstallCheck = 'not-installed' | { error: string };
+export type RemoteUpdateCheck = { version: number; available: boolean } | { error: string };
 
 /**
  * Saved SSH remote machines and their connection states, kept current from the main process (`window.desktop.remote`).
@@ -18,6 +19,8 @@ export class RemoteEnvironments {
     readFailed = false;
     /** Cached checkInstall outcomes for the active `no-daemon` state so reopening Settings does not re-run SSH probes. */
     readonly installChecks = new Map<string, RemoteInstallCheck>();
+    /** Cached checkUpdate outcomes while connected so reopening Settings does not re-probe updates. */
+    readonly updateChecks = new Map<string, RemoteUpdateCheck>();
 
     constructor() {
         makeAutoObservable(this, { bridge: false });
@@ -45,11 +48,21 @@ export class RemoteEnvironments {
         else this.installChecks.set(id, value);
     }
 
+    updateCheckOf(id: string): RemoteUpdateCheck | undefined {
+        return this.updateChecks.get(id);
+    }
+
+    setUpdateCheck(id: string, value: RemoteUpdateCheck | undefined): void {
+        if (value === undefined) this.updateChecks.delete(id);
+        else this.updateChecks.set(id, value);
+    }
+
     start(bridge: RemoteBridge | undefined): { stop: () => void; loaded: Promise<void> } {
         this.bridge = bridge;
         this.state = undefined;
         this.readFailed = false;
         this.installChecks.clear();
+        this.updateChecks.clear();
 
         if (!bridge) return { stop: () => undefined, loaded: Promise.resolve() };
 
@@ -75,6 +88,10 @@ export class RemoteEnvironments {
         for (const id of this.installChecks.keys()) {
             const next = state.statuses[id];
             if (next?.state !== 'failed' || next.failure !== 'no-daemon') this.installChecks.delete(id);
+        }
+        for (const id of this.updateChecks.keys()) {
+            const next = state.statuses[id];
+            if (next?.state !== 'connected') this.updateChecks.delete(id);
         }
         this.state = state;
         this.readFailed = false;

@@ -645,13 +645,16 @@ export const MachinesPage = observer(function MachinesPage() {
                                         status={remoteEnvironments.statusOf(environment.id)}
                                         isInstalling={sshState?.installingId === environment.id}
                                         isUpdating={sshState?.updatingId === environment.id}
+                                        isUninstalling={sshState?.uninstallingId === environment.id}
                                         updateResult={
                                             sshState?.updateResult?.id === environment.id
                                                 ? sshState.updateResult
                                                 : undefined
                                         }
                                         isInstallationRunning={
-                                            sshState?.installingId !== undefined || sshState?.updatingId !== undefined
+                                            sshState?.installingId !== undefined ||
+                                            sshState?.updatingId !== undefined ||
+                                            sshState?.uninstallingId !== undefined
                                         }
                                     />
                                 ))}

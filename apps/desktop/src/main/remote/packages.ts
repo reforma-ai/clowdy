@@ -16,6 +16,8 @@ export interface PackageSource {
     protocol: number;
     publicKey: string;
     fetch: (url: string, init?: { signal?: AbortSignal }) => Promise<Response>;
+    /** Development checkouts without a signed release manifest build the server package directly from source. */
+    buildLocalPackage?: (arch: ServerArchitecture, signal?: AbortSignal) => Promise<Uint8Array>;
 }
 
 async function readLimited(response: Response, limit: number): Promise<Uint8Array> {

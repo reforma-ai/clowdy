@@ -598,4 +598,46 @@ describe('Machines page', () => {
         expect(ssh.connect).toHaveBeenCalledWith(BUILD.id);
         expect(ssh.checkInstall).toHaveBeenCalledTimes(3);
     });
+
+    it('auto-checks for server updates when connected, surfaces Update server, and supports Uninstall with optional purge', async () => {
+        const ssh = mockBridge({
+            environments: [BUILD],
+            statuses: { [BUILD.id]: { state: 'connected', serverVersion: '1.0.0', protocol: 1 } },
+        });
+        ssh.checkUpdate.mockResolvedValue({ version: 42, available: true });
+        const startedRemote = remoteEnvironments.start(ssh);
+        stopRemote = startedRemote.stop;
+        await startedRemote.loaded;
+        await draw([LOCAL, CLOUD_IN], [MINE]);
+
+        const sshRow = container.querySelector('li[aria-label="Build server"]')!;
+        expect(ssh.checkUpdate).toHaveBeenCalledTimes(1);
+        expect(text(sshRow)).toContain('A newer Clowdy server (42) is available');
+
+        await press(buttonNamed(sshRow, 'Update server'));
+        await settle();
+        expect(ssh.update).toHaveBeenCalledExactlyOnceWith(BUILD.id);
+
+        await press(buttonNamed(sshRow, 'Build server actions'));
+        await settle();
+        const uninstallItem = Array.from(document.body.querySelectorAll('[role="menuitem"]')).find(node =>
+            node.textContent?.includes('Uninstall server…')
+        );
+        await press(uninstallItem);
+        await settle();
+
+        const dialog = document.body.querySelector('[role="alertdialog"]')!;
+        expect(text(dialog)).toContain('Uninstall Clowdy server from Build server?');
+        const checkbox = dialog.querySelector('input[type="checkbox"]') as HTMLInputElement;
+        expect(checkbox.checked).toBe(false);
+        await act(async () => {
+            checkbox.click();
+        });
+        expect(checkbox.checked).toBe(true);
+
+        await press(buttonNamed(dialog, 'Uninstall server'));
+        await settle();
+        expect(ssh.uninstall).toHaveBeenCalledExactlyOnceWith(BUILD.id, true);
+        expect(container.querySelector('li[aria-label="Build server"]')).not.toBeNull();
+    });
 });
