@@ -314,12 +314,9 @@ export const MachinesPage = observer(function MachinesPage() {
                                 <PlatformIcon size={16} />
                             </div>
                             <div className={styles.computerIdentity}>
-                                <div className={styles.pairedNameRow}>
-                                    <Text variant="heading-4" truncate>
-                                        {headline}
-                                    </Text>
-                                    <Chip size="xs">{m.desktop_connections_this_device()}</Chip>
-                                </div>
+                                <Text variant="heading-4" truncate>
+                                    {headline}
+                                </Text>
                                 <Text variant="xs" color="secondary">
                                     {subtitle}
                                 </Text>

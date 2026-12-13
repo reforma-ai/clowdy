@@ -229,6 +229,7 @@ describe('Machines page', () => {
         const thisMacCard = container.querySelector('section[aria-label="Studio Mac"]');
         expect(text(thisMacCard)).not.toContain('Local only');
         expect(text(thisMacCard)).not.toContain('Studio Mac');
+        expect(text(thisMacCard)).not.toContain('This device');
         expect(container.querySelector('section[aria-label="Clowdy Cloud"]')).not.toBeNull();
         expect(text(container)).toContain('Connect to a self-hosted server');
     });
