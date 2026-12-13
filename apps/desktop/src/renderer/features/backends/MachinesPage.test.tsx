@@ -186,6 +186,7 @@ describe('Machines page', () => {
         await settle();
 
         expect(text(container)).toContain('This Mac');
+        expect(text(container)).toContain('This device');
         expect(text(container)).toContain('Your current device');
         expect(text(container)).toContain('macOS');
         expect(container.querySelectorAll('section[aria-label]')).toHaveLength(1);
@@ -207,8 +208,10 @@ describe('Machines page', () => {
         await draw([LOCAL, CLOUD_IN]);
 
         expect(text(container)).toContain('MacBook Pro');
+        expect(text(container)).toContain('This device');
         expect(text(container)).toContain('16-inch, 32 GB, M2 Max, macOS 27.3');
         expect(text(container)).toContain('Remote access');
+        expect(text(container)).not.toContain('Let another computer or phone connect');
         expect(text(container)).not.toContain('Keep this Mac awake');
         expect(text(container)).not.toContain('Pair a device');
         expect(text(container)).not.toContain('Paired devices');
@@ -358,7 +361,8 @@ describe('Machines page', () => {
         const remoteRow = container.querySelector('li[aria-label="Build box"]');
         expect(text(remoteRow)).toContain('Build box');
         expect(text(remoteRow)).toContain('Online');
-        expect(text(remoteRow)).toContain('Linux, Paired');
+        expect(text(remoteRow)).toContain('Linux');
+        expect(text(remoteRow)).toContain('Paired');
     });
 
     it('lists SSH and paired machines in one unified Remote machines list and lets you add either from the menu', async () => {
@@ -385,9 +389,12 @@ describe('Machines page', () => {
             ]
         );
 
-        const section = container.querySelector('section[aria-label="Remote machines"]')!;
+        const section = [...container.querySelectorAll('section')].find(
+            el => el.querySelector('h2')?.textContent === 'Remote machines'
+        )!;
         const sshRow = section.querySelector('li[aria-label="Build server"]')!;
-        expect(text(sshRow)).toContain('deploy@build.example.com:22, SSH');
+        expect(text(sshRow)).toContain('deploy@build.example.com:22');
+        expect(text(sshRow)).toContain('SSH');
         expect(text(sshRow)).toContain('Online');
 
         const remoteRow = section.querySelector('li[aria-label="Office Mac"]')!;
@@ -452,5 +459,53 @@ describe('Machines page', () => {
         } finally {
             rootStore.dispose();
         }
+    });
+
+    it('shows Not installed for unconfigured SSH hosts and confirms before installing', async () => {
+        const ssh = mockBridge({
+            environments: [BUILD],
+            statuses: { [BUILD.id]: { state: 'failed', failure: 'no-daemon', message: 'Missing daemon' } },
+        });
+        const startedRemote = remoteEnvironments.start(ssh);
+        stopRemote = startedRemote.stop;
+        await startedRemote.loaded;
+        await draw([LOCAL, CLOUD_IN], [MINE]);
+
+        const sshRow = container.querySelector('li[aria-label="Build server"]')!;
+        expect(text(sshRow)).toContain('Not installed');
+        expect(text(sshRow)).toContain('Clowdy server is not installed on build.example.com yet');
+        expect(text(sshRow)).not.toContain('Server unavailable');
+        expect(text(sshRow)).not.toContain('Clowdy could not reach the server');
+
+        await press(buttonNamed(sshRow, 'Install server'));
+        expect(ssh.install).not.toHaveBeenCalled();
+        const modal = confirm.mock.calls[0]?.[0] as OpenConfirmModalOptions;
+        expect(modal.title).toBe('Install Clowdy server on Build server?');
+        expect(modal.confirmLabel).toBe('Install server');
+        await act(async () => modal.onConfirm?.());
+        expect(ssh.install).toHaveBeenCalledExactlyOnceWith(BUILD.id);
+
+        await press(buttonNamed(sshRow, 'Build server actions'));
+        await settle();
+        expect(text(document.body)).toContain('Reconnect');
+        expect(text(document.body)).not.toContain('Try again');
+    });
+
+    it('shows one error row with Reconnect for SSH connection failures', async () => {
+        const ssh = mockBridge({
+            environments: [BUILD],
+            statuses: { [BUILD.id]: { state: 'failed', failure: 'auth', message: 'Permission denied (publickey)' } },
+        });
+        const startedRemote = remoteEnvironments.start(ssh);
+        stopRemote = startedRemote.stop;
+        await startedRemote.loaded;
+        await draw([LOCAL, CLOUD_IN], [MINE]);
+
+        const sshRow = container.querySelector('li[aria-label="Build server"]')!;
+        expect(text(sshRow)).toContain('Key refused');
+        expect(sshRow.querySelectorAll('[role="alert"]')).toHaveLength(1);
+        expect(sshRow.querySelector('[role="alert"]')?.textContent).toBe('Permission denied (publickey)');
+        await press(buttonNamed(sshRow, 'Reconnect'));
+        expect(ssh.connect).toHaveBeenCalledWith(BUILD.id);
     });
 });

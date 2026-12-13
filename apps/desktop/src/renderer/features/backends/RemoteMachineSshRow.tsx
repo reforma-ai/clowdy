@@ -1,16 +1,19 @@
 import { Button } from '@clowdy/components/Button';
+import { Chip } from '@clowdy/components/Chip';
 import { Menu, MenuItem, MenuSeparator, MenuTrigger } from '@clowdy/components/List';
 import { openConfirmModal } from '@clowdy/components/modals';
 import { Popover } from '@clowdy/components/Popover';
+import { SettingsLayout } from '@clowdy/components/SettingsLayout';
+import { Spinner } from '@clowdy/components/Spinner';
 import { Text } from '@clowdy/components/Text';
 import { toast } from '@clowdy/components/Toast';
-import { EditPen, More, Server, Trash } from '@clowdy/icons/14';
+import { EditPen, LinkBroken, More, Plug, Refresh, Server, Trash } from '@clowdy/icons/14';
 import { useEffect, useRef, useState } from 'react';
 
 import { openEnvironmentDialog } from '../remote/EnvironmentDialog';
 import { EnvironmentNotice } from '../remote/EnvironmentNotice';
 import { reasonOf } from '../remote/remoteActions';
-import { addressOf, type StatusView, statusView } from '../remote/remoteView';
+import { addressOf, failureAdvice, type StatusView, statusView } from '../remote/remoteView';
 import styles from './Backends.module.css';
 
 import type { RemoteBridge, RemoteEnvironment, RemoteStatus } from '../../../shared/remote';
@@ -29,12 +32,20 @@ function sshStatusDisplay(
     status: RemoteStatus,
     environment: RemoteEnvironment,
     isInstalling: boolean,
-    isUpdating: boolean
-): StatusView {
-    if (isInstalling) return { label: 'Installing', tone: 'accent' };
-    if (isUpdating) return { label: 'Updating', tone: 'accent' };
+    isUpdating: boolean,
+    checkingInstall: boolean,
+    installChecked: boolean
+): StatusView & { busy?: boolean } {
+    if (isInstalling) return { label: 'Installing', tone: 'neutral', busy: true };
+    if (isUpdating) return { label: 'Updating', tone: 'neutral', busy: true };
     if (status.state === 'connected') return { label: 'Online', tone: 'success' };
     if (status.state === 'idle') return { label: 'Offline', tone: 'neutral' };
+    if (status.state === 'connecting') return { label: 'Connecting', tone: 'neutral', busy: true };
+    if (status.state === 'reconnecting') return { label: 'Reconnecting', tone: 'warning', busy: true };
+    if (environment.transport !== 'direct' && status.state === 'failed' && status.failure === 'no-daemon') {
+        if (installChecked) return { label: 'Not installed', tone: 'neutral' };
+        if (checkingInstall) return { label: 'Checking', tone: 'neutral', busy: true };
+    }
     return statusView(status, environment);
 }
 
@@ -68,6 +79,7 @@ export function RemoteMachineSshRow({
     const [installChecked, setInstallChecked] = useState(false);
     const [checkingInstall, setCheckingInstall] = useState(false);
     const [checkError, setCheckError] = useState('');
+    const [installError, setInstallError] = useState('');
     const [checkAttempt, setCheckAttempt] = useState(0);
     const bridgeRef = useRef(bridge);
     bridgeRef.current = bridge;
@@ -117,8 +129,31 @@ export function RemoteMachineSshRow({
         void call('connect', async () => {
             setInstallChecked(false);
             setCheckError('');
+            setInstallError('');
             await bridge.connect(environment.id);
             setCheckAttempt(attempt => attempt + 1);
+        });
+    };
+
+    const confirmInstallServer = () => {
+        openConfirmModal({
+            title: `Install Clowdy server on ${environment.name}?`,
+            message: `Clowdy will download and install the Linux server package on ${environment.host} over SSH`,
+            confirmLabel: 'Install server',
+            errorIn: 'dialog',
+            onConfirm: async () => {
+                setInstallError('');
+                setRunning('install');
+                try {
+                    await bridge.install(environment.id);
+                } catch (error) {
+                    const message = reasonOf(error);
+                    setInstallError(message);
+                    throw new Error(message);
+                } finally {
+                    setRunning(undefined);
+                }
+            },
         });
     };
 
@@ -140,78 +175,64 @@ export function RemoteMachineSshRow({
             .finally(() => setCheckingUpdate(false));
     };
 
-    const badge = sshStatusDisplay(status, environment, isInstalling, isUpdating);
+    const badge = sshStatusDisplay(status, environment, isInstalling, isUpdating, checkingInstall, installChecked);
+    const showNotInstalled = Boolean(needsInstallCheck && !isInstalling && !checkingInstall && installChecked);
+    const showFailureRow = Boolean(!isInstalling && !checkingInstall && !showNotInstalled && status.state === 'failed');
     const showUpdateStatus = Boolean(isUpdating || updateError || updateCheck || updated || updateResult);
-    const showInstallError = Boolean(needsInstallCheck && !isInstalling && checkError);
+    const showInstallError = Boolean(showNotInstalled && installError);
     const showInstallingNote = Boolean(isInstalling && status.state !== 'failed');
-    const showNotice = Boolean(!isInstalling && status.state !== 'idle' && status.state !== 'connecting');
-    const showDetails = showUpdateStatus || showInstallError || showInstallingNote || showNotice;
+    const showNotice = Boolean(
+        !isInstalling &&
+            (status.state === 'needs-trust' ||
+                status.state === 'reconnecting' ||
+                (status.state === 'connected' && Boolean(status.notice)))
+    );
+    const showDetails =
+        showNotInstalled || showFailureRow || showUpdateStatus || showInstallError || showInstallingNote || showNotice;
+    const failureText =
+        status.state === 'failed'
+            ? (needsInstallCheck && checkError) || status.message || failureAdvice(status.failure, environment).title
+            : '';
 
     return (
-        <li className={styles.sshItem} aria-label={environment.name}>
+        <SettingsLayout.Card as="li" divided className={styles.sshItem} aria-label={environment.name}>
             <div className={styles.pairedRow}>
                 <div className={styles.pairedDevice}>
                     <div className={styles.pairedBadge} aria-hidden>
                         <Server size={16} />
                     </div>
                     <div className={styles.pairedIdentity}>
-                        <Text variant="sm" weight="medium" truncate>
-                            {environment.name}
-                        </Text>
+                        <div className={styles.pairedNameRow}>
+                            <Text variant="sm" weight="medium" truncate>
+                                {environment.name}
+                            </Text>
+                            <Chip size="xs">SSH</Chip>
+                        </div>
                         <Text variant="xs" color="secondary" truncate>
-                            {`${addressOf(environment)}, SSH`}
+                            {addressOf(environment)}
                         </Text>
                     </div>
                 </div>
                 <div className={styles.pairedMeta}>
-                    <span className={styles.statusIndicator} data-tone={badge.tone}>
-                        <span className={styles.statusDot} aria-hidden />
+                    <Chip
+                        tone={badge.tone}
+                        icon={badge.busy ? <Spinner size="xs" aria-hidden="true" /> : undefined}
+                        size="sm"
+                        shape="pill"
+                    >
                         {badge.label}
-                    </span>
+                    </Chip>
                     {status.state === 'idle' && (
                         <Button
                             variant="bordered"
                             color="secondary"
                             size="sm"
+                            spinnerPlacement="start"
                             isPending={running === 'connect'}
                             isDisabled={isInstallationRunning}
                             onPress={() => void call('connect', () => bridge.connect(environment.id))}
                         >
-                            Connect
-                        </Button>
-                    )}
-                    {canRetry && !needsInstallCheck && (
-                        <Button
-                            variant="bordered"
-                            color="secondary"
-                            size="sm"
-                            isPending={running === 'connect'}
-                            isDisabled={isInstalling}
-                            onPress={connect}
-                        >
-                            Try again
-                        </Button>
-                    )}
-                    {needsInstallCheck && (
-                        <Button
-                            variant="filled"
-                            color="contrast"
-                            size="sm"
-                            isPending={isInstalling || running === 'install' || checkingInstall}
-                            isDisabled={running !== undefined && running !== 'install'}
-                            onPress={() =>
-                                void (installChecked
-                                    ? call('install', () => bridge.install(environment.id))
-                                    : setCheckAttempt(attempt => attempt + 1))
-                            }
-                        >
-                            {isInstalling || running === 'install'
-                                ? 'Installing…'
-                                : checkingInstall
-                                  ? 'Checking…'
-                                  : installChecked
-                                    ? 'Install server'
-                                    : 'Check again'}
+                            {running === 'connect' ? 'Connecting' : 'Connect'}
                         </Button>
                     )}
                     <MenuTrigger>
@@ -240,17 +261,24 @@ export function RemoteMachineSshRow({
                                 {(status.state === 'idle' || canRetry) && (
                                     <MenuItem
                                         id="connect"
-                                        text={canRetry ? 'Try again' : 'Connect'}
+                                        text={canRetry ? 'Reconnect' : 'Connect'}
+                                        icon={<Plug />}
                                         isDisabled={isInstallationRunning || running === 'connect'}
                                     />
                                 )}
                                 {live && !waiting && (
-                                    <MenuItem id="disconnect" text="Disconnect" isDisabled={running === 'disconnect'} />
+                                    <MenuItem
+                                        id="disconnect"
+                                        text="Disconnect"
+                                        icon={<LinkBroken />}
+                                        isDisabled={running === 'disconnect'}
+                                    />
                                 )}
                                 {environment.transport !== 'direct' && status.state === 'connected' && !isUpdating && (
                                     <MenuItem
                                         id="update"
                                         text={updateCheck?.available ? 'Update server' : 'Check for server updates'}
+                                        icon={<Refresh />}
                                         isDisabled={isInstallationRunning || checkingUpdate || running === 'update'}
                                     />
                                 )}
@@ -288,10 +316,62 @@ export function RemoteMachineSshRow({
                                         : updateResult?.message)}
                         </Text>
                     )}
+                    {showNotInstalled && (
+                        <div className={styles.sshInstallRow}>
+                            <Text variant="sm" color="secondary" className={styles.sshDetailText}>
+                                {`Clowdy server is not installed on ${environment.host} yet. Install it to run Spaces and agents remotely.`}
+                            </Text>
+                            <Button
+                                variant="filled"
+                                color="contrast"
+                                size="sm"
+                                spinnerPlacement="start"
+                                isPending={isInstalling || running === 'install'}
+                                isDisabled={running !== undefined && running !== 'install'}
+                                onPress={confirmInstallServer}
+                            >
+                                {isInstalling || running === 'install' ? 'Installing' : 'Install server'}
+                            </Button>
+                        </div>
+                    )}
                     {showInstallError && (
-                        <Text variant="sm" color="danger" role="alert">
-                            {checkError}
+                        <Text variant="sm" color="danger" className={styles.sshDetailText} role="alert">
+                            {installError}
                         </Text>
+                    )}
+                    {showFailureRow && (
+                        <div className={styles.sshInstallRow}>
+                            <Text variant="sm" color="danger" className={styles.sshDetailText} role="alert">
+                                {failureText}
+                            </Text>
+                            {needsInstallCheck ? (
+                                <Button
+                                    variant="bordered"
+                                    color="secondary"
+                                    size="sm"
+                                    spinnerPlacement="start"
+                                    isPending={checkingInstall}
+                                    isDisabled={running !== undefined}
+                                    onPress={() => setCheckAttempt(attempt => attempt + 1)}
+                                >
+                                    {checkingInstall ? 'Checking' : 'Check again'}
+                                </Button>
+                            ) : (
+                                canRetry && (
+                                    <Button
+                                        variant="bordered"
+                                        color="secondary"
+                                        size="sm"
+                                        spinnerPlacement="start"
+                                        isPending={running === 'connect'}
+                                        isDisabled={isInstalling}
+                                        onPress={connect}
+                                    >
+                                        {running === 'connect' ? 'Connecting' : 'Reconnect'}
+                                    </Button>
+                                )
+                            )}
+                        </div>
                     )}
                     {showInstallingNote && (
                         <Text variant="sm" color="secondary" role="status">
@@ -309,6 +389,6 @@ export function RemoteMachineSshRow({
                     )}
                 </div>
             )}
-        </li>
+        </SettingsLayout.Card>
     );
 }

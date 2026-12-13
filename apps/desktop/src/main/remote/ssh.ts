@@ -541,7 +541,7 @@ export function classifySsh(exit: SshExit, host: string, user?: string): SshProb
     if (/Permission denied|Too many authentication failures|No more authentication methods/i.test(text)) {
         return {
             failure: 'auth',
-            message: `SSH refused the key for ${who}. Check the user name and that your key is authorized on the host, and load a key that has a passphrase into your SSH agent.`,
+            message: `Could not authenticate ${who} over SSH. Check the username and authorized keys, or load a passphrase-protected key into your SSH agent.`,
         };
     }
 
