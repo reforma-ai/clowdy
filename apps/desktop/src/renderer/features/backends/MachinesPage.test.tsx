@@ -365,6 +365,40 @@ describe('Machines page', () => {
         expect(text(remoteRow)).toContain('Paired');
     });
 
+    it('shows macOS / Windows and Linux pairing instructions plus direct Linux pairing command inside Connect dialog', async () => {
+        const ssh = mockBridge({ environments: [], statuses: {} });
+        const startedRemote = remoteEnvironments.start(ssh);
+        stopRemote = startedRemote.stop;
+        await startedRemote.loaded;
+        await draw(
+            [LOCAL, CLOUD_IN],
+            [MINE],
+            [
+                { backendId: 'backend_local', url: 'u', machineId: 'machine_me', pinnedCa: false },
+                { backendId: 'backend_cloud', url: CLOUD_IN.url, machineId: 'machine_me', pinnedCa: false },
+            ]
+        );
+
+        await press(buttonNamed(container, 'Pairing code'));
+        await settle();
+        expect(text(document.body)).toContain('Where do I get this code?');
+
+        await press(buttonNamed(document.body, 'Where do I get this code?'));
+        await settle();
+        expect(text(document.body)).toContain('Settings > Machines');
+        expect(text(document.body)).toContain('Remote access');
+        expect(text(document.body)).toContain('Get pairing code');
+
+        await press(buttonNamed(document.body, 'Linux'));
+        await settle();
+        expect(text(document.body)).toContain('releases/download/ota/manifest.json');
+        expect(text(document.body)).toContain('~/.local/bin/clowdy-server remote');
+
+        await press(buttonNamed(document.body, 'Or connect directly without a code'));
+        await settle();
+        expect(text(document.body)).toContain(`~/.local/bin/clowdy-server machine pair ${CLOUD_IN.url} K7QX-92MD`);
+    });
+
     it('lists SSH and paired machines in one unified Remote machines list and lets you add either from the menu', async () => {
         const ssh = mockBridge({
             environments: [BUILD],
