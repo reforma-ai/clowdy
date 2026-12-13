@@ -344,7 +344,7 @@ describe('MessageActions', () => {
                 )
             );
 
-            expect(order()).toEqual(['Copy message', 'Reply', 'Ask in a side chat', 'Fork', 'time']);
+            expect(order()).toEqual(['Copy message', 'Reply', 'Open in Ask', 'Fork', 'time']);
         });
 
         it('spins and opens no menu while its fork is being made', async () => {
