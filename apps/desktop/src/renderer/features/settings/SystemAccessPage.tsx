@@ -90,8 +90,14 @@ export function SystemAccessPage() {
                         }
                         description={m.desktop_settings_extra_lets_computer_control_interact_with_apps()}
                     >
-                        <Button size="sm" variant="ghost" isDisabled={!bridge} onPress={() => open('accessibility')}>
-                            {m.desktop_settings_access_open_accessibility()}
+                        <Button
+                            size="sm"
+                            variant="ghost"
+                            aria-label={m.desktop_settings_access_open_accessibility()}
+                            isDisabled={!bridge}
+                            onPress={() => open('accessibility')}
+                        >
+                            {m.desktop_settings_copy_open()}
                         </Button>
                     </SettingsLayout.Row>
                     <SettingsLayout.Row
@@ -100,8 +106,14 @@ export function SystemAccessPage() {
                         }
                         description={m.desktop_settings_extra_lets_computer_control_capture_screenshots()}
                     >
-                        <Button size="sm" variant="ghost" isDisabled={!bridge} onPress={() => open('screen')}>
-                            {m.desktop_settings_access_open_screen()}
+                        <Button
+                            size="sm"
+                            variant="ghost"
+                            aria-label={m.desktop_settings_access_open_screen()}
+                            isDisabled={!bridge}
+                            onPress={() => open('screen')}
+                        >
+                            {m.desktop_settings_copy_open()}
                         </Button>
                     </SettingsLayout.Row>
                 </SettingsLayout.Card>
@@ -120,9 +132,10 @@ export function SystemAccessPage() {
                                 <Button
                                     size="sm"
                                     variant="ghost"
+                                    aria-label={m.desktop_settings_access_open_system()}
                                     onPress={() => open(status.computerIssue === 'screen' ? 'screen' : 'accessibility')}
                                 >
-                                    {m.desktop_settings_access_open_system()}
+                                    {m.desktop_settings_copy_open()}
                                 </Button>
                             </SettingsLayout.Row>
                         </SettingsLayout.Card>
@@ -138,26 +151,39 @@ export function SystemAccessPage() {
                         <Button
                             size="sm"
                             variant="ghost"
+                            aria-label={m.desktop_settings_access_open_mic()}
                             isDisabled={!bridge || status?.microphone === undefined}
                             onPress={() => open('microphone')}
                         >
-                            {m.desktop_settings_access_open_mic()}
+                            {m.desktop_settings_copy_open()}
                         </Button>
                     </SettingsLayout.Row>
                     <SettingsLayout.Row
                         title={<AccessTitle title={m.desktop_notifications()} />}
                         description={m.desktop_settings_extra_allow_system_notifications_for_agent_activity_test_delivery_in_notifications_settings()}
                     >
-                        <Button size="sm" variant="ghost" isDisabled={!bridge} onPress={() => open('notifications')}>
-                            {m.desktop_settings_access_open_notifications()}
+                        <Button
+                            size="sm"
+                            variant="ghost"
+                            aria-label={m.desktop_settings_access_open_notifications()}
+                            isDisabled={!bridge}
+                            onPress={() => open('notifications')}
+                        >
+                            {m.desktop_settings_copy_open()}
                         </Button>
                     </SettingsLayout.Row>
                     <SettingsLayout.Row
                         title={<AccessTitle title={m.desktop_settings_copy_full_disk_access()} />}
                         description={m.desktop_settings_extra_may_be_needed_to_import_safari_data()}
                     >
-                        <Button size="sm" variant="ghost" isDisabled={!bridge} onPress={() => open('disk')}>
-                            {m.desktop_settings_access_open_disk()}
+                        <Button
+                            size="sm"
+                            variant="ghost"
+                            aria-label={m.desktop_settings_access_open_disk()}
+                            isDisabled={!bridge}
+                            onPress={() => open('disk')}
+                        >
+                            {m.desktop_settings_copy_open()}
                         </Button>
                     </SettingsLayout.Row>
                 </SettingsLayout.Card>

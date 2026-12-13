@@ -91,12 +91,20 @@ export function GitHubAppConnection({
             )}
             {status.connected && (
                 <>
-                    <Button size={settings ? 'sm' : 'xs'} variant="bordered" href={status.installUrl}>
-                        {m.desktop_settings_github_app_access()}
+                    <Button
+                        size={settings ? 'sm' : 'xs'}
+                        variant="bordered"
+                        href={status.installUrl}
+                        aria-label={m.desktop_settings_github_app_access()}
+                    >
+                        {settings
+                            ? m.desktop_settings_github_app_access_short()
+                            : m.desktop_settings_github_app_access()}
                     </Button>
                     <Button
                         size={settings ? 'sm' : 'xs'}
                         variant={settings ? 'bordered' : 'ghost'}
+                        aria-label={m.desktop_settings_github_app_disconnect()}
                         isPending={pending}
                         onPress={() =>
                             void send(async () => {
@@ -104,7 +112,9 @@ export function GitHubAppConnection({
                             })
                         }
                     >
-                        {m.desktop_settings_github_app_disconnect()}
+                        {settings
+                            ? m.desktop_settings_github_app_disconnect_short()
+                            : m.desktop_settings_github_app_disconnect()}
                     </Button>
                 </>
             )}

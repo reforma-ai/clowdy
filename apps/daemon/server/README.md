@@ -147,7 +147,7 @@ The unit is rewritten at every install and upgrade, so keep your own settings in
 
 ## Agents on the server
 
-With the app connected to this host (Settings > Machines), Settings > Providers lists the agents found on the host and works on them there: Install, Update and Sign in run on the host, as the account that runs the service. What the host needs for each button:
+With the app connected to this host (Settings > Connections), Settings > Providers lists the agents found on the host and works on them there: Install, Update and Sign in run on the host, as the account that runs the service. What the host needs for each button:
 
 | Button | What it runs | What the host needs |
 | --- | --- | --- |

@@ -828,6 +828,7 @@ export class AgentRegistry {
                 },
             }),
             ...(provider?.textNote && { textNote: provider.textNote }),
+            ...(provider?.textNoteMessage && { textNoteMessage: provider.textNoteMessage }),
             permissions: permissionsInfo(this.permissionsOf(entry.id), override, this.globalPermission()),
             ...((override.path || override.env) && {
                 overrides: {

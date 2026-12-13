@@ -101,7 +101,8 @@ function GitLabHostRow({ setup, host, commands }: { setup: GitLabSetup; host: Gi
     const session = setup.signInSession?.host === host.host ? setup.signInSession : undefined;
     const terminal = setup.terminalSignIn?.host === host.host ? setup.terminalSignIn.maintenance : undefined;
     const running = isSignInRunning(session) || terminal?.state === 'running';
-    const failure = session?.step === 'failed' ? (session.message ?? 'Sign-in failed') : undefined;
+    const failure =
+        session?.step === 'failed' ? (session.message ?? m.desktop_settings_git_sign_in_failed()) : undefined;
     const name = gitLabHostName(host.host);
     const signIn = setup.glab.installed && !running && (
         <Button
@@ -111,7 +112,7 @@ function GitLabHostRow({ setup, host, commands }: { setup: GitLabSetup; host: Gi
             isPending={commands.pending.has(`signIn:${host.host}`)}
             onPress={() => void commands.signIn(host.host)}
         >
-            {signedIn ? 'Sign in again' : 'Sign in'}
+            {signedIn ? m.desktop_settings_account_sign_in_again() : m.desktop_settings_account_sign_in()}
         </Button>
     );
 
@@ -268,7 +269,7 @@ function AddHostForm({ addHost }: Pick<GitLabCommands, 'addHost'>) {
 
         const host = gitLabHostOf(text);
         if (!host) {
-            setProblem('Enter a hostname such as gitlab.example.com');
+            setProblem(m.desktop_settings_gitlab_invalid_hostname());
             return;
         }
 

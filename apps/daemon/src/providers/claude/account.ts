@@ -238,7 +238,18 @@ async function readUsage(context: ProbeContext): Promise<AgentUsage> {
         };
     }
 
-    return parseClaudeUsage(run.stdout, context.program);
+    const usage = parseClaudeUsage(run.stdout, context.program);
+
+    return {
+        ...usage,
+        windows: usage.windows.map(window =>
+            window.id === 'session'
+                ? { ...window, labelMessage: { key: 'daemon_6959b4159575' } }
+                : window.id === 'weekly'
+                  ? { ...window, labelMessage: { key: 'daemon_e78041ab51a8' } }
+                  : window
+        ),
+    };
 }
 
 /** What the daemon reads of the account Claude Code is signed in with, and the vendor's own login. */
@@ -256,7 +267,11 @@ export const claudeAccount = {
             timeoutMs: STATUS_TIMEOUT_MS,
             signal: context.signal,
         });
-        const signIn = parseClaudeStatus(status);
+        const parsed = parseClaudeStatus(status);
+        const signIn: SignInRead =
+            parsed.account?.method === 'api-key'
+                ? { ...parsed, detailMessage: { key: 'daemon_provider_sign_in_api_key' } }
+                : parsed;
 
         if (signIn.status !== 'signed-in') {
             return { signIn, usage: { state: 'unavailable', windows: [] } };
@@ -269,6 +284,7 @@ export const claudeAccount = {
                     state: 'unavailable',
                     windows: [],
                     detail: 'There are no plan limits: Claude Code is not signed in with a subscription',
+                    detailMessage: { key: 'daemon_claude_no_plan_limits' },
                 },
             };
         }

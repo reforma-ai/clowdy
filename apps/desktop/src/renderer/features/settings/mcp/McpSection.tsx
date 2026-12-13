@@ -182,7 +182,11 @@ export const McpSection = observer(function McpSection() {
                     active.status === 'ready' && active.catalog.configPath ? (
                         <ConfigPathLink
                             path={active.catalog.configPath}
-                            label={canOpen ? 'Open .mcp.json' : 'Copy .mcp.json path'}
+                            label={
+                                canOpen
+                                    ? m.desktop_settings_mcp_open_global_config()
+                                    : m.desktop_settings_mcp_copy_global_config_path()
+                            }
                             isPending={openingKey === 'clowdy:global'}
                             onPress={() => void openClowdyConfig()}
                         />

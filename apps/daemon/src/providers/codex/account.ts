@@ -184,6 +184,7 @@ export const codexAccount = {
                                           state: 'unavailable',
                                           windows: [],
                                           detail: 'There are no plan limits: Codex is not signed in with ChatGPT',
+                                          detailMessage: { key: 'daemon_codex_no_plan_limits' },
                                       } satisfies AgentUsage)
                                     : ({ state: 'unavailable', windows: [] } satisfies AgentUsage),
                         };
@@ -203,6 +204,7 @@ export const codexAccount = {
                                           state: 'unavailable',
                                           windows: [],
                                           detail: 'Codex reported no limits for this plan',
+                                          detailMessage: { key: 'daemon_codex_no_reported_limits' },
                                       },
                         };
                     } catch (error) {

@@ -41,8 +41,8 @@ On Linux, Clowdy runs `clowdy-daemon` as a per-user `systemd` service under your
 
 If you can reach the host over SSH with key-based authentication:
 
-1. In Clowdy on macOS or Windows, open **Settings → Machines**.
-2. Click **Connect machine → SSH connection** (or **SSH**) and enter the host, username, and SSH key.
+1. In Clowdy on macOS or Windows, open **Settings → Connections**.
+2. Click **Connect device → SSH connection** (or **SSH**) and enter the host, username, and SSH key.
 3. Click **Connect**, verify the host key fingerprint, and trust the host.
 4. When Clowdy reports the server isn't installed yet, click **Install server**.
 
@@ -69,8 +69,8 @@ Verify the service is healthy:
 
 To connect the machine to Clowdy without opening an SSH port, use one of these two methods:
 
-- **Authorize on the host:** run `~/.local/bin/clowdy-server remote`, open the printed link in a browser to enter the verification code, and enter the resulting `XXXX-XXXX` code under **Settings → Machines → Connect machine → Pairing code** in Clowdy.
-- **Pair directly from Clowdy:** open **Connect to another machine → Where do I get this code? → Linux**, click **Or connect directly without a code**, and run the generated `~/.local/bin/clowdy-server machine pair ...` command on the host.
+- **Authorize on the host:** run `~/.local/bin/clowdy-server remote`, open the printed link in a browser to enter the verification code, and enter the resulting `XXXX-XXXX` code under **Settings → Connections → Connect device → Pairing code** in Clowdy.
+- **Pair directly from Clowdy:** in the pairing dialog, select **Linux**, click **Or connect directly without a code**, and run the generated `~/.local/bin/clowdy-server machine pair ...` command on the host.
 
 ### Option 3: Install from a repository checkout
 

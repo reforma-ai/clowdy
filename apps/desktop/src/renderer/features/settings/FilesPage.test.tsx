@@ -93,7 +93,7 @@ describe('FilesPage', () => {
 
         const hidden = () => named<HTMLInputElement>(container, 'input', 'Show hidden files')!;
 
-        expect(container.textContent).toContain('Files that start with a dot, and node_modules');
+        expect(container.textContent).toContain('Files and folders starting with a dot, plus node_modules');
         expect(hidden().checked).toBe(false);
 
         await press(hidden());

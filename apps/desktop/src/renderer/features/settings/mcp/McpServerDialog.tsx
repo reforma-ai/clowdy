@@ -18,7 +18,12 @@ import { bearerAuthorization, isAuthorizationHeader } from './bearerAuthorizatio
 import styles from './McpServerDialog.module.css';
 
 const TRANSPORTS: readonly { id: McpTransport; label: string }[] = [
-    { id: 'stdio', label: 'Stdio (local process)' },
+    {
+        id: 'stdio',
+        get label() {
+            return m.desktop_settings_mcp_stdio();
+        },
+    },
     { id: 'http', label: 'Streamable HTTP' },
     { id: 'sse', label: 'SSE' },
 ];

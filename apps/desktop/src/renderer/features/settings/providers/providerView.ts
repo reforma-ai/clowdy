@@ -1,5 +1,7 @@
 import * as m from '@clowdy/i18n/messages';
 
+import { i18nDaemon } from '../../../shared/i18nDaemon';
+
 import type { AgentInfo, AgentSignInSession, AgentUsageWindow } from '@clowdy/protocol';
 
 /** The daemon's registered agents, in the order it returns them. */
@@ -208,12 +210,14 @@ export interface AccountLine {
 
 /** Who is signed in to `agent`, or what is wrong, as one line for a person. */
 export function accountLine(agent: AgentInfo): AccountLine {
+    const detail = agent.detail ? i18nDaemon(agent.detail, agent.detailMessage) : undefined;
+
     if (agent.status === 'missing') {
         if (agent.overrides?.path) {
             return {
                 text: m.desktop_program_not_found(),
                 tone: 'warning',
-                detail: agent.detail,
+                detail,
             };
         }
 
@@ -222,24 +226,27 @@ export function accountLine(agent: AgentInfo): AccountLine {
         return {
             text: canOfferSetup ? m.desktop_not_installed_turn_on_to_install() : m.desktop_connections_not_installed(),
             tone: 'muted',
-            detail: agent.detail,
+            detail,
         };
     }
 
     if (agent.status === 'needs-runtime') {
-        return { text: m.desktop_needs_bun_to_start(), tone: 'warning', detail: agent.detail };
+        return { text: m.desktop_needs_bun_to_start(), tone: 'warning', detail };
     }
 
     const { signIn } = agent;
+    const signInDetail = signIn?.detail ? i18nDaemon(signIn.detail, signIn.detailMessage) : undefined;
 
     if (signIn?.status === 'signed-in') {
         const { account } = signIn;
-        const text =
-            (account?.email ? `Signed in as ${account.email}` : undefined) ??
-            (account?.name ? `Signed in as ${account.name}` : undefined) ??
-            (account?.method === 'api-key' ? 'Signed in with an API key' : m.desktop_signed_in());
+        const identity = account?.email || account?.name;
+        const text = identity
+            ? m.desktop_connections_signed_in_as_v0({ v0: identity })
+            : account?.method === 'api-key'
+              ? m.desktop_settings_account_signed_in_api_key()
+              : m.desktop_signed_in();
 
-        return { text, plan: account?.plan, tone: 'default', detail: signIn.detail };
+        return { text, plan: account?.plan, tone: 'default', detail: signInDetail };
     }
 
     if (agent.status === 'disabled') {
@@ -251,10 +258,10 @@ export function accountLine(agent: AgentInfo): AccountLine {
     }
 
     if (signIn.status === 'signed-out') {
-        return { text: m.desktop_not_signed_in(), tone: 'warning', detail: signIn.detail };
+        return { text: m.desktop_not_signed_in(), tone: 'warning', detail: signInDetail };
     }
 
-    return { text: m.desktop_could_not_tell_who_is_signed_in(), tone: 'muted', detail: signIn.detail };
+    return { text: m.desktop_could_not_tell_who_is_signed_in(), tone: 'muted', detail: signInDetail };
 }
 
 /** A sign-in the daemon is still running. */

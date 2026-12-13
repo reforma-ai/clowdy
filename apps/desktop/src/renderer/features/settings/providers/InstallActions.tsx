@@ -43,8 +43,8 @@ export function InstallActions({
     isPending,
     isChecking,
     isDisabled,
-    fallbackTooltip = 'Installs a copy for Clowdy',
-    commandTooltip = command => `Downloads and runs the vendor's installer, ${command}`,
+    fallbackTooltip = m.desktop_settings_provider_install_for_clowdy(),
+    commandTooltip = command => m.desktop_settings_provider_runs_installer({ command }),
     onInstall,
     onInstallGlobally,
     onCheckAgain,
@@ -62,7 +62,7 @@ export function InstallActions({
                 spinnerPlacement="start"
                 onPress={onInstall}
                 tooltip={installCommand ? commandTooltip(installCommand) : fallbackTooltip}
-                menuLabel="More installation actions"
+                menuLabel={m.desktop_settings_copy_installation_actions()}
                 menuIcon={isChecking ? <Spinner size="inherit" aria-hidden="true" /> : undefined}
                 menu={
                     <Menu aria-label={m.desktop_settings_copy_installation_actions()} size="sm">

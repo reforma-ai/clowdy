@@ -364,7 +364,7 @@ describe('Machines page', () => {
             return CLOUD_IN;
         });
 
-        expect(text(container)).toContain('Connect to a machine');
+        expect(text(container)).toContain('Connect to a device');
         expect(text(container)).toContain('Pairing code');
         expect(text(container)).toContain('SSH');
 
@@ -374,7 +374,7 @@ describe('Machines page', () => {
 
         await press(buttonNamed(document.body, 'Sign in with browser'));
         await settle();
-        expect(text(document.body)).toContain('Connect to another machine');
+        expect(text(document.body)).toContain('Connect to another device');
         expect(document.body.querySelectorAll('[data-box]')).toHaveLength(8);
         expect(document.body.querySelectorAll('[data-separator]')).toHaveLength(1);
 
@@ -412,7 +412,7 @@ describe('Machines page', () => {
 
         await press(buttonNamed(container, 'Pairing code'));
         await settle();
-        expect(text(document.body)).toContain('Settings > Machines');
+        expect(text(document.body)).toContain('Settings > Connections');
         expect(text(document.body)).toContain('Remote access');
         expect(text(document.body)).toContain('Get pairing code');
 
@@ -426,7 +426,7 @@ describe('Machines page', () => {
         expect(text(document.body)).toContain(`~/.local/bin/clowdy-server machine pair ${CLOUD_IN.url} K7QX-92MD`);
     });
 
-    it('lists SSH and paired machines in one unified Remote machines list and lets you add either from the menu', async () => {
+    it('lists SSH and paired devices together and lets you connect either from the menu', async () => {
         const ssh = mockBridge({
             environments: [BUILD],
             statuses: { [BUILD.id]: { state: 'connected', serverVersion: '1', protocol: 1 } },
@@ -451,7 +451,7 @@ describe('Machines page', () => {
         );
 
         const section = [...container.querySelectorAll('section')].find(
-            el => el.querySelector('h2')?.textContent === 'Remote machines'
+            el => el.querySelector('h2')?.textContent === 'Remote devices'
         )!;
         const sshRow = section.querySelector('li[aria-label="Build server"]')!;
         expect(text(sshRow)).toContain('deploy@build.example.com:22');
@@ -462,12 +462,12 @@ describe('Machines page', () => {
         expect(text(remoteRow)).toContain('Pairing code required');
         await press(buttonNamed(remoteRow, 'Enter code'));
         await settle();
-        expect(text(document.body)).toContain('Connect to another machine');
+        expect(text(document.body)).toContain('Connect to another device');
         expect(document.body.querySelectorAll('[data-box]')).toHaveLength(8);
         await press(buttonNamed(document.body, 'Cancel'));
         await settle();
 
-        await press(buttonNamed(section, 'Connect machine'));
+        await press(buttonNamed(section, 'Connect device'));
         await settle();
         expect(text(document.body)).toContain('Pairing code');
         expect(text(document.body)).toContain('SSH connection');

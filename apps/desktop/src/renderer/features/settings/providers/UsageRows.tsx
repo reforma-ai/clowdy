@@ -14,6 +14,17 @@ import styles from './UsageRows.module.css';
 
 import type { AgentUsage, AgentUsageWindow } from '@clowdy/protocol';
 
+/** Older daemons and fixtures send only English labels for their built-in quota windows. */
+const LEGACY_USAGE_LABELS: Readonly<Record<string, string>> = {
+    Session: 'daemon_6959b4159575',
+    Week: 'daemon_e78041ab51a8',
+    Day: 'daemon_usage_day',
+    Month: 'daemon_usage_month',
+    'Plan usage': 'daemon_usage_plan',
+    'On-demand': 'daemon_usage_on_demand',
+    'Pay as you go': 'daemon_usage_pay_as_you_go',
+};
+
 /** `Resets in 11m`, or `Resets now` for a window whose time has come (`formatRemaining` says `now` for under a minute). */
 function resetText(window: AgentUsageWindow, now: number): string | undefined {
     if (window.resetsAt === undefined) return undefined;
@@ -31,7 +42,11 @@ function UsageRow({ window, now }: { window: AgentUsageWindow; now: number }) {
     const formattedPercent = new Intl.NumberFormat(getLocale(), { style: 'percent', maximumFractionDigits: 0 }).format(
         percent / 100
     );
-    const label = i18nDaemon(window.label, window.labelMessage);
+    const legacyKey =
+        window.kind !== 'scoped' && Object.hasOwn(LEGACY_USAGE_LABELS, window.label)
+            ? LEGACY_USAGE_LABELS[window.label]
+            : undefined;
+    const label = i18nDaemon(window.label, window.labelMessage ?? (legacyKey ? { key: legacyKey } : undefined));
     const tone = usageTone(percent);
     const reset = resetText(window, now);
 
@@ -107,7 +122,7 @@ function UsageNote({ usage }: { usage: AgentUsage }) {
     if (state !== 'ok' && detail) {
         return (
             <Text variant="sm" color={state === 'error' ? 'danger' : 'secondary'}>
-                <InlineCode text={detail} />
+                <InlineCode text={i18nDaemon(detail, usage.detailMessage)} />
             </Text>
         );
     }

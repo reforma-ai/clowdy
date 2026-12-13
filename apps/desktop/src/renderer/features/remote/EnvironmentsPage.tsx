@@ -24,7 +24,7 @@ export function AddEnvironmentButton() {
 }
 
 /**
- * Saved SSH remote servers on Settings > Machines. Each server connects independently without switching or reloading the window.
+ * Saved SSH remote servers on Settings > Connections. Each server connects independently without switching or reloading the window.
  */
 export function EnvironmentsPage() {
     const { bridge, state, readFailed, environments } = remoteEnvironments;

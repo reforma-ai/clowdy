@@ -84,7 +84,7 @@ describe('Settings', () => {
             'Spaces',
             'Worktrees',
             'Clowdy Cloud',
-            'Machines',
+            'Connections',
             'Providers',
             'Delegation',
             'Skills',

@@ -314,8 +314,10 @@ function ReadRemoval({ target, targetKey }: { target: WorktreeTarget; targetKey:
                                 return m.desktop_workspace_couldn_t_remove_the_worktree();
                             },
                             message: deleteOrigin
-                                ? errorMessage(error, 'Check the worktree and origin branch before trying again')
-                                : `${errorMessage(error, 'Something went wrong')} — open removal again to try again`,
+                                ? errorMessage(error, m.desktop_worktree_check_before_retrying_removal())
+                                : m.desktop_worktree_reopen_removal_to_retry({
+                                      error: errorMessage(error, m.common_unknown_error()),
+                                  }),
                             timeout: 0,
                         })
                     )

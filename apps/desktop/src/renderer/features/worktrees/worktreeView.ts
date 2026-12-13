@@ -29,7 +29,7 @@ export function mergedMark({
 }: Pick<WorktreeInfo, 'main' | 'merged' | 'base'>): MergedMark | undefined {
     if (main || merged === undefined) return undefined;
 
-    const into = base === undefined ? 'its base' : baseDisplayName(base);
+    const into = base === undefined ? m.desktop_worktree_merge_base_fallback() : baseDisplayName(base);
 
     if (merged)
         return {
