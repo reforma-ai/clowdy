@@ -102,9 +102,10 @@
     gap: var(--spacing-md);
 }
 
-.selfHostedLink {
+.selfHostedAction {
     display: flex;
-    justify-content: center;
+    justify-content: flex-end;
+    white-space: nowrap;
 }
 
 /* Keep names and statuses readable when the settings pane is narrow. */

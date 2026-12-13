@@ -83,8 +83,8 @@ describe('Clowdy Cloud page', () => {
         expect(row('This computer')).toBeNull();
         expect(text(container)).not.toContain('Local user');
 
-        const sections = [...container.querySelectorAll<HTMLElement>('section')].map(
-            section => section.getAttribute('aria-label') ?? section.querySelector('h2')?.textContent
+        const sections = [...container.querySelectorAll<HTMLElement>('section[aria-labelledby]')].map(
+            section => section.querySelector('h2')?.textContent
         );
         expect(sections).toEqual(['Clowdy Cloud', 'Self-hosted']);
         const selfHostedItems = [...container.querySelectorAll<HTMLElement>('li[aria-label]')].map(item =>
@@ -104,7 +104,9 @@ describe('Clowdy Cloud page', () => {
 
         expect(text(container)).not.toContain('Self-hosted');
         expect(buttonNamed(container, 'Add server')).toBeUndefined();
-        expect(buttonNamed(container, 'Connect to a self-hosted server')).toBeDefined();
+        const cloudSection = container.querySelector<HTMLElement>('section[aria-labelledby]')!;
+        expect(cloudSection.querySelector('h2')?.textContent).toBe('Clowdy Cloud');
+        expect(buttonNamed(cloudSection, 'Connect to a self-hosted server')).toBeDefined();
     });
 
     it('says Clowdy Cloud is unavailable where the app has no bridge', async () => {

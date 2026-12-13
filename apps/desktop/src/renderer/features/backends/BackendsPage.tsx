@@ -13,6 +13,7 @@ import {
     type BackendConnection,
     type BackendsBridge,
     CLOUD_BACKEND_CONNECTION_ID,
+    CLOUD_BACKEND_NAME,
     isBuiltinConnection,
 } from '../../../shared/backends';
 import { reasonOf } from '../remote/remoteActions';
@@ -27,6 +28,22 @@ import { SignInWaiting } from './SignInWaiting';
 import { UserAvatar } from './UserAvatar';
 import { useSignInPending } from './useSignInPending';
 import { Waiting } from './Waiting';
+
+/** Inline link opening the dialog to add a self-hosted collaboration server. */
+function ConnectSelfHostedLink({ bridge, className }: { bridge: BackendsBridge; className?: string }) {
+    return (
+        <Text variant="sm" className={className}>
+            <Button
+                variant="inline"
+                color="secondary"
+                className={inlineLink}
+                onPress={() => openAddBackendDialog(bridge)}
+            >
+                {m.desktop_connections_connect_to_a_self_hosted_server()}
+            </Button>
+        </Text>
+    );
+}
 
 /** Opens the dialog to add a self-hosted collaboration server. */
 function AddServerButton({ bridge }: { bridge: BackendsBridge }) {
@@ -397,8 +414,8 @@ function BackendRow({
 }
 
 /**
- * Clowdy Cloud sign-in or connected account card. Returns nothing inside combined Settings when the bridge is
- * unavailable or still loading; renders the unavailability/loading state when shown standalone.
+ * Clowdy Cloud sign-in or connected account section, with the self-hosted entry in the header action until any
+ * self-hosted server is added. Returns nothing inside combined Settings when the bridge is unavailable or loading.
  */
 export const CloudSection = observer(function CloudSection({ standalone = false }: { standalone?: boolean }) {
     const { bridge, loaded, readFailed, connections } = backends;
@@ -406,12 +423,14 @@ export const CloudSection = observer(function CloudSection({ standalone = false 
     if (!bridge) {
         if (!standalone) return null;
         return (
-            <SettingsLayout.Card>
-                <SettingsLayout.Row
-                    title={m.desktop_connections_clowdy_cloud_is_unavailable()}
-                    description={m.desktop_connections_this_version_of_clowdy_can_t_connect_to_clowdy_cloud_or_self_hosted_servers()}
-                />
-            </SettingsLayout.Card>
+            <SettingsLayout.Section title={CLOUD_BACKEND_NAME}>
+                <SettingsLayout.Card>
+                    <SettingsLayout.Row
+                        title={m.desktop_connections_clowdy_cloud_is_unavailable()}
+                        description={m.desktop_connections_this_version_of_clowdy_can_t_connect_to_clowdy_cloud_or_self_hosted_servers()}
+                    />
+                </SettingsLayout.Card>
+            </SettingsLayout.Section>
         );
     }
 
@@ -431,36 +450,40 @@ export const CloudSection = observer(function CloudSection({ standalone = false 
     );
     if (!cloud) return null;
 
-    return cloud.status === 'signedOut' ? (
-        <CloudSignInCard bridge={bridge} connection={cloud} />
-    ) : (
-        <CloudAccountCard bridge={bridge} connection={cloud} />
+    const hasSelfHosted = connections.some(
+        connection => connection.kind !== 'local' && connection.id !== CLOUD_BACKEND_CONNECTION_ID
+    );
+
+    return (
+        <SettingsLayout.Section
+            title={CLOUD_BACKEND_NAME}
+            action={!hasSelfHosted && <ConnectSelfHostedLink bridge={bridge} className={styles.selfHostedAction} />}
+        >
+            {cloud.status === 'signedOut' ? (
+                <CloudSignInCard bridge={bridge} connection={cloud} />
+            ) : (
+                <CloudAccountCard bridge={bridge} connection={cloud} />
+            )}
+        </SettingsLayout.Section>
     );
 });
 
-/** Self-hosted collaboration servers, collapsed to a subtle link while empty and expanded once any is added. */
+/** Self-hosted collaboration servers section, shown once any custom server is added (or if no cloud row owns the link). */
 export const SelfHostedSection = observer(function SelfHostedSection() {
     const { bridge, loaded, connections } = backends;
     if (!bridge || !loaded) return null;
 
+    const hasCloud = connections.some(
+        connection => connection.kind !== 'local' && connection.id === CLOUD_BACKEND_CONNECTION_ID
+    );
     const selfHosted = connections.filter(
         connection => connection.kind !== 'local' && connection.id !== CLOUD_BACKEND_CONNECTION_ID
     );
+    if (selfHosted.length === 0) {
+        return hasCloud ? null : <ConnectSelfHostedLink bridge={bridge} />;
+    }
 
-    return selfHosted.length === 0 ? (
-        <div className={styles.selfHostedLink}>
-            <Text variant="sm">
-                <Button
-                    variant="inline"
-                    color="secondary"
-                    className={inlineLink}
-                    onPress={() => openAddBackendDialog(bridge)}
-                >
-                    {m.desktop_connections_connect_to_a_self_hosted_server()}
-                </Button>
-            </Text>
-        </div>
-    ) : (
+    return (
         <SettingsLayout.Section
             title={m.desktop_connections_self_hosted()}
             description={m.desktop_connections_connect_your_own_collaboration_servers_over_https_or_ssh()}
