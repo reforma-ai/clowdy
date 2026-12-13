@@ -566,7 +566,7 @@ export function RemoteMachineSshRow({
                     {showNotInstalled && (
                         <div className={styles.sshInstallRow}>
                             <Text variant="sm" color="secondary" className={styles.sshDetailText}>
-                                {`Clowdy server is not installed on ${environment.host} yet. Install it to run Spaces and agents remotely.`}
+                                Install Clowdy server to run Spaces and agents on this machine
                             </Text>
                             <Button
                                 variant="filled"

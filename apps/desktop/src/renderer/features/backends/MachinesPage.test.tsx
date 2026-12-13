@@ -530,7 +530,7 @@ describe('Machines page', () => {
         const sshChip = Array.from(sshRow.querySelectorAll('[data-shape]')).find(node => node.textContent === 'SSH');
         expect(sshChip?.getAttribute('data-tone')).toBe('success');
         expect(text(sshRow)).toContain('Not installed');
-        expect(text(sshRow)).toContain('Clowdy server is not installed on build.example.com yet');
+        expect(text(sshRow)).toContain('Install Clowdy server to run Spaces and agents on this machine');
         expect(text(sshRow)).not.toContain('Server unavailable');
         expect(text(sshRow)).not.toContain('Clowdy could not reach the server');
 
