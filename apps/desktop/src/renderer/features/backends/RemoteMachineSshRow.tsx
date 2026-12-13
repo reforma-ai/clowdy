@@ -31,12 +31,18 @@ function sshStatusDisplay(
     status: RemoteStatus,
     environment: RemoteEnvironment,
     isInstalling: boolean,
-    isUpdating: boolean
+    isUpdating: boolean,
+    checkingInstall: boolean,
+    installChecked: boolean
 ): StatusView {
     if (isInstalling) return { label: 'Installing', tone: 'accent' };
     if (isUpdating) return { label: 'Updating', tone: 'accent' };
     if (status.state === 'connected') return { label: 'Online', tone: 'success' };
     if (status.state === 'idle') return { label: 'Offline', tone: 'neutral' };
+    if (environment.transport !== 'direct' && status.state === 'failed' && status.failure === 'no-daemon') {
+        if (installChecked) return { label: 'Not installed', tone: 'neutral' };
+        if (checkingInstall) return { label: 'Checking', tone: 'neutral' };
+    }
     return statusView(status, environment);
 }
 
@@ -70,6 +76,7 @@ export function RemoteMachineSshRow({
     const [installChecked, setInstallChecked] = useState(false);
     const [checkingInstall, setCheckingInstall] = useState(false);
     const [checkError, setCheckError] = useState('');
+    const [installError, setInstallError] = useState('');
     const [checkAttempt, setCheckAttempt] = useState(0);
     const bridgeRef = useRef(bridge);
     bridgeRef.current = bridge;
@@ -119,8 +126,31 @@ export function RemoteMachineSshRow({
         void call('connect', async () => {
             setInstallChecked(false);
             setCheckError('');
+            setInstallError('');
             await bridge.connect(environment.id);
             setCheckAttempt(attempt => attempt + 1);
+        });
+    };
+
+    const confirmInstallServer = () => {
+        openConfirmModal({
+            title: `Install Clowdy server on ${environment.name}?`,
+            message: `Clowdy will download and install the Linux server package on ${environment.host} over SSH`,
+            confirmLabel: 'Install server',
+            errorIn: 'dialog',
+            onConfirm: async () => {
+                setInstallError('');
+                setRunning('install');
+                try {
+                    await bridge.install(environment.id);
+                } catch (error) {
+                    const message = reasonOf(error);
+                    setInstallError(message);
+                    throw new Error(message);
+                } finally {
+                    setRunning(undefined);
+                }
+            },
         });
     };
 
@@ -142,18 +172,20 @@ export function RemoteMachineSshRow({
             .finally(() => setCheckingUpdate(false));
     };
 
-    const badge = sshStatusDisplay(status, environment, isInstalling, isUpdating);
+    const badge = sshStatusDisplay(status, environment, isInstalling, isUpdating, checkingInstall, installChecked);
+    const showNotInstalled = Boolean(needsInstallCheck && !isInstalling && (checkingInstall || installChecked));
     const showUpdateStatus = Boolean(isUpdating || updateError || updateCheck || updated || updateResult);
-    const showInstallError = Boolean(needsInstallCheck && !isInstalling && checkError);
+    const showInstallError = Boolean(needsInstallCheck && !isInstalling && (checkError || installError));
     const showInstallingNote = Boolean(isInstalling && status.state !== 'failed');
     const showNotice = Boolean(
         !isInstalling &&
+            !showNotInstalled &&
             (status.state === 'needs-trust' ||
                 status.state === 'reconnecting' ||
                 status.state === 'failed' ||
                 (status.state === 'connected' && Boolean(status.notice)))
     );
-    const showDetails = showUpdateStatus || showInstallError || showInstallingNote || showNotice;
+    const showDetails = showNotInstalled || showUpdateStatus || showInstallError || showInstallingNote || showNotice;
 
     return (
         <SettingsLayout.Card as="li" divided className={styles.sshItem} aria-label={environment.name}>
@@ -199,21 +231,20 @@ export function RemoteMachineSshRow({
                             isDisabled={isInstalling}
                             onPress={connect}
                         >
-                            Try again
+                            Reconnect
                         </Button>
                     )}
                     {needsInstallCheck && (
                         <Button
-                            variant="filled"
-                            color="contrast"
+                            variant={installChecked ? 'filled' : 'bordered'}
+                            color={installChecked ? 'contrast' : 'secondary'}
                             size="sm"
                             isPending={isInstalling || running === 'install' || checkingInstall}
                             isDisabled={running !== undefined && running !== 'install'}
-                            onPress={() =>
-                                void (installChecked
-                                    ? call('install', () => bridge.install(environment.id))
-                                    : setCheckAttempt(attempt => attempt + 1))
-                            }
+                            onPress={() => {
+                                if (installChecked) confirmInstallServer();
+                                else setCheckAttempt(attempt => attempt + 1);
+                            }}
                         >
                             {isInstalling || running === 'install'
                                 ? 'Installing…'
@@ -250,7 +281,7 @@ export function RemoteMachineSshRow({
                                 {(status.state === 'idle' || canRetry) && (
                                     <MenuItem
                                         id="connect"
-                                        text={canRetry ? 'Try again' : 'Connect'}
+                                        text={canRetry ? 'Reconnect' : 'Connect'}
                                         icon={<Plug />}
                                         isDisabled={isInstallationRunning || running === 'connect'}
                                     />
@@ -305,9 +336,16 @@ export function RemoteMachineSshRow({
                                         : updateResult?.message)}
                         </Text>
                     )}
+                    {showNotInstalled && (
+                        <Text variant="sm" color="secondary" role={checkingInstall ? 'status' : undefined}>
+                            {checkingInstall
+                                ? `Checking whether Clowdy server is installed on ${environment.host}…`
+                                : `Clowdy server is not installed on ${environment.host} yet. Install it to run Spaces and agents remotely.`}
+                        </Text>
+                    )}
                     {showInstallError && (
                         <Text variant="sm" color="danger" role="alert">
-                            {checkError}
+                            {installError || checkError}
                         </Text>
                     )}
                     {showInstallingNote && (

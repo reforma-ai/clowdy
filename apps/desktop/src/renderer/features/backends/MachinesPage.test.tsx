@@ -460,4 +460,34 @@ describe('Machines page', () => {
             rootStore.dispose();
         }
     });
+
+    it('shows Not installed for unconfigured SSH hosts and confirms before installing', async () => {
+        const ssh = mockBridge({
+            environments: [BUILD],
+            statuses: { [BUILD.id]: { state: 'failed', failure: 'no-daemon', message: 'Missing daemon' } },
+        });
+        const startedRemote = remoteEnvironments.start(ssh);
+        stopRemote = startedRemote.stop;
+        await startedRemote.loaded;
+        await draw([LOCAL, CLOUD_IN], [MINE]);
+
+        const sshRow = container.querySelector('li[aria-label="Build server"]')!;
+        expect(text(sshRow)).toContain('Not installed');
+        expect(text(sshRow)).toContain('Clowdy server is not installed on build.example.com yet');
+        expect(text(sshRow)).not.toContain('Server unavailable');
+        expect(text(sshRow)).not.toContain('Clowdy could not reach the server');
+
+        await press(buttonNamed(sshRow, 'Install server'));
+        expect(ssh.install).not.toHaveBeenCalled();
+        const modal = confirm.mock.calls[0]?.[0] as OpenConfirmModalOptions;
+        expect(modal.title).toBe('Install Clowdy server on Build server?');
+        expect(modal.confirmLabel).toBe('Install server');
+        await act(async () => modal.onConfirm?.());
+        expect(ssh.install).toHaveBeenCalledExactlyOnceWith(BUILD.id);
+
+        await press(buttonNamed(sshRow, 'Build server actions'));
+        await settle();
+        expect(text(document.body)).toContain('Reconnect');
+        expect(text(document.body)).not.toContain('Try again');
+    });
 });

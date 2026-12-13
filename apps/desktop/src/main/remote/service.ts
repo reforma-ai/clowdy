@@ -186,7 +186,8 @@ export class RemoteService implements RemoteActions {
             if (!environment || status?.state !== 'connected')
                 throw new RemoteInputError('Connect to the server before checking for updates');
             if (environment.transport === 'direct') throw new RemoteInputError('Update this server manually');
-            if (!this.#packageSource) throw new Error('Server packages are unavailable in this build');
+            if (!this.#packageSource || !this.#packageSource.publicKey || !this.#packageSource.bundleVersion)
+                throw new Error('Automatic server updates are unavailable in this development build');
             const { version, available } = await probeUpdateTarget(
                 environment,
                 this.#deps.runner,
@@ -239,7 +240,13 @@ export class RemoteService implements RemoteActions {
                 }
                 if (environment.transport === 'direct')
                     throw new RemoteInputError('Install or update this server manually');
-                if (!this.#packageSource) throw new Error('Server packages are unavailable in this build');
+                if (!this.#packageSource || !this.#packageSource.publicKey || !this.#packageSource.bundleVersion) {
+                    throw new Error(
+                        mode === 'update'
+                            ? 'Automatic server updates are unavailable in this development build'
+                            : 'Automatic server installation is unavailable in this development build. Run ./clowdy server install from the repository checkout instead'
+                    );
+                }
                 if (this.#disposed) throw new Error('The app is closing');
                 if (mode === 'update') {
                     const address = this.address(environmentId);
