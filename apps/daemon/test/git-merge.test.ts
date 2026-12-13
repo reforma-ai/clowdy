@@ -432,16 +432,21 @@ test.each(['--no-commit', '--squash'])(
     }
 );
 
-test('protects ignored files, refuses dirty targets, merges under a working chat, and keeps the source checkout', async () => {
+test('protects ignored files, allows unrelated unstaged target files, refuses staged targets, merges under a working chat, and keeps the source checkout', async () => {
     const path = makeRepo(tempDir('git-merge'));
     identify(path);
     const target = join(tempDir('git-merge'), 'next with spaces');
     git(path, 'worktree', 'add', '-q', '-b', 'next', target);
+    commitFile(target, 'bun.lock', 'base lock\n');
+    git(path, 'merge', '-q', '--ff-only', 'next');
     const initial = git(target, 'rev-parse', 'HEAD');
     const source = commitFile(path, 'protected.txt');
     writeFileSync(join(path, '.git', 'info', 'exclude'), 'protected.txt\n');
     writeFileSync(join(target, 'protected.txt'), 'Do not touch\n');
+    writeFileSync(join(target, 'bun.lock'), 'local lock edit\n');
     writeFileSync(join(target, 'dirty.txt'), 'Untracked\n');
+    writeFileSync(join(target, 'staged.txt'), 'Staged\n');
+    git(target, 'add', 'staged.txt');
     const gate = new GateEngine();
     const { h, project, folderId, call, result, preview, merge } = await open(path, { engines: gateEngines(gate) });
     const selection = { direction: 'into', branch: 'next', current: 'main' } as const;
@@ -449,9 +454,10 @@ test('protects ignored files, refuses dirty targets, merges under a working chat
     const dirty = await call(request);
 
     expect(dirty.status).toBe(409);
-    expect(await dirty.text()).toContain('Commit or discard the changes in next first');
+    expect(await dirty.text()).toContain('Commit or stash the staged changes in next first');
     expect(git(target, 'rev-parse', 'HEAD')).toBe(initial);
-    unlinkSync(join(target, 'dirty.txt'));
+    git(target, 'reset', '-q', 'HEAD', '--', 'staged.txt');
+    unlinkSync(join(target, 'staged.txt'));
 
     const ignored = await call(request);
 
@@ -467,9 +473,11 @@ test('protects ignored files, refuses dirty targets, merges under a working chat
     const { runId } = h.ok('chat.send', { chatId: chat.id, text: 'working in destination' });
     await waitFor(() => gate.isStarted('working in destination'), 'the run in next');
 
-    // A chat working in the destination does not stop the merge: the person decides, as they could with plain git.
+    // A chat working in the destination and unrelated unstaged/untracked files (such as bun.lock) do not stop the merge.
     expect(await result(request)).toMatchObject({ state: 'done', target: 'next', commit: source, canPush: false });
     expect(git(target, 'rev-parse', 'HEAD')).toBe(source);
+    expect(readFileSync(join(target, 'bun.lock'), 'utf8')).toBe('local lock edit\n');
+    expect(readFileSync(join(target, 'dirty.txt'), 'utf8')).toBe('Untracked\n');
     expect(h.run(runId).status).not.toBe('succeeded');
     gate.release('working in destination');
     await waitFor(() => h.run(runId).status === 'succeeded', 'the run in next to end');
