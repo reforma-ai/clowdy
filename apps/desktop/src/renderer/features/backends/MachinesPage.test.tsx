@@ -675,7 +675,30 @@ describe('Machines page', () => {
         expect(ssh.checkUpdate).toHaveBeenCalledTimes(1);
         expect(text(sshRow)).toContain('A new server version is available');
 
+        let finishUpdate!: () => void;
+        ssh.update.mockImplementationOnce(
+            () =>
+                new Promise<void>(resolve => {
+                    finishUpdate = resolve;
+                })
+        );
         await press(buttonNamed(sshRow, 'Update server'));
+        ssh.send({
+            environments: [BUILD],
+            statuses: { [BUILD.id]: { state: 'connected', serverVersion: '1.0.0', protocol: 1 } },
+            updatingId: BUILD.id,
+        });
+        await settle();
+        expect(text(sshRow)).toContain('Online');
+        expect(text(sshRow)).toContain('A new server version is available');
+        expect(buttonNamed(sshRow, 'Updating').hasAttribute('data-pending')).toBe(true);
+
+        finishUpdate();
+        ssh.send({
+            environments: [BUILD],
+            statuses: { [BUILD.id]: { state: 'connected', serverVersion: '1.0.0', protocol: 1 } },
+            updateResult: { id: BUILD.id, message: 'Server updated', failed: false },
+        });
         await settle();
         expect(ssh.update).toHaveBeenCalledExactlyOnceWith(BUILD.id);
         expect(toasts.progress).toHaveBeenCalledWith(
@@ -683,13 +706,6 @@ describe('Machines page', () => {
         );
         expect(progressClose).toHaveBeenCalled();
         expect(toasts.success).toHaveBeenCalledWith({ message: 'Server updated' });
-
-        ssh.send({
-            environments: [BUILD],
-            statuses: { [BUILD.id]: { state: 'connected', serverVersion: '1.0.0', protocol: 1 } },
-            updateResult: { id: BUILD.id, message: 'Server updated', failed: false },
-        });
-        await settle();
         expect(text(sshRow)).not.toContain('Server updated');
 
         await press(buttonNamed(sshRow, 'Build server actions'));
