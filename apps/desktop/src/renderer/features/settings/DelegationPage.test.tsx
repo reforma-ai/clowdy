@@ -158,7 +158,10 @@ describe('delegation settings', () => {
             ]);
             expect(button('Configure Research')).toBeUndefined();
         });
-        await press(button('Restore default roles'));
+        const restore = button('Restore default roles');
+        expect(restore.getAttribute('data-variant')).toBe('filling');
+        expect(restore.parentElement).toBe(button('Add custom role').parentElement);
+        await press(restore);
         await vi.waitFor(async () => {
             const settings = (await transport.getRootSnapshot()).delegation;
             expect(settings?.removedBuiltinRoles).toEqual([]);
@@ -609,7 +612,11 @@ describe('delegation settings', () => {
         expect(container.querySelector('[aria-label*="Add model"]')).toBeNull();
         expect(container.textContent).toContain('old-model');
         expect(container.textContent).toContain('Inherited from default');
-        await press(button('Configure Research'));
+        const configure = button('Configure Research');
+        expect(configure.getAttribute('data-variant')).toBe('filling');
+        expect(configure.hasAttribute('data-icon-only')).toBe(true);
+        expect(configure.textContent).toBe('');
+        await press(configure);
         expect(document.body.textContent).toContain('A selected provider is unavailable or switched off');
         await press(document.querySelector('[aria-label^="Remove Research model"]')!);
         await press(button('Close'));

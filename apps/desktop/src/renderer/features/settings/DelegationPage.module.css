@@ -62,6 +62,10 @@
     text-align: end;
 }
 
+.restoreRoles {
+    margin-inline-start: auto;
+}
+
 .removeRole {
     margin-inline-end: auto;
 }
