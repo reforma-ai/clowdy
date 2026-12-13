@@ -138,5 +138,11 @@
     "main_daemon_start_error": "Не удалось запустить daemon: {error}",
     "main_daemon_exit": "Daemon завершился с кодом {code}",
     "main_daemon_timeout": "Daemon не ответил за {seconds} секунд",
-    "main_daemon_log": "Последние строки daemon.log:\n\n{tail}"
+    "main_daemon_log": "Последние строки daemon.log:\n\n{tail}",
+    "main_popup_browser": "Браузер",
+    "main_popup_back": "Назад",
+    "main_popup_forward": "Вперёд",
+    "main_popup_address": "Адрес или запрос",
+    "main_popup_address_placeholder": "Поиск или ввод адреса",
+    "main_popup_invalid_address": "Введите корректный адрес"
 }

@@ -64,7 +64,7 @@ import { BrowserControl } from './browser/browserControl';
 import { clearBrowsingData } from './browser/browserData';
 import { BrowserDownloads } from './browser/browserDownloads';
 import { installBrowserPermissions } from './browser/browserPermissions';
-import { popupAction } from './browser/browserPopup';
+import { popupAction, refreshBrowserPopupLocales } from './browser/browserPopup';
 import { attachBrowserRendererLifecycle } from './browser/browserRendererLifecycle';
 import { BrowserSessionStore } from './browser/browserSessionStore';
 import { pruneBunCopies, updatesDir } from './bundle';
@@ -881,6 +881,7 @@ function start(): void {
             localeChanged: snapshot => {
                 refreshAppMenu();
                 nativeActivity.refreshLocale();
+                refreshBrowserPopupLocales();
                 notifyAnnotationLocale(snapshot);
             },
             setThemeSource: theme => {

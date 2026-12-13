@@ -138,5 +138,11 @@
     "main_daemon_start_error": "The daemon could not be started: {error}",
     "main_daemon_exit": "The daemon exited with code {code}",
     "main_daemon_timeout": "The daemon did not answer within {seconds} seconds",
-    "main_daemon_log": "Last lines of daemon.log:\n\n{tail}"
+    "main_daemon_log": "Last lines of daemon.log:\n\n{tail}",
+    "main_popup_browser": "Browser",
+    "main_popup_back": "Back",
+    "main_popup_forward": "Forward",
+    "main_popup_address": "Address or search",
+    "main_popup_address_placeholder": "Search or enter address",
+    "main_popup_invalid_address": "Enter a valid address"
 }
