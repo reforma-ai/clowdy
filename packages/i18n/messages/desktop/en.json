@@ -3592,7 +3592,6 @@
     "desktop_worktree_finish_removal": "Finish worktree removal",
     "desktop_worktree_remove_record_named": "Remove worktree record {name}",
     "desktop_worktree_remove_named": "Remove worktree {name}",
-    "desktop_worktree_reopen_after_failure": "{error} — close and reopen this dialog to try again",
     "desktop_worktree_at_path": "at {path}",
     "desktop_worktree_removing_label": "Removing worktree {name}",
     "desktop_worktree_finished_removal_label": "Finished worktree removal {name}",
