@@ -385,18 +385,20 @@ const NativeCommitBox = observer(function NativeCommitBox({ model, place, refres
     const hasFiles = commitFiles.length > 0;
     const ticked = mergeFiles ? commitFiles.length : draft.ticked.length;
     const noStagedFiles = mergeStatus !== undefined && !hasFiles && !mergeStatus.truncated;
-    const heading = mergeFiles
-        ? noStagedFiles
-            ? m.desktop_workspace_no_staged_files()
-            : m.desktop_workspace_files_to_commit()
-        : hasFiles
+    const heading = noStagedFiles
+        ? m.desktop_workspace_no_staged_files()
+        : mergeFiles || hasFiles
           ? m.desktop_conversation_changed_files()
           : m.desktop_workspace_no_changed_files();
-    const count = hasFiles ? (mergeFiles ? commitFiles.length : `${ticked} of ${commitFiles.length}`) : undefined;
+    const count = hasFiles
+        ? mergeFiles
+            ? commitFiles.length
+            : m.desktop_connections__v0_of_v1({ v0: ticked, v1: commitFiles.length })
+        : undefined;
     const showConflicts = mergeFiles !== undefined && conflicts > 0;
     const truncationNotice = mergeStatus
-        ? mergeStatus.truncated && `Showing merge files from the first ${mergeStatus.entries.length} changed files`
-        : draft.truncated && `Showing the first ${files.length} files`;
+        ? mergeStatus.truncated && m.desktop_git_visible_merge_files({ count: mergeStatus.entries.length })
+        : draft.truncated && m.desktop_git_visible_changed_files({ count: files.length });
     const hasChangesToCommit = hasFiles || merging !== undefined;
     const syncsByDefault = device ? draft.syncsByDefault : false;
     const hasCommit = merging ? draft.concluding : ticked > 0;
@@ -454,7 +456,7 @@ const NativeCommitBox = observer(function NativeCommitBox({ model, place, refres
                 count={
                     showConflicts
                         ? mergeFiles.conflicts.length < conflicts
-                            ? `${mergeFiles.conflicts.length} of ${conflicts}`
+                            ? m.desktop_connections__v0_of_v1({ v0: mergeFiles.conflicts.length, v1: conflicts })
                             : conflicts
                         : count
                 }

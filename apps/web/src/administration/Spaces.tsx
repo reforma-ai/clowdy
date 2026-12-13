@@ -249,7 +249,7 @@ export function SpacePage({
                                     size="md"
                                     confirmVariant="filled"
                                     confirmColor="danger"
-                                    confirmLabel="Confirm archive"
+                                    confirmLabel={m.web_confirm_archive_space()}
                                     isDisabled={pending}
                                     onConfirm={() => update({ archived: true })}
                                 >

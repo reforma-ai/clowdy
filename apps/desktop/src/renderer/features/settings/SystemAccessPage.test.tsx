@@ -30,14 +30,10 @@ it('shows macOS access and opens the selected settings pane without requesting a
         'Unknown',
     ]);
     expect(element.querySelector('[data-tone=danger]')?.textContent).toBe('Denied');
-    const microphone = [...element.querySelectorAll('button')].find(
-        item => item.textContent === 'Open Microphone settings'
-    )!;
+    const microphone = element.querySelector<HTMLButtonElement>('button[aria-label="Open Microphone settings"]')!;
     await act(async () => microphone.click());
     expect(open).toHaveBeenCalledWith('microphone');
-    const button = [...element.querySelectorAll('button')].find(
-        item => item.textContent === 'Open Accessibility settings'
-    )!;
+    const button = element.querySelector<HTMLButtonElement>('button[aria-label="Open Accessibility settings"]')!;
     await act(async () => button.click());
     expect(open).toHaveBeenCalledWith('accessibility');
     await act(async () => root.unmount());
@@ -103,7 +99,7 @@ it('offers the relevant settings pane after a reported screen access issue', asy
     document.body.append(element);
     const root = createRoot(element);
     await act(async () => root.render(<SystemAccessPage />));
-    const button = [...element.querySelectorAll('button')].find(item => item.textContent === 'Open system settings')!;
+    const button = element.querySelector<HTMLButtonElement>('button[aria-label="Open system settings"]')!;
     await act(async () => button.click());
     expect(open).toHaveBeenCalledWith('screen');
     await act(async () => root.unmount());

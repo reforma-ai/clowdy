@@ -92,13 +92,13 @@ describe('notification settings', () => {
             value: { showNotification, notificationFailureDetails: true },
         });
         await draw();
-        const button = [...element.querySelectorAll('button')].find(b => b.textContent === 'Test notification')!;
+        const button = [...element.querySelectorAll('button')].find(b => b.textContent === 'Send test')!;
         await act(async () => button.click());
         expect(showNotification).toHaveBeenCalledWith(
             expect.objectContaining({ projectId: TEST_NOTIFICATION_ID, chatId: TEST_NOTIFICATION_ID })
         );
         await act(async () => notificationPreferences.setDelivery('toast'));
-        expect([...element.querySelectorAll('button')].some(b => b.textContent === 'Test notification')).toBe(false);
+        expect([...element.querySelectorAll('button')].some(b => b.textContent === 'Send test')).toBe(false);
     });
 
     it('reports a failed system notification test in the app', async () => {
@@ -110,7 +110,7 @@ describe('notification settings', () => {
         const error = vi.spyOn(toast, 'error').mockReturnValue('error');
         const focus = vi.spyOn(document, 'hasFocus').mockReturnValue(true);
         await draw();
-        const button = [...element.querySelectorAll('button')].find(b => b.textContent === 'Test notification')!;
+        const button = [...element.querySelectorAll('button')].find(b => b.textContent === 'Send test')!;
         await act(async () => button.click());
         expect(error).toHaveBeenCalledOnce();
         expect(error).toHaveBeenCalledWith(
@@ -125,7 +125,7 @@ describe('notification settings', () => {
         const error = vi.spyOn(toast, 'error').mockReturnValue('error');
         const focus = vi.spyOn(document, 'hasFocus').mockReturnValue(true);
         await draw();
-        const button = [...element.querySelectorAll('button')].find(b => b.textContent === 'Test notification')!;
+        const button = [...element.querySelectorAll('button')].find(b => b.textContent === 'Send test')!;
         await act(async () => button.click());
         expect(error).toHaveBeenCalledOnce();
         focus.mockRestore();

@@ -1,6 +1,7 @@
 import { Alert, AlertDescription, AlertIcon } from '@clowdy/components/Alert';
 import { Button } from '@clowdy/components/Button';
 import { Text } from '@clowdy/components/Text';
+import * as m from '@clowdy/i18n/messages';
 import { AttentionCircle } from '@clowdy/icons/14';
 
 import { SignInPlate } from '../providers/Account';
@@ -21,7 +22,10 @@ export function GitHubCard({ setup, commands }: { setup: GitHubSetup; commands: 
     const waiting = !git.installed;
     const signedIn = isGitHubSignedIn(setup);
     const running = isSignInRunning(signInSession);
-    const failure = signInSession?.step === 'failed' ? (signInSession.message ?? 'Sign-in failed') : undefined;
+    const failure =
+        signInSession?.step === 'failed'
+            ? (signInSession.message ?? m.desktop_settings_git_sign_in_failed())
+            : undefined;
 
     return (
         <ToolCard
@@ -40,7 +44,7 @@ export function GitHubCard({ setup, commands }: { setup: GitHubSetup; commands: 
                         isPending={commands.pending.has('signIn')}
                         onPress={() => void commands.signIn()}
                     >
-                        {signedIn ? 'Sign in again' : 'Sign in'}
+                        {signedIn ? m.desktop_settings_account_sign_in_again() : m.desktop_settings_account_sign_in()}
                     </Button>
                 )
             }

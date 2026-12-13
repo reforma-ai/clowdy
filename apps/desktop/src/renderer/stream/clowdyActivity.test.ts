@@ -536,7 +536,7 @@ describe('Clowdy command activity', () => {
                 '{"enabled":true}',
                 'done'
             )?.before
-        ).toBe('Pull request attribution enabled');
+        ).toBe('PR attribution enabled');
         expect(
             clowdyCommand('exec_command', { command: "/bin/zsh -lc 'clowdy task list && clowdy git pr-attribution'" })
         ).toBeUndefined();

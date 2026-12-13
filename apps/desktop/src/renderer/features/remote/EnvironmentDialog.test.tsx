@@ -33,6 +33,8 @@ describe('Add environment', () => {
         await open({ bridge: mockBridge(stateOf(null)) });
 
         expect(document.body.textContent).toContain('Add machine');
+        expect(document.body.textContent).toContain('through an SSH tunnel. Linux setup guide');
+        expect(document.body.querySelector('a[href$="/blob/main/INSTALL.md#linux"]')).not.toBeNull();
         expect(['Name', 'Host', 'User', 'Port', 'Identity file'].map(label => field(label) !== null)).toEqual([
             true,
             true,

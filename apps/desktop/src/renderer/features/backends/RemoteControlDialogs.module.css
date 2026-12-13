@@ -1,6 +1,8 @@
 @reference '@clowdy/styles/rulesets';
 
 .form {
+    display: flex;
+    flex-direction: column;
     gap: var(--spacing-lg);
 }
 
@@ -54,26 +56,6 @@
     width: 100%;
 }
 
-.guideSection {
-    display: flex;
-    flex-direction: column;
-    gap: var(--spacing-sm);
-}
-
-.guideToggle {
-    align-self: flex-start;
-    padding-inline: 0;
-    color: var(--color-secondary-muted-text);
-}
-
-.chevron {
-    transition: transform 150ms ease;
-}
-
-.chevronOpen {
-    transform: rotate(180deg);
-}
-
 .guideCard {
     display: flex;
     flex-direction: column;
@@ -86,14 +68,14 @@
 }
 
 .guideSteps {
+    @ruleset typography-text-sm;
+
     margin: 0;
     padding-left: var(--spacing-xl);
     display: flex;
     flex-direction: column;
     gap: var(--spacing-xs);
     color: var(--color-secondary-muted-text);
-    font-size: var(--text-sm-size);
-    line-height: var(--text-sm-line);
 }
 
 .guideSteps strong {

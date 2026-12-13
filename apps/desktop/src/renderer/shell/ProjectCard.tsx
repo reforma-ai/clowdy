@@ -1,5 +1,6 @@
 import { PathText } from '@clowdy/components/PathText';
 import { Text } from '@clowdy/components/Text';
+import * as m from '@clowdy/i18n/messages';
 import { Folder } from '@clowdy/icons/14';
 import { cn } from '@clowdy/lib';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
@@ -14,6 +15,7 @@ import { ProjectIcon } from '../shared/ProjectIcon';
 import cardStyles from '../shared/SlidingCard.module.css';
 import { placeCard } from '../shared/slidingCard';
 import { useRootStore } from '../stores';
+import { activitySummary } from './activitySummary';
 import styles from './ProjectCard.module.css';
 import { projectSwitchCommand } from './projectSwitch';
 
@@ -97,20 +99,16 @@ export function ProjectCard({
 }) {
     const cardRef = useRef<HTMLDivElement>(null);
     const { activity } = useRootStore();
-    const space = activity.spaces.find(candidate => candidate.projectId === project.id);
-    const counts = space && activity.status === 'ready' ? activity.countsForSpace(space) : undefined;
-    const label = counts
-        ? [
-              counts.working > 0 && `${counts.working} ${counts.working === 1 ? 'agent' : 'agents'}`,
-              counts.unread > 0 && `${counts.unread} unread`,
-              counts.attention > 0 && `${counts.attention} waiting for you`,
-              counts.drafts > 0 && `${counts.drafts} ${counts.drafts === 1 ? 'draft' : 'drafts'}`,
-          ]
-              .filter(Boolean)
-              .join(', ') || 'No activity'
-        : activity.status === 'loading'
-          ? 'Loading activity'
-          : 'Activity unavailable';
+    const status = activity.status;
+    const space =
+        status === 'ready' ? activity.spaces.find(candidate => candidate.projectId === project.id) : undefined;
+    const counts = space && activity.countsForSpace(space);
+    const label =
+        status === 'loading'
+            ? m.desktop_settings_activity_loading()
+            : status === 'unavailable'
+              ? m.desktop_settings_activity_unavailable()
+              : counts && activitySummary(counts);
     const showFolders = placement !== 'top' && project.folders.length > 0;
 
     useLayoutEffect(() => {
@@ -180,18 +178,20 @@ export function ProjectCard({
                     ))}
                 </ul>
             )}
-            <div className={styles.activity} data-separated={showFolders || undefined}>
-                {counts && (
-                    <ActivityIndicator
-                        working={counts.working > 0}
-                        unread={counts.unread > 0}
-                        attention={counts.attention > 0}
-                    />
-                )}
-                <Text variant="sm" color="secondary">
-                    {label}
-                </Text>
-            </div>
+            {label && (
+                <div className={styles.activity} data-separated={showFolders || undefined}>
+                    {counts && (
+                        <ActivityIndicator
+                            working={counts.working > 0}
+                            unread={counts.unread > 0}
+                            attention={counts.attention > 0}
+                        />
+                    )}
+                    <Text variant="sm" color="secondary">
+                        {label}
+                    </Text>
+                </div>
+            )}
         </div>,
         document.body
     );

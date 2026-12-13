@@ -17,6 +17,8 @@ export interface CardRowProps extends Omit<ComponentPropsWithoutRef<'div'>, 'tit
     children?: ReactNode;
     /** Buttons at the end of the row, outside the part a press opens. */
     actions?: ReactNode;
+    /** Keeps the actions visible while the row is idle. */
+    alwaysShowActions?: boolean;
     /** Persistent information beside the actions, such as a keyboard shortcut. */
     trailing?: ReactNode;
     /** Makes the row, all but its actions, one button: a press anywhere on it opens what the row is. */
@@ -35,6 +37,7 @@ export function CardRow({
     marks,
     children,
     actions,
+    alwaysShowActions,
     trailing,
     onPress,
     pressProps,
@@ -59,7 +62,7 @@ export function CardRow({
             {...props}
             className={cn(styles.row, className)}
             data-actions={actions || trailing ? '' : undefined}
-            data-settings-action-row
+            data-settings-action-row={alwaysShowActions ? undefined : ''}
         >
             {onPress ? (
                 <button type="button" {...pressProps} className={styles.body} onClick={onPress}>

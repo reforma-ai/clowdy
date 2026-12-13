@@ -343,7 +343,7 @@ describe('the GitHub identity of a chat of a Space', () => {
 
         expect(picker()?.getAttribute('aria-label')).toBe('GitHub identity: Team GitHub App');
         await openMenu(picker()!);
-        expect(item('Team GitHub App').textContent).toContain(`${REPOSITORY}: Fetch, Push, Pull requests`);
+        expect(item('Team GitHub App').textContent).toContain(`${REPOSITORY}: Fetch, Push, PRs`);
         expect(item('Your GitHub account').getAttribute('aria-disabled')).not.toBe('true');
         await closeMenus();
 
@@ -449,9 +449,7 @@ describe('the GitHub identity of a chat of a Space', () => {
         await closeMenus();
 
         expect(syncButton().disabled || syncButton().getAttribute('aria-disabled') === 'true').toBe(true);
-        expect(
-            container.querySelector('button[aria-label="Create pull request"]')?.getAttribute('disabled')
-        ).not.toBeNull();
+        expect(container.querySelector('button[aria-label="Create PR"]')?.getAttribute('disabled')).not.toBeNull();
         expect(push).not.toHaveBeenCalled();
     });
 
@@ -544,7 +542,7 @@ describe('the GitHub identity of a chat of a Space', () => {
         const create = vi.spyOn(fixture, 'createGitPullRequest');
         const push = vi.spyOn(fixture, 'pushGit');
 
-        const button = container.querySelector<HTMLButtonElement>('button[aria-label="Create pull request"]')!;
+        const button = container.querySelector<HTMLButtonElement>('button[aria-label="Create PR"]')!;
         expect(button).not.toBeNull();
         await press(button);
         await settle();
@@ -766,7 +764,7 @@ describe('the push of a merged branch', () => {
 describe('what the team identity cannot tell', () => {
     it('says pull request status is not available with the team app', async () => {
         await start();
-        expect(container.textContent).toContain("Pull request status isn't available with the team app");
+        expect(container.textContent).toContain("PR status isn't available with the team app");
         expect(container.textContent).not.toContain("Upstream isn't tracked after a team push");
     });
 

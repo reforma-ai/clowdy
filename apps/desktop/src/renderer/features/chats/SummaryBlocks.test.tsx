@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
 
+import { getLocale, setLocale } from '@clowdy/i18n';
 import { CommitPull, CommitPush } from '@clowdy/icons/14';
 import { commitScope } from '@clowdy/protocol';
 import { observer } from 'mobx-react-lite';
@@ -641,9 +642,7 @@ describe('the changes block', () => {
 
 describe('the pull requests block', () => {
     const rows = () => [
-        ...(block('Pull requests')?.querySelectorAll<HTMLButtonElement>(
-            '[role="row"][aria-label^="Open pull request"]'
-        ) ?? []),
+        ...(block('PRs')?.querySelectorAll<HTMLButtonElement>('[role="row"][aria-label^="Open PR"]') ?? []),
     ];
     const noPullRequest = (worktree: 'none' | 'no_gh' | 'not_signed_in' | 'unavailable') => (data: FixtureData) => {
         data.pullRequests[CAR_RENTAL] = { checkout: 'none', worktree };
@@ -656,7 +655,7 @@ describe('the pull requests block', () => {
         expect(rows()).toHaveLength(1);
         expect(rows()[0]!.textContent).toContain('Charge a weekend surcharge');
         expect(rows()[0]!.textContent).toMatch(/^Charge a weekend surchargePR #128/);
-        expect(rows()[0]!.getAttribute('aria-label')).toContain('Open pull request 128 on GitHub: Open');
+        expect(rows()[0]!.getAttribute('aria-label')).toContain('Open PR 128 on GitHub: Open');
         expect(rows()[0]!.querySelector('svg[data-state="open"]')).not.toBeNull();
         expect(rows()[0]!.querySelector('[data-check="failed"]')).not.toBeNull();
         expect(rows()[0]!.querySelector('[data-check="passed"]')).not.toBeNull();
@@ -688,13 +687,13 @@ describe('the pull requests block', () => {
         });
         await open();
         expect(rows()).toHaveLength(1);
-        expect(block('Workspace')?.querySelector('[aria-label^="Open pull request"]')).toBeNull();
-        const archive = block('Pull requests').querySelector<HTMLButtonElement>('button[aria-expanded]')!;
+        expect(block('Workspace')?.querySelector('[aria-label^="Open PR"]')).toBeNull();
+        const archive = block('PRs').querySelector<HTMLButtonElement>('button[aria-expanded]')!;
         expect(archive.getAttribute('aria-expanded')).toBe('false');
         await press(archive);
         await settle();
         expect(rows()).toHaveLength(2);
-        expect(rows()[1]!.getAttribute('aria-label')).toContain('pull request 125');
+        expect(rows()[1]!.getAttribute('aria-label')).toContain('PR 125');
         await press(rows()[1]!);
         expect(opened).toEqual(['https://github.com/acme/car-rental/pull/125']);
         expect(infoPanel()).not.toBeNull();
@@ -723,11 +722,11 @@ describe('the pull requests block', () => {
         });
         await open();
         expect(rows()).toHaveLength(0);
-        const archive = block('Pull requests').querySelector<HTMLButtonElement>('button[aria-expanded]')!;
+        const archive = block('PRs').querySelector<HTMLButtonElement>('button[aria-expanded]')!;
         await press(archive);
         await settle();
         expect(rows()).toHaveLength(1);
-        expect(rows()[0]!.getAttribute('aria-label')).toContain('pull request 125');
+        expect(rows()[0]!.getAttribute('aria-label')).toContain('PR 125');
     });
 
     it('lists the newest merged pull request when the branch has no live one', async () => {
@@ -777,7 +776,7 @@ describe('the pull requests block', () => {
         await open();
 
         expect(rows()).toHaveLength(0);
-        expect(block('Pull requests')).toBeNull();
+        expect(block('PRs')).toBeNull();
     });
 
     it('reports a failed pull request history read when there is no current pull request', async () => {
@@ -791,7 +790,7 @@ describe('the pull requests block', () => {
                 }),
         });
         await open();
-        expect(text('Pull requests')).toContain("Couldn't read pull requests");
+        expect(text('PRs')).toContain("Couldn't read PRs");
     });
 
     it('is not there for a place on a detached HEAD', async () => {
@@ -819,11 +818,11 @@ describe('the pull requests block', () => {
     it('says what the Changes tab says when gh is missing or signed out, for a branch with commits only', async () => {
         await start({ tweak: noPullRequest('not_signed_in') });
         await open();
-        expect(text('Pull requests')).toContain('Sign in with gh');
+        expect(text('PRs')).toContain('Sign in with gh');
 
         await start({ tweak: noPullRequest('no_gh') });
         await open();
-        expect(text('Pull requests')).toContain('Install gh to see pull requests');
+        expect(text('PRs')).toContain('Install gh to see PRs');
 
         // The folder's own checkout on its default branch has nothing to make a pull request of: its group is not there, hint or not.
         await start({
@@ -843,7 +842,7 @@ describe('the pull requests block', () => {
         await start({ tweak: noPullRequest(access) });
         await open();
 
-        const row = block('Pull requests').querySelector<HTMLElement>('[role="row"]')!;
+        const row = block('PRs').querySelector<HTMLElement>('[role="row"]')!;
 
         expect(row.getAttribute('aria-label')).toBe(title);
 
@@ -858,7 +857,7 @@ describe('the pull requests block', () => {
         await open();
 
         expect(rows()).toHaveLength(0);
-        expect(text('Pull requests')).toContain("Couldn't read pull requests");
+        expect(text('PRs')).toContain("Couldn't read PRs");
 
         await start({ tweak: noRepository });
         await open();
@@ -1567,7 +1566,7 @@ describe('the rows of the changes group', () => {
         expect(summary.stage).toBe('pullRequest');
         expect(railLines()).toEqual([summary.stageLine, '3 uncommitted files']);
         expect(commitLines()).toEqual(['3 uncommitted files']);
-        expect(text('Pull requests')).toContain('#54');
+        expect(text('PRs')).toContain('#54');
 
         // A clean checkout has no uncommitted row.
         await start({ chat: CHECKOUT_CHAT_ID, undrawn: true });
@@ -1646,6 +1645,26 @@ describe('the context row', () => {
 
         for (const agent of data.agents) agent.canCompact = available;
     };
+
+    it('uses the Russian context usage and compaction wording in the summary', async () => {
+        await start({ tweak: compacts(true) });
+        await store.refreshAgents();
+        await draw(FIXTURE_WORKSPACE_CHAT_ID);
+        await open();
+
+        const previous = getLocale();
+        try {
+            act(() => setLocale('ru'));
+            const context = container.querySelector('[role="group"][aria-label="Контекст"]');
+            expect(context?.querySelector('[role="meter"]')?.getAttribute('aria-valuetext')).toBe('Использовано 46%');
+
+            const action = context!.querySelector<HTMLButtonElement>('button[aria-label="Сжать контекст"]')!;
+            await act(async () => action.focus());
+            await vi.waitFor(() => expect(document.querySelector('[role="tooltip"]')?.textContent).toBe('Сжать'));
+        } finally {
+            act(() => setLocale(previous));
+        }
+    });
 
     it('compacts the context as the ring does and says so while it waits, with a bar of the same reading', async () => {
         await start({ tweak: compacts(true) });

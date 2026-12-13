@@ -529,14 +529,16 @@ export class BackendPublicAccounts {
                 this.db.run("DELETE FROM email_links WHERE userId=? AND purpose IN ('email','reset')", [userId]);
                 this.auth.store.audit(this.actor(userId), 'account.email-verified', null, userId);
                 if (!previous) return undefined;
+                const lead = messages.emails_changed_lead({ email: link.email }, { locale });
+                const note = messages.emails_8a65ec4364dc({}, { locale });
                 return this.letter(
                     previous.email,
-                    `The email for your Clowdy account was changed to ${link.email}. This address no longer signs in or recovers the account.\n\nIf you didn't make this change, contact the administrator of your Clowdy server.\n`,
+                    `${lead}\n\n${note}\n`,
                     {
                         subject: messages.emails_72e4381f5024({}, { locale }),
                         headline: messages.emails_5d92476278b0({}, { locale }),
-                        lead: messages.emails_changed_lead({ email: link.email }, { locale }),
-                        note: messages.emails_8a65ec4364dc({}, { locale }),
+                        lead,
+                        note,
                     },
                     locale
                 );

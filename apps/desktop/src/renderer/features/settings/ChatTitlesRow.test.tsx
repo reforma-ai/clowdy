@@ -157,13 +157,12 @@ describe('the chat titles row', () => {
         await start(
             withAgent('cursor', agent => {
                 agent.chatTitles = { selected: true };
-                agent.textNote =
-                    'Each commit message, pull request description and chat title counts as one premium request';
+                agent.textNote = 'Each commit message, PR description and chat title counts as one premium request';
             })
         );
 
         expect(chatTitles().textContent).toContain(
-            'Each commit message, pull request description and chat title counts as one premium request'
+            'Each commit message, PR description and chat title counts as one premium request'
         );
         expect(chatTitles().textContent).not.toContain('the model you set up');
 

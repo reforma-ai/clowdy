@@ -10,7 +10,6 @@ import { ARCHIVE_RETENTION_DAYS, backendSettingsSchema, branchPrefixOf, branchPr
 import { observer } from 'mobx-react-lite';
 import { useEffect, useRef, useState } from 'react';
 
-import { reasonOf } from '../remote/remoteActions';
 import { backends } from './backendsStore';
 import { ManageAdministration } from './ManageAdministration';
 import { keyOf } from './sharedSpaceDirectory';
@@ -18,6 +17,12 @@ import { Waiting } from './Waiting';
 
 import type { BackendResolvedSettings, BackendSettings, BackendSettingsScope } from '@clowdy/protocol';
 import type { SharedSpace } from './sharedSpaceDirectory';
+
+const PREFERENCE_ERRORS = {
+    read: m.desktop_connections_couldn_t_read_shared_preferences,
+    changed: m.desktop_connections_preferences_changed_try_again,
+    save: m.desktop_connections_couldn_t_save_shared_preferences,
+};
 
 export const SharedPreferences = observer(function SharedPreferences({ choice }: { choice: SharedSpace }) {
     const current = backends.connectionOf(choice.connection.id);
@@ -40,7 +45,7 @@ function Preferences({ choice }: { choice: SharedSpace }) {
     const [data, setData] = useState<BackendResolvedSettings>();
     const [admin, setAdmin] = useState(false);
     const [pending, setPending] = useState(false);
-    const [error, setError] = useState('');
+    const [error, setError] = useState<keyof typeof PREFERENCE_ERRORS>();
     const lifetime = useRef(0);
     const mounted = useRef(false);
     const reads = useRef(0);
@@ -70,12 +75,12 @@ function Preferences({ choice }: { choice: SharedSpace }) {
                     return;
                 setData(result.resolved);
                 setAdmin(result.admin);
-                setError('');
+                setError(undefined);
             } catch {
                 if (generation !== lifetime.current || sequence !== reads.current || writing.current) return;
                 setData(undefined);
                 setAdmin(false);
-                setError("Couldn't read shared preferences");
+                setError('read');
             }
         }
         void refresh();
@@ -100,7 +105,7 @@ function Preferences({ choice }: { choice: SharedSpace }) {
             if ((scope !== 'user' && !before.admin) || before.resolved[scope].revision !== data[scope].revision) {
                 setData(before.resolved);
                 setAdmin(before.admin);
-                setError('Preferences changed, try again');
+                setError('changed');
                 return;
             }
             await backends.request(
@@ -117,12 +122,12 @@ function Preferences({ choice }: { choice: SharedSpace }) {
             if (generation !== lifetime.current || !current()) return;
             setData(result.resolved);
             setAdmin(result.admin);
-            setError('');
+            setError(undefined);
         } catch {
             if (generation !== lifetime.current) return;
             setData(undefined);
             setAdmin(false);
-            setError("Couldn't save shared preferences");
+            setError('save');
         } finally {
             writing.current = false;
             setPending(false);
@@ -155,7 +160,7 @@ function Preferences({ choice }: { choice: SharedSpace }) {
             )}
             {error && (
                 <Text variant="sm" role="alert" color="danger">
-                    {error ? reasonOf(error) : ''}
+                    {PREFERENCE_ERRORS[error]()}
                 </Text>
             )}
             {!data && !error && <Waiting />}
@@ -175,7 +180,9 @@ function Preferences({ choice }: { choice: SharedSpace }) {
 }
 
 const SOURCE = {
-    default: 'Default',
+    get default() {
+        return m.desktop_conversation_default();
+    },
     get user() {
         return m.desktop_connections_your_preference();
     },
@@ -219,10 +226,12 @@ function PreferenceCard({
         { id: 'off', label: 'Off' },
     ];
     const retention = (value: BackendSettings['archiveRetention']) =>
-        value === 'never' ? 'Never' : `${value ?? 30} days`;
+        value === 'never'
+            ? m.desktop_settings_copy_never()
+            : m.desktop_settings_preference_days({ count: value ?? 30 });
     const boolKey = (value: boolean | undefined) => (value === undefined ? 'inherit' : value ? 'on' : 'off');
     // Nothing lies under personal preferences: unset there means the default, as on the web pages.
-    const unset = scope === 'user' ? 'Default' : 'Inherited';
+    const unset = scope === 'user' ? m.desktop_conversation_default() : m.desktop_settings_preference_inherited();
     return (
         <SettingsLayout.Section
             title={
@@ -293,7 +302,7 @@ function PreferenceCard({
                         disabled={disabled}
                         selected={String(values.archiveRetention ?? 'inherit')}
                         items={[
-                            { id: 'never', label: 'Never' },
+                            { id: 'never', label: retention('never') },
                             ...ARCHIVE_RETENTION_DAYS.map(days => ({ id: String(days), label: retention(days) })),
                         ]}
                         onChange={key => {
@@ -336,7 +345,7 @@ function PreferenceCard({
                         unset={unset}
                         disabled={disabled}
                         selected={delegation === undefined ? 'inherit' : 'override'}
-                        items={[{ id: 'override', label: 'Override' }]}
+                        items={[{ id: 'override', label: m.desktop_settings_preference_override() }]}
                         onChange={key => change('delegation', key === 'inherit' ? undefined : (delegation ?? {}))}
                     />
                 </SettingsLayout.Row>
@@ -350,7 +359,11 @@ function PreferenceCard({
                                 onChange={enabled => change('delegation', { ...delegation, clowdyWorkflows: enabled })}
                             />
                         </SettingsLayout.Row>
-                        <SettingsLayout.Row title={m.desktop_settings_copy_reduce_usage_at()} controlWidth>
+                        <SettingsLayout.Row
+                            title={m.desktop_settings_copy_reduce_usage_at()}
+                            description={m.desktop_settings_copy_choose_models_less_often_as_their_provider_quota_fills_up()}
+                            controlWidth
+                        >
                             <Input
                                 type="number"
                                 size="sm"
@@ -369,7 +382,11 @@ function PreferenceCard({
                                 }}
                             />
                         </SettingsLayout.Row>
-                        <SettingsLayout.Row title={m.desktop_settings_copy_stop_usage_at()} controlWidth>
+                        <SettingsLayout.Row
+                            title={m.desktop_settings_copy_stop_usage_at()}
+                            description={m.desktop_settings_copy_do_not_choose_a_model_whose_provider_quota_reaches_this_level()}
+                            controlWidth
+                        >
                             <Input
                                 type="number"
                                 size="sm"

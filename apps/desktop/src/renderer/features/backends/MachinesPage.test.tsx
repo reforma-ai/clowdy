@@ -27,7 +27,13 @@ import type { BackendMachineView, SleepMode, WorkerBackendMembership } from '@cl
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 const confirm = vi.hoisted(() => vi.fn());
-const toasts = vi.hoisted(() => ({ info: vi.fn(), error: vi.fn(), success: vi.fn() }));
+const progressClose = vi.hoisted(() => vi.fn());
+const toasts = vi.hoisted(() => ({
+    info: vi.fn(),
+    error: vi.fn(),
+    success: vi.fn(),
+    progress: vi.fn(() => ({ update: vi.fn(), close: progressClose })),
+}));
 const shared = vi.hoisted(() => ({ store: undefined as unknown }));
 
 vi.mock('@clowdy/components/modals', async importOriginal => ({
@@ -154,7 +160,11 @@ beforeEach(() => {
     document.body.append(container);
     root = createRoot(container);
     confirm.mockReset();
+    toasts.info.mockReset();
     toasts.error.mockReset();
+    toasts.success.mockReset();
+    toasts.progress.mockClear();
+    progressClose.mockReset();
     const create = Modal.create.bind(Modal);
     vi.spyOn(Modal, 'create').mockImplementation(options => create({ ...options, animate: false }));
 });
@@ -354,7 +364,7 @@ describe('Machines page', () => {
             return CLOUD_IN;
         });
 
-        expect(text(container)).toContain('Connect to a machine');
+        expect(text(container)).toContain('Connect to a device');
         expect(text(container)).toContain('Pairing code');
         expect(text(container)).toContain('SSH');
 
@@ -364,7 +374,7 @@ describe('Machines page', () => {
 
         await press(buttonNamed(document.body, 'Sign in with browser'));
         await settle();
-        expect(text(document.body)).toContain('Connect to another machine');
+        expect(text(document.body)).toContain('Connect to another device');
         expect(document.body.querySelectorAll('[data-box]')).toHaveLength(8);
         expect(document.body.querySelectorAll('[data-separator]')).toHaveLength(1);
 
@@ -402,11 +412,7 @@ describe('Machines page', () => {
 
         await press(buttonNamed(container, 'Pairing code'));
         await settle();
-        expect(text(document.body)).toContain('Where do I get this code?');
-
-        await press(buttonNamed(document.body, 'Where do I get this code?'));
-        await settle();
-        expect(text(document.body)).toContain('Settings > Machines');
+        expect(text(document.body)).toContain('Settings > Connections');
         expect(text(document.body)).toContain('Remote access');
         expect(text(document.body)).toContain('Get pairing code');
 
@@ -420,7 +426,7 @@ describe('Machines page', () => {
         expect(text(document.body)).toContain(`~/.local/bin/clowdy-server machine pair ${CLOUD_IN.url} K7QX-92MD`);
     });
 
-    it('lists SSH and paired machines in one unified Remote machines list and lets you add either from the menu', async () => {
+    it('lists SSH and paired devices together and lets you connect either from the menu', async () => {
         const ssh = mockBridge({
             environments: [BUILD],
             statuses: { [BUILD.id]: { state: 'connected', serverVersion: '1', protocol: 1 } },
@@ -445,7 +451,7 @@ describe('Machines page', () => {
         );
 
         const section = [...container.querySelectorAll('section')].find(
-            el => el.querySelector('h2')?.textContent === 'Remote machines'
+            el => el.querySelector('h2')?.textContent === 'Remote devices'
         )!;
         const sshRow = section.querySelector('li[aria-label="Build server"]')!;
         expect(text(sshRow)).toContain('deploy@build.example.com:22');
@@ -456,12 +462,12 @@ describe('Machines page', () => {
         expect(text(remoteRow)).toContain('Pairing code required');
         await press(buttonNamed(remoteRow, 'Enter code'));
         await settle();
-        expect(text(document.body)).toContain('Connect to another machine');
+        expect(text(document.body)).toContain('Connect to another device');
         expect(document.body.querySelectorAll('[data-box]')).toHaveLength(8);
         await press(buttonNamed(document.body, 'Cancel'));
         await settle();
 
-        await press(buttonNamed(section, 'Connect machine'));
+        await press(buttonNamed(section, 'Connect device'));
         await settle();
         expect(text(document.body)).toContain('Pairing code');
         expect(text(document.body)).toContain('SSH connection');
@@ -654,7 +660,7 @@ describe('Machines page', () => {
         expect(ssh.checkInstall).toHaveBeenCalledTimes(3);
     });
 
-    it('auto-checks for server updates when connected, surfaces Update server, and supports Uninstall with optional purge', async () => {
+    it('auto-checks for server updates when connected, surfaces Update server, and offers Uninstall switch inside Remove', async () => {
         const ssh = mockBridge({
             environments: [BUILD],
             statuses: { [BUILD.id]: { state: 'connected', serverVersion: '1.0.0', protocol: 1 } },
@@ -667,32 +673,67 @@ describe('Machines page', () => {
 
         const sshRow = container.querySelector('li[aria-label="Build server"]')!;
         expect(ssh.checkUpdate).toHaveBeenCalledTimes(1);
-        expect(text(sshRow)).toContain('A newer Clowdy server (42) is available');
+        expect(text(sshRow)).toContain('A new server version is available');
 
         await press(buttonNamed(sshRow, 'Update server'));
         await settle();
         expect(ssh.update).toHaveBeenCalledExactlyOnceWith(BUILD.id);
+        expect(toasts.progress).toHaveBeenCalledWith(
+            expect.objectContaining({ title: 'Updating server…', initialValue: null })
+        );
+        expect(progressClose).toHaveBeenCalled();
+        expect(toasts.success).toHaveBeenCalledWith({ message: 'Server updated' });
+
+        ssh.send({
+            environments: [BUILD],
+            statuses: { [BUILD.id]: { state: 'connected', serverVersion: '1.0.0', protocol: 1 } },
+            updateResult: { id: BUILD.id, message: 'Server updated', failed: false },
+        });
+        await settle();
+        expect(text(sshRow)).not.toContain('Server updated');
 
         await press(buttonNamed(sshRow, 'Build server actions'));
         await settle();
-        const uninstallItem = Array.from(document.body.querySelectorAll('[role="menuitem"]')).find(node =>
-            node.textContent?.includes('Uninstall server…')
+        const menuItems = Array.from(document.body.querySelectorAll('[role="menuitem"]'));
+        expect(menuItems.some(node => node.textContent?.includes('Uninstall'))).toBe(false);
+        const checkItem = menuItems.find(node => node.textContent?.includes('Check for server updates'));
+        ssh.checkUpdate.mockResolvedValueOnce({ version: 42, available: false });
+        await press(checkItem);
+        await settle();
+        expect(toasts.progress).toHaveBeenCalledWith(
+            expect.objectContaining({ title: 'Check for server updates', initialValue: null })
         );
-        await press(uninstallItem);
+        expect(toasts.success).toHaveBeenCalledWith({ message: 'Server 42 is up to date' });
+        expect(text(sshRow)).not.toContain('Server 42 is up to date');
+
+        await press(buttonNamed(sshRow, 'Build server actions'));
+        await settle();
+        const removeItem = Array.from(document.body.querySelectorAll('[role="menuitem"]')).find(node =>
+            node.textContent?.includes('Remove')
+        );
+        await press(removeItem);
         await settle();
 
         const dialog = document.body.querySelector('[role="alertdialog"]')!;
-        expect(text(dialog)).toContain('Uninstall Clowdy server from Build server?');
-        const checkbox = dialog.querySelector('input[type="checkbox"]') as HTMLInputElement;
-        expect(checkbox.checked).toBe(false);
-        await act(async () => {
-            checkbox.click();
-        });
-        expect(checkbox.checked).toBe(true);
+        expect(text(dialog)).toContain('Remove Build server?');
+        const uninstallSwitch = dialog.querySelector('input[role="switch"]') as HTMLInputElement;
+        expect(uninstallSwitch.checked).toBe(false);
+        expect(dialog.querySelector('input[type="checkbox"]:not([role="switch"])')).toBeNull();
 
-        await press(buttonNamed(dialog, 'Uninstall server'));
+        await act(async () => {
+            uninstallSwitch.click();
+        });
+        expect(uninstallSwitch.checked).toBe(true);
+        const purgeCheckbox = dialog.querySelector('input[type="checkbox"]:not([role="switch"])') as HTMLInputElement;
+        expect(purgeCheckbox.checked).toBe(false);
+        await act(async () => {
+            purgeCheckbox.click();
+        });
+        expect(purgeCheckbox.checked).toBe(true);
+
+        await press(buttonNamed(dialog, 'Remove machine'));
         await settle();
         expect(ssh.uninstall).toHaveBeenCalledExactlyOnceWith(BUILD.id, true);
-        expect(container.querySelector('li[aria-label="Build server"]')).not.toBeNull();
+        expect(ssh.remove).toHaveBeenCalledExactlyOnceWith(BUILD.id);
     });
 });

@@ -237,7 +237,7 @@ export function RemoteMenu({
         !facts.changingBase &&
         (creating || (!mergePrimary && view.action === undefined) || facts.switching || mainGated !== undefined);
     const offHint = creating
-        ? `A ${forgeWords(facts.provider).request} is being created`
+        ? m.desktop_git_request_creating({ request: forgeWords(facts.provider).request })
         : facts.switching
           ? m.desktop_workspace_the_branch_is_being_changed_text()
           : (mainGated ?? view.title);
@@ -314,7 +314,7 @@ export function RemoteMenu({
                 aria-describedby={detail ? detailId : undefined}
                 // Keep the tooltip wrapper mounted so changing the action does not drop button focus.
                 tooltip={tip ?? view.label}
-                tooltipDisabled
+                tooltipDisabled={!mergePrimary}
                 tooltipPlacement="bottom"
                 onPress={() => {
                     if (creating || facts.switching || facts.changingBase) return;
@@ -340,7 +340,7 @@ export function RemoteMenu({
                 isMenuDisabled={creating || facts.changingBase}
                 menuLabel="More source control actions"
                 menuTooltip={m.desktop_workspace_source_control_actions()}
-                menuWidth={220}
+                menuWidth={260}
                 menu={
                     <Menu
                         aria-label={m.desktop_workspace_source_control_actions()}

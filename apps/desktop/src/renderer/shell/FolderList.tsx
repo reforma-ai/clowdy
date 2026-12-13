@@ -217,6 +217,7 @@ function FolderAdder({
         <button
             type="button"
             className={styles.add}
+            aria-label={m.desktop_settings_copy_clone_repository()}
             onClick={() =>
                 openCloneRepository({
                     transport,

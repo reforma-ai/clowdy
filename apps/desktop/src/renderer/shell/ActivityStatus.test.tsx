@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { setLocale } from '@clowdy/i18n';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -74,6 +75,7 @@ beforeEach(() => {
 
 afterEach(() => {
     act(() => root.unmount());
+    setLocale('en');
     document.body.innerHTML = '';
 });
 
@@ -162,6 +164,17 @@ describe('agent activity in the title band', () => {
         state.store.activity.total = 1;
         await act(async () => root.render(<ActivityStatus />));
         expect(container.querySelector('button[aria-label="Agent activity: 1 agent"]')).not.toBeNull();
+    });
+
+    it('puts the unread count before its label in the Russian summary', async () => {
+        setLocale('ru');
+        state.store.activity.total = 1;
+        state.store.activity.unreadTotal = 2;
+        state.store.activity.draftTotal = 1;
+
+        await act(async () => root.render(<ActivityStatus />));
+
+        expect(container.querySelector('button')?.textContent).toBe('1 агент, 2 непрочитано, 1 черновик');
     });
 
     it('groups active chats and subagents by Space and opens the selected agent', async () => {

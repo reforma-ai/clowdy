@@ -104,9 +104,9 @@ export function MessageActions({ text, at, align, actions }: MessageActionsProps
                                 variant="filling"
                                 size="xs"
                                 iconOnly
-                                tooltip={m.desktop_conversation_ask_in_a_side_chat()}
+                                tooltip={m.desktop_open_in_ask()}
                                 tooltipPlacement="bottom"
-                                aria-label={m.desktop_conversation_ask_in_a_side_chat()}
+                                aria-label={m.desktop_open_in_ask()}
                                 onPress={open}
                             >
                                 <NewChat />

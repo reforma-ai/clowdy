@@ -2,8 +2,16 @@
     "extends": ["//"],
     "tasks": {
         "build": {
-            "inputs": ["$TURBO_EXTENDS$", "messages/**", "project.inlang/*.json", "project.inlang/*.js"],
-            "outputs": ["src/generated/**"]
+            "inputs": [
+                "$TURBO_EXTENDS$",
+                "messages/**",
+                "project.inlang/*.json",
+                "project.inlang/*.js",
+                "!project.inlang/.meta.json",
+                "!src/generated/**"
+            ],
+            "outputs": ["src/generated/**"],
+            "outputLogs": "new-only"
         },
         "dev:prepare": {
             "dependsOn": ["$TURBO_EXTENDS$", "build"]

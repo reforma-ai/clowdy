@@ -9,7 +9,7 @@ import { toast } from '@clowdy/components/Toast';
 import { ToggleButtonGroup, ToggleButtonGroupItem } from '@clowdy/components/ToggleButtonGroup';
 import { GITHUB_URL } from '@clowdy/constants';
 import * as m from '@clowdy/i18n/messages';
-import { ChevronDown, Laptop, Mobile, Refresh, Terminal } from '@clowdy/icons/14';
+import { Laptop, Mobile, Refresh, Terminal } from '@clowdy/icons/14';
 import { observer } from 'mobx-react-lite';
 import { type FormEvent, type ReactNode, useEffect, useId, useRef, useState } from 'react';
 
@@ -288,7 +288,6 @@ function guideStepWithEmphasis(step: string): ReactNode {
 }
 
 function PairingCodeGuide({ store, cloud }: { store: Backends; cloud: BackendConnection }) {
-    const [open, setOpen] = useState(false);
     const [osTab, setOsTab] = useState<'desktop' | 'linux'>('desktop');
     const [directPairing, setDirectPairing] = useState<BackendPairing>();
     const [creatingDirect, setCreatingDirect] = useState(false);
@@ -309,128 +308,110 @@ function PairingCodeGuide({ store, cloud }: { store: Backends; cloud: BackendCon
     };
 
     return (
-        <div className={styles.guideSection}>
-            <Button
-                variant="ghost"
+        <div className={styles.guideCard}>
+            <ToggleButtonGroup
+                fullWidth
                 size="sm"
-                className={styles.guideToggle}
-                aria-expanded={open}
-                onPress={() => setOpen(value => !value)}
+                aria-label={m.desktop_pairing_guide_os()}
+                selectedKeys={[osTab]}
+                onSelectionChange={keys => {
+                    if (keys.has('linux')) setOsTab('linux');
+                    else if (keys.has('desktop')) setOsTab('desktop');
+                }}
             >
-                {m.desktop_pairing_guide_where_to_get_code()}
-                <ChevronDown className={open ? `${styles.chevron} ${styles.chevronOpen}` : styles.chevron} />
-            </Button>
+                <ToggleButtonGroupItem value="desktop">
+                    <Laptop />
+                    Desktop
+                </ToggleButtonGroupItem>
+                <ToggleButtonGroupItem value="linux">
+                    <Terminal />
+                    Linux
+                </ToggleButtonGroupItem>
+            </ToggleButtonGroup>
 
-            {open && (
-                <div className={styles.guideCard}>
-                    <ToggleButtonGroup
-                        fullWidth
-                        size="sm"
-                        aria-label={m.desktop_pairing_guide_os()}
-                        selectedKeys={[osTab]}
-                        onSelectionChange={keys => {
-                            if (keys.has('linux')) setOsTab('linux');
-                            else if (keys.has('desktop')) setOsTab('desktop');
-                        }}
-                    >
-                        <ToggleButtonGroupItem value="desktop">
-                            <Laptop />
-                            macOS / Windows
-                        </ToggleButtonGroupItem>
-                        <ToggleButtonGroupItem value="linux">
-                            <Terminal />
-                            Linux
-                        </ToggleButtonGroupItem>
-                    </ToggleButtonGroup>
+            {osTab === 'desktop' ? (
+                <ol className={styles.guideSteps}>
+                    <li>
+                        {guideStepWithEmphasis(
+                            m.desktop_pairing_guide_open_machines({
+                                navigation: `<strong>${m.desktop_workspace_settings()} > ${m.desktop_machines()}</strong>`,
+                            })
+                        )}
+                    </li>
+                    <li>
+                        {guideStepWithEmphasis(
+                            m.desktop_pairing_guide_enable_remote_access({
+                                access: `<strong>${m.desktop_connections_remote_access()}</strong>`,
+                                device: `<strong>${m.desktop_connections_this_device()}</strong>`,
+                            })
+                        )}
+                    </li>
+                    <li>
+                        {guideStepWithEmphasis(
+                            m.desktop_pairing_guide_show_pairing_code({
+                                action: `<strong>${m.desktop_machine_get_pairing_code()}</strong>`,
+                            })
+                        )}
+                    </li>
+                </ol>
+            ) : (
+                <>
+                    <div className={styles.guideBlock}>
+                        <Text variant="sm" weight="medium">
+                            {m.desktop_pairing_guide_install_and_start()}
+                        </Text>
+                        <CopyField label={m.desktop_connections_install_server()} value={LINUX_INSTALL_COMMAND} />
+                    </div>
 
-                    {osTab === 'desktop' ? (
-                        <ol className={styles.guideSteps}>
-                            <li>
-                                {guideStepWithEmphasis(
-                                    m.desktop_pairing_guide_open_machines({
-                                        navigation: `<strong>${m.desktop_workspace_settings()} > ${m.desktop_machines()}</strong>`,
-                                    })
-                                )}
-                            </li>
-                            <li>
-                                {guideStepWithEmphasis(
-                                    m.desktop_pairing_guide_enable_remote_access({
-                                        access: `<strong>${m.desktop_connections_remote_access()}</strong>`,
-                                        device: `<strong>${m.desktop_connections_this_device()}</strong>`,
-                                    })
-                                )}
-                            </li>
-                            <li>
-                                {guideStepWithEmphasis(
-                                    m.desktop_pairing_guide_show_pairing_code({
-                                        action: `<strong>${m.desktop_machine_get_pairing_code()}</strong>`,
-                                    })
-                                )}
-                            </li>
-                        </ol>
-                    ) : (
-                        <>
-                            <div className={styles.guideBlock}>
-                                <Text variant="sm" weight="medium">
-                                    {m.desktop_pairing_guide_install_and_start()}
-                                </Text>
+                    <div className={styles.guideBlock}>
+                        <Text variant="sm" weight="medium">
+                            {m.desktop_pairing_guide_sign_in_and_print()}
+                        </Text>
+                        <CopyField
+                            label={m.desktop_pairing_guide_remote_setup_command()}
+                            value={LINUX_REMOTE_COMMAND}
+                        />
+                        <Text variant="sm" color="secondary">
+                            {m.desktop_pairing_guide_sign_in_link_explanation()}
+                        </Text>
+                    </div>
+
+                    <div className={styles.guideDivider} />
+
+                    <div className={styles.guideBlock}>
+                        <Button
+                            variant="bordered"
+                            color="secondary"
+                            size="sm"
+                            isPending={creatingDirect}
+                            onPress={() => void generateDirect()}
+                        >
+                            {directPairing
+                                ? m.desktop_pairing_guide_new_direct_command()
+                                : m.desktop_pairing_guide_connect_directly()}
+                        </Button>
+                        {directPairing && (
+                            <>
                                 <CopyField
-                                    label={m.desktop_connections_install_server()}
-                                    value={LINUX_INSTALL_COMMAND}
+                                    label={m.desktop_pairing_guide_direct_pair_command()}
+                                    value={`~/.local/bin/${pairCommand(cloud.url, directPairing.code, {
+                                        pinnedCa: cloud.ca !== null,
+                                    })}`}
                                 />
-                            </div>
-
-                            <div className={styles.guideBlock}>
-                                <Text variant="sm" weight="medium">
-                                    {m.desktop_pairing_guide_sign_in_and_print()}
+                                <Text variant="sm" color="secondary" role="status">
+                                    {m.desktop_pairing_guide_direct_pair_expiry({
+                                        expiry: expiryLabel(directPairing.expiresAt, now),
+                                    })}
                                 </Text>
-                                <CopyField
-                                    label={m.desktop_pairing_guide_remote_setup_command()}
-                                    value={LINUX_REMOTE_COMMAND}
-                                />
-                                <Text variant="sm" color="secondary">
-                                    {m.desktop_pairing_guide_sign_in_link_explanation()}
-                                </Text>
-                            </div>
-
-                            <div className={styles.guideDivider} />
-
-                            <div className={styles.guideBlock}>
-                                <Button
-                                    variant="bordered"
-                                    color="secondary"
-                                    size="sm"
-                                    isPending={creatingDirect}
-                                    onPress={() => void generateDirect()}
-                                >
-                                    {directPairing
-                                        ? m.desktop_pairing_guide_new_direct_command()
-                                        : m.desktop_pairing_guide_connect_directly()}
-                                </Button>
-                                {directPairing && (
-                                    <>
-                                        <CopyField
-                                            label={m.desktop_pairing_guide_direct_pair_command()}
-                                            value={`~/.local/bin/${pairCommand(cloud.url, directPairing.code, {
-                                                pinnedCa: cloud.ca !== null,
-                                            })}`}
-                                        />
-                                        <Text variant="sm" color="secondary" role="status">
-                                            {m.desktop_pairing_guide_direct_pair_expiry({
-                                                expiry: expiryLabel(directPairing.expiresAt, now),
-                                            })}
-                                        </Text>
-                                    </>
-                                )}
-                                {directFailure && (
-                                    <Text variant="sm" color="danger" role="alert">
-                                        {directFailure}
-                                    </Text>
-                                )}
-                            </div>
-                        </>
-                    )}
-                </div>
+                            </>
+                        )}
+                        {directFailure && (
+                            <Text variant="sm" color="danger" role="alert">
+                                {directFailure}
+                            </Text>
+                        )}
+                    </div>
+                </>
             )}
         </div>
     );

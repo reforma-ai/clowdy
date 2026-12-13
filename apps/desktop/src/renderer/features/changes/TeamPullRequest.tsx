@@ -75,7 +75,12 @@ async function createTeamPullRequest(
         await gate.execute('create_pull_request', fields);
         toast.success({ message: m.desktop_workspace_pull_request_created() });
     } catch (error) {
-        showGitFailure('Could not create pull request', { message: errorMessage(error) }, undefined, transport);
+        showGitFailure(
+            m.desktop_git_request_create_failed({ request: 'PR' }),
+            { message: errorMessage(error) },
+            undefined,
+            transport
+        );
     } finally {
         progress.close();
         runInAction(() => {

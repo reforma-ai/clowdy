@@ -300,7 +300,9 @@ export function confirmTidyWorktrees({
                     for (const chat of read.chats.affected) archivedByThisAction.add(chat.id);
                     removed++;
                 } catch (error) {
-                    errors.push(`${worktreeLabel(row)} (${row.path}): ${errorMessage(error, 'Something went wrong')}`);
+                    errors.push(
+                        `${worktreeLabel(row)} (${row.path}): ${errorMessage(error, m.common_unknown_error())}`
+                    );
                 } finally {
                     progress.update(removed + errors.length);
                 }

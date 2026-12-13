@@ -151,10 +151,7 @@ export function ProjectSelect() {
                                 id={personal.id}
                                 aria-label={label(personal)}
                                 text={personal.name}
-                                description={m.desktop_settings_copy_for_personal_work()}
                                 icon={<HomeFilled />}
-                                stacked
-                                data-align="center"
                                 // The row shuts the menu itself (`onAction`): a press on the settings button inside it must not.
                                 shouldCloseOnSelect={false}
                                 endAffix={affix(personal)}

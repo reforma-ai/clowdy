@@ -1015,7 +1015,7 @@ describe('the Changes item of the rail', () => {
             await inWorktree(script, { clean: true });
 
             expect(dot()?.getAttribute('data-tone')).toBe('success');
-            expect(nameOf()).toMatch(/Changes, (Open|Draft) pull request #/);
+            expect(nameOf()).toMatch(/Changes, (Open|Draft) PR #/);
         }
     });
 
@@ -1061,7 +1061,7 @@ describe('the Changes item of the rail', () => {
         const tip = await tooltipText();
 
         expect(tip.startsWith('Changes')).toBe(true);
-        expect(tip).toMatch(/Draft pull request #\d+, checks are running2 commits to push3 uncommitted files$/);
+        expect(tip).toMatch(/Draft PR #\d+, checks are running2 commits to push3 uncommitted files$/);
     });
 
     it('says the pull request that merged, and the commits to merge from the base, in its tooltip', async () => {
@@ -1069,7 +1069,7 @@ describe('the Changes item of the rail', () => {
 
         const tip = await tooltipText();
 
-        expect(tip).toMatch(/Pull request #\d+ is merged2 commits to pull$/);
+        expect(tip).toMatch(/PR #\d+ is merged2 commits to pull$/);
     });
 
     it('has no dot on the other tabs', async () => {

@@ -47,6 +47,7 @@ export function ProjectRow({ project, info, slot, onManage, onOpen, onRemove }: 
     return (
         <CardRow
             onPress={onManage}
+            alwaysShowActions
             pressProps={{ 'data-project-id': project.id }}
             icon={<ProjectIcon project={project} size={20} />}
             title={

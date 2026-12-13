@@ -26,7 +26,9 @@ import type { AgentInfo } from '@clowdy/protocol';
 
 /** What pressing Update does: the CLI's own command on a copy the person installed, a fresh copy of the release on one of Clowdy's own. */
 function updateHint(agent: AgentInfo, version: string): string {
-    return agent.updateCommand ? `Runs ${agent.updateCommand} to get version ${version}` : `Version ${version}`;
+    return agent.updateCommand
+        ? m.desktop_settings_provider_update_command({ command: agent.updateCommand, version })
+        : m.desktop_settings_provider_version({ version });
 }
 
 /**
@@ -67,12 +69,13 @@ export function ProviderCard({ agent, unconfigured = false }: { agent: AgentInfo
         watched?.action === 'update' ||
         commands.pending.has('maintain:update');
     // A CLI that updates itself is asked even when nothing says a newer version exists (no release list for it, or it could not be read): it knows.
-    const updateUnchecked =
+    const uncheckedUpdateCommand =
         agent.enabled &&
         agent.canUpdate &&
-        !!agent.updateCommand &&
         agent.maintenance?.state !== 'running' &&
-        (!agent.release || agent.release.state === 'unknown');
+        (!agent.release || agent.release.state === 'unknown')
+            ? agent.updateCommand
+            : undefined;
     const settings =
         agent.settings?.filter(
             setting =>
@@ -130,7 +133,11 @@ export function ProviderCard({ agent, unconfigured = false }: { agent: AgentInfo
                         ) : showUpdates && agent.release?.state === 'available' && !agent.canUpdate ? (
                             agent.updateGuide ? (
                                 <Text as="span" variant="xs">
-                                    <Tooltip content={`Version ${agent.release.latestVersion}`}>
+                                    <Tooltip
+                                        content={m.desktop_settings_provider_version({
+                                            version: agent.release.latestVersion,
+                                        })}
+                                    >
                                         <Button
                                             variant="inline"
                                             color="secondary"
@@ -143,10 +150,11 @@ export function ProviderCard({ agent, unconfigured = false }: { agent: AgentInfo
                                     </Tooltip>
                                 </Text>
                             ) : (
-                                <Text
-                                    variant="xs"
-                                    color="secondary"
-                                >{`Update available: ${agent.release.latestVersion}`}</Text>
+                                <Text variant="xs" color="secondary">
+                                    {m.desktop_settings_provider_update_available_version({
+                                        version: agent.release.latestVersion,
+                                    })}
+                                </Text>
                             )
                         ) : null}
                     </header>
@@ -164,8 +172,10 @@ export function ProviderCard({ agent, unconfigured = false }: { agent: AgentInfo
 
                 <div className={styles.actions}>
                     <SettingsLayout.RowActions className={styles.actions}>
-                        {updateUnchecked && (
-                            <Tooltip content={`Runs ${agent.updateCommand}`}>
+                        {uncheckedUpdateCommand && (
+                            <Tooltip
+                                content={m.desktop_settings_provider_run_command({ command: uncheckedUpdateCommand })}
+                            >
                                 <Button
                                     variant="bordered"
                                     size="sm"

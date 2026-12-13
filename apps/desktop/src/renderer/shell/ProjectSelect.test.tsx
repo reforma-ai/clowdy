@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
 import { Modal } from '@clowdy/components/Modal';
+import { setLocale } from '@clowdy/i18n';
 import { observer } from 'mobx-react-lite';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
@@ -104,6 +105,7 @@ afterEach(async () => {
 
     vi.restoreAllMocks();
     act(() => root.unmount());
+    setLocale('en');
     container.remove();
     store.dispose();
     document.body.innerHTML = '';
@@ -228,8 +230,7 @@ describe('ProjectSelect', () => {
             .folders.push({ id: 'fld_api', path: '/Users/dev/car-rental-api' });
         await open(data);
 
-        // The personal space says what it is; a project has no second line, neither a path nor a count of folders.
-        expect(items()[0].textContent).toContain('For personal work');
+        expect(items()[0].textContent).toBe('Personal');
         expect(items()[1].textContent).toBe('Car Rental');
         expect(items()[2].textContent).toBe('Clowdy');
     });
@@ -340,6 +341,19 @@ describe('ProjectSelect', () => {
             expect(cardFolders()).toEqual(['~/clowdy']);
         });
 
+        it('localizes the activity footer and removes it when moving to an idle space', async () => {
+            await withActivity();
+            act(() => setLocale('ru'));
+            await point(items()[1], 1);
+
+            expect(card()?.querySelector('[data-separated]')?.textContent).toBe('1 агент, 1 непрочитано');
+
+            await point(items()[2], 2);
+
+            expect(cardFolders()).toEqual(['~/clowdy']);
+            expect(card()?.querySelector('[data-separated]')).toBeNull();
+        });
+
         it('keeps the card across the gap between rows and drops it once the pointer is off the menu', async () => {
             await openWithTwoFolders({ pointer: true });
             await point(items()[1], 1);
@@ -443,13 +457,10 @@ describe('ProjectSelect', () => {
         expect(settingsButton('Clowdy').tabIndex).toBe(-1);
     });
 
-    it('draws an icon before every row and sets the personal space, which has two lines, level with their middle', async () => {
+    it('draws an icon before every space row', async () => {
         await open();
 
         for (const item of items().slice(0, 3)) expect(item.querySelector('svg, img')).not.toBeNull();
-
-        expect(items()[0].getAttribute('data-align')).toBe('center');
-        expect(items()[1].hasAttribute('data-align')).toBe(false);
     });
 
     it("shows a project's picture, uploaded or found in its main folder, on the button and in the menu, and the folder icon without one", async () => {

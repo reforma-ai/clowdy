@@ -176,6 +176,7 @@ export interface Provider {
     ownModel?: true;
     /** What each run of the agent for text costs the person, in a phrase (`AgentInfo.textNote`): Copilot counts each as a premium request. Shown where they choose the agent. */
     textNote?: string;
+    textNoteMessage?: MessageDescriptor;
     pullRequest?:
         | {
               kind: 'repository';

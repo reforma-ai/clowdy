@@ -17,7 +17,7 @@ export class PullRequestDescriptionError extends Error {
         /** A plain sentence for the person when the writer knew why before it started (`GenerateFailure.hint`). */
         readonly hint?: string
     ) {
-        super(`Pull request description: ${reason}`);
+        super(`PR description: ${reason}`);
         this.name = 'PullRequestDescriptionError';
     }
 }

@@ -17,6 +17,7 @@ import type {
     GitBranchMergeRequest,
     GitBranchMergeResult,
     GitBranchMergeSelection,
+    GitErrorDetails,
 } from '@clowdy/protocol';
 import type { Place } from '../domain/places';
 import type { GitNetwork } from '../github/gitTransport';
@@ -28,16 +29,11 @@ const REMOTE_HEADS = `refs/remotes/${ORIGIN}/`;
 
 type MergeCheck = { state: 'clean'; tree: string } | { state: 'conflicts' | 'unchanged' };
 
-function outgoingConflict({ source, target }: GitBranchMergePreview) {
-    return conflict(`Can't merge into ${target} because the branches conflict`, {
+function mergeConflict({ source, target }: GitBranchMergePreview, strategy: 'merge' | 'squash') {
+    return conflict(`Can't ${strategy} into ${target} because the branches conflict`, {
         hint: `In a chat on ${target}, use Merge from branch to merge ${source} and resolve the conflicts`,
-    });
-}
-
-function squashConflict({ source, target }: GitBranchMergePreview) {
-    return conflict(`Can't squash into ${target} because the branches conflict`, {
-        hint: `In a chat on ${target}, use Merge from branch to merge ${source} and resolve the conflicts`,
-    });
+        mergeConflict: { source, target, strategy },
+    } satisfies GitErrorDetails);
 }
 
 /** Resolve an exact full ref, so a tag, revision expression or alternate remote can never substitute for it. */
@@ -587,7 +583,7 @@ export class GitBranchMerge {
         const currentMode = checked?.state === 'unchanged' ? 'up-to-date' : mode;
         if (!allowMoved && !updatedSource && request.expectedMode !== undefined && currentMode !== request.expectedMode)
             throw conflict('The merge result changed since the preview. Select the branch again to review the merge');
-        if (checked?.state === 'conflicts') throw mode === 'squash' ? squashConflict(plan) : outgoingConflict(plan);
+        if (checked?.state === 'conflicts') throw mergeConflict(plan, mode === 'squash' ? 'squash' : 'merge');
         if (checked?.state === 'unchanged') return { state: 'done', target, commit: targetCommit, canPush: false };
 
         const { operation, hasStaged } = await readIndexCheck(path);
@@ -660,7 +656,7 @@ export class GitBranchMerge {
                     this.#stopper.signal
                 );
                 checkGitWrite(rollback, this.#environment, 'reset', 'roll back the squash');
-                throw squashConflict(plan);
+                throw mergeConflict(plan, 'squash');
             }
             checkGitWrite(run, this.#environment, 'merge', 'squash the branches');
 
@@ -717,7 +713,7 @@ export class GitBranchMerge {
 
             if (abort.code !== 0) return outcome;
 
-            throw outgoingConflict(plan);
+            throw mergeConflict(plan, 'merge');
         }
 
         checkGitWrite(run, this.#environment, 'merge', 'merge the branches');

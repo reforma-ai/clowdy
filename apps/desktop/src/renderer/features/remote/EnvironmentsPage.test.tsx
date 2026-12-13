@@ -311,7 +311,7 @@ describe('Environments page', () => {
             '~/.local/bin/clowdy-server status'
         );
 
-        expect(container.querySelector('a[href*="apps/daemon/server/README.md#install"]')).toBeNull();
+        expect(container.querySelector('a[href*="INSTALL.md"]')).toBeNull();
     });
 
     it('does not offer a reinstall command on a version mismatch', async () => {

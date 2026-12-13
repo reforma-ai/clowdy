@@ -62,7 +62,7 @@ export function useChangesSummary(): RailChanges | undefined {
         : open
           ? {
                 tone: 'success' as const,
-                label: `${open.state === 'draft' ? 'Draft pull request' : 'Open pull request'} #${open.number}`,
+                label: `${open.state === 'draft' ? 'Draft PR' : 'Open PR'} #${open.number}`,
             }
           : ahead > 0 || summary.syncLine || summary.stage === 'problem'
             ? {

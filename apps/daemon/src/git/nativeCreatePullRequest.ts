@@ -129,7 +129,7 @@ function gitHubApi(repo: GitHubRepo, place: Place, signal: AbortSignal): HostApi
             );
             const url = asString(asObject(created)?.html_url);
             if (!url || !/^https?:\/\//.test(url))
-                throw unavailable('GitHub did not confirm the pull request; refresh Changes before retrying');
+                throw unavailable('GitHub did not confirm the PR; refresh Changes before retrying');
             return url;
         },
     };
@@ -246,7 +246,7 @@ export class CreatePullRequests {
         await this.gitlab?.hosts.refresh?.();
         const gitlab = repo && this.gitlab?.hosts.holds(repo);
         if (!repo || (!gitlab && remoteAccess(repo))) throw invalid('Add a supported GitHub origin remote');
-        const noun = gitlab ? 'merge request' : 'pull request';
+        const noun = gitlab ? 'merge request' : 'PR';
         const key = `${repo.host.toLowerCase()}\0${repo.owner.toLowerCase()}\0${repo.name.toLowerCase()}\0${target.branch}`;
         if (this.#running.has(key)) throw conflict(`A ${noun} is already being created for this branch`);
         this.#running.add(key);

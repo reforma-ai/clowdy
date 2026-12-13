@@ -23,6 +23,7 @@ import { RUN_STATUS_VIEW } from '../shared/runStatus';
 import { StatusDot } from '../shared/StatusDot';
 import { useRootStore } from '../stores';
 import styles from './ActivityStatus.module.css';
+import { activitySummary } from './activitySummary';
 
 import type { ActivityEntry, ActivityStore } from '../stores/ActivityStore';
 
@@ -212,49 +213,44 @@ function ActivityPopover() {
 export function ActivityStatus() {
     const { activity } = useRootStore();
     const [isOpen, setOpen] = useState(false);
-    const ready = activity.status === 'ready';
-    const attention = ready ? activity.attentionTotal : 0;
-    if (
-        ready &&
-        activity.total === 0 &&
-        activity.unreadTotal === 0 &&
-        attention === 0 &&
-        activity.draftTotal === 0 &&
-        !isOpen
-    )
-        return null;
+    const status = activity.status;
+    const counts =
+        status === 'ready'
+            ? {
+                  working: activity.total,
+                  unread: activity.unreadTotal,
+                  attention: activity.attentionTotal,
+                  drafts: activity.draftTotal,
+              }
+            : undefined;
+    const summary = counts && activitySummary(counts);
+    if (counts && !summary && !isOpen) return null;
 
-    const label = !ready
-        ? activity.status === 'loading'
+    const label =
+        status === 'loading'
             ? m.desktop_settings_activity_loading()
-            : m.desktop_settings_activity_unavailable()
-        : [
-              activity.total > 0 && m.desktop_settings_activity_agent_count({ count: activity.total }),
-              activity.unreadTotal > 0 && m.desktop_settings_activity_unread_count({ count: activity.unreadTotal }),
-              attention > 0 && m.desktop_settings_activity_waiting_count({ count: attention }),
-              activity.draftTotal > 0 && m.desktop_settings_activity_draft_count({ count: activity.draftTotal }),
-          ]
-              .filter(Boolean)
-              .join(', ') || m.desktop_settings_activity_empty();
+            : status === 'unavailable'
+              ? m.desktop_settings_activity_unavailable()
+              : summary || m.desktop_settings_activity_empty();
 
     return (
         <MenuTrigger isOpen={isOpen} onOpenChange={setOpen}>
             <Chip
                 shape="pill"
                 size="sm"
-                tone={ready && activity.total > 0 ? 'success' : 'neutral'}
+                tone={counts && counts.working > 0 ? 'success' : 'neutral'}
                 className={styles.badge}
                 aria-label={m.desktop_settings_activity_badge({ status: label })}
                 icon={
-                    ready ? (
+                    counts ? (
                         <ActivityIndicator
-                            working={activity.total > 0}
-                            unread={activity.unreadTotal > 0}
-                            attention={attention > 0}
+                            working={counts.working > 0}
+                            unread={counts.unread > 0}
+                            attention={counts.attention > 0}
                             pulse
                         />
                     ) : (
-                        <StatusDot status={ready && activity.total > 0 ? 'running' : undefined} />
+                        <StatusDot />
                     )
                 }
                 onPress={() => {}}
