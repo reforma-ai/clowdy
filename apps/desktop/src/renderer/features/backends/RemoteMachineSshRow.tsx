@@ -85,8 +85,8 @@ export function RemoteMachineSshRow({
     const [installChecked, setInstallChecked] = useState(false);
     const [checkingInstall, setCheckingInstall] = useState(false);
     const [checkError, setCheckError] = useState('');
-    const [installError, setInstallError] = useState('');
     const [checkAttempt, setCheckAttempt] = useState(0);
+    const checkedKeyRef = useRef<string | undefined>(undefined);
     const bridgeRef = useRef(bridge);
     bridgeRef.current = bridge;
 
@@ -108,8 +108,15 @@ export function RemoteMachineSshRow({
     const canRetry = status.state === 'failed' && status.failure !== 'host-key-changed';
 
     useEffect(() => {
-        if (!needsInstallCheck || isInstalling) return;
+        if (!needsInstallCheck) {
+            checkedKeyRef.current = undefined;
+            return;
+        }
+        const key = `${environment.id}:${checkAttempt}`;
+        if (isInstalling || checkedKeyRef.current === key) return;
+        checkedKeyRef.current = key;
         let current = true;
+        let settled = false;
         setInstallChecked(false);
         setCheckError('');
         setCheckingInstall(true);
@@ -124,10 +131,12 @@ export function RemoteMachineSshRow({
                 }
             )
             .finally(() => {
+                settled = true;
                 if (current) setCheckingInstall(false);
             });
         return () => {
             current = false;
+            if (!settled) checkedKeyRef.current = undefined;
         };
     }, [environment.id, needsInstallCheck, isInstalling, checkAttempt]);
 
@@ -135,7 +144,6 @@ export function RemoteMachineSshRow({
         void call('connect', async () => {
             setInstallChecked(false);
             setCheckError('');
-            setInstallError('');
             await bridge.connect(environment.id);
             setCheckAttempt(attempt => attempt + 1);
         });
@@ -148,14 +156,11 @@ export function RemoteMachineSshRow({
             confirmLabel: 'Install server',
             errorIn: 'dialog',
             onConfirm: async () => {
-                setInstallError('');
                 setRunning('install');
                 try {
                     await bridge.install(environment.id);
                 } catch (error) {
-                    const message = reasonOf(error);
-                    setInstallError(message);
-                    throw new Error(message);
+                    throw new Error(reasonOf(error));
                 } finally {
                     setRunning(undefined);
                 }
@@ -186,7 +191,6 @@ export function RemoteMachineSshRow({
     const showNotInstalled = Boolean(needsInstallCheck && !isInstalling && !checkingInstall && installChecked);
     const showFailureRow = Boolean(!isInstalling && !checkingInstall && !showNotInstalled && status.state === 'failed');
     const showUpdateStatus = Boolean(isUpdating || updateError || updateCheck || updated || updateResult);
-    const showInstallError = Boolean(showNotInstalled && installError);
     const showInstallingNote = Boolean(isInstalling && status.state !== 'failed');
     const showNotice = Boolean(
         !isInstalling &&
@@ -194,8 +198,7 @@ export function RemoteMachineSshRow({
                 status.state === 'reconnecting' ||
                 (status.state === 'connected' && Boolean(status.notice)))
     );
-    const showDetails =
-        showNotInstalled || showFailureRow || showUpdateStatus || showInstallError || showInstallingNote || showNotice;
+    const showDetails = showNotInstalled || showFailureRow || showUpdateStatus || showInstallingNote || showNotice;
     const failureText =
         status.state === 'failed'
             ? (needsInstallCheck && checkError) || status.message || failureAdvice(status.failure, environment).title
@@ -342,11 +345,6 @@ export function RemoteMachineSshRow({
                                 {isInstalling || running === 'install' ? 'Installing' : 'Install server'}
                             </Button>
                         </div>
-                    )}
-                    {showInstallError && (
-                        <Text variant="sm" color="danger" className={styles.sshDetailText} role="alert">
-                            {installError}
-                        </Text>
                     )}
                     {showFailureRow && (
                         <div className={styles.sshInstallRow}>

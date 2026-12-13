@@ -512,4 +512,42 @@ describe('Machines page', () => {
         await press(buttonNamed(sshRow, 'Reconnect'));
         expect(ssh.connect).toHaveBeenCalledWith(BUILD.id);
     });
+
+    it('does not re-run checkInstall or duplicate errors when SSH server install fails', async () => {
+        const ssh = mockBridge({
+            environments: [BUILD],
+            statuses: { [BUILD.id]: { state: 'failed', failure: 'no-daemon', message: 'Missing daemon' } },
+        });
+        ssh.install.mockRejectedValueOnce(
+            new Error('Automatic server installation is unavailable in this development build')
+        );
+        const startedRemote = remoteEnvironments.start(ssh);
+        stopRemote = startedRemote.stop;
+        await startedRemote.loaded;
+        await draw([LOCAL, CLOUD_IN], [MINE]);
+
+        const sshRow = container.querySelector('li[aria-label="Build server"]')!;
+        expect(ssh.checkInstall).toHaveBeenCalledTimes(1);
+
+        await press(buttonNamed(sshRow, 'Install server'));
+        const modal = confirm.mock.calls[0]?.[0] as OpenConfirmModalOptions;
+
+        ssh.send({
+            environments: [BUILD],
+            statuses: { [BUILD.id]: { state: 'failed', failure: 'no-daemon', message: 'Missing daemon' } },
+            installingId: BUILD.id,
+        });
+        await settle();
+        ssh.send({
+            environments: [BUILD],
+            statuses: { [BUILD.id]: { state: 'failed', failure: 'no-daemon', message: 'Missing daemon' } },
+        });
+        await settle();
+
+        await expect(act(async () => modal.onConfirm?.())).rejects.toThrow(
+            'Automatic server installation is unavailable in this development build'
+        );
+        expect(ssh.checkInstall).toHaveBeenCalledTimes(1);
+        expect(sshRow.querySelectorAll('[role="alert"]')).toHaveLength(0);
+    });
 });
