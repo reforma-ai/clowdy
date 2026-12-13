@@ -65,6 +65,7 @@ const backends: BackendsBridge = {
     remove: id => ipcRenderer.invoke(BACKEND_CHANNELS.remove, id),
     retry: id => ipcRenderer.invoke(BACKEND_CHANNELS.retry, id),
     request: request => ipcRenderer.invoke(BACKEND_CHANNELS.request, request),
+    readBinary: request => ipcRenderer.invoke(BACKEND_CHANNELS.readBinary, request),
     signIn: input => ipcRenderer.invoke(BACKEND_CHANNELS.signIn, input),
     cancelSignIn: () => ipcRenderer.invoke(BACKEND_CHANNELS.cancelSignIn),
     signOut: id => ipcRenderer.invoke(BACKEND_CHANNELS.signOut, id),

@@ -4,13 +4,12 @@ import { join } from 'node:path';
 import { MAX_TASK_ATTACHMENTS } from '@clowdy/protocol';
 
 import { STALE_AFTER_MS } from '../src/attachments/service';
-import { BackendTaskClient, workerStoreFor } from '../src/backend/client';
+import { workerStoreFor } from '../src/backend/client';
 import { projectSnapshot } from '../src/domain/snapshots';
 import { SPACE_ATTACHMENTS_REFUSAL } from '../src/domain/taskAttachments';
-import { backendTaskTools } from '../src/runs/backend-task-tools';
 import { cleanTempDirs, ScriptEngine, scriptEngines, startHarness, waitFor } from './helpers';
 
-import type { Attachment, Run, TaskAttachment, TaskDetail } from '@clowdy/protocol';
+import type { Attachment, TaskAttachment, TaskDetail } from '@clowdy/protocol';
 import type { Harness, Script } from './helpers';
 
 afterAll(cleanTempDirs);
@@ -341,26 +340,6 @@ describe('a space linked to a collaboration backend', () => {
                 SPACE_ATTACHMENTS_REFUSAL
             );
         }
-
-        const tools = backendTaskTools(
-            new BackendTaskClient({ projectId: project.id, url: 'http://127.0.0.1:9', token: 't', spaceId: 's' }),
-            { id: 'run_1', chatId: 'cht_1', projectId: project.id } as Run
-        );
-        const call = (name: string, input: unknown) =>
-            tools.find(candidate => candidate.name === name)!.execute(input, new AbortController().signal);
-
-        await expect(call('task_attach', { taskId: 'SP-1', paths: ['/tmp/a.png'] })).rejects.toThrow(
-            SPACE_ATTACHMENTS_REFUSAL
-        );
-        await expect(call('task_detach', { taskId: 'SP-1', attachment: 'a.png' })).rejects.toThrow(
-            SPACE_ATTACHMENTS_REFUSAL
-        );
-        await expect(call('task_create', { title: 'New', attach: ['/tmp/a.png'] })).rejects.toThrow(
-            SPACE_ATTACHMENTS_REFUSAL
-        );
-        await expect(call('task_update', { taskId: 'SP-1', attach: ['/tmp/a.png'] })).rejects.toThrow(
-            SPACE_ATTACHMENTS_REFUSAL
-        );
 
         // Nothing changed on the local side, and an unlinked project takes files again.
         worker.unlink(project.id);

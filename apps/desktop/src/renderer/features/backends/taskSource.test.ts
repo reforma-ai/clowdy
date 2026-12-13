@@ -734,3 +734,55 @@ describe('BackendTaskSource unreachable backend', () => {
         expect(state.tasks.size).toBe(2);
     });
 });
+
+describe('BackendTaskSource attachments', () => {
+    it('reads, uploads, downloads, detaches and re-attaches files via the backend', async () => {
+        await setup();
+
+        const att = {
+            id: 'att_1',
+            taskId: 'task_1',
+            name: 'shot.png',
+            mediaType: 'image/png',
+            size: 4,
+            createdAt: 10,
+            createdBy: ME,
+        };
+        bridge.request.mockImplementation(async req => {
+            if (req.method === 'GET' && req.path === `${SPACE}/tasks/task_1`) {
+                return ok({ task: tasks[0], comments: [], attachments: [att], children: [], dependents: [] });
+            }
+            if (req.method === 'POST' && req.path.startsWith(`${SPACE}/tasks/task_1/attachments?`)) {
+                return ok(att);
+            }
+            if (req.method === 'DELETE' && req.path === `${SPACE}/tasks/task_1/attachments/att_1`) {
+                return ok({ attachmentId: 'att_1' });
+            }
+            if (req.method === 'POST' && req.path === `${SPACE}/tasks/task_1/attachments/att_1/attach`) {
+                return ok(att);
+            }
+            return ok({});
+        });
+        bridge.readBinary.mockResolvedValue({
+            ok: true,
+            status: 200,
+            mediaType: 'image/png',
+            bytes: new Uint8Array([1, 2, 3, 4]).buffer,
+        });
+
+        expect((await source.attachments('task_1')).map(a => a.name)).toEqual(['shot.png']);
+        const uploaded = await source.uploadAttachment(
+            'task_1',
+            new File([new Uint8Array([1, 2, 3, 4])], 'shot.png', { type: 'image/png' })
+        );
+        expect(uploaded.id).toBe('att_1');
+        const blob = await source.readAttachment('task_1', 'att_1');
+        expect(blob.size).toBe(4);
+        expect(
+            await source.command({ type: 'task.attachment.remove', taskId: 'task_1', attachmentId: 'att_1' })
+        ).toMatchObject({ ok: true });
+        expect(
+            await source.command({ type: 'task.attachment.add', taskId: 'task_1', attachmentId: 'att_1' })
+        ).toMatchObject({ ok: true });
+    });
+});

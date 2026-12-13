@@ -1,5 +1,5 @@
 import type { BackendResolvedSettings, BackendSettingsDocument } from './backendSettings';
-import type { AiMember, Run, TaskAssignee, TaskEstimate, TaskPriority } from './domain';
+import type { AiMember, Run, TaskAssignee, TaskEstimate, TaskPriority, TaskStatusCategory } from './domain';
 
 /** Collaboration authority has an independent version from the execution daemon. */
 export const BACKEND_PROTOCOL_VERSION = 1;
@@ -407,11 +407,61 @@ export interface BackendTaskBoard {
     labels: BackendTaskLabel[];
     tasks: BackendTask[];
 }
+export interface BackendTaskAttachment {
+    id: string;
+    taskId: string;
+    name: string;
+    mediaType: string;
+    size: number;
+    createdAt: number;
+    createdBy: BackendActor;
+}
 export interface BackendTaskDetail {
     task: BackendTask;
     comments: BackendTaskComment[];
+    attachments?: BackendTaskAttachment[];
     children: string[];
     dependents: string[];
+}
+export interface BackendSpaceImport {
+    prefix: string;
+    nextNumber: number;
+    statuses: { id: string; name: string; category: TaskStatusCategory; position: number }[];
+    labels: { id: string; name: string; color: string }[];
+    aiMembers: AiMember[];
+    tasks: {
+        id: string;
+        number: number;
+        title: string;
+        description: string;
+        statusId: string;
+        priority?: TaskPriority | null;
+        estimate?: TaskEstimate | null;
+        parentId?: string | null;
+        aiMemberId?: string | null;
+        createdAt: number;
+        updatedAt: number;
+        closedAt?: number | null;
+        archivedAt?: number | null;
+        labelIds: string[];
+        dependsOn: string[];
+        references?: BackendTaskReference[];
+    }[];
+    comments: { id: string; taskId: string; body: string; createdAt: number; editedAt?: number }[];
+    locations: {
+        id: string;
+        taskId: string;
+        machineId: string;
+        chatId: string;
+        runId?: string | null;
+        path: string;
+        prUrl?: string | null;
+    }[];
+    localChats: { taskId: string; machineId: string; localChatId: string; createdAt: number; updatedAt: number }[];
+}
+export interface BackendSpaceImportResult {
+    imported: number;
+    skipped: boolean;
 }
 /**
  * Task fields. `status` is a status id, name or category. Tasks are named by id or key (`CLW-3`). `labels` are names and are
@@ -498,6 +548,19 @@ export interface BackendTaskRoutes {
     'GET /v1/spaces/:space/folders': { response: BackendFolder[] };
     /** A member of the Space's team. `gitUrl` makes a Git folder; without it every machine must map the folder. */
     'POST /v1/spaces/:space/folders': { body: { name: string; gitUrl?: string }; response: BackendFolder };
+    'PATCH /v1/spaces/:space/folders/:folder': {
+        body: { name?: string; gitUrl?: string | null };
+        response: BackendFolder;
+    };
+    'DELETE /v1/spaces/:space/folders/:folder': { response: { folderId: string } };
+    'POST /v1/spaces/:space/tasks/:task/attachments': {
+        query: { name?: string };
+        response: BackendTaskAttachment;
+    };
+    'GET /v1/spaces/:space/tasks/:task/attachments/:attachment': { response: ArrayBuffer };
+    'POST /v1/spaces/:space/tasks/:task/attachments/:attachment/attach': { response: BackendTaskAttachment };
+    'DELETE /v1/spaces/:space/tasks/:task/attachments/:attachment': { response: { attachmentId: string } };
+    'POST /v1/spaces/:space/import': { body: BackendSpaceImport; response: BackendSpaceImportResult };
     /** The chats working on or linked to a task (`BackendTaskChatActivity`). */
     'GET /v1/spaces/:space/tasks/:task/chats': { response: BackendTaskChatActivity[] };
     /** A worker records that a native chat works on the task (metadata only). */
@@ -623,7 +686,7 @@ export interface BackendRoutes {
     'GET /v1/worker/connect': { response: never };
     /** Client with workspace access + Space access; provisions managed Space folders/project on the machine and returns its local project ID. */
     'POST /v1/machines/:id/spaces/:space/ensure': {
-        body: { gitIdentities?: Record<string, 'team' | 'personal'> };
+        body: { gitIdentities?: Record<string, 'team' | 'personal'>; folderIds?: string[] };
         response: BackendSpaceEnsureResult;
     };
 }

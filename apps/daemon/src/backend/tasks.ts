@@ -1,12 +1,17 @@
+import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import {
     aiMemberSchema,
     isClosedCategory,
+    MAX_ATTACHMENT_BYTES,
+    MAX_TASK_ATTACHMENTS,
     MAX_TASK_DEPTH,
     TASK_LABEL_COLORS,
     taskEstimate,
     taskPriority,
 } from '@clowdy/protocol';
 
+import { mediaTypeOf, safeFileName } from '../attachments/names';
 import { isRemoteGitUrl } from '../workspace-provisioning/gitRemote';
 import { BackendMachines } from './machines';
 import { BackendError, nameOf } from './store';
@@ -18,7 +23,10 @@ import type {
     BackendFolder,
     BackendPrincipal,
     BackendSpace,
+    BackendSpaceImport,
+    BackendSpaceImportResult,
     BackendTask,
+    BackendTaskAttachment,
     BackendTaskBoard,
     BackendTaskChatActivity,
     BackendTaskClaim,
@@ -128,6 +136,27 @@ export class BackendTasks {
 
     private get db() {
         return this.store.db;
+    }
+
+    private get attachmentsDir() {
+        return join(this.store.directory, 'task-attachments');
+    }
+
+    private attachmentFilePath(attachmentId: string, name: string): string {
+        return join(this.attachmentsDir, attachmentId, safeFileName(name));
+    }
+
+    private taskAttachments(taskId: string): BackendTaskAttachment[] {
+        return (
+            this.db
+                .query(
+                    'SELECT id, taskId, name, mediaType, size, createdAt, createdBy FROM task_attachments WHERE taskId=? AND detachedAt IS NULL ORDER BY createdAt, rowid'
+                )
+                .all(taskId) as (Omit<BackendTaskAttachment, 'createdBy'> & { createdBy: string })[]
+        ).map(row => ({
+            ...row,
+            createdBy: JSON.parse(row.createdBy) as BackendActor,
+        }));
     }
 
     private assertMachineOwnerAccess(machineId: string, spaceId: string, ownerUserId: string): void {
@@ -641,6 +670,7 @@ export class BackendTasks {
                         author: JSON.parse(comment.author),
                         ...(editedAt !== null && { editedAt }),
                     })),
+                    attachments: this.taskAttachments(row.id),
                     children: ids('SELECT id FROM tasks WHERE parentId=? ORDER BY number'),
                     dependents: ids('SELECT taskId AS id FROM task_deps WHERE dependsOnId=? ORDER BY rowid'),
                 };
@@ -1033,10 +1063,14 @@ export class BackendTasks {
      */
     remove(principal: BackendPrincipal, spaceId: string, reference: string): { taskId: string } {
         this.requireMember(principal, spaceId);
-        return this.write(spaceId, () => {
+        let attachmentIds: string[] = [];
+        const removed = this.write(spaceId, () => {
             const row = this.row(spaceId, reference);
             if (this.live(row.id))
                 throw new BackendError('conflict', 'The task is claimed by a chat: release it first');
+            attachmentIds = (
+                this.db.query('SELECT id FROM task_attachments WHERE taskId=?').all(row.id) as { id: string }[]
+            ).map(item => item.id);
             const now = Date.now();
             this.db.run(
                 'UPDATE tasks SET updatedAt=?, revision=revision+1 WHERE id IN (SELECT taskId FROM task_deps WHERE dependsOnId=?)',
@@ -1053,6 +1087,7 @@ export class BackendTasks {
                 [row.id]
             );
             for (const table of [
+                'task_attachments',
                 'task_comments',
                 'task_label_links',
                 'task_references',
@@ -1065,6 +1100,154 @@ export class BackendTasks {
                 this.db.run(`DELETE FROM ${table} WHERE taskId=?`, [row.id]);
             this.db.run('DELETE FROM tasks WHERE id=?', [row.id]);
             return { taskId: row.id };
+        });
+        for (const attachmentId of attachmentIds) {
+            rmSync(join(this.attachmentsDir, attachmentId), { recursive: true, force: true });
+        }
+        return removed;
+    }
+
+    uploadAttachment(
+        principal: BackendPrincipal,
+        spaceId: string,
+        reference: string,
+        input: { name?: string | null; mediaType?: string | null; bytes: Uint8Array; createdAt?: number },
+        execution?: BackendExecution
+    ): BackendTaskAttachment {
+        const { actor } = this.actorOf(principal, spaceId, execution);
+        if (input.bytes.byteLength > MAX_ATTACHMENT_BYTES) {
+            throw new BackendError('too_large', 'The file exceeds the attachment size limit');
+        }
+        const taskRow = this.row(spaceId, reference);
+        const existingCount = (
+            this.db
+                .query('SELECT COUNT(*) AS n FROM task_attachments WHERE taskId=? AND detachedAt IS NULL')
+                .get(taskRow.id) as { n: number }
+        ).n;
+        if (existingCount >= MAX_TASK_ATTACHMENTS) {
+            throw invalid(`A task may hold at most ${MAX_TASK_ATTACHMENTS} files`);
+        }
+        const name = safeFileName(input.name || 'file');
+        const mediaType = mediaTypeOf(input.mediaType ?? null, name);
+        const id = newId('att');
+        const dir = join(this.attachmentsDir, id);
+        const filePath = join(dir, name);
+        mkdirSync(dir, { recursive: true, mode: 0o700 });
+        writeFileSync(filePath, input.bytes, { mode: 0o600 });
+        try {
+            return this.write(spaceId, () => {
+                const current = this.row(spaceId, taskRow.id);
+                const count = (
+                    this.db
+                        .query('SELECT COUNT(*) AS n FROM task_attachments WHERE taskId=? AND detachedAt IS NULL')
+                        .get(current.id) as { n: number }
+                ).n;
+                if (count >= MAX_TASK_ATTACHMENTS) {
+                    throw invalid(`A task may hold at most ${MAX_TASK_ATTACHMENTS} files`);
+                }
+                const now = input.createdAt ?? Date.now();
+                const attachment: BackendTaskAttachment = {
+                    id,
+                    taskId: current.id,
+                    name,
+                    mediaType,
+                    size: input.bytes.byteLength,
+                    createdAt: now,
+                    createdBy: actor,
+                };
+                this.db.run('INSERT INTO task_attachments VALUES (?,?,?,?,?,?,?,NULL)', [
+                    attachment.id,
+                    attachment.taskId,
+                    attachment.name,
+                    attachment.mediaType,
+                    attachment.size,
+                    attachment.createdAt,
+                    JSON.stringify(actor),
+                ]);
+                this.db.run('UPDATE tasks SET updatedAt=?, revision=revision+1 WHERE id=?', [Date.now(), current.id]);
+                return attachment;
+            });
+        } catch (error) {
+            rmSync(dir, { recursive: true, force: true });
+            throw error;
+        }
+    }
+
+    readAttachment(
+        principal: BackendPrincipal,
+        spaceId: string,
+        reference: string,
+        attachmentId: string
+    ): { record: BackendTaskAttachment; filePath: string } {
+        this.actorOf(principal, spaceId);
+        const taskRow = this.row(spaceId, reference);
+        const row = this.db
+            .query(
+                'SELECT id, taskId, name, mediaType, size, createdAt, createdBy FROM task_attachments WHERE id=? AND taskId=? AND detachedAt IS NULL'
+            )
+            .get(attachmentId, taskRow.id) as (Omit<BackendTaskAttachment, 'createdBy'> & { createdBy: string }) | null;
+        if (!row) throw new BackendError('not_found', 'Attachment not found');
+        const filePath = this.attachmentFilePath(row.id, row.name);
+        if (!existsSync(filePath)) throw new BackendError('not_found', 'Attachment file is missing');
+        return {
+            record: { ...row, createdBy: JSON.parse(row.createdBy) as BackendActor },
+            filePath,
+        };
+    }
+
+    attachAttachment(
+        principal: BackendPrincipal,
+        spaceId: string,
+        reference: string,
+        attachmentId: string,
+        execution?: BackendExecution
+    ): BackendTaskAttachment {
+        this.actorOf(principal, spaceId, execution);
+        return this.write(spaceId, () => {
+            const taskRow = this.row(spaceId, reference);
+            const row = this.db
+                .query(
+                    'SELECT id, taskId, name, mediaType, size, createdAt, createdBy, detachedAt FROM task_attachments WHERE id=? AND taskId=?'
+                )
+                .get(attachmentId, taskRow.id) as
+                | (Omit<BackendTaskAttachment, 'createdBy'> & { createdBy: string; detachedAt: number | null })
+                | null;
+            if (!row || !existsSync(this.attachmentFilePath(row.id, row.name)))
+                throw new BackendError('not_found', 'Attachment not found');
+            if (row.detachedAt !== null) {
+                const count = (
+                    this.db
+                        .query('SELECT COUNT(*) AS n FROM task_attachments WHERE taskId=? AND detachedAt IS NULL')
+                        .get(taskRow.id) as { n: number }
+                ).n;
+                if (count >= MAX_TASK_ATTACHMENTS) {
+                    throw invalid(`A task may hold at most ${MAX_TASK_ATTACHMENTS} files`);
+                }
+                this.db.run('UPDATE task_attachments SET detachedAt=NULL WHERE id=?', [row.id]);
+                this.db.run('UPDATE tasks SET updatedAt=?, revision=revision+1 WHERE id=?', [Date.now(), taskRow.id]);
+            }
+            const { detachedAt: _, ...record } = row;
+            return { ...record, createdBy: JSON.parse(record.createdBy) as BackendActor };
+        });
+    }
+
+    detachAttachment(
+        principal: BackendPrincipal,
+        spaceId: string,
+        reference: string,
+        attachmentId: string,
+        execution?: BackendExecution
+    ): { attachmentId: string } {
+        this.actorOf(principal, spaceId, execution);
+        return this.write(spaceId, () => {
+            const taskRow = this.row(spaceId, reference);
+            const changed = this.db.run(
+                'UPDATE task_attachments SET detachedAt=? WHERE id=? AND taskId=? AND detachedAt IS NULL',
+                [Date.now(), attachmentId, taskRow.id]
+            ).changes;
+            if (changed === 0) throw new BackendError('not_found', 'Attachment not found');
+            this.db.run('UPDATE tasks SET updatedAt=?, revision=revision+1 WHERE id=?', [Date.now(), taskRow.id]);
+            return { attachmentId };
         });
     }
 
@@ -1525,6 +1708,209 @@ export class BackendTasks {
                 };
             })
             .immediate();
+    }
+
+    updateFolder(
+        actor: BackendPrincipal,
+        spaceId: string,
+        folderId: string,
+        body: Record<string, unknown>
+    ): BackendFolder {
+        return this.db
+            .transaction(() => {
+                const { space } = this.actorOf(actor, spaceId);
+                this.store.assertTeamAdmin(actor, space.teamId);
+                this.store.assertSpaceWritable(spaceId);
+                const row = this.db
+                    .query('SELECT id, spaceId, name, gitUrl FROM space_folders WHERE id=? AND spaceId=?')
+                    .get(folderId, spaceId) as {
+                    id: string;
+                    spaceId: string;
+                    name: string;
+                    gitUrl: string | null;
+                } | null;
+                if (!row) throw new BackendError('not_found', 'Folder not found');
+                const nextName = body.name !== undefined ? nameOf(body.name as string) : row.name;
+                let nextGitUrl = row.gitUrl;
+                if (body.gitUrl !== undefined) {
+                    if (body.gitUrl === null) nextGitUrl = null;
+                    else {
+                        if (!isRemoteGitUrl(body.gitUrl))
+                            throw invalid('The Git URL must be an HTTPS or SSH remote without credentials');
+                        nextGitUrl = body.gitUrl;
+                    }
+                }
+                this.db.run('UPDATE space_folders SET name=?, gitUrl=? WHERE id=? AND spaceId=?', [
+                    nextName,
+                    nextGitUrl,
+                    folderId,
+                    spaceId,
+                ]);
+                return {
+                    id: row.id,
+                    spaceId: row.spaceId,
+                    name: nextName,
+                    git: nextGitUrl ? { url: nextGitUrl } : null,
+                };
+            })
+            .immediate();
+    }
+
+    deleteFolder(actor: BackendPrincipal, spaceId: string, folderId: string): { folderId: string } {
+        return this.db
+            .transaction(() => {
+                const { space } = this.actorOf(actor, spaceId);
+                this.store.assertTeamAdmin(actor, space.teamId);
+                this.store.assertSpaceWritable(spaceId);
+                const deleted = this.db.run('DELETE FROM space_folders WHERE id=? AND spaceId=?', [folderId, spaceId]);
+                if (deleted.changes === 0) throw new BackendError('not_found', 'Folder not found');
+                return { folderId };
+            })
+            .immediate();
+    }
+
+    /** Atomically imports a local Space's full task history into an empty backend Space (idempotent once tasks exist). */
+    importSpace(principal: BackendPrincipal, spaceId: string, payload: BackendSpaceImport): BackendSpaceImportResult {
+        const { space, actor } = this.requireMember(principal, spaceId);
+        this.store.assertTeamAdmin(principal, space.teamId);
+        return this.write(spaceId, () => {
+            const existingTasks = (
+                this.db.query('SELECT COUNT(*) AS n FROM tasks WHERE spaceId=?').get(spaceId) as { n: number }
+            ).n;
+            if (existingTasks > 0) return { imported: 0, skipped: true };
+            if (!Array.isArray(payload.statuses) || payload.statuses.length === 0)
+                throw invalid('Imported Space needs at least one status');
+            const prefix = text(payload.prefix, 'The task prefix', 20).trim().toUpperCase() || 'TSK';
+            const nextNumber =
+                typeof payload.nextNumber === 'number' &&
+                Number.isInteger(payload.nextNumber) &&
+                payload.nextNumber >= 1
+                    ? payload.nextNumber
+                    : 1;
+            this.db.run('UPDATE task_spaces SET prefix=?, nextNumber=? WHERE spaceId=?', [prefix, nextNumber, spaceId]);
+            this.db.run('DELETE FROM task_statuses WHERE spaceId=?', [spaceId]);
+            for (const status of payload.statuses) {
+                this.db.run('INSERT INTO task_statuses VALUES (?,?,?,?,?)', [
+                    status.id,
+                    spaceId,
+                    status.name,
+                    status.category,
+                    status.position,
+                ]);
+            }
+            for (const label of payload.labels ?? []) {
+                this.db.run('INSERT OR IGNORE INTO task_labels VALUES (?,?,?,?)', [
+                    label.id,
+                    spaceId,
+                    label.name,
+                    label.color,
+                ]);
+            }
+            for (const aiMember of payload.aiMembers ?? []) {
+                const parsed = aiMemberSchema.parse(aiMember);
+                this.db.run(
+                    'INSERT OR REPLACE INTO space_ai_members (spaceId, id, name, role, instructions, archived) VALUES (?,?,?,?,?,?)',
+                    [spaceId, parsed.id, parsed.name, parsed.role, parsed.instructions, parsed.archived ? 1 : 0]
+                );
+            }
+            const tasks = payload.tasks ?? [];
+            const actorJson = JSON.stringify(actor);
+            // Insert parents before children so foreign key self-reference holds cleanly.
+            const pendingParents: { id: string; parentId: string }[] = [];
+            for (const item of tasks) {
+                if (item.parentId) pendingParents.push({ id: item.id, parentId: item.parentId });
+                this.db.run('INSERT INTO tasks VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)', [
+                    item.id,
+                    spaceId,
+                    item.number,
+                    item.title,
+                    item.description,
+                    item.statusId,
+                    null,
+                    null,
+                    actorJson,
+                    item.createdAt,
+                    item.updatedAt,
+                    item.closedAt ?? null,
+                    1,
+                    item.priority ?? null,
+                    item.estimate ?? null,
+                ]);
+                if (item.aiMemberId) {
+                    this.db.run('INSERT OR REPLACE INTO task_ai_assignees VALUES (?,?,?)', [
+                        item.id,
+                        spaceId,
+                        item.aiMemberId,
+                    ]);
+                }
+                if (item.archivedAt != null) {
+                    this.db.run('INSERT OR IGNORE INTO task_archive VALUES (?,?)', [item.id, item.archivedAt]);
+                }
+                item.labelIds.forEach((labelId, position) => {
+                    this.db.run('INSERT OR IGNORE INTO task_label_links VALUES (?,?,?)', [item.id, labelId, position]);
+                });
+                (item.references ?? []).forEach((ref, position) => {
+                    this.db.run('INSERT OR IGNORE INTO task_references VALUES (?,?,?,?)', [
+                        item.id,
+                        position,
+                        ref.folderId,
+                        ref.path,
+                    ]);
+                });
+            }
+            for (const { id: childId, parentId } of pendingParents) {
+                this.db.run('UPDATE tasks SET parentId=? WHERE id=? AND spaceId=?', [parentId, childId, spaceId]);
+            }
+            for (const item of tasks) {
+                for (const depId of item.dependsOn ?? []) {
+                    this.db.run('INSERT OR IGNORE INTO task_deps VALUES (?,?)', [item.id, depId]);
+                }
+            }
+            for (const comment of payload.comments ?? []) {
+                this.db.run('INSERT INTO task_comments VALUES (?,?,?,?,?)', [
+                    comment.id,
+                    comment.taskId,
+                    actorJson,
+                    comment.body,
+                    comment.createdAt,
+                ]);
+                if (comment.editedAt !== undefined) {
+                    this.db.run('INSERT OR IGNORE INTO task_comment_edits VALUES (?,?)', [
+                        comment.id,
+                        comment.editedAt,
+                    ]);
+                }
+            }
+            const machineExists = (id: string) => Boolean(this.db.query('SELECT 1 FROM machines WHERE id=?').get(id));
+            for (const loc of payload.locations ?? []) {
+                if (!machineExists(loc.machineId)) continue;
+                this.db.run('INSERT OR IGNORE INTO task_locations VALUES (?,?,?,?,?,?,?)', [
+                    loc.id,
+                    loc.taskId,
+                    loc.machineId,
+                    loc.chatId,
+                    loc.runId ?? null,
+                    loc.path,
+                    loc.prUrl ?? null,
+                ]);
+            }
+            if (principal.kind === 'client') {
+                for (const lc of payload.localChats ?? []) {
+                    if (!machineExists(lc.machineId)) continue;
+                    this.db.run('INSERT OR IGNORE INTO task_local_chats VALUES (?,?,?,?,?,?,?,?)', [
+                        lc.taskId,
+                        spaceId,
+                        lc.machineId,
+                        principal.userId,
+                        lc.localChatId,
+                        null,
+                        lc.createdAt,
+                        lc.updatedAt,
+                    ]);
+                }
+            }
+            return { imported: tasks.length, skipped: false };
+        });
     }
 
     /** The chat's linked tasks: for the chat's owner or the worker machine holding it. */

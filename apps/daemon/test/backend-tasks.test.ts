@@ -795,3 +795,139 @@ test('an ordinary local chat records its task work as private activity, claims t
     const detail = (await call(bob.credential.token, 'GET', `spaces/${space.id}/tasks/${other.key}`)).body;
     expect(detail.task.claim).toMatchObject({ state: 'accepted', chatId: 'cht_local' });
 });
+
+test('task attachments support HTTP upload/download, undo attach/detach, agent tools, and cleanup on task delete', async () => {
+    const { call, alice, space, machine, admin, url, machines, pin } = await fixture();
+    machines.setSpaceGrant(admin.principal, machine.machine.id, space.id, true);
+    pin('cht_att');
+    const created = (await call(alice.token, 'POST', `spaces/${space.id}/tasks`, { title: 'Has files' }))
+        .body as BackendTask;
+    const uploadResponse = await fetch(`${url}/v1/spaces/${space.id}/tasks/${created.key}/attachments?name=note.txt`, {
+        method: 'POST',
+        headers: {
+            authorization: `Bearer ${alice.token}`,
+            'x-clowdy-backend-protocol': '1',
+            'content-type': 'text/plain',
+        },
+        body: 'hello attachment',
+    });
+    expect(uploadResponse.status).toBe(200);
+    const uploaded = (await uploadResponse.json()) as { id: string; name: string; mediaType: string; size: number };
+    expect(uploaded).toMatchObject({ name: 'note.txt', mediaType: 'text/plain', size: 16 });
+
+    const detail = (await call(alice.token, 'GET', `spaces/${space.id}/tasks/${created.key}`)).body;
+    expect(detail.attachments).toHaveLength(1);
+    expect(detail.attachments[0].id).toBe(uploaded.id);
+
+    const download = await fetch(`${url}/v1/spaces/${space.id}/tasks/${created.key}/attachments/${uploaded.id}`, {
+        headers: { authorization: `Bearer ${alice.token}`, 'x-clowdy-backend-protocol': '1' },
+    });
+    expect(download.status).toBe(200);
+    expect(await download.text()).toBe('hello attachment');
+
+    // Detach and re-attach (undo flow).
+    expect(
+        (await call(alice.token, 'DELETE', `spaces/${space.id}/tasks/${created.key}/attachments/${uploaded.id}`)).status
+    ).toBe(200);
+    expect((await call(alice.token, 'GET', `spaces/${space.id}/tasks/${created.key}`)).body.attachments).toEqual([]);
+    expect(
+        (await call(alice.token, 'POST', `spaces/${space.id}/tasks/${created.key}/attachments/${uploaded.id}/attach`))
+            .status
+    ).toBe(200);
+    expect((await call(alice.token, 'GET', `spaces/${space.id}/tasks/${created.key}`)).body.attachments).toHaveLength(
+        1
+    );
+
+    // Agent tools upload and detach files natively on a linked project.
+    const tmpDir = mkdtempSync(join(tmpdir(), 'clowdy-att-tool-'));
+    cleanup.push(() => rmSync(tmpDir, { recursive: true, force: true }));
+    const filePath = join(tmpDir, 'spec.md');
+    writeFileSync(filePath, '# spec');
+    const link = { projectId: 'prj_att', url, token: machine.credential.token, spaceId: space.id };
+    const tools = backendTaskTools(
+        new BackendTaskClient(link, { chatId: 'cht_att', runId: 'run_att' }),
+        run('cht_att', 'run_att')
+    );
+    const withAttach = (await tool(tools, 'task_create').execute(
+        { title: 'Attached', attach: [filePath] },
+        signal
+    )) as {
+        task: { key: string; attachments?: { id: string; name: string }[] };
+    };
+    expect(withAttach.task.attachments?.map(a => a.name)).toEqual(['spec.md']);
+    await tool(tools, 'task_detach').execute({ taskId: withAttach.task.key, attachment: 'spec.md' }, signal);
+    const afterDetach = (await tool(tools, 'task_get').execute({ taskId: withAttach.task.key }, signal)) as {
+        task: { attachments: unknown[] };
+    };
+    expect(afterDetach.task.attachments).toEqual([]);
+
+    // Deleting the task removes its files cleanly.
+    expect((await call(alice.token, 'DELETE', `spaces/${space.id}/tasks/${created.key}`)).status).toBe(200);
+    const afterDelete = await fetch(`${url}/v1/spaces/${space.id}/tasks/${created.key}/attachments/${uploaded.id}`, {
+        headers: { authorization: `Bearer ${alice.token}`, 'x-clowdy-backend-protocol': '1' },
+    });
+    expect(afterDelete.status).toBe(404);
+});
+
+test('importSpace preserves prefix, numbering, custom statuses, comments, archive and stays idempotent', async () => {
+    const { call, admin, alice, url } = await fixture();
+    const freshSpace = (
+        await call(alice.token, 'POST', 'spaces', {
+            teamId: (await call(alice.token, 'GET', 'teams')).body[0].id,
+            name: 'Imported',
+        })
+    ).body;
+    const imported = await call(alice.token, 'POST', `spaces/${freshSpace.id}/import`, {
+        prefix: 'IMP',
+        nextNumber: 42,
+        statuses: [
+            { id: 'sts_custom_1', name: 'Backlog', category: 'todo', position: 0 },
+            { id: 'sts_custom_2', name: 'Shipped', category: 'done', position: 1 },
+        ],
+        labels: [{ id: 'lbl_1', name: 'Urgent', color: '#eb5757' }],
+        aiMembers: [],
+        tasks: [
+            {
+                id: 'tsk_41',
+                number: 41,
+                title: 'Migrated parent',
+                description: 'Kept number',
+                statusId: 'sts_custom_1',
+                createdAt: 100,
+                updatedAt: 200,
+                labelIds: ['lbl_1'],
+                dependsOn: [],
+            },
+        ],
+        comments: [{ id: 'tcm_1', taskId: 'tsk_41', body: 'Old comment', createdAt: 150 }],
+        locations: [],
+        localChats: [],
+    });
+    expect(imported.status).toBe(200);
+    expect(imported.body).toEqual({ imported: 1, skipped: false });
+
+    const second = await call(alice.token, 'POST', `spaces/${freshSpace.id}/import`, {
+        prefix: 'NOPE',
+        nextNumber: 1,
+        statuses: [{ id: 'sts_x', name: 'X', category: 'todo', position: 0 }],
+        labels: [],
+        aiMembers: [],
+        tasks: [],
+        comments: [],
+        locations: [],
+        localChats: [],
+    });
+    expect(second.body).toEqual({ imported: 0, skipped: true });
+
+    const board = (await call(alice.token, 'GET', `spaces/${freshSpace.id}/tasks`)).body as BackendTaskBoard;
+    expect(board.prefix).toBe('IMP');
+    expect(board.statuses.map(s => s.id)).toEqual(['sts_custom_1', 'sts_custom_2']);
+    expect(board.tasks.map(t => t.key)).toEqual(['IMP-41']);
+    const next = (await call(alice.token, 'POST', `spaces/${freshSpace.id}/tasks`, { title: 'After' }))
+        .body as BackendTask;
+    expect(next.key).toBe('IMP-42');
+    const detail = (await call(alice.token, 'GET', `spaces/${freshSpace.id}/tasks/IMP-41`)).body;
+    expect(detail.comments.map((c: { body: string }) => c.body)).toEqual(['Old comment']);
+    void admin;
+    void url;
+});

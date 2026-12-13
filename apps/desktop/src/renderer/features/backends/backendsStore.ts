@@ -6,7 +6,13 @@ import { reasonOf } from '../remote/remoteActions';
 import { isConnected } from './backendsView';
 
 import type { BackendMachineView, BackendTeam, WorkerBackendLink, WorkerBackendState } from '@clowdy/protocol';
-import type { BackendConnection, BackendMethod, BackendRequest, BackendsBridge } from '../../../shared/backends';
+import type {
+    BackendBinaryResponse,
+    BackendConnection,
+    BackendMethod,
+    BackendRequest,
+    BackendsBridge,
+} from '../../../shared/backends';
 import type { Transport } from '../../daemon/transport';
 
 /** What one connected backend told the page: the machines the person may see and the teams they belong to. */
@@ -261,6 +267,23 @@ export class Backends {
     /** One request to a backend route, with the connection's credential added by the main process. Answers the body; a refusal throws with its reason. */
     async request<T = unknown>(connectionId: string, method: BackendMethod, path: string, body?: unknown): Promise<T> {
         return this.#request<T>({ connectionId, method, path, ...(body !== undefined && { body }) });
+    }
+
+    async uploadBinary<T = unknown>(
+        connectionId: string,
+        method: BackendMethod,
+        path: string,
+        binary: { bytes: ArrayBuffer; mediaType: string }
+    ): Promise<T> {
+        return this.#request<T>({ connectionId, method, path, binary });
+    }
+
+    async readBinary(connectionId: string, path: string): Promise<{ mediaType: string; bytes: ArrayBuffer }> {
+        const { bridge } = this;
+        if (!bridge?.readBinary) throw new BackendRequestError('Backends are unavailable', 0);
+        const response: BackendBinaryResponse = await bridge.readBinary({ connectionId, method: 'GET', path });
+        if (response.ok) return { mediaType: response.mediaType, bytes: response.bytes };
+        throw new BackendRequestError(response.message ?? REFUSALS[response.error] ?? response.error, response.status);
     }
 
     async #request<T>(request: BackendRequest): Promise<T> {

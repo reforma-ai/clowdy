@@ -1,4 +1,9 @@
-import { BACKEND_PROTOCOL_VERSION, type BackendIdentity, type BackendUser } from '@clowdy/protocol';
+import {
+    BACKEND_PROTOCOL_VERSION,
+    type BackendIdentity,
+    type BackendUser,
+    MAX_ATTACHMENT_BYTES,
+} from '@clowdy/protocol';
 
 import { CLOUD_BACKEND_CONNECTION_ID, CLOUD_BACKEND_NAME, LOCAL_BACKEND_CONNECTION_ID } from '../../shared/backends';
 import { enrolledDaemonId, parseEnrolledDaemonId } from '../../shared/daemons';
@@ -19,6 +24,7 @@ import { type ConnectionStore, type StoredConnection } from './store';
 import { WorkspaceConnection, type WorkspaceConnectionOptions, type WorkspaceSelection } from './workspaceConnection';
 
 import type {
+    BackendBinaryResponse,
     BackendConnection,
     BackendConnectionStatus,
     BackendMethod,
@@ -1037,7 +1043,15 @@ export class BackendService implements BackendsBridge {
         if (!BACKEND_METHODS.includes(method)) throw new BackendInputError('The request method is not valid');
 
         if (binary !== undefined) {
-            throw new BackendInputError('The attachment upload is not supported');
+            if (
+                typeof binary !== 'object' ||
+                binary === null ||
+                !(binary.bytes instanceof ArrayBuffer) ||
+                typeof binary.mediaType !== 'string' ||
+                binary.bytes.byteLength > MAX_ATTACHMENT_BYTES
+            ) {
+                throw new BackendInputError('The attachment payload is not valid');
+            }
         }
 
         if (body !== undefined && JSON.stringify(body)?.length > MAX_BODY_BYTES) {
@@ -1054,11 +1068,34 @@ export class BackendService implements BackendsBridge {
             method,
             path,
             body,
+            ...(binary !== undefined && { binary }),
         });
 
         this.#observe(connectionId, response);
 
         return response as BackendResponse<T>;
+    }
+
+    async readBinary(request: Omit<BackendRequest, 'body' | 'binary'>): Promise<BackendBinaryResponse> {
+        return this.#concurrent(() => this.#readBinary(request));
+    }
+
+    async #readBinary(request: Omit<BackendRequest, 'body' | 'binary'>): Promise<BackendBinaryResponse> {
+        if (typeof request !== 'object' || request === null) throw new BackendInputError('The request is not valid');
+        const { connectionId, method } = request;
+        const path = checkBackendPath(request.path);
+        if (!BACKEND_METHODS.includes(method)) throw new BackendInputError('The request method is not valid');
+        if (typeof connectionId !== 'string') throw new BackendInputError('The connection is not valid');
+        const resolved = await this.#target(connectionId);
+        if ('failure' in resolved) return resolved.failure as BackendBinaryResponse;
+        const response = await this.#pool.callBinary(resolved.target, {
+            method,
+            path,
+        });
+        if (!response.ok) {
+            this.#observe(connectionId, response);
+        }
+        return response;
     }
 
     // ---- browser sign-in

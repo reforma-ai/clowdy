@@ -131,6 +131,10 @@ export type BackendResponse<T = unknown> =
     | { ok: true; status: number; body: T }
     | { ok: false; status: number; error: string; message?: string };
 
+export type BackendBinaryResponse =
+    | { ok: true; status: number; mediaType: string; bytes: ArrayBuffer }
+    | { ok: false; status: number; error: string; message?: string };
+
 export type BackendWorkspaceStatus = 'idle' | 'connecting' | 'connected' | 'offline' | 'revoked';
 
 export interface BackendWorkspaceBinding {
@@ -165,6 +169,7 @@ export interface BackendsBridge {
     /** Checks the connection again; for the local one, starts the backend when it is not running. */
     retry: (id: string) => Promise<BackendConnection>;
     request: <T = unknown>(request: BackendRequest) => Promise<BackendResponse<T>>;
+    readBinary?: (request: Omit<BackendRequest, 'body' | 'binary'>) => Promise<BackendBinaryResponse>;
     /**
      * Signs in with the browser and saves the credential (`BackendSignInInput`). Resolves with the connection once the person
      * approved in the browser; rejects when it is cancelled, expires (five minutes), or the backend's answer does not match the
@@ -206,6 +211,7 @@ export const BACKEND_CHANNELS = {
     remove: 'desktop:backends-remove',
     retry: 'desktop:backends-retry',
     request: 'desktop:backends-request',
+    readBinary: 'desktop:backends-read-binary',
     signIn: 'desktop:backends-sign-in',
     cancelSignIn: 'desktop:backends-cancel-sign-in',
     signOut: 'desktop:backends-sign-out',

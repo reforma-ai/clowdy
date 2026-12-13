@@ -200,6 +200,13 @@ export function registerBackendsIpc(
 
         return service.request(parseRequest(request));
     });
+    ipcMain.handle(BACKEND_CHANNELS.readBinary, (event, request: unknown) => {
+        assertTrusted(event);
+        if (!service.readBinary) throw new BackendInputError('Binary downloads are unavailable');
+
+        const parsed = parseRequest(request);
+        return service.readBinary({ connectionId: parsed.connectionId, method: parsed.method, path: parsed.path });
+    });
     ipcMain.handle(BACKEND_CHANNELS.signIn, (event, input: unknown) => {
         assertTrusted(event);
 

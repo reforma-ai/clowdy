@@ -1,12 +1,15 @@
-import { MAX_TASK_DEPTH, taskEstimate, taskPriority } from '@clowdy/protocol';
+import { readFileSync, statSync } from 'node:fs';
+import { basename, isAbsolute } from 'node:path';
+import { MAX_ATTACHMENT_BYTES, MAX_TASK_DEPTH, taskEstimate, taskPriority } from '@clowdy/protocol';
 import { z } from 'zod';
 
-import { SPACE_ATTACHMENTS_REFUSAL } from '../domain/taskAttachments';
-import { invalid } from '../errors';
+import { mediaTypeOf, safeFileName } from '../attachments/names';
+import { invalid, notFound } from '../errors';
 import { defineTool, taskRef } from './tool-kit';
 
 import type {
     BackendTask,
+    BackendTaskAttachment,
     BackendTaskBoard,
     BackendTaskClaim,
     BackendTaskComment,
@@ -26,11 +29,10 @@ const statusField = z
     .optional()
     .describe('A status by id, name ("In progress") or category (todo, active, ...)');
 const referencesField = z.array(z.string()).optional().describe(`Files and folders the task points at. ${REFERENCE}`);
-/** Accepted so the refusal is the clear one (`SPACE_ATTACHMENTS_REFUSAL`), not an unknown option. */
 const attachField = z
     .array(z.string())
     .optional()
-    .describe(`Files to upload to the task. ${SPACE_ATTACHMENTS_REFUSAL}`);
+    .describe('Absolute file paths to upload to the task, at most 25 MB each');
 
 /** An ordinary local chat of a linked project (not a routed backend chat), as its task tools need it. */
 export interface LocalTaskChat {
@@ -125,6 +127,53 @@ export function backendTaskTools(client: BackendTaskClient, run: Run, local?: Lo
     async function described(task: BackendTask) {
         const [context, users] = await Promise.all([board(), assignees()]);
         return describe(task, context, users);
+    }
+
+    async function uploadPaths(taskId: string, paths: string[]): Promise<BackendTaskAttachment[]> {
+        const files = paths.map(filePath => {
+            if (!filePath || !isAbsolute(filePath) || filePath.includes('\0'))
+                throw invalid(`Attachment path must be absolute: ${filePath}`);
+            let info: ReturnType<typeof statSync>;
+            try {
+                info = statSync(filePath);
+            } catch {
+                throw notFound('File', filePath);
+            }
+            if (!info.isFile()) throw invalid(`Not a file: ${filePath}`);
+            if (info.size > MAX_ATTACHMENT_BYTES) throw invalid(`File is larger than ${MAX_ATTACHMENT_BYTES} bytes`);
+            const name = safeFileName(basename(filePath));
+            return { name, mediaType: mediaTypeOf(null, name), bytes: readFileSync(filePath) };
+        });
+        const uploaded: BackendTaskAttachment[] = [];
+        for (const file of files) {
+            uploaded.push(await client.uploadAttachment(taskId, file));
+        }
+        return uploaded;
+    }
+
+    async function attachAfterWrite(task: BackendTask, paths: string[], done: 'created' | 'updated') {
+        try {
+            return await uploadPaths(task.id, paths);
+        } catch (error) {
+            throw invalid(
+                `${task.key} was ${done}, but attaching the files failed: ${error instanceof Error ? error.message : String(error)}. task_get shows what it holds; task_attach adds the rest`
+            );
+        }
+    }
+
+    async function attachmentNamed(taskId: string, named: string): Promise<BackendTaskAttachment> {
+        const result = await detail(taskId);
+        const files = result.attachments ?? [];
+        const byId = files.find(file => file.id === named);
+        if (byId) return byId;
+        const byName = files.filter(file => file.name === named);
+        if (byName.length > 1) {
+            throw invalid(
+                `${result.task.key} holds ${byName.length} files named ${named}: name one by its id (${byName.map(file => file.id).join(', ')})`
+            );
+        }
+        if (byName.length === 0) throw notFound('Attachment', named);
+        return byName[0];
     }
 
     return [
@@ -227,6 +276,7 @@ export function backendTaskTools(client: BackendTaskClient, run: Run, local?: Lo
                         children: result.children.map(keyOf),
                         dependents: result.dependents.map(keyOf),
                         comments: result.comments,
+                        attachments: result.attachments ?? [],
                     },
                 };
             },
@@ -256,7 +306,6 @@ export function backendTaskTools(client: BackendTaskClient, run: Run, local?: Lo
                 attach: attachField,
             }),
             async input => {
-                if (input.attach) throw invalid(SPACE_ATTACHMENTS_REFUSAL);
                 const task = await client.request<BackendTask>('POST', '/tasks', {
                     priority: input.priority === 'none' ? null : input.priority,
                     estimate: input.estimate === 'none' ? null : input.estimate,
@@ -269,13 +318,23 @@ export function backendTaskTools(client: BackendTaskClient, run: Run, local?: Lo
                     status: input.status,
                     assigneeUserId: input.assignee === undefined ? undefined : await assigneeId(input.assignee),
                 });
+                const attachments = input.attach?.length
+                    ? await attachAfterWrite(task, input.attach, 'created')
+                    : undefined;
                 let linked: true | { linked: false; reason: string } = true;
                 try {
                     await recordLocal(task.id, local);
                 } catch (error) {
                     linked = { linked: false, reason: error instanceof Error ? error.message : 'failed' };
                 }
-                return { task: await described(task), ...(linked !== true && linked) };
+                const [context, users] = await Promise.all([board(), assignees()]);
+                return {
+                    task: {
+                        ...describe(task, context, users),
+                        ...(attachments && { attachments }),
+                    },
+                    ...(linked !== true && linked),
+                };
             },
             { cli: {} }
         ),
@@ -307,7 +366,6 @@ export function backendTaskTools(client: BackendTaskClient, run: Run, local?: Lo
                     .describe('Fail with a conflict unless the task is at this revision'),
             }),
             async input => {
-                if (input.attach) throw invalid(SPACE_ATTACHMENTS_REFUSAL);
                 if (input.dependsOn && (input.addDependsOn || input.removeDependsOn))
                     throw invalid(
                         'dependsOn is the whole list; do not combine it with addDependsOn or removeDependsOn'
@@ -361,25 +419,36 @@ export function backendTaskTools(client: BackendTaskClient, run: Run, local?: Lo
                           : await assigneeId(input.assignee),
                     expectedRevision,
                 });
-                return { task: await described(task) };
+                const attachments = input.attach?.length
+                    ? await attachAfterWrite(task, input.attach, 'updated')
+                    : undefined;
+                const [context, users] = await Promise.all([board(), assignees()]);
+                return {
+                    task: {
+                        ...describe(task, context, users),
+                        ...(attachments && { attachments }),
+                    },
+                };
             },
             { cli: { positional: ['taskId'] } }
         ),
         defineTool(
             'task_attach',
-            `Uploads files to a task. ${SPACE_ATTACHMENTS_REFUSAL}: the call is refused; mention the files in a comment instead`,
+            'Uploads files to a task by absolute path: screenshots, documents, logs, at most 25 MB each and 50 per task.',
             z.strictObject({ taskId: taskRef, paths: z.array(z.string()).min(1) }),
-            () => {
-                throw invalid(SPACE_ATTACHMENTS_REFUSAL);
-            },
+            async input => ({ attachments: await uploadPaths(input.taskId, input.paths) }),
             { cli: { positional: ['taskId', 'paths'] } }
         ),
         defineTool(
             'task_detach',
-            `Removes a file from a task. ${SPACE_ATTACHMENTS_REFUSAL}: the call is refused`,
+            'Removes a file from a task by its attachment id or exact filename.',
             z.strictObject({ taskId: taskRef, attachment: z.string().min(1) }),
-            () => {
-                throw invalid(SPACE_ATTACHMENTS_REFUSAL);
+            async input => {
+                const target = await attachmentNamed(input.taskId, input.attachment);
+                return client.request<{ attachmentId: string }>(
+                    'DELETE',
+                    `/tasks/${encodeURIComponent(input.taskId)}/attachments/${encodeURIComponent(target.id)}`
+                );
             },
             { cli: { positional: ['taskId', 'attachment'] } }
         ),

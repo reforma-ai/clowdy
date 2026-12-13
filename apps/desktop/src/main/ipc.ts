@@ -180,7 +180,10 @@ export function registerIpc(
     ipcMain.handle(IPC_CHANNELS.taskAttachment, async (event, input: unknown) => {
         assertTrustedSender(event, trustedOrigin);
         if (!input || typeof input !== 'object') throw new Error('Invalid attachment');
-        const { taskId, attachmentId, name, action, daemonId } = input as Record<string, unknown>;
+        const { taskId, attachmentId, name, action, daemonId, connectionId, spaceId } = input as Record<
+            string,
+            unknown
+        >;
         if (
             typeof taskId !== 'string' ||
             typeof attachmentId !== 'string' ||
@@ -192,17 +195,36 @@ export function registerIpc(
             basename(name) !== name ||
             name.includes('\\') ||
             (action !== 'open' && action !== 'download') ||
-            (daemonId !== undefined && !isValidDaemonId(daemonId))
+            (daemonId !== undefined && !isValidDaemonId(daemonId)) ||
+            (connectionId !== undefined && typeof connectionId !== 'string') ||
+            (spaceId !== undefined && typeof spaceId !== 'string')
         )
             throw new Error('Invalid attachment');
-        const daemon = await getDaemon(daemonId);
-        if (!daemon) throw new Error('No daemon is configured');
-        const response = await fetch(new URL(ROUTES.taskAttachment(taskId, attachmentId), daemon.url), {
-            headers: { authorization: `Bearer ${daemon.token}` },
-            redirect: 'error',
-        });
-        if (!response.ok) throw new Error(await response.text());
-        const bytes = await response.arrayBuffer();
+        let bytes: ArrayBuffer;
+        if (
+            typeof connectionId === 'string' &&
+            connectionId &&
+            typeof spaceId === 'string' &&
+            spaceId &&
+            backends?.readBinary
+        ) {
+            const response = await backends.readBinary({
+                connectionId,
+                method: 'GET',
+                path: `/v1/spaces/${encodeURIComponent(spaceId)}/tasks/${encodeURIComponent(taskId)}/attachments/${encodeURIComponent(attachmentId)}`,
+            });
+            if (!response.ok) throw new Error(response.message ?? response.error);
+            bytes = response.bytes;
+        } else {
+            const daemon = await getDaemon(daemonId);
+            if (!daemon) throw new Error('No daemon is configured');
+            const response = await fetch(new URL(ROUTES.taskAttachment(taskId, attachmentId), daemon.url), {
+                headers: { authorization: `Bearer ${daemon.token}` },
+                redirect: 'error',
+            });
+            if (!response.ok) throw new Error(await response.text());
+            bytes = await response.arrayBuffer();
+        }
         if (bytes.byteLength > MAX_ATTACHMENT_BYTES) throw new Error('Attachment is too large');
         if (action === 'download') {
             const chosen = await dialog.showSaveDialog({ defaultPath: name });

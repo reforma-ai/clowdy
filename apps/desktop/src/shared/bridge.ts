@@ -276,6 +276,8 @@ export interface DesktopBridge {
         name: string;
         action: 'open' | 'download';
         daemonId?: string;
+        connectionId?: string;
+        spaceId?: string;
     }) => Promise<void>;
     systemAccess?: {
         status: () => Promise<SystemAccessStatus>;

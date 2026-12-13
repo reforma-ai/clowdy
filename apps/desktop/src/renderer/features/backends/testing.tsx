@@ -2,6 +2,7 @@ import { type Mock, vi } from 'vitest';
 
 import type { BackendMachineView, WorkerBackendState } from '@clowdy/protocol';
 import type {
+    BackendBinaryResponse,
     BackendConnection,
     BackendRequest,
     BackendResponse,
@@ -96,6 +97,7 @@ export interface MockBackends extends BackendsBridge {
     /** Sends a pending sign-in (or null) to every `onSignInChange` listener. */
     sendSignIn: (pending: BackendSignInPending | null) => void;
     request: Mock<(request: BackendRequest) => Promise<BackendResponse<any>>>;
+    readBinary: Mock<(request: Omit<BackendRequest, 'body' | 'binary'>) => Promise<BackendBinaryResponse>>;
     send: (connections: BackendConnection[]) => void;
 }
 
@@ -130,6 +132,7 @@ export function mockBackends(connections: BackendConnection[], routes: Record<st
 
             return typeof answer === 'function' ? answer(request) : answer;
         }),
+        readBinary: vi.fn(async (): Promise<BackendBinaryResponse> => ({ ok: false, status: 404, error: 'not_found' })),
         onChange: vi.fn((listener: (connections: BackendConnection[]) => void) => {
             listeners.add(listener);
 
