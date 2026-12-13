@@ -29,6 +29,6 @@
     "emails_paste": "Or paste this link into your browser:",
     "emails_signin": "Sign in",
     "emails_sent": "Sent by the Clowdy server at",
-    "emails_changed_lead": "The email for your Clowdy account was changed to {email}. This address no longer signs in or recovers the account.",
+    "emails_changed_lead": "The email for your Clowdy account was changed to {email}. You can no longer use your previous email address to sign in or recover your account.",
     "emails_code_preheader": "Your Clowdy verification code is {code}"
 }

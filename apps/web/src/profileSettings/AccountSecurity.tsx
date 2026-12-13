@@ -333,7 +333,7 @@ function Sessions({ session, onSignedOut }: ProfileSettingsProps) {
                                         <ConfirmButton
                                             size="sm"
                                             variant="bordered"
-                                            confirmLabel="Confirm"
+                                            confirmLabel={m.common_confirm()}
                                             aria-label={
                                                 item.current
                                                     ? m.web_revoke_this_browser()

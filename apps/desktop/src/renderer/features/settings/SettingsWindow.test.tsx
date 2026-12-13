@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
 import { setLocale } from '@clowdy/i18n';
+import * as m from '@clowdy/i18n/messages';
 import { commitMessageAgent } from '@clowdy/protocol';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
@@ -427,11 +428,10 @@ describe('Settings', () => {
 
 it('switches the open settings navigation live without remounting', async () => {
     await draw();
-    expect(container.textContent).toContain('Appearance');
-    await act(async () => setLocale('es'));
-    expect(container.querySelector('[aria-label="Páginas de ajustes"]')).not.toBeNull();
-    expect(container.textContent).toContain('Apariencia');
-    await act(async () => setLocale('ru'));
-    expect(container.querySelector('[aria-label="Страницы настроек"]')).not.toBeNull();
-    expect(container.textContent).toContain('Внешний вид');
+    expect(container.textContent).toContain(m.desktop_appearance({}, { locale: 'en' }));
+    for (const locale of ['es', 'ru'] as const) {
+        await act(async () => setLocale(locale));
+        expect(named(container, '[role="listbox"]', m.desktop_settings_pages({}, { locale }))).not.toBeNull();
+        expect(container.textContent).toContain(m.desktop_appearance({}, { locale }));
+    }
 });

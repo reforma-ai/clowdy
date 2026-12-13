@@ -350,7 +350,11 @@ function PreferenceCard({
                                 onChange={enabled => change('delegation', { ...delegation, clowdyWorkflows: enabled })}
                             />
                         </SettingsLayout.Row>
-                        <SettingsLayout.Row title={m.desktop_settings_copy_reduce_usage_at()} controlWidth>
+                        <SettingsLayout.Row
+                            title={m.desktop_settings_copy_reduce_usage_at()}
+                            description={m.desktop_settings_copy_choose_models_less_often_as_their_provider_quota_fills_up()}
+                            controlWidth
+                        >
                             <Input
                                 type="number"
                                 size="sm"
@@ -369,7 +373,11 @@ function PreferenceCard({
                                 }}
                             />
                         </SettingsLayout.Row>
-                        <SettingsLayout.Row title={m.desktop_settings_copy_stop_usage_at()} controlWidth>
+                        <SettingsLayout.Row
+                            title={m.desktop_settings_copy_stop_usage_at()}
+                            description={m.desktop_settings_copy_do_not_choose_a_model_whose_provider_quota_reaches_this_level()}
+                            controlWidth
+                        >
                             <Input
                                 type="number"
                                 size="sm"

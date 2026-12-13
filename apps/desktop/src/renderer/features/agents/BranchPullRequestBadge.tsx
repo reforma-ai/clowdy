@@ -27,7 +27,7 @@ export function BranchPullRequestBadge({
     if (!visible) return null;
     if (pullRequests.length === 0)
         return crossWorktree ? (
-            <Tooltip content="Thread works in a different worktree">
+            <Tooltip content={m.desktop_conversation_thread_works_in_a_different_worktree()}>
                 <span
                     className={className}
                     data-hover-only={hoverOnly || undefined}
@@ -57,7 +57,9 @@ export function BranchPullRequestBadge({
             : detail;
     const prLabel = `${summary}${fact?.stale ? ' (last known)' : ''}`;
     const target = pullRequests.find(pr => pr.state === 'open') ?? first;
-    const label = crossWorktree ? `Thread works in a different worktree\n${prLabel}` : prLabel;
+    const label = crossWorktree
+        ? `${m.desktop_conversation_thread_works_in_a_different_worktree()}\n${prLabel}`
+        : prLabel;
     const accessibleLabel = pullRequests.length > 1 ? `${label}, open pull request #${target.number}` : label;
     const tooltip = crossWorktree ? (
         <>

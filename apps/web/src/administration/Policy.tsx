@@ -303,7 +303,11 @@ export function Policy({
                                     onChange={value => change('delegation', { ...delegation, clowdyWorkflows: value })}
                                 />
                             </SettingsLayout.Row>
-                            <SettingsLayout.Row title={m.web_reduce_usage_at()} controlWidth="14rem">
+                            <SettingsLayout.Row
+                                title={m.web_reduce_usage_at()}
+                                description={m.desktop_settings_copy_choose_models_less_often_as_their_provider_quota_fills_up()}
+                                controlWidth="14rem"
+                            >
                                 <Input
                                     type="number"
                                     suffix="%"
@@ -314,7 +318,11 @@ export function Policy({
                                     onChange={value => change('delegation', { ...delegation, reduceUsageAt: value })}
                                 />
                             </SettingsLayout.Row>
-                            <SettingsLayout.Row title={m.web_stop_usage_at()} controlWidth="14rem">
+                            <SettingsLayout.Row
+                                title={m.web_stop_usage_at()}
+                                description={m.desktop_settings_copy_do_not_choose_a_model_whose_provider_quota_reaches_this_level()}
+                                controlWidth="14rem"
+                            >
                                 <Input
                                     type="number"
                                     suffix="%"

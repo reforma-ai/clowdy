@@ -240,6 +240,7 @@
     "web_restore_space": "Restore Space",
     "web_bring_it_back_to_clowdy_with_its_history_and_access": "Bring it back to Clowdy with its history and access",
     "web_archive_space": "Archive Space",
+    "web_confirm_archive_space": "Confirm archive",
     "web_hide_it_in_clowdy_and_stop_new_work_history_and_access_stay_and_an_administrator_can_restore_it": "Hide it in Clowdy and stop new work. History and access stay, and an administrator can restore it.",
     "web_space_id": "Space ID",
     "web_for_the_server_command_line_and_support": "For the server command line and support",
