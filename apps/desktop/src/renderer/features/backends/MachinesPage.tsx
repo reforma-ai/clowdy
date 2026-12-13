@@ -214,8 +214,20 @@ export const MachinesPage = observer(function MachinesPage() {
         }
     };
 
-    const confirmTurnOffRemoteControl = () => {
+    const confirmTurnOffRemoteControl = async () => {
         if (!cloud || !cloudMachine) return;
+        if (controllers.length === 0) {
+            if (openingPairing) return;
+            setOpeningPairing(true);
+            try {
+                await disableRemoteControl(backends, cloud, cloudMachine);
+            } catch (error) {
+                toast.error({ message: reasonOf(error) });
+            } finally {
+                setOpeningPairing(false);
+            }
+            return;
+        }
         openConfirmModal({
             title: `Turn off remote connections to ${computerPhrase}?`,
             message: `Connected devices will lose remote access to ${computerPhrase} immediately`,
@@ -234,7 +246,7 @@ export const MachinesPage = observer(function MachinesPage() {
 
     const onToggleRemoteControl = async (next: boolean) => {
         if (!next) {
-            confirmTurnOffRemoteControl();
+            void confirmTurnOffRemoteControl();
             return;
         }
         if (!cloud || !isConnected(cloud)) {

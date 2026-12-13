@@ -300,8 +300,12 @@ describe('Machines page', () => {
         await press(buttonNamed(document.body, 'Done'));
         await settle();
 
+        await press(remoteSwitch());
+        const confirmBeforeRevoke = confirm.mock.calls[0]?.[0] as OpenConfirmModalOptions;
+        expect(confirmBeforeRevoke.title).toBe('Turn off remote connections to this Mac?');
+
         await press(buttonNamed(container, 'Revoke access'));
-        const revokeModal = confirm.mock.calls[0]?.[0] as OpenConfirmModalOptions;
+        const revokeModal = confirm.mock.calls[1]?.[0] as OpenConfirmModalOptions;
         expect(revokeModal.title).toBe('Remove Travel MacBook?');
         await act(async () => revokeModal.onConfirm?.());
         await settle();
@@ -313,10 +317,8 @@ describe('Machines page', () => {
         expect(document.body.querySelector('[data-controller-code]')?.textContent).toBe('W9KP-4M2N');
 
         await press(remoteSwitch());
-        const turnOffModal = confirm.mock.calls[1]?.[0] as OpenConfirmModalOptions;
-        expect(turnOffModal.title).toBe('Turn off remote connections to this Mac?');
-        await act(async () => turnOffModal.onConfirm?.());
         await settle();
+        expect(confirm).toHaveBeenCalledTimes(2);
         expect(bridge.leave).toHaveBeenCalledWith('cloud');
         expect(remoteSwitch().checked).toBe(false);
     });
