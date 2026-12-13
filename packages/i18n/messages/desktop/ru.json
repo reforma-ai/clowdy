@@ -2310,7 +2310,7 @@
     "desktop_workspace_pull_origin_text": "Pull origin",
     "desktop_workspace_push_origin_text": "Push origin",
     "desktop_workspace_never_fetched_text": "Ещё не получено",
-    "desktop_workspace_last_fetched_just_now_text": "Получено только что",
+    "desktop_workspace_last_fetched_just_now_text": "Fetch только что",
     "desktop_workspace_no_origin_text": "Нет origin",
     "desktop_workspace_head_is_detached_text": "HEAD отделён",
     "desktop_workspace_no_commits_yet_text": "Пока нет коммитов",
@@ -2518,7 +2518,7 @@
             }
         }
     ],
-    "desktop_settings_git_fetched_time": "Последнее получение данных {when}",
+    "desktop_settings_git_fetched_time": "Fetch {when}",
     "desktop_settings_chat_delete_consequences": "Это действие нельзя отменить. Задачи останутся в Space.",
     "desktop_settings_chat_delete_threads": [
         {
