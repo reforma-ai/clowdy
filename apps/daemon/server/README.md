@@ -6,31 +6,9 @@ Everything here installs for one account, without root. The package is a tarball
 
 ## Install
 
-The easiest way is from Clowdy:
+See the [installation guide](../../../INSTALL.md#linux) for installing from the Clowdy desktop app over SSH, downloading a Linux release directly on the host, or running `./clowdy server install me@build-host` from a repository checkout.
 
-1. Open **Settings → Machines → Add machine**.
-2. Choose **SSH** and enter your Linux host and login.
-3. Connect and follow the setup prompts.
-
-Use an SSH key that works without a password prompt. Verify the host fingerprint before trusting it. See [host requirements](#what-the-host-needs).
-
-### From the command line
-
-From a checkout of Clowdy, run:
-
-```sh
-./clowdy server install me@build-host
-```
-
-The command builds and installs the matching package. For a custom SSH port or key, use `--port` or `--identity`. The host key must already be trusted in your `known_hosts`.
-
-### Manual installation
-
-Build a matching Linux package with `./clowdy server build linux-x64` (or `linux-arm64`), copy it to the host, unpack it and run its `install.sh`. The installer starts the service for your user without root. To check it, run `~/.local/bin/clowdy-server status`.
-
-To build a package yourself, use `./clowdy server build [linux-x64|linux-arm64]`; the packages appear in `apps/daemon/dist/server`. Use `--tarball <file> --version <v>` with the install command to install a previously built package.
-
-SSH installation and the desktop SSH tunnel remain available without opening a daemon port to the network.
+Once unpacked manually or built with `./clowdy server build [linux-x64|linux-arm64]` (written to `apps/daemon/dist/server`), `install.sh` installs and starts `clowdy-daemon.service` for your user without root. Verify it with `~/.local/bin/clowdy-server status`. Use an SSH key that works without a password prompt and verify the host fingerprint before trusting it. See [host requirements](#what-the-host-needs).
 
 ## What the host needs
 
