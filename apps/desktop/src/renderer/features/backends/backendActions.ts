@@ -5,6 +5,7 @@ import { isConnected, membershipOn } from './backendsView';
 
 import type {
     BackendControllerPairing,
+    BackendMachinePlatform,
     BackendMachineView,
     BackendPairing,
     BackendSpace,
@@ -383,4 +384,22 @@ export async function revokeControllerDevice(
         `/v1/machines/${encodeURIComponent(machineId)}/controllers/${encodeURIComponent(controllerId)}`
     );
     await store.refreshDirectory(connection);
+}
+
+/** Redeems a XXXX-XXXX pairing code from another computer so this device can control it. */
+export async function redeemControllerPairing(
+    store: Backends,
+    connection: BackendConnection,
+    input: { code: string; name: string; platform: BackendMachinePlatform }
+): Promise<BackendMachineView> {
+    assertCurrentConnection(store, connection);
+    const result = await store.request<{ machine: BackendMachineView }>(
+        connection.id,
+        'POST',
+        '/v1/controller-pairings/redeem',
+        input
+    );
+    await store.refreshDirectory(connection);
+    assertCurrentConnection(store, connection);
+    return result.machine;
 }

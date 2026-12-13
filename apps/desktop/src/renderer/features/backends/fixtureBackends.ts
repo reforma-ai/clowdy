@@ -415,6 +415,13 @@ export function fixtureBackends(): BackendsBridge {
             if (target) target.controllerRequired = true;
             return answer({ code: 'GAW6-U78F', expiresAt: NOW + 10 * 60_000 });
         }
+        if (method === 'POST' && path === '/v1/controller-pairings/redeem') {
+            const target = MACHINES.find(m => m.id !== 'machine_macbook') ?? MACHINES[0];
+            if (target) {
+                target.workspace = { access: 'owner', grants: [] };
+                return answer({ machine: target });
+            }
+        }
         const revokeControllerMatch = /^\/v1\/machines\/([^/]+)\/controllers\/([^/]+)$/.exec(path);
         if (method === 'DELETE' && revokeControllerMatch) {
             const target = MACHINES.find(m => m.id === decodeURIComponent(revokeControllerMatch[1]!));

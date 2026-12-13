@@ -67,6 +67,21 @@ async function draw(
     bridge = mockBackends(connections, {
         'GET /v1/machines': () => ok(currentMachines),
         'GET /v1/teams': ok([]),
+        'POST /v1/controller-pairings/redeem': req => {
+            const body = req.body as { code?: string };
+            if (body?.code === 'BAD1-CODE')
+                return { ok: false, status: 401, error: 'unauthorized', message: 'The pairing code is not valid' };
+            const redeemed: BackendMachineView = {
+                ...OTHER,
+                online: true,
+                controllerRequired: true,
+                workspace: { access: 'owner', grants: [] },
+            };
+            currentMachines = currentMachines.some(item => item.id === redeemed.id)
+                ? currentMachines.map(item => (item.id === redeemed.id ? redeemed : item))
+                : [...currentMachines, redeemed];
+            return ok({ machine: redeemed });
+        },
         'POST /v1/pairings': ok({ code: 'K7QX-92MD', expiresAt: Date.now() + 10 * 60_000 }),
         'POST /v1/machines/machine_me/controller-pairings': () => {
             pairingCounter += 1;
@@ -191,8 +206,9 @@ describe('Machines page', () => {
         expect(text(container)).toContain('Remote access');
         expect(text(container)).not.toContain('Devices that can control this Mac');
         expect(buttonNamed(container, 'Get a pairing code')).toBeUndefined();
-        expect(text(container)).not.toContain('Local only');
-        expect(text(container)).not.toContain('Studio Mac');
+        const thisMacCard = container.querySelector('section[aria-label="Studio Mac"]');
+        expect(text(thisMacCard)).not.toContain('Local only');
+        expect(text(thisMacCard)).not.toContain('Studio Mac');
     });
 
     it('guides through Clowdy Cloud sign-in straight to pairing code generation when signed out', async () => {
@@ -291,5 +307,62 @@ describe('Machines page', () => {
         await settle();
         expect(bridge.leave).toHaveBeenCalledWith('cloud');
         expect(remoteSwitch().checked).toBe(false);
+    });
+
+    it('connects to another machine using a pairing code after cloud sign-in and displays errors inline', async () => {
+        await draw([LOCAL, CLOUD_OUT], [MINE]);
+
+        bridge.signIn.mockImplementation(async () => {
+            bridge.send([LOCAL, CLOUD_IN]);
+            return CLOUD_IN;
+        });
+
+        expect(text(container)).toContain('No other machines connected');
+        await press(buttonNamed(container, 'Connect to a machine'));
+        await settle();
+        expect(text(document.body)).toContain('Sign in to Clowdy Cloud');
+
+        await press(buttonNamed(document.body, 'Sign in with browser'));
+        await settle();
+        expect(text(document.body)).toContain('Connect to another machine');
+
+        const input = document.body.querySelector<HTMLInputElement>('input[aria-label="Pairing code"]')!;
+        const { type } = await import('../remote/testing');
+        await type(input, 'BAD1-CODE');
+        await press(buttonNamed(document.body, 'Connect'));
+        await settle();
+        expect(document.body.querySelector('[role="alert"]')?.textContent).toContain('The pairing code is not valid');
+
+        await type(input, 'ABCD-2345');
+        await press(buttonNamed(document.body, 'Connect'));
+        await settle();
+        expect(toasts.success).toHaveBeenCalledWith({ message: 'Connected to Build box' });
+        const remoteRow = container.querySelector('li[aria-label="Build box"]');
+        expect(text(remoteRow)).toContain('Build box');
+        expect(text(remoteRow)).toContain('Online');
+        expect(text(remoteRow)).toContain('Linux');
+    });
+
+    it('opens the pairing code modal directly when signed in and flags locked remote machines', async () => {
+        const locked = machine({
+            id: 'machine_locked',
+            name: 'Office Mac',
+            controllerRequired: true,
+            workspace: { access: 'none', grants: [] },
+        });
+        await draw(
+            [LOCAL, CLOUD_IN],
+            [MINE, locked],
+            [
+                { backendId: 'backend_local', url: 'u', machineId: 'machine_me', pinnedCa: false },
+                { backendId: 'backend_cloud', url: CLOUD_IN.url, machineId: 'machine_me', pinnedCa: false },
+            ]
+        );
+
+        const remoteRow = container.querySelector('li[aria-label="Office Mac"]')!;
+        expect(text(remoteRow)).toContain('Pairing code required');
+        await press(buttonNamed(remoteRow, 'Enter code'));
+        await settle();
+        expect(text(document.body)).toContain('Connect to another machine');
     });
 });

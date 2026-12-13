@@ -11,6 +11,9 @@ import { observer } from 'mobx-react-lite';
 import { useEffect, useId, useState } from 'react';
 
 import { CLOUD_BACKEND_CONNECTION_ID } from '../../../shared/backends';
+import { enrolledDaemonId } from '../../../shared/daemons';
+import { openAddProject } from '../../shell/projectDialogs';
+import { useOptionalRootStore } from '../../stores';
 import { reasonOf } from '../remote/remoteActions';
 import { thisComputerInSentence, thisComputerName } from '../remote/remoteView';
 import { formatAgo } from '../tasks/taskView';
@@ -22,23 +25,17 @@ import {
     revokeControllerDevice,
 } from './backendActions';
 import { backends } from './backendsStore';
-import { isConnected, isThisComputer, platformLabel } from './backendsView';
-import { openRemoteControlDialog } from './RemoteControlDialogs';
+import { isConnected, isThisComputer, localPlatform, machineDescription, platformLabel } from './backendsView';
+import { openConnectMachineDialog, openRemoteControlDialog } from './RemoteControlDialogs';
 import { RowTitle } from './RowTitle';
 
-import type { BackendMachineController, BackendMachinePlatform, BackendMachineView } from '@clowdy/protocol';
+import type { BackendMachineController, BackendMachineView } from '@clowdy/protocol';
 import type { BackendConnection } from '../../../shared/backends';
 import type { ComputerInfo } from '../../../shared/bridge';
 
 const DESCRIPTION = 'Control this computer remotely and manage your machines';
 const PLATFORM_ICONS = { darwin: Apple, linux: OsLinux, windows: OsWindows };
 const POLL_MS = 10_000;
-
-function localPlatform(platform: string | undefined = globalThis.window?.desktop?.platform): BackendMachinePlatform {
-    if (platform === 'win32') return 'windows';
-    if (platform === 'linux') return 'linux';
-    return 'darwin';
-}
 
 function findMachineOn(connection: BackendConnection | undefined): BackendMachineView | undefined {
     if (!connection || !isConnected(connection)) return undefined;
@@ -92,6 +89,7 @@ function machineSubtitle(
  * and lists every approved device that can control it.
  */
 export const MachinesPage = observer(function MachinesPage() {
+    const root = useOptionalRootStore();
     const switchLabelId = useId();
     const [openingPairing, setOpeningPairing] = useState(false);
     const [refreshing, setRefreshing] = useState(false);
@@ -141,6 +139,38 @@ export const MachinesPage = observer(function MachinesPage() {
     const subtitle = machineSubtitle(osSummary, computerInfo, modelDetail);
     const remoteControlOn = Boolean(cloud && isConnected(cloud) && cloudMachine?.controllerRequired);
     const controllers = cloudMachine?.controllers ?? [];
+    const remoteConnections = [
+        ...(cloud && isConnected(cloud) ? [cloud] : []),
+        ...backends.connected.filter(c => c.kind !== 'local' && c.id !== CLOUD_BACKEND_CONNECTION_ID),
+    ];
+    const remoteMachines: Array<{ connection: BackendConnection; machine: BackendMachineView; teamName?: string }> = [];
+    const seenMachineIds = new Set<string>();
+    for (const connection of remoteConnections) {
+        const directory = backends.directories.get(connection.id);
+        for (const item of directory?.machines ?? []) {
+            if (isThisComputer(item, connection.backendId, backends.worker.memberships)) continue;
+            if (seenMachineIds.has(item.id)) continue;
+            seenMachineIds.add(item.id);
+            const teamName = item.teamId ? directory?.teams.find(t => t.id === item.teamId)?.name : undefined;
+            remoteMachines.push({ connection, machine: item, teamName });
+        }
+    }
+    const connectOtherMachine = () => {
+        openConnectMachineDialog({
+            store: backends,
+            onConnected: (targetMachine, connection) => {
+                if (targetMachine.online && root?.openEnrolledDaemon) {
+                    void root
+                        .openEnrolledDaemon({
+                            connectionId: connection.id,
+                            machineId: targetMachine.id,
+                            ...(connection.backendId && { backendId: connection.backendId }),
+                        })
+                        .catch(() => undefined);
+                }
+            },
+        });
+    };
 
     const openPairingCode = async () => {
         if (!cloud || !cloudMachine || openingPairing) return;
@@ -326,6 +356,101 @@ export const MachinesPage = observer(function MachinesPage() {
                     )}
                 </SettingsLayout.Card>
             </SettingsLayout.Section>
+            {backends.bridge && cloud && (
+                <SettingsLayout.Section
+                    title="Other machines"
+                    description="Connect to another computer using its pairing code"
+                    action={
+                        remoteMachines.length > 0 ? (
+                            <Button variant="bordered" color="secondary" size="sm" onPress={connectOtherMachine}>
+                                Connect to a machine
+                            </Button>
+                        ) : undefined
+                    }
+                >
+                    {remoteMachines.length === 0 ? (
+                        <SettingsLayout.Card>
+                            <SettingsLayout.Row
+                                title="No other machines connected"
+                                description={
+                                    isConnected(cloud)
+                                        ? 'Enter a pairing code from another computer to control it remotely'
+                                        : 'Sign in to Clowdy Cloud and enter a pairing code from another computer'
+                                }
+                            >
+                                <Button variant="filled" color="contrast" size="sm" onPress={connectOtherMachine}>
+                                    Connect to a machine
+                                </Button>
+                            </SettingsLayout.Row>
+                        </SettingsLayout.Card>
+                    ) : (
+                        <SettingsLayout.Card as="ul" divided>
+                            {remoteMachines.map(({ connection, machine: item, teamName }) => {
+                                const ItemIcon = PLATFORM_ICONS[item.platform];
+                                const access = item.workspace?.access;
+                                const canControl = access === 'owner' || access === 'granted';
+                                const needsCode = Boolean(item.controllerRequired && !canControl);
+                                const details = [
+                                    machineDescription(item, backends.now),
+                                    teamName,
+                                    needsCode ? 'Pairing code required' : undefined,
+                                ]
+                                    .filter(Boolean)
+                                    .join(', ');
+
+                                return (
+                                    <SettingsLayout.Row
+                                        key={`${connection.id}:${item.id}`}
+                                        as="li"
+                                        aria-label={item.name}
+                                        title={
+                                            <RowTitle
+                                                icon={<ItemIcon size={14} aria-hidden />}
+                                                name={item.name}
+                                                chips={[
+                                                    {
+                                                        label: item.online ? 'Online' : 'Offline',
+                                                        tone: item.online ? 'success' : 'neutral',
+                                                    },
+                                                ]}
+                                            />
+                                        }
+                                        description={details}
+                                    >
+                                        {needsCode ? (
+                                            <Button
+                                                variant="bordered"
+                                                color="secondary"
+                                                size="sm"
+                                                onPress={connectOtherMachine}
+                                            >
+                                                Enter code
+                                            </Button>
+                                        ) : (
+                                            root &&
+                                            item.online &&
+                                            canControl && (
+                                                <Button
+                                                    variant="bordered"
+                                                    color="secondary"
+                                                    size="sm"
+                                                    onPress={() =>
+                                                        openAddProject(root, {
+                                                            daemonId: enrolledDaemonId(connection.id, item.id),
+                                                        })
+                                                    }
+                                                >
+                                                    Add space
+                                                </Button>
+                                            )
+                                        )}
+                                    </SettingsLayout.Row>
+                                );
+                            })}
+                        </SettingsLayout.Card>
+                    )}
+                </SettingsLayout.Section>
+            )}
         </SettingsLayout.Page>
     );
 });

@@ -28,7 +28,7 @@ import type { RootStore } from '../stores';
  * it when it is made. A space with nothing but clones is made when the first of them ends, so the daemon does not make it a folder of its own meanwhile. A clone that ends after the form was
  * closed does the same, so closing the form never loses it.
  */
-export function AddProjectForm({ root }: { root: RootStore }) {
+export function AddProjectForm({ root, initialDaemonId }: { root: RootStore; initialDaemonId?: string }) {
     const { modal } = useModalContext();
     const foldersId = useId();
     const active = useRef(true);
@@ -42,10 +42,14 @@ export function AddProjectForm({ root }: { root: RootStore }) {
     const [error, setError] = useState('');
     const [isPending, setIsPending] = useState(false);
     const machines = root.availableCreateMachines?.() ?? [];
-    const [selectedDaemonId, setSelectedDaemonId] = useState<string>(LOCAL_DAEMON_ID);
+    const initialMachine =
+        initialDaemonId && machines.some(machine => machine.daemonId === initialDaemonId)
+            ? initialDaemonId
+            : LOCAL_DAEMON_ID;
+    const [selectedDaemonId, setSelectedDaemonId] = useState<string>(initialMachine);
     const [targetTransport, setTargetTransport] = useState<Transport>(root.transport);
-    const [loadingMachine, setLoadingMachine] = useState(false);
-    const selectedDaemonRef = useRef(LOCAL_DAEMON_ID);
+    const [loadingMachine, setLoadingMachine] = useState(initialMachine !== LOCAL_DAEMON_ID);
+    const selectedDaemonRef = useRef(initialMachine);
     // What a clone that ends later does needs the name as it is by then, and the space this form has made: both are kept outside the render.
     const space = useRef<{ project?: Project; tail: Promise<unknown> }>({ tail: Promise.resolve() });
     const latestName = useRef('');
@@ -170,6 +174,33 @@ export function AddProjectForm({ root }: { root: RootStore }) {
             if (selectedDaemonRef.current === nextId) setLoadingMachine(false);
         }
     };
+
+    useEffect(() => {
+        if (initialMachine === LOCAL_DAEMON_ID) return;
+        const chosen = machines.find(m => m.daemonId === initialMachine);
+        if (!chosen || chosen.isLocal || !chosen.connectionId || !chosen.machineId) return;
+        void root
+            .openEnrolledDaemon({
+                connectionId: chosen.connectionId,
+                machineId: chosen.machineId,
+                backendId: chosen.backendId,
+            })
+            .then(peer => {
+                if (active.current && selectedDaemonRef.current === initialMachine) {
+                    setTargetTransport(peer.gatedTransport);
+                }
+            })
+            .catch(err => {
+                if (active.current && selectedDaemonRef.current === initialMachine) {
+                    setError(err instanceof Error ? err.message : 'Remote machine unavailable');
+                }
+            })
+            .finally(() => {
+                if (active.current && selectedDaemonRef.current === initialMachine) {
+                    setLoadingMachine(false);
+                }
+            });
+    }, []);
 
     return (
         <form className={styles.form} onSubmit={event => void submit(event)}>
