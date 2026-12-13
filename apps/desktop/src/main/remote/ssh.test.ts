@@ -165,11 +165,19 @@ describe('the arguments of every ssh run', () => {
         expect(args[args.indexOf('-i') + 1]).toBe('/keys/%%d/%%h');
     });
 
-    test('enables Clowdy-managed ControlMaster multiplexing per target when controlDir is set and isolates identity files', () => {
-        const dir = sshControlDir(temp(), 501, 'darwin');
+    test.skipIf(process.platform === 'win32')('creates the SSH control directory for the current user', () => {
+        const root = temp();
+        const uid = process.getuid!();
+        expect(sshControlDir(root, uid)).toBe(path.posix.join(root, `clowdy-ssh-${uid}`));
+    });
 
-        expect(dir).toMatch(/clowdy-ssh-501$/);
-        const paths = sshPaths('/Users/me/Library/Application Support/Clowdy/remote/known_hosts', 'darwin', dir);
+    test('keeps SSH control sockets disabled on Windows', () => {
+        expect(sshControlDir('/tmp', 501, 'win32')).toBeUndefined();
+        expect(sshPaths('C:\\a\\known_hosts', 'win32', '/tmp/ignored').controlDir).toBeUndefined();
+    });
+
+    test('enables Clowdy-managed ControlMaster multiplexing per target when controlDir is set and isolates identity files', () => {
+        const paths = { ...PATHS, controlDir: '/tmp/clowdy-ssh-501' };
         const socket = sshControlSocket(TARGET, paths);
         const otherKey = sshControlSocket({ ...TARGET, identityFile: '/Users/me/.ssh/other' }, paths);
 
@@ -179,7 +187,6 @@ describe('the arguments of every ssh run', () => {
         expect(text).toContain('-o\nControlMaster=auto');
         expect(text).toContain(`-o\nControlPath="${socket}"`);
         expect(text).toContain('-o\nControlPersist=600');
-        expect(sshPaths('C:\\a\\known_hosts', 'win32', '/tmp/ignored').controlDir).toBeUndefined();
     });
 
     test('closeControlMaster and cancelControlForwards send the expected -O mux commands when controlDir is enabled', async () => {
@@ -193,8 +200,7 @@ describe('the arguments of every ssh run', () => {
                 throw new Error('unexpected start');
             },
         };
-        const dir = sshControlDir(temp(), 501, 'darwin');
-        const paths = sshPaths('/Users/me/known_hosts', 'darwin', dir);
+        const paths = { ...PATHS, controlDir: '/tmp/clowdy-ssh-501' };
 
         await cancelControlForwards(runner, TARGET, paths, 51000, 4310, { remotePort: 45123, localPort: 6200 });
         await closeControlMaster(runner, TARGET, paths);

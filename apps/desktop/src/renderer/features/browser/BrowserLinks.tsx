@@ -1,4 +1,5 @@
 import { toast } from '@clowdy/components/Toast';
+import * as m from '@clowdy/i18n/messages';
 import { compareStructural, reaction } from 'mobx';
 import { useEffect } from 'react';
 
@@ -54,7 +55,9 @@ export function BrowserLinks() {
             const projectId = root.selectedProjectId;
             if (!projectId) return;
             root.ui.forProject(projectId).openSidePanelTab('browser');
-            void browser.command({ type: 'new', url }).catch(() => toast.error({ message: 'Couldn’t open the link' }));
+            void browser
+                .command({ type: 'new', url })
+                .catch(() => toast.error({ message: m.desktop_conversation_couldn_t_open_the_link() }));
         });
         const offPageShortcut = browser.onPageShortcut?.(request => {
             const available = () =>

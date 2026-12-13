@@ -4,6 +4,7 @@
 import { createHash } from 'node:crypto';
 import { createRequire } from 'node:module';
 import path, { resolve } from 'node:path';
+import localesPlugin from '@react-aria/optimize-locales-plugin';
 import react from '@vitejs/plugin-react';
 import observingComponentsPlugin from 'babel-plugin-observing-components';
 import UnoCSS from 'unocss/vite';
@@ -58,6 +59,7 @@ export default defineConfig({
     },
     plugins: [
         pinCssLayerOrderPlugin(),
+        { ...localesPlugin.vite({ locales: ['en-US', 'es-ES', 'ru-RU'] }), enforce: 'pre' },
         babel({
             include: /\.(ts|tsx)$/,
             babelConfig: {

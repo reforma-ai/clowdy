@@ -1,3 +1,4 @@
+import * as m from '@clowdy/i18n/messages';
 import { docSourcesOf, isDocumentPath, isMarkdownFile } from '@clowdy/protocol';
 
 import type { FileManager } from '@clowdy/file-manager';
@@ -44,9 +45,21 @@ export function docsScopeOf(manager: FileManager): ExplorerScope {
                 );
 
                 // A folder with no source still takes its first document: it is made in `.clowdy/docs`, which is drawn once it holds one.
-                return found.length > 0 ? found : [{ id: 'documents', label: 'Documents', root: DOCS_ROOT }];
+                return found.length > 0
+                    ? found
+                    : [
+                          {
+                              id: 'documents',
+                              get label() {
+                                  return m.desktop_conversation_documents();
+                              },
+                              root: DOCS_ROOT,
+                          },
+                      ];
             },
-            label: 'Documents',
+            get label() {
+                return m.desktop_conversation_documents();
+            },
             fileName: name => (isMarkdownFile(name) ? name : `${name}.md`),
         };
         scopes.set(manager, scope);

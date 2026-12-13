@@ -2,6 +2,7 @@ import { Breadcrumb } from '@clowdy/components/Breadcrumb';
 import { Chip } from '@clowdy/components/Chip';
 import { ContentColumn } from '@clowdy/components/ContentColumn';
 import { Input } from '@clowdy/components/Input';
+import * as m from '@clowdy/i18n/messages';
 import { useEffect, useRef, useState } from 'react';
 
 import { useRunLabel } from '../../shared';
@@ -64,7 +65,7 @@ export function ConversationHeader({ chat, subagent }: ConversationHeaderProps) 
             <ContentColumn className={styles.header}>
                 <div className={styles.line}>
                     <div ref={pathRef} className={styles.path}>
-                        <Breadcrumb variant="heading-5" aria-label="Conversation path">
+                        <Breadcrumb variant="heading-5" aria-label={m.desktop_conversation_conversation_path()}>
                             {foldedPath(parts, isOpenedOut).map((item, index, items) => {
                                 if ('fold' in item)
                                     return (
@@ -151,7 +152,7 @@ function TitleField({ chat, onDone }: { chat: Chat; onDone: () => void }) {
         <Input
             type="text"
             variant="inline"
-            aria-label="Chat title"
+            aria-label={m.desktop_conversation_chat_title()}
             className={styles.titleField}
             autoFocus
             autoSelect

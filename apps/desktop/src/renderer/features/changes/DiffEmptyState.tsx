@@ -1,5 +1,6 @@
 import { Button } from '@clowdy/components/Button';
 import { PanelEmptyState } from '@clowdy/components/Panel';
+import * as localizedMessages from '@clowdy/i18n/messages';
 
 import { CARD_TEXT } from './cardView';
 
@@ -16,7 +17,7 @@ export function DiffEmptyState(props: Props) {
             description={props.error}
             action={
                 <Button variant="filling" color="secondary" size="sm" onPress={props.onRetry}>
-                    Try again
+                    {localizedMessages.desktop_try_again()}
                 </Button>
             }
         />

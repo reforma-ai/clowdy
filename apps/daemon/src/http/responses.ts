@@ -1,6 +1,6 @@
 import { HTTP_STATUS } from '../errors';
 
-import type { CommandResult, ErrorCode } from '@clowdy/protocol';
+import type { CommandResult, ErrorCode, MessageDescriptor } from '@clowdy/protocol';
 
 export function json(body: unknown, status = 200): Response {
     return Response.json(body, { status });
@@ -12,12 +12,18 @@ export function failure(
     message: string,
     details?: unknown,
     requestId?: string,
-    status: number = HTTP_STATUS[code]
+    status: number = HTTP_STATUS[code],
+    messageDescriptor?: MessageDescriptor
 ): Response {
     const body = {
         ok: false,
         ...(requestId !== undefined && { requestId }),
-        error: { code, message, ...(details !== undefined && { details }) },
+        error: {
+            code,
+            message,
+            ...(messageDescriptor && { messageDescriptor }),
+            ...(details !== undefined && { details }),
+        },
     };
 
     return json(body, status);

@@ -1,5 +1,6 @@
 import { Menu, MenuItem, MenuTrigger } from '@clowdy/components/List';
 import { Popover } from '@clowdy/components/Popover';
+import * as m from '@clowdy/i18n/messages';
 import { Check, Laptop, Server } from '@clowdy/icons/14';
 
 import { ChipTrigger } from './ChipTrigger';
@@ -33,7 +34,7 @@ export function DraftMachineSelect({
     const trigger = (
         <ChipTrigger
             icon={selected.isLocal ? <Laptop aria-hidden="true" /> : <Server aria-hidden="true" />}
-            label={ensuring ? `Connecting ${selected.name}…` : selected.name}
+            label={ensuring ? m.desktop_connecting_name({ name: selected.name }) : selected.name}
             aria-label={`Machine: ${selected.name}`}
             isDisabled={disabled || ensuring}
             disabledReason={disabledReason}
@@ -47,7 +48,7 @@ export function DraftMachineSelect({
             {trigger}
             <Popover placement="bottom start" spacing="xs" width={240}>
                 <Menu
-                    aria-label="Machines"
+                    aria-label={m.desktop_conversation_machines()}
                     size="md"
                     selectionMode="single"
                     selectedKeys={[selected.daemonId]}
@@ -62,9 +63,9 @@ export function DraftMachineSelect({
                         const unavailable = !choice.online || choice.status === 'revoked';
                         const description =
                             choice.status === 'revoked'
-                                ? 'Workspace access was revoked'
+                                ? m.desktop_conversation_workspace_access_was_revoked()
                                 : !choice.online
-                                  ? 'Offline'
+                                  ? m.desktop_conversation_offline()
                                   : undefined;
                         return (
                             <MenuItem

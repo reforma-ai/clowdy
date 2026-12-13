@@ -22,12 +22,23 @@ export async function piModels(context: ProbeContext): Promise<AgentModels> {
         signal: context.signal,
     });
     if (run.error || run.timedOut || run.code !== 0) {
-        return { state: 'error', models: [], detail: 'Pi could not list its models' };
+        return {
+            state: 'error',
+            models: [],
+            detail: 'Pi could not list its models',
+            detailMessage: { key: 'daemon_7dc1715aa242' },
+        };
     }
 
     const lines = run.stdout.split(/\r?\n/);
     const header = lines.findIndex(line => /^provider\s+model\s+context\s+max-out\s+thinking\s+images\s*$/.test(line));
-    if (header < 0) return { state: 'error', models: [], detail: 'Pi listed no available models' };
+    if (header < 0)
+        return {
+            state: 'error',
+            models: [],
+            detail: 'Pi listed no available models',
+            detailMessage: { key: 'daemon_d2b63ade2136' },
+        };
     const columns = lines[header]!;
     const modelStart = columns.indexOf('model');
     const contextStart = columns.indexOf('context');
@@ -47,5 +58,10 @@ export async function piModels(context: ProbeContext): Promise<AgentModels> {
     }
     return models.size
         ? { state: 'ok', models: [...models.values()], fetchedAt: context.now() }
-        : { state: 'error', models: [], detail: 'Pi listed no available models' };
+        : {
+              state: 'error',
+              models: [],
+              detail: 'Pi listed no available models',
+              detailMessage: { key: 'daemon_d2b63ade2136' },
+          };
 }

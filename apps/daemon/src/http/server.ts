@@ -114,7 +114,7 @@ export function startServer({
             return await match.handle(request, url, params);
         } catch (error) {
             if (error instanceof TooLargeError) {
-                return failure(error.code, error.message, error.details, undefined, 413);
+                return failure(error.code, error.message, error.details, undefined, 413, error.messageDescriptor);
             }
 
             if (error instanceof BodyTooLarge) {
@@ -122,7 +122,7 @@ export function startServer({
             }
 
             if (error instanceof CommandError) {
-                return failure(error.code, error.message, error.details);
+                return failure(error.code, error.message, error.details, undefined, undefined, error.messageDescriptor);
             }
 
             console.error(`[clowdy] ${request.method} ${url.pathname} failed:`, error);

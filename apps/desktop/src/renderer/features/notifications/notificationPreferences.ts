@@ -1,3 +1,4 @@
+import * as m from '@clowdy/i18n/messages';
 import { makeAutoObservable } from 'mobx';
 
 import { browserStorage, type KeyValueStorage, readStored, writeStored } from '../../stores/storage';
@@ -9,18 +10,73 @@ export type NotificationScope = 'chats' | 'chats-and-threads' | 'attention' | 'n
 export type OpenChatAlerts = 'sound-and-notification' | 'sound' | 'notification' | 'off';
 
 export const SOUND_OPTIONS = [
-    { id: 'none', label: 'None' },
-    { id: 'notification-1', label: 'Notification 1' },
-    { id: 'notification-2', label: 'Notification 2' },
-    { id: 'notification-3', label: 'Notification 3' },
-    { id: 'notification-4', label: 'Notification 4' },
-    { id: 'notification-5', label: 'Notification 5' },
-    { id: 'notification-6', label: 'Notification 6' },
-    { id: 'notification-7', label: 'Notification 7' },
-    { id: 'girl-sighs', label: 'Girl sighs' },
+    {
+        id: 'none',
+        get label() {
+            return m.desktop_conversation_none();
+        },
+    },
+    {
+        id: 'notification-1',
+        get label() {
+            return m.desktop_conversation_notification_sound_1();
+        },
+    },
+    {
+        id: 'notification-2',
+        get label() {
+            return m.desktop_conversation_notification_sound_2();
+        },
+    },
+    {
+        id: 'notification-3',
+        get label() {
+            return m.desktop_conversation_notification_sound_3();
+        },
+    },
+    {
+        id: 'notification-4',
+        get label() {
+            return m.desktop_conversation_notification_sound_4();
+        },
+    },
+    {
+        id: 'notification-5',
+        get label() {
+            return m.desktop_conversation_notification_sound_5();
+        },
+    },
+    {
+        id: 'notification-6',
+        get label() {
+            return m.desktop_conversation_notification_sound_6();
+        },
+    },
+    {
+        id: 'notification-7',
+        get label() {
+            return m.desktop_conversation_notification_sound_7();
+        },
+    },
+    {
+        id: 'girl-sighs',
+        get label() {
+            return m.desktop_conversation_girl_sighs();
+        },
+    },
     { id: 'senpai', label: 'Senpai' },
-    { id: 'water-droplet', label: 'Water droplet' },
-    { id: 'wow', label: 'Wow' },
+    {
+        id: 'water-droplet',
+        get label() {
+            return m.desktop_conversation_water_droplet();
+        },
+    },
+    {
+        id: 'wow',
+        get label() {
+            return m.desktop_conversation_wow();
+        },
+    },
 ] as const;
 
 type SoundId = (typeof SOUND_OPTIONS)[number]['id'];

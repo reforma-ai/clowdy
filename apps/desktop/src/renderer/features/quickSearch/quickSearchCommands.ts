@@ -1,3 +1,5 @@
+import * as m from '@clowdy/i18n/messages';
+
 import type { ScopedCommand } from '../../hotkeys';
 import type { QuickSearchTab } from './QuickSearchModel';
 
@@ -32,7 +34,9 @@ export function quickSearchCommands({ open, available }: QuickSearchCommandsDeps
     return [
         {
             id: QUICK_SEARCH_COMMAND,
-            title: 'Search',
+            get title() {
+                return m.desktop_settings_copy_search();
+            },
             group: 'General',
             keys: '$mod+k',
             inInputs: true,
@@ -42,7 +46,9 @@ export function quickSearchCommands({ open, available }: QuickSearchCommandsDeps
         },
         {
             id: QUICK_SEARCH_CHATS_COMMAND,
-            title: 'Search chats',
+            get title() {
+                return m.desktop_conversation_search_chats();
+            },
             group: 'General',
             keys: '$mod+Shift+k',
             inInputs: true,
@@ -52,7 +58,9 @@ export function quickSearchCommands({ open, available }: QuickSearchCommandsDeps
         },
         {
             id: QUICK_SEARCH_FILES_COMMAND,
-            title: 'Search files by name',
+            get title() {
+                return m.desktop_workspace_search_files_by_name();
+            },
             group: 'General',
             keys: '$mod+p',
             inInputs: true,
@@ -62,7 +70,7 @@ export function quickSearchCommands({ open, available }: QuickSearchCommandsDeps
         },
         {
             id: QUICK_SEARCH_DOCS_COMMAND,
-            title: 'Search documents',
+            title: m.desktop_search_documents(),
             group: 'General',
             keys: '$mod+Shift+d',
             inInputs: true,
@@ -72,7 +80,7 @@ export function quickSearchCommands({ open, available }: QuickSearchCommandsDeps
         },
         {
             id: QUICK_SEARCH_TEXT_COMMAND,
-            title: 'Search text in files',
+            title: m.desktop_search_file_text(),
             group: 'General',
             keys: '$mod+Shift+f',
             inInputs: true,

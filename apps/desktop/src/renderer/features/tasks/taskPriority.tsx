@@ -1,3 +1,4 @@
+import * as m from '@clowdy/i18n/messages';
 import { Oclock } from '@clowdy/icons/14';
 import { useId } from 'react';
 
@@ -13,10 +14,18 @@ export const NO_VALUE = '@none';
 export const PRIORITIES: readonly TaskPriority[] = ['urgent', 'high', 'medium', 'low'];
 
 export const PRIORITY_NAMES: Record<TaskPriority, string> = {
-    urgent: 'Urgent',
-    high: 'High',
-    medium: 'Medium',
-    low: 'Low',
+    get urgent() {
+        return m.desktop_workspace_urgent();
+    },
+    get high() {
+        return m.desktop_workspace_high();
+    },
+    get medium() {
+        return m.desktop_workspace_medium();
+    },
+    get low() {
+        return m.desktop_workspace_low();
+    },
 };
 
 /** The estimates from the smallest up, as the picker lists them after "No estimate". */
@@ -79,10 +88,17 @@ export function EstimateIcon({ size = 14 }: { size?: number }) {
     return <Oclock aria-hidden width={size} height={size} />;
 }
 
-/** The priority picker's rows: "No priority" first, then Urgent to Low, each with its mark and its key, 0 to 4. */
+/** The priority picker's rows: m.desktop_workspace_no_priority() first, then Urgent to Low, each with its mark and its key, 0 to 4. */
 export function priorityOptions(): PickerOption[] {
     return [
-        { id: NO_VALUE, label: 'No priority', icon: <PriorityIcon priority={undefined} />, shortcut: '0' },
+        {
+            id: NO_VALUE,
+            get label() {
+                return m.desktop_workspace_no_priority();
+            },
+            icon: <PriorityIcon priority={undefined} />,
+            shortcut: '0',
+        },
         ...PRIORITIES.map((priority, index) => ({
             id: priority,
             label: PRIORITY_NAMES[priority],
@@ -92,10 +108,16 @@ export function priorityOptions(): PickerOption[] {
     ];
 }
 
-/** The estimate picker's rows: "No estimate" first, then XS to XL. */
+/** The estimate picker's rows: m.desktop_workspace_no_estimate() first, then XS to XL. */
 export function estimateOptions(): PickerOption[] {
     return [
-        { id: NO_VALUE, label: 'No estimate', icon: <EstimateIcon /> },
+        {
+            id: NO_VALUE,
+            get label() {
+                return m.desktop_workspace_no_estimate();
+            },
+            icon: <EstimateIcon />,
+        },
         ...ESTIMATES.map(estimate => ({ id: estimate, label: ESTIMATE_NAMES[estimate], icon: <EstimateIcon /> })),
     ];
 }
@@ -107,7 +129,12 @@ export function PriorityMark({ priority }: { priority: TaskPriority | undefined 
     const name = PRIORITY_NAMES[priority];
 
     return (
-        <span role="img" aria-label={`Priority ${name}`} title={`Priority ${name}`} className={styles.mark}>
+        <span
+            role="img"
+            aria-label={m.desktop_priority_named({ name })}
+            title={m.desktop_priority_named({ name })}
+            className={styles.mark}
+        >
             <PriorityIcon priority={priority} size={12} />
         </span>
     );

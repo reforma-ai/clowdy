@@ -1,4 +1,5 @@
 import { Breadcrumb } from '@clowdy/components/Breadcrumb';
+import * as m from '@clowdy/i18n/messages';
 import { runInAction } from 'mobx';
 
 import type { Task, TaskId } from '@clowdy/protocol';
@@ -24,7 +25,7 @@ export function TaskCrumbs({ path, isArchive, taskKey, onOpenScope, onArchiveCha
     const hasTask = taskKey !== undefined;
 
     return (
-        <Breadcrumb aria-label="Task path">
+        <Breadcrumb aria-label={m.desktop_workspace_task_path()}>
             <Breadcrumb.Link
                 key="tasks"
                 onPress={() => {
@@ -37,7 +38,7 @@ export function TaskCrumbs({ path, isArchive, taskKey, onOpenScope, onArchiveCha
                         });
                 }}
             >
-                Tasks
+                {m.desktop_workspace_tasks()}
             </Breadcrumb.Link>
             {!isArchive &&
                 path?.ancestors.map(crumb => (
@@ -57,10 +58,10 @@ export function TaskCrumbs({ path, isArchive, taskKey, onOpenScope, onArchiveCha
             {isArchive &&
                 (hasTask ? (
                     <Breadcrumb.Link key="archive" onPress={onCloseTask}>
-                        Archive
+                        {m.desktop_workspace_archive()}
                     </Breadcrumb.Link>
                 ) : (
-                    <Breadcrumb.Page key="archive">Archive</Breadcrumb.Page>
+                    <Breadcrumb.Page key="archive">{m.desktop_workspace_archive()}</Breadcrumb.Page>
                 ))}
             {hasTask && <Breadcrumb.Page key="task">{taskKey}</Breadcrumb.Page>}
         </Breadcrumb>

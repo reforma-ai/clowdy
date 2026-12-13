@@ -1,3 +1,5 @@
+import * as m from '@clowdy/i18n/messages';
+
 import { detailedResult, formatMessage } from './shared';
 
 import type { FormatContext } from './shared';
@@ -20,14 +22,14 @@ export function formatThread(context: FormatContext): ClowdyActivity | undefined
             (value.state === undefined || value.state === 'working') &&
             (value.note === undefined || value.note === SPAWN_NOTE)
         )
-            return { before: 'Started thread', after: value.title, threadId: value.threadId };
-        return { ...result('Started thread', value.title), threadId: value.threadId };
+            return { before: m.desktop_thread_started(), after: value.title, threadId: value.threadId };
+        return { ...result(m.desktop_thread_started(), value.title), threadId: value.threadId };
     }
     if (operation === 'stop' && typeof value.stopped === 'boolean' && typeof value.state === 'string') {
         const targets = args.filter(arg => arg !== '--json');
         if (targets.length !== 1 || targets[0].startsWith('-')) return undefined;
         return {
-            before: value.stopped ? 'Stopped thread' : 'Thread was not stopped',
+            before: value.stopped ? m.desktop_thread_stopped() : m.desktop_thread_stop_failed(),
             after: `${targets[0]} (${value.state})`,
         };
     }
@@ -37,7 +39,11 @@ export function formatThread(context: FormatContext): ClowdyActivity | undefined
         typeof value.state === 'string'
     )
         return result(
-            operation === 'wait' ? 'Waited for thread' : operation === 'log' ? 'Read thread log' : 'Read thread output',
+            operation === 'wait'
+                ? m.desktop_thread_waited()
+                : operation === 'log'
+                  ? m.desktop_thread_log_read()
+                  : m.desktop_thread_output_read(),
             typeof value.title === 'string' ? value.title : value.threadId
         );
     if (operation === 'list' && Array.isArray(value.threads)) {
@@ -101,7 +107,7 @@ export function formatThread(context: FormatContext): ClowdyActivity | undefined
                 value.nextCursor != null ||
                 (typeof value.total === 'number' && value.total > count) ||
                 args.some(arg => arg === '--cursor' || arg.startsWith('--cursor='));
-            const total = typeof value.total === 'number' && value.total >= count ? ` of ${value.total}` : '';
+            const total = typeof value.total === 'number' ? value.total : undefined;
             const noteworthy = threads.filter(
                 entry =>
                     ['failed', 'interrupted', 'asking', 'stopped'].includes(entry.state) ||
@@ -112,23 +118,32 @@ export function formatThread(context: FormatContext): ClowdyActivity | undefined
             const details = [
                 ...noteworthy.map(entry =>
                     [
-                        [entry.title || 'Thread', entry.state].filter(Boolean).join(' — '),
-                        entry.open?.length ? `In background: ${entry.open.join(', ')}` : '',
-                        entry.workflow ? `Workflow: ${entry.workflow.runId}, call ${entry.workflow.call}` : '',
-                        entry.archived ? 'Archived' : '',
+                        [entry.title || m.desktop_thread_untitled(), entry.state].filter(Boolean).join(' — '),
+                        entry.open?.length ? m.desktop_thread_background({ items: entry.open.join(', ') }) : '',
+                        entry.workflow
+                            ? m.desktop_thread_workflow_call({
+                                  workflow: entry.workflow.runId,
+                                  call: entry.workflow.call,
+                              })
+                            : '',
+                        entry.archived ? m.desktop_conversation_archived() : '',
                     ]
                         .filter(Boolean)
                         .join('\n')
                 ),
                 typeof value.note === 'string' ? value.note : '',
                 typeof value.workflowWorkers === 'number' && value.workflowWorkers > 0 && !value.note
-                    ? `Workflow workers not listed: ${value.workflowWorkers}`
+                    ? m.desktop_conversation_workflow_workers_not_listed_value0({ value0: value.workflowWorkers })
                     : '',
             ]
                 .filter(Boolean)
                 .join('\n');
+            const listed =
+                total === undefined
+                    ? m.desktop_thread_listed({ count })
+                    : m.desktop_thread_listed_total({ count, total });
             return {
-                before: `Listed ${count}${total} ${count === 1 && !total ? 'thread' : 'threads'}${paged ? ' on this page' : ''}`,
+                before: paged ? m.desktop_thread_listed_page({ listed }) : listed,
                 ...(details && { details }),
             };
         }

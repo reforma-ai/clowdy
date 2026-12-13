@@ -1,7 +1,7 @@
 import { RpcError, RpcTimeout, withAppServer } from './appserver';
 import { text } from './parse';
 
-import type { AgentModel } from '@clowdy/protocol';
+import type { AgentModel, MessageDescriptor } from '@clowdy/protocol';
 import type { ProbeContext } from './types';
 
 /** One choice of a select option. */
@@ -165,4 +165,10 @@ export function failedRead(error: unknown, name: string): string {
     }
 
     return `Could not start ${name}`;
+}
+
+/** Provider-owned RPC text stays in the English fallback, never in catalog interpolation values. */
+export function failedReadMessage(error: unknown, name: string): MessageDescriptor | undefined {
+    if (error instanceof RpcError) return undefined;
+    return { key: error instanceof RpcTimeout ? 'daemon_provider_timeout' : 'daemon_provider_start', values: { name } };
 }

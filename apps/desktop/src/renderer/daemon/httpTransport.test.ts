@@ -994,3 +994,18 @@ describe('HttpTransport over the interactive socket', () => {
         await expect(detail).rejects.toMatchObject({ status: 404 });
     });
 });
+
+describe('HTTP descriptor propagation', () => {
+    it.each([false, true])('preserves validated metadata from nested=%s error envelopes', async nested => {
+        const messageDescriptor = { key: 'daemon_provider_start', values: { name: 'Codex' } };
+        const error = { message: 'English fallback', messageDescriptor, details: { reason: 'auth' } };
+        const { fetchImpl } = scriptedFetch([json(nested ? { error } : error, 403)]);
+        const transport = new TestHttpTransport({ url: 'http://d', token: 't', fetch: fetchImpl });
+        await expect(transport.getRootSnapshot()).rejects.toMatchObject({
+            message: error.message,
+            messageDescriptor,
+            details: error.details,
+            status: 403,
+        });
+    });
+});

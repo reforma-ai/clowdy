@@ -1,4 +1,5 @@
 import { toast } from '@clowdy/components/Toast';
+import * as m from '@clowdy/i18n/messages';
 import { compareStructural, reaction } from 'mobx';
 import { useEffect } from 'react';
 
@@ -20,12 +21,15 @@ export function BrowserDownloads() {
         );
         const off = browser.onDownload?.(notice => {
             if (notice.state === 'failed') {
-                toast.error({ message: `Couldn’t download ${notice.name}` });
+                toast.error({ message: m.desktop_connections_couldn_t_download_v0({ v0: notice.name }) });
                 return;
             }
             toast.success({
-                message: `Downloaded ${notice.name}`,
-                action: { label: 'Show in folder', onPress: () => void browser.showDownload?.(notice.id) },
+                message: m.desktop_connections_downloaded_v0({ v0: notice.name }),
+                action: {
+                    label: m.desktop_connections_show_in_folder(),
+                    onPress: () => void browser.showDownload?.(notice.id),
+                },
             });
         });
         return () => {

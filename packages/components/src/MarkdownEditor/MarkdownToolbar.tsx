@@ -1,3 +1,4 @@
+import * as m from '@clowdy/i18n/messages';
 import { ChevronDown } from '@clowdy/icons/8';
 import {
     Bold,
@@ -18,6 +19,7 @@ import {
     Strikethrough2,
 } from '@clowdy/icons/14';
 import { useEditorState } from '@tiptap/react';
+import { observer } from 'mobx-react-lite';
 import { type ComponentType, type FormEvent, Fragment, use, useState } from 'react';
 import { Toolbar } from 'react-aria-components';
 
@@ -34,6 +36,7 @@ import styles from './MarkdownEditor.module.css';
 import type { ChainedCommands, Editor } from '@tiptap/core';
 
 interface FormatAction {
+    id: string;
     label: string;
     /** The shortcut the editor gives the command: TipTap's default, or the one `markdownDocument.ts` sets in its place. */
     hotkey: string[];
@@ -45,7 +48,10 @@ interface FormatAction {
 // The menu sets the style; TipTap's heading shortcuts toggle it.
 const TEXT_STYLES: FormatAction[] = [
     {
-        label: 'Text',
+        id: 'Text',
+        get label() {
+            return m.common_text();
+        },
         hotkey: ['mod', 'alt', '0'],
         icon: Pilcrow,
         isActive: editor => editor.isActive('paragraph'),
@@ -55,7 +61,10 @@ const TEXT_STYLES: FormatAction[] = [
         const level = (index + 1) as 1 | 2 | 3 | 4 | 5 | 6;
 
         return {
-            label: `Heading ${level}`,
+            id: `Heading ${level}`,
+            get label() {
+                return m.common_heading({ level });
+            },
             hotkey: ['mod', 'alt', String(level)],
             icon,
             isActive: editor => editor.isActive('heading', { level }),
@@ -67,21 +76,30 @@ const TEXT_STYLES: FormatAction[] = [
 const GROUPS: FormatAction[][] = [
     [
         {
-            label: 'Bold',
+            id: 'Bold',
+            get label() {
+                return m.common_bold();
+            },
             hotkey: ['mod', 'b'],
             icon: Bold,
             isActive: editor => editor.isActive('bold'),
             run: chain => chain.toggleBold(),
         },
         {
-            label: 'Italic',
+            id: 'Italic',
+            get label() {
+                return m.common_italic();
+            },
             hotkey: ['mod', 'i'],
             icon: Italic,
             isActive: editor => editor.isActive('italic'),
             run: chain => chain.toggleItalic(),
         },
         {
-            label: 'Strikethrough',
+            id: 'Strikethrough',
+            get label() {
+                return m.common_strikethrough();
+            },
             hotkey: ['mod', 'shift', 's'],
             icon: Strikethrough2,
             isActive: editor => editor.isActive('strike'),
@@ -90,21 +108,30 @@ const GROUPS: FormatAction[][] = [
     ],
     [
         {
-            label: 'Bulleted list',
+            id: 'Bulleted list',
+            get label() {
+                return m.common_bulleted_list();
+            },
             hotkey: ['mod', 'shift', '8'],
             icon: List,
             isActive: editor => editor.isActive('bulletList'),
             run: chain => chain.toggleBulletList(),
         },
         {
-            label: 'Numbered list',
+            id: 'Numbered list',
+            get label() {
+                return m.common_numbered_list();
+            },
             hotkey: ['mod', 'shift', '7'],
             icon: ListNumbered,
             isActive: editor => editor.isActive('orderedList'),
             run: chain => chain.toggleOrderedList(),
         },
         {
-            label: 'Task list',
+            id: 'Task list',
+            get label() {
+                return m.common_task_list();
+            },
             hotkey: ['mod', 'shift', '9'],
             icon: Checkbox,
             isActive: editor => editor.isActive('taskList'),
@@ -113,14 +140,20 @@ const GROUPS: FormatAction[][] = [
     ],
     [
         {
-            label: 'Quote',
+            id: 'Quote',
+            get label() {
+                return m.common_quote();
+            },
             hotkey: ['mod', 'shift', '.'],
             icon: Quote,
             isActive: editor => editor.isActive('blockquote'),
             run: chain => chain.toggleBlockquote(),
         },
         {
-            label: 'Code block',
+            id: 'Code block',
+            get label() {
+                return m.common_code_block();
+            },
             hotkey: ['mod', 'alt', 'c'],
             icon: CodeBraces,
             isActive: editor => editor.isActive('codeBlock'),
@@ -130,7 +163,7 @@ const GROUPS: FormatAction[][] = [
 ];
 
 /** Block and inline formatting for {@link MarkdownEditor}, with the state at the cursor. */
-export function MarkdownToolbar({
+export const MarkdownToolbar = observer(function MarkdownToolbar({
     editor,
     compact = false,
     onOverlayChange,
@@ -151,14 +184,14 @@ export function MarkdownToolbar({
     const StyleIcon = state.style?.icon ?? Pilcrow;
 
     return (
-        <Toolbar aria-label="Formatting" className={styles.toolbar}>
+        <Toolbar aria-label={m.common_formatting()} className={styles.toolbar}>
             <MenuTrigger onOpenChange={onOverlayChange}>
                 <Button
                     variant="filling"
                     color="secondary"
                     size={compact ? 'xs' : 'sm'}
-                    aria-label="Text style"
-                    tooltip="Text style"
+                    aria-label={m.common_text_style()}
+                    tooltip={m.common_text_style()}
                 >
                     <StyleIcon />
                     <ChevronDown />
@@ -166,12 +199,12 @@ export function MarkdownToolbar({
 
                 <Popover placement="bottom start" spacing="xs">
                     <Menu
-                        aria-label="Text style"
+                        aria-label={m.common_text_style()}
                         size="sm"
                         selectionMode="single"
-                        selectedKeys={state.style ? [state.style.label] : []}
+                        selectedKeys={state.style ? [state.style.id] : []}
                         onAction={key =>
-                            TEXT_STYLES.find(style => style.label === key)!
+                            TEXT_STYLES.find(style => style.id === key)!
                                 .run(editor.chain().focus())
                                 .run()
                         }
@@ -179,8 +212,8 @@ export function MarkdownToolbar({
                         <For each={TEXT_STYLES}>
                             {style => (
                                 <MenuItem
-                                    key={style.label}
-                                    id={style.label}
+                                    key={style.id}
+                                    id={style.id}
                                     text={style.label}
                                     icon={<style.icon />}
                                     endAffix={<Hotkey hotkey={style.hotkey} />}
@@ -193,13 +226,13 @@ export function MarkdownToolbar({
 
             <For each={GROUPS}>
                 {(group, groupIndex) => (
-                    <Fragment key={group[0]!.label}>
+                    <Fragment key={group[0]!.id}>
                         <Separator orientation="vertical" spacing="xxs" />
 
                         <For each={group}>
                             {(action, index) => (
                                 <Button
-                                    key={action.label}
+                                    key={action.id}
                                     variant="filling"
                                     color="secondary"
                                     size={compact ? 'xs' : 'sm'}
@@ -225,8 +258,8 @@ export function MarkdownToolbar({
                     color="secondary"
                     size={compact ? 'xs' : 'sm'}
                     iconOnly
-                    aria-label="Link"
-                    tooltip="Link"
+                    aria-label={m.common_link()}
+                    tooltip={m.common_link()}
                     isPressed={state.link}
                 >
                     <Link />
@@ -238,9 +271,9 @@ export function MarkdownToolbar({
             </PopoverTrigger>
         </Toolbar>
     );
-}
+});
 
-function LinkForm({ editor, isLink }: { editor: Editor; isLink: boolean }) {
+const LinkForm = observer(function LinkForm({ editor, isLink }: { editor: Editor; isLink: boolean }) {
     const overlay = use(OverlayTriggerStateContext)!;
     const [href, setHref] = useState(() => String(editor.getAttributes('link').href ?? ''));
 
@@ -280,13 +313,13 @@ function LinkForm({ editor, isLink }: { editor: Editor; isLink: boolean }) {
 
             <Show when={isLink}>
                 <Button variant="transparent" color="secondary" size="sm" onPress={() => apply('')}>
-                    Remove
+                    {m.common_remove()}
                 </Button>
             </Show>
 
             <Button type="submit" size="sm">
-                Apply
+                {m.common_apply()}
             </Button>
         </form>
     );
-}
+});

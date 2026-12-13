@@ -1,10 +1,15 @@
 import { Box } from '@clowdy/components/Box';
 import { Card } from '@clowdy/components/Card';
+import { ListBoxItem } from '@clowdy/components/List';
+import { Select } from '@clowdy/components/Select';
 import { SettingsLayout } from '@clowdy/components/SettingsLayout';
 import { Text } from '@clowdy/components/Text';
+import * as m from '@clowdy/i18n/messages';
 import { cn } from '@clowdy/lib';
 import { useState } from 'react';
 
+import { isLocaleChoice } from '../../../shared/locale';
+import { getLocaleChoice, setLocaleChoice } from '../../locale';
 import { getTheme, setTheme } from '../../theme';
 import { spaceSwitcher } from '../agents/spaceSwitcherPreference';
 import { colors, setMascotAppearance, shapes, useMascotAppearance } from '../sidePanel/mascotAppearance';
@@ -16,9 +21,24 @@ import { ThemePreview } from './ThemePreview';
 import type { Theme } from '@clowdy/constants';
 
 const THEME_CARDS: ReadonlyArray<{ id: Theme; label: string }> = [
-    { id: 'light', label: 'Light' },
-    { id: 'dark', label: 'Dark' },
-    { id: 'system', label: 'System' },
+    {
+        id: 'light',
+        get label() {
+            return m.desktop_light();
+        },
+    },
+    {
+        id: 'dark',
+        get label() {
+            return m.desktop_dark();
+        },
+    },
+    {
+        id: 'system',
+        get label() {
+            return m.desktop_system();
+        },
+    },
 ];
 
 /** Changes the theme under a cross-fade when the browser can, and at once when it cannot or the person prefers less motion. */
@@ -44,11 +64,36 @@ export function AppearancePage() {
     const mascot = useMascotAppearance();
 
     return (
-        <SettingsLayout.Page description="How Clowdy looks on this computer">
-            <SettingsLayout.Section title="Theme">
+        <SettingsLayout.Page description={m.desktop_appearance_description()}>
+            <SettingsLayout.Section title={m.desktop_language()}>
+                <SettingsLayout.Card>
+                    <SettingsLayout.Row title={m.desktop_language()} description={m.desktop_language_description()}>
+                        <Select
+                            aria-label={m.desktop_language()}
+                            selectedKey={getLocaleChoice()}
+                            onSelectionChange={(key: unknown) => {
+                                if (isLocaleChoice(key)) setLocaleChoice(key);
+                            }}
+                            items={[
+                                { id: 'system', label: m.desktop_language_system() },
+                                { id: 'en', label: 'English' },
+                                { id: 'es', label: 'Español' },
+                                { id: 'ru', label: 'Русский' },
+                            ]}
+                        >
+                            {item => (
+                                <ListBoxItem id={item.id} textValue={item.label}>
+                                    {item.label}
+                                </ListBoxItem>
+                            )}
+                        </Select>
+                    </SettingsLayout.Row>
+                </SettingsLayout.Card>
+            </SettingsLayout.Section>
+            <SettingsLayout.Section title={m.desktop_theme()}>
                 <SettingsLayout.Card divided>
-                    <SettingsLayout.Row title="Color theme" description="Choose your preferred color theme">
-                        <Box direction="row" gap="lg" role="group" aria-label="Theme">
+                    <SettingsLayout.Row title={m.desktop_color_theme()} description={m.desktop_preferred_theme()}>
+                        <Box direction="row" gap="lg" role="group" aria-label={m.desktop_theme()}>
                             {THEME_CARDS.map(({ id, label }) => (
                                 <ThemeCard
                                     key={id}
@@ -63,13 +108,36 @@ export function AppearancePage() {
                             ))}
                         </Box>
                     </SettingsLayout.Row>
-                    <SettingsLayout.Row title="Space switcher" description="Choose how to switch spaces">
-                        <Box direction="row" gap="lg" role="group" aria-label="Space switcher">
+                    <SettingsLayout.Row
+                        title={m.desktop_settings_copy_space_switcher()}
+                        description={m.desktop_switch_spaces()}
+                    >
+                        <Box
+                            direction="row"
+                            gap="lg"
+                            role="group"
+                            aria-label={m.desktop_settings_copy_space_switcher()}
+                        >
                             {(
                                 [
-                                    { mode: 'tabs', label: 'Top tabs' },
-                                    { mode: 'rail', label: 'Side rail' },
-                                    { mode: 'selector', label: 'Paginator' },
+                                    {
+                                        mode: 'tabs',
+                                        get label() {
+                                            return m.desktop_top_tabs();
+                                        },
+                                    },
+                                    {
+                                        mode: 'rail',
+                                        get label() {
+                                            return m.desktop_side_rail();
+                                        },
+                                    },
+                                    {
+                                        mode: 'selector',
+                                        get label() {
+                                            return m.desktop_paginator();
+                                        },
+                                    },
                                 ] as const
                             ).map(({ mode, label }) => (
                                 <PreviewCard
@@ -122,10 +190,10 @@ export function AppearancePage() {
                         </Box>
                     </SettingsLayout.Row>
                     <SettingsLayout.Row
-                        title="Side rails"
-                        description="Choose how icons and labels appear in the side rails"
+                        title={m.desktop_side_rails()}
+                        description={m.desktop_settings_copy_choose_how_icons_and_labels_appear_in_the_side_rails()}
                     >
-                        <Box direction="row" gap="lg" role="group" aria-label="Side rails">
+                        <Box direction="row" gap="lg" role="group" aria-label={m.desktop_side_rails()}>
                             {[
                                 { label: 'Normal', shown: true },
                                 { label: 'Compact', shown: false },
@@ -158,10 +226,14 @@ export function AppearancePage() {
                     </SettingsLayout.Row>
                 </SettingsLayout.Card>
             </SettingsLayout.Section>
-            <SettingsLayout.Section title="Mascot">
+            <SettingsLayout.Section title={m.desktop_settings_copy_mascot()}>
                 <SettingsLayout.Card divided>
-                    <SettingsLayout.Row title="Shape">
-                        <div className={styles.choices} role="group" aria-label="Mascot shape">
+                    <SettingsLayout.Row title={m.desktop_settings_copy_shape()}>
+                        <div
+                            className={styles.choices}
+                            role="group"
+                            aria-label={m.desktop_settings_copy_mascot_shape()}
+                        >
                             {(Object.keys(shapes) as Array<keyof typeof shapes>).map(shape => (
                                 <button
                                     key={shape}
@@ -190,8 +262,12 @@ export function AppearancePage() {
                             ))}
                         </div>
                     </SettingsLayout.Row>
-                    <SettingsLayout.Row title="Color">
-                        <div className={styles.choices} role="group" aria-label="Mascot color">
+                    <SettingsLayout.Row title={m.desktop_settings_copy_color()}>
+                        <div
+                            className={styles.choices}
+                            role="group"
+                            aria-label={m.desktop_settings_copy_mascot_color()}
+                        >
                             {(Object.keys(colors) as Array<keyof typeof colors>).map(color => (
                                 <button
                                     key={color}

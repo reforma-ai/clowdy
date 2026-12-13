@@ -2,6 +2,7 @@ import { Button } from '@clowdy/components/Button';
 import { MenuTrigger } from '@clowdy/components/List';
 import { Popover, useContextMenu } from '@clowdy/components/Popover';
 import { Text } from '@clowdy/components/Text';
+import * as m from '@clowdy/i18n/messages';
 import { ChevronDown, More } from '@clowdy/icons/14';
 import { useState } from 'react';
 
@@ -236,7 +237,7 @@ export function SummaryRow({
                         iconOnly
                         className={styles.more}
                         aria-label={menu.label}
-                        tooltip="More"
+                        tooltip={m.desktop_conversation_more()}
                     >
                         <More />
                     </Button>

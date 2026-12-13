@@ -243,6 +243,13 @@ const desktop: DesktopBridge = {
             return () => void ipcRenderer.removeListener(IPC_CHANNELS.nativeScroll, handler);
         },
     },
+    getLocale: () => ipcRenderer.invoke(IPC_CHANNELS.getLocale),
+    setLocale: choice => ipcRenderer.invoke(IPC_CHANNELS.setLocale, choice),
+    onLocaleChange: listener => {
+        const handler = (_event: unknown, snapshot: import('../shared/locale').LocaleSnapshot) => listener(snapshot);
+        ipcRenderer.on(IPC_CHANNELS.localeChanged, handler);
+        return () => void ipcRenderer.removeListener(IPC_CHANNELS.localeChanged, handler);
+    },
     setThemeSource: theme => ipcRenderer.invoke(IPC_CHANNELS.setThemeSource, theme),
     ...(process.platform === 'darwin' &&
         ({

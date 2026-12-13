@@ -1,4 +1,6 @@
+import * as m from '@clowdy/i18n/messages';
 import { Check, Copy } from '@clowdy/icons/14';
+import { observer } from 'mobx-react-lite';
 import { useEffect, useRef, useState } from 'react';
 
 import { Button, type ButtonProps } from '../Button';
@@ -27,7 +29,7 @@ export function copyWithFeedback(value: string, onCopied: () => void) {
             return;
         }
 
-        toast.error({ message: "Couldn't copy" });
+        toast.error({ message: m.common_couldn_t_copy() });
     });
 }
 
@@ -51,9 +53,9 @@ export interface CopyButtonProps extends Omit<ButtonProps, 'href' | 'target' | '
     copiedLabel?: string;
 }
 
-export function CopyButton({
+export const CopyButton = observer(function CopyButton({
     value,
-    copiedLabel = 'Copied',
+    copiedLabel = m.common_copied(),
     children,
     tooltip,
     tooltipPlacement,
@@ -61,7 +63,7 @@ export function CopyButton({
     ...buttonProps
 }: CopyButtonProps) {
     const { copied, markCopied } = useCopyFeedback();
-    const idleContent = tooltip ?? 'Copy';
+    const idleContent = tooltip ?? m.common_copy();
     const button = (
         <Button {...buttonProps} iconOnly={iconOnly} onPress={() => copyWithFeedback(value, markCopied)}>
             <span className={styles.icons} data-copied={copied || undefined} aria-hidden>
@@ -89,4 +91,4 @@ export function CopyButton({
             {button}
         </Tooltip>
     );
-}
+});

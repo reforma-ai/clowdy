@@ -1,5 +1,6 @@
 import { Chip } from '@clowdy/components/Chip';
 import { Text, type TextColor } from '@clowdy/components/Text';
+import * as m from '@clowdy/i18n/messages';
 import { BackgroundTask, Completed, Eye, TaskCanceled, TaskPlaned, TaskPlaned2 } from '@clowdy/icons/14';
 
 import styles from './status.module.css';
@@ -43,7 +44,7 @@ export function StatusPill({ status, count }: { status: TaskStatus | undefined; 
             tone={statusTone(status?.category)}
             icon={status && <StatusIcon category={status.category} />}
         >
-            {status?.name ?? 'Unknown'}
+            {status?.name ?? m.desktop_conversation_unknown()}
             {count !== undefined && <span className={styles.count}>{count}</span>}
         </Chip>
     );

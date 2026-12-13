@@ -6,8 +6,8 @@
     "version": "0.0.1",
     "type": "module",
     "scripts": {
-        "dev": "bun --watch src/main.ts",
-        "start": "bun src/main.ts",
+        "dev": "bun run --cwd ../../packages/i18n build && bun --watch src/main.ts",
+        "start": "bun run --cwd ../../packages/i18n build && bun src/main.ts",
         "test": "bun scripts/test-reruns.ts record",
         "lint": "biome check",
         "lint:fix": "biome check --write",
@@ -28,7 +28,8 @@
         "jose": "6.2.17",
         "nodemailer": "10.6.4",
         "quickjs-emscripten-core": "0.32.0",
-        "zod": "^4.6.7"
+        "zod": "^4.6.7",
+        "@clowdy/i18n": "workspace:*"
     },
     "devDependencies": {
         "@clowdy/config-typescript": "workspace:*",

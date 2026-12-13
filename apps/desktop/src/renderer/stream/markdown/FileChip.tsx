@@ -5,6 +5,7 @@ import { Menu, MenuHeader, MenuItem, MenuSection } from '@clowdy/components/List
 import { Popover, PopoverScroll, useContextMenu } from '@clowdy/components/Popover';
 import { Show } from '@clowdy/components/Show';
 import { toast } from '@clowdy/components/Toast';
+import * as m from '@clowdy/i18n/messages';
 import { Folder, Globe } from '@clowdy/icons/14';
 import { use, useEffect, useState } from 'react';
 
@@ -115,7 +116,9 @@ function ResolvedMenu({
 
 function ExistingMenu({ target, onClose }: { target: OpenTarget; onClose: () => void }) {
     const git = useFolderGit(target.projectId, target.folder.id, target.workspace);
-    return <OpenWithMenu target={target} git={git} onClose={onClose} aria-label="File actions" />;
+    return (
+        <OpenWithMenu target={target} git={git} onClose={onClose} aria-label={m.desktop_conversation_file_actions()} />
+    );
 }
 
 function MissingMenu({ target, path, onClose }: { target: OpenTarget; path: string; onClose: () => void }) {
@@ -138,7 +141,7 @@ function MatchesMenu({ target, found, onClose }: { target: OpenTarget; found: st
     return (
         <PopoverScroll>
             <Menu
-                aria-label="File actions"
+                aria-label={m.desktop_conversation_file_actions()}
                 size="sm"
                 onAction={key => {
                     const selected = String(key);
@@ -156,8 +159,8 @@ function MatchesMenu({ target, found, onClose }: { target: OpenTarget; found: st
                     );
                 }}
             >
-                <MenuSection aria-label="Files">
-                    <MenuHeader>Several files match</MenuHeader>
+                <MenuSection aria-label={m.desktop_files()}>
+                    <MenuHeader>{m.desktop_conversation_several_files_match()}</MenuHeader>
                     <For each={found.slice(0, MATCHES_SHOWN)}>
                         {path => (
                             <MenuItem key={path} id={path} icon={<FileIcon path={path} kind="file" />} textValue={path}>
@@ -188,7 +191,7 @@ function OutsideMenu({ path, kind, onClose }: { path: string; kind: OpenTarget['
 
     return (
         <PopoverScroll>
-            <Menu aria-label="File actions" size="sm" onAction={key => run(String(key))}>
+            <Menu aria-label={m.desktop_conversation_file_actions()} size="sm" onAction={key => run(String(key))}>
                 <For each={actions.filter(action => action.group === 'inside')}>{actionItem}</For>
                 <For each={actions.filter(action => action.group === 'copy')}>{actionItem}</For>
                 <OpenInSubmenu actions={actions.filter(action => action.group === 'outside')} onAction={run} />
@@ -305,7 +308,7 @@ function MachineFileChip({ path, lines, className }: FileChipProps) {
                 className={className}
                 icon={<FileIcon path={clean} kind={isDirectoryPath(path) ? 'directory' : 'file'} />}
                 tooltip={clean}
-                aria-label={`Open ${clean || 'workspace'}`}
+                aria-label={m.desktop_open_name({ name: clean || m.desktop_workspace_file_name() })}
                 onPressStart={onPressStart}
                 onPress={event => void open(event)}
                 {...contextMenu.areaProps}
@@ -316,7 +319,7 @@ function MachineFileChip({ path, lines, className }: FileChipProps) {
                 {chosen => (
                     <Popover {...pageMenu.popoverProps} placement="bottom start" spacing="xs">
                         <Menu
-                            aria-label="Open page"
+                            aria-label={m.desktop_conversation_open_page()}
                             size="sm"
                             onAction={key => {
                                 pageMenu.close();
@@ -324,15 +327,25 @@ function MachineFileChip({ path, lines, className }: FileChipProps) {
                                 if (key === 'browser') openInBrowser?.(chosen.path);
                                 else
                                     void openInFiles(root, project.id, current, chosen.relative).then(
-                                        opened => !opened && toast.error({ message: 'Couldn’t open this path' })
+                                        opened =>
+                                            !opened &&
+                                            toast.error({ message: m.desktop_conversation_couldn_t_open_this_path() })
                                     );
                             }}
                         >
-                            <MenuItem id="files" icon={<Folder aria-hidden="true" />} textValue="Open in Files">
-                                Open in Files
+                            <MenuItem
+                                id="files"
+                                icon={<Folder aria-hidden="true" />}
+                                textValue={m.desktop_connections_open_in_files()}
+                            >
+                                {m.desktop_connections_open_in_files()}
                             </MenuItem>
-                            <MenuItem id="browser" icon={<Globe aria-hidden="true" />} textValue="Open in Browser">
-                                Open in Browser
+                            <MenuItem
+                                id="browser"
+                                icon={<Globe aria-hidden="true" />}
+                                textValue={m.desktop_conversation_open_in_browser()}
+                            >
+                                {m.desktop_conversation_open_in_browser()}
                             </MenuItem>
                         </Menu>
                     </Popover>

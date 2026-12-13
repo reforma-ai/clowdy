@@ -260,6 +260,7 @@ describe('Hermes Agent provider', () => {
             state: 'error',
             models: [],
             detail: 'Hermes did not answer in time',
+            detailMessage: { key: 'daemon_provider_timeout', values: { name: 'Hermes' } },
         });
 
         const again = await catalog.get('hermes');

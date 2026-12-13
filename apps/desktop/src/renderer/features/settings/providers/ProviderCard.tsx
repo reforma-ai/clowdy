@@ -5,6 +5,7 @@ import { SettingsLayout } from '@clowdy/components/SettingsLayout';
 import { Switch } from '@clowdy/components/Switch';
 import { Text } from '@clowdy/components/Text';
 import { Tooltip } from '@clowdy/components/Tooltip';
+import * as m from '@clowdy/i18n/messages';
 import { AttentionCircle } from '@clowdy/icons/14';
 import { COMMIT_MESSAGE_SETTING_ID } from '@clowdy/protocol';
 import { useState } from 'react';
@@ -105,14 +106,14 @@ export function ProviderCard({ agent, unconfigured = false }: { agent: AgentInfo
                                         spinnerPlacement="start"
                                         onPress={() => void commands.rescan()}
                                     >
-                                        Check for updates
+                                        {m.desktop_settings_provider_check_updates()}
                                     </Button>
                                 </Text>
                             )}
                         {updating ? (
                             <Text as="span" variant="xs" color="secondary" role="status">
                                 <Button variant="inline" onPress={open}>
-                                    Updating
+                                    {m.desktop_updating()}
                                 </Button>
                             </Text>
                         ) : showUpdates &&
@@ -122,7 +123,7 @@ export function ProviderCard({ agent, unconfigured = false }: { agent: AgentInfo
                             <Text as="span" variant="xs">
                                 <Tooltip content={updateHint(agent, agent.release.latestVersion)}>
                                     <Button variant="inline" color="secondary" onPress={update}>
-                                        Update available
+                                        {m.desktop_settings_provider_update_available()}
                                     </Button>
                                 </Tooltip>
                             </Text>
@@ -137,7 +138,7 @@ export function ProviderCard({ agent, unconfigured = false }: { agent: AgentInfo
                                             target="_blank"
                                             rel="noreferrer"
                                         >
-                                            Update instructions
+                                            {m.desktop_settings_provider_update_instructions()}
                                         </Button>
                                     </Tooltip>
                                 </Text>
@@ -151,7 +152,9 @@ export function ProviderCard({ agent, unconfigured = false }: { agent: AgentInfo
                     </header>
                     {unconfigured ? (
                         <Text variant="sm" color="secondary">
-                            {configuringCustom ? 'Add a command to connect' : 'Turn on to add a command'}
+                            {configuringCustom
+                                ? m.desktop_settings_provider_command_needed()
+                                : m.desktop_settings_provider_enable_command()}
                         </Text>
                     ) : (
                         <AccountLine agent={agent} />
@@ -169,7 +172,7 @@ export function ProviderCard({ agent, unconfigured = false }: { agent: AgentInfo
                                     isPending={commands.pending.has('maintain:update')}
                                     onPress={update}
                                 >
-                                    Update
+                                    {m.desktop_update()}
                                 </Button>
                             </Tooltip>
                         )}
@@ -184,7 +187,7 @@ export function ProviderCard({ agent, unconfigured = false }: { agent: AgentInfo
                                     target="_blank"
                                     rel="noreferrer"
                                 >
-                                    Update instructions
+                                    {m.desktop_settings_provider_update_instructions()}
                                 </Button>
                             )}
                         <SignInAction agent={agent} commands={commands} />
@@ -195,7 +198,7 @@ export function ProviderCard({ agent, unconfigured = false }: { agent: AgentInfo
                         isSelected={switchSelected}
                         isDisabled={!canToggle || installing}
                         isPending={commands.pending.has('enabled') || installing}
-                        aria-label={`Use ${agent.name} in Clowdy`}
+                        aria-label={m.desktop_use_name_in_clowdy({ name: agent.name })}
                         onChange={enabled => {
                             if (unconfigured && isCustom) {
                                 setConfiguringCustom(enabled);
@@ -242,7 +245,7 @@ export function ProviderCard({ agent, unconfigured = false }: { agent: AgentInfo
                 {installing && (
                     <Text as="div" variant="xs" color="secondary" className={styles.signIn} role="status">
                         <Button variant="inline" onPress={open}>
-                            Installing
+                            {m.desktop_installing()}
                         </Button>
                     </Text>
                 )}
@@ -262,7 +265,7 @@ export function ProviderCard({ agent, unconfigured = false }: { agent: AgentInfo
                         {(agent.maintenance.terminal || agent.maintenance.log) && (
                             <AlertAction>
                                 <Button variant="bordered" size="sm" onPress={open}>
-                                    Show output
+                                    {m.desktop_settings_provider_show_output()}
                                 </Button>
                             </AlertAction>
                         )}
@@ -270,12 +273,12 @@ export function ProviderCard({ agent, unconfigured = false }: { agent: AgentInfo
                 )}
                 {showUpdates && agent.release?.state === 'available' && !agent.canUpdate && !agent.updateGuide && (
                     <Text variant="xs" color="secondary" className={styles.signIn}>
-                        Update using the method that installed this client
+                        {m.desktop_settings_provider_update_method()}
                     </Text>
                 )}
                 {showUpdates && agent.release?.state === 'unknown' && (
                     <Text variant="xs" color="secondary" className={styles.signIn}>
-                        Could not check for updates in the selected environment
+                        {m.desktop_settings_provider_update_check_failed()}
                     </Text>
                 )}
                 <SignInPanel agent={agent} commands={commands} className={styles.signIn} />

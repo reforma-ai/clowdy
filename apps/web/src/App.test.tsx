@@ -311,13 +311,13 @@ it.each(['/', '/login'])(
         await act(async () => {
             host.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
         });
-        expect(writes).toEqual([{ path: '/auth/login', body: { login: '', password: '' }, csrf: null }]);
+        expect(writes).toEqual([{ path: '/auth/login', body: { locale: 'en', login: '', password: '' }, csrf: null }]);
         await act(async () => {
             host.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
         });
         expect(writes).toEqual([
-            { path: '/auth/login', body: { login: '', password: '' }, csrf: null },
-            { path: '/auth/email/confirm', body: { token: 'confirmation-token' }, csrf: 'session-csrf' },
+            { path: '/auth/login', body: { locale: 'en', login: '', password: '' }, csrf: null },
+            { path: '/auth/email/confirm', body: { locale: 'en', token: 'confirmation-token' }, csrf: 'session-csrf' },
         ]);
     }
 );

@@ -3,6 +3,7 @@ import { ControlGroup, ControlGroupInput } from '@clowdy/components/ControlGroup
 import { ListBox, ListBoxHeader, ListBoxItem, ListBoxSection } from '@clowdy/components/List';
 import { Popover, PopoverScroll, PopoverTrigger } from '@clowdy/components/Popover';
 import { Separator } from '@clowdy/components/Separator';
+import * as m from '@clowdy/i18n/messages';
 import { Height, RefreshRight, Width } from '@clowdy/icons/14';
 import { Desktop, Devices, Mobile, Tablet } from '@clowdy/icons/16';
 import { useLayoutEffect, useRef, useState } from 'react';
@@ -109,7 +110,7 @@ export function ViewportPickerContent({
                 <ControlGroup className={styles.fields} columns={2}>
                     <ControlGroupInput
                         type="number"
-                        aria-label="Width"
+                        aria-label={m.desktop_connections_width()}
                         suffix="px"
                         minValue={MIN_VIEWPORT_SIZE}
                         maxValue={MAX_VIEWPORT_SIZE}
@@ -124,7 +125,7 @@ export function ViewportPickerContent({
                     </ControlGroupInput>
                     <ControlGroupInput
                         type="number"
-                        aria-label="Height"
+                        aria-label={m.desktop_connections_height()}
                         suffix="px"
                         minValue={MIN_VIEWPORT_SIZE}
                         maxValue={MAX_VIEWPORT_SIZE}
@@ -141,8 +142,8 @@ export function ViewportPickerContent({
                     color="secondary"
                     size="sm"
                     iconOnly
-                    aria-label="Rotate"
-                    tooltip="Rotate"
+                    aria-label={m.desktop_connections_rotate()}
+                    tooltip={m.desktop_connections_rotate()}
                     onPress={rotate}
                 >
                     <RefreshRight />
@@ -151,7 +152,7 @@ export function ViewportPickerContent({
             <Separator spacing="xs" />
             <PopoverScroll maxHeight="70vh">
                 <ListBox
-                    aria-label="Device size"
+                    aria-label={m.desktop_connections_device_size()}
                     size="sm"
                     autoFocus={false}
                     selectionMode="single"
@@ -170,7 +171,7 @@ export function ViewportPickerContent({
                     <ListBoxSection>
                         <ListBoxItem
                             id={AUTO}
-                            text="Auto"
+                            text={m.desktop_connections_auto()}
                             description={area.width > 0 ? formatViewportSize(area.width, area.height) : undefined}
                         />
                     </ListBoxSection>
@@ -221,8 +222,12 @@ export function ViewportButton({ hasPage, ...viewport }: ViewportProps & { hasPa
                 size="sm"
                 iconOnly
                 className={viewport.viewport ? styles.active : undefined}
-                aria-label={width > 0 ? `Device size, ${width} pixels wide` : 'Device size'}
-                tooltip="Device size"
+                aria-label={
+                    width > 0
+                        ? m.desktop_connections_device_size_v0_pixels_wide({ v0: width })
+                        : m.desktop_connections_device_size()
+                }
+                tooltip={m.desktop_connections_device_size()}
                 tooltipDisabled={isOpen}
                 isDisabled={!hasPage}
             >

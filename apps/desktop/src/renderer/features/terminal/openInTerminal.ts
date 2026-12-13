@@ -1,4 +1,5 @@
 import { toast } from '@clowdy/components/Toast';
+import * as m from '@clowdy/i18n/messages';
 
 import { isPlaceReady, type Place } from '../sidePanel/currentPlace';
 import { terminalsStoreOf } from './useTerminalsStore';
@@ -26,7 +27,14 @@ export async function openInTerminal(
     const store = terminalsStoreOf(root.transportFor({ projectId, workspaceId: place.workspace?.id }));
 
     if (!isPlaceReady(place)) {
-        toast.error({ title: 'Couldn’t start a terminal', message: 'The worktree is not made yet' });
+        toast.error({
+            get title() {
+                return m.desktop_workspace_couldn_t_start_a_terminal();
+            },
+            get message() {
+                return m.desktop_workspace_the_worktree_is_not_made_yet();
+            },
+        });
 
         return false;
     }
@@ -38,7 +46,12 @@ export async function openInTerminal(
     const session = await store.start(projectId, place.folder.id, relative || undefined, place.workspace?.id);
 
     if (!session) {
-        toast.error({ title: 'Couldn’t start a terminal', message: store.error || undefined });
+        toast.error({
+            get title() {
+                return m.desktop_workspace_couldn_t_start_a_terminal();
+            },
+            message: store.error || undefined,
+        });
 
         return false;
     }

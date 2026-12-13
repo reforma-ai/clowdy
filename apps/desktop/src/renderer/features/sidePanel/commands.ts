@@ -21,7 +21,7 @@ export const sidePanelTabCommand = (tab: SidePanelTab) => `sidePanel.tab.${tab}`
 export const sidePanelTabKeys = (tab: SidePanelTab) =>
     tab === 'info' ? '$mod+0' : `$mod+${panelOrder.order.filter(item => item !== 'info').indexOf(tab) + 1}`;
 
-/** The tabs' names, on the rail, the tooltips and the shortcuts page. */
+/** The fixed English tool names used on the rail, in the panel and in shortcut descriptions. */
 export const SIDE_PANEL_TAB_LABELS: Record<SidePanelTab, string> = {
     info: 'Info',
     files: 'Files',

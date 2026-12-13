@@ -8,6 +8,15 @@ import path from 'node:path';
  * `define` bakes in a release build's constants (`src/main/releaseConfig.ts`); a development bundle has none.
  */
 export async function buildMain(outdir: string, define: Record<string, string> = {}): Promise<void> {
+    // Release jobs call build.ts directly after install; ignored generated catalogs are absent there.
+    // Keep preparation here so dev and isolated checks use the same shell entry point.
+    const preparation = Bun.spawn(
+        [process.execPath, 'run', '--cwd', path.resolve(import.meta.dir, '../../../packages/i18n'), 'build'],
+        { stdout: 'inherit', stderr: 'inherit' }
+    );
+    const preparationCode = await preparation.exited;
+    if (preparationCode !== 0) throw new Error(`Shell locale preparation failed with exit ${preparationCode}`);
+
     const src = path.resolve(import.meta.dir, '../src');
     const result = await Bun.build({
         entrypoints: [

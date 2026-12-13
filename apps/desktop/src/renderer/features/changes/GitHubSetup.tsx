@@ -1,6 +1,7 @@
 import { Button } from '@clowdy/components/Button';
 import { Card } from '@clowdy/components/Card';
 import { Text } from '@clowdy/components/Text';
+import * as m from '@clowdy/i18n/messages';
 import { reaction } from 'mobx';
 import { useEffect, useId } from 'react';
 
@@ -24,7 +25,10 @@ export function GitHubSetup({ facts }: { facts: PlaceFacts }) {
     const root = useRootStore();
     const transport = useOptionalPlaceTransport() ?? root.transport;
     const statusId = useId();
-    const status = facts.access === 'no_gh' ? 'GitHub CLI is not installed' : 'GitHub CLI is not signed in';
+    const status =
+        facts.access === 'no_gh'
+            ? m.desktop_workspace_github_cli_is_not_installed()
+            : m.desktop_workspace_github_cli_is_not_signed_in();
     const { key } = facts;
 
     const github = typeof root.githubFor === 'function' ? root.githubFor(transport) : root.github;
@@ -55,7 +59,7 @@ export function GitHubSetup({ facts }: { facts: PlaceFacts }) {
             gap="sm"
             align="start"
             role="group"
-            aria-label="GitHub CLI setup"
+            aria-label={m.desktop_workspace_github_cli_setup()}
         >
             <Text id={statusId} variant="xs" color="secondary" role="status">
                 {status}
@@ -67,7 +71,7 @@ export function GitHubSetup({ facts }: { facts: PlaceFacts }) {
                 aria-describedby={statusId}
                 onPress={() => root.ui.openSettings('source-control')}
             >
-                Set up GitHub
+                {m.desktop_github_setup()}
             </Button>
             <Button
                 size="sm"
@@ -76,7 +80,7 @@ export function GitHubSetup({ facts }: { facts: PlaceFacts }) {
                 isDisabled={facts.pullRequest.loading}
                 onPress={() => gitFactsOf(transport).refresh(key)}
             >
-                Recheck GitHub
+                {m.desktop_github_recheck()}
             </Button>
         </Card>
     );

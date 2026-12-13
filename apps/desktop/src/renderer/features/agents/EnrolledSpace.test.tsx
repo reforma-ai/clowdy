@@ -247,10 +247,11 @@ describe('Enrolled machines in one Space', () => {
             );
 
             expect(container.querySelector('button[aria-label="Space"]')?.textContent).toBe('Remote Site (Build box)');
-            expect(named(container, 'button', 'Folder')?.textContent).toContain('site');
-            const edit = [...container.querySelectorAll('button')].find(
-                button => button.textContent === 'Edit setup…'
-            )!;
+            const edit = await vi.waitFor(() => {
+                const button = named(container, 'button', 'Worktree settings for site');
+                expect(button).toBeDefined();
+                return button as HTMLButtonElement;
+            });
             await act(async () => edit.click());
             expect(read).toHaveBeenCalledWith('prj_remote', 'fld_remote');
         } finally {

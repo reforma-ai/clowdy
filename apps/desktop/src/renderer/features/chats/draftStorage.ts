@@ -1,4 +1,5 @@
 import { toast } from '@clowdy/components/Toast';
+import * as m from '@clowdy/i18n/messages';
 
 import type { KeyValueStorage } from '../../stores/storage';
 
@@ -16,7 +17,9 @@ export function saveDraftStorage(storage: KeyValueStorage | undefined, key: stri
     } catch {
         if (!warned) {
             warned = true;
-            toast.error({ message: 'Draft could not be saved; reloading may restore older content or lose changes' });
+            toast.error({
+                message: m.desktop_draft_could_not_be_saved_reloading_may_restore_older_content_or_lose_changes(),
+            });
         }
         return false;
     }

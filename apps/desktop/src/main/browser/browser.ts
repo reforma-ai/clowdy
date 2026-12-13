@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import * as m from '@clowdy/i18n/messages';
 import { BROWSER_ERROR } from '@clowdy/protocol';
 import {
     clipboard,
@@ -678,10 +679,10 @@ export class BrowserViews {
             void dialog
                 .showMessageBox(window, {
                     type: 'question',
-                    buttons: ['Cancel', 'Open'],
+                    buttons: [m.main_cancel(), m.main_open()],
                     defaultId: 0,
                     cancelId: 0,
-                    message: 'Open another app?',
+                    message: m.main_open_another_app(),
                     detail: target,
                 })
                 .then(async result => {
@@ -837,11 +838,11 @@ export class BrowserViews {
             }
             const response = dialog.showMessageBoxSync(window, {
                 type: 'warning',
-                buttons: ['Stay', 'Leave'],
+                buttons: [m.main_stay(), m.main_leave()],
                 defaultId: 0,
                 cancelId: 0,
-                message: 'Leave this page?',
-                detail: 'Changes you made may not be saved',
+                message: m.main_leave_this_page(),
+                detail: m.main_changes_you_made_may_not_be_saved(),
             });
             if (response === 1) {
                 // Staying keeps the tab: a later close by the page itself is not the person's.
@@ -866,32 +867,36 @@ export class BrowserViews {
             const items: Electron.MenuItemConstructorOptions[] = [];
             if (params.linkURL && browserUrl(params.linkURL)) {
                 items.push(
-                    { label: 'Open link in new tab', click: () => this.#new(params.linkURL) },
+                    { label: m.main_open_link_in_new_tab(), click: () => this.#new(params.linkURL) },
                     ...(params.linkURL.startsWith('http:') || params.linkURL.startsWith('https:')
                         ? [
                               {
-                                  label: 'Open link in system browser',
+                                  label: m.main_open_link_in_system_browser(),
                                   click: () => void shell.openExternal(params.linkURL),
                               },
                           ]
                         : []),
-                    { label: 'Copy link', click: () => clipboard.writeText(params.linkURL) }
+                    { label: m.main_copy_link(), click: () => clipboard.writeText(params.linkURL) }
                 );
             }
             if (params.mediaType === 'image' && browserUrl(params.srcURL)) {
                 if (items.length) items.push({ type: 'separator' });
                 items.push(
-                    { label: 'Copy image', click: () => contents.copyImageAt(params.x, params.y) },
-                    { label: 'Save image', click: () => contents.downloadURL(params.srcURL) }
+                    { label: m.main_copy_image(), click: () => contents.copyImageAt(params.x, params.y) },
+                    { label: m.main_save_image(), click: () => contents.downloadURL(params.srcURL) }
                 );
             }
             if (params.isEditable || params.selectionText) {
                 if (items.length) items.push({ type: 'separator' });
                 if (params.isEditable)
-                    items.push({ label: 'Cut', enabled: params.editFlags.canCut, click: () => contents.cut() });
-                items.push({ label: 'Copy', enabled: params.editFlags.canCopy, click: () => contents.copy() });
+                    items.push({ label: m.main_cut(), enabled: params.editFlags.canCut, click: () => contents.cut() });
+                items.push({ label: m.main_copy(), enabled: params.editFlags.canCopy, click: () => contents.copy() });
                 if (params.isEditable)
-                    items.push({ label: 'Paste', enabled: params.editFlags.canPaste, click: () => contents.paste() });
+                    items.push({
+                        label: m.main_paste(),
+                        enabled: params.editFlags.canPaste,
+                        click: () => contents.paste(),
+                    });
             }
             if (items.length)
                 Menu.buildFromTemplate(items).popup({

@@ -1641,11 +1641,15 @@ describe('the archive', () => {
 });
 
 describe('ask_user', () => {
+    const questionInput = (prompt = 'Which?', option = { id: 'a', label: 'A' }, description?: string) => ({
+        questions: [{ id: 'decision', prompt, description, options: [option] }],
+    });
+
     test.each([
         { question: 'Old field?', options: [{ id: 'a', label: 'A' }] },
-        { title: '  ', options: [{ id: 'a', label: 'A' }] },
-        { title: 'Title\nContext', options: [{ id: 'a', label: 'A' }] },
-    ])('rejects an invalid title before opening a question', async input => {
+        questionInput('  '),
+        questionInput('Title\nContext'),
+    ])('rejects invalid input before opening a question', async input => {
         const { exec, orchestrator, h } = await setup(holding().script, {}, 'default');
 
         await expect(exec(orchestrator, 'ask_user', input)).rejects.toThrow('Invalid input for ask_user');
@@ -1659,10 +1663,7 @@ describe('ask_user', () => {
             yield { type: 'session', sessionId: 's-1' };
             const pending = options.tools
                 .find(tool => tool.name === 'ask_user')!
-                .execute(
-                    { title: 'Which?', description: 'Context\n\n- Detail', options: [{ id: 'a', label: 'A' }] },
-                    options.signal
-                );
+                .execute(questionInput('Which?', undefined, 'Context\n\n- Detail'), options.signal);
             yield { type: 'text', delta: '', done: true };
             await pending;
             yield { type: 'done', result: 'done' };
@@ -1691,7 +1692,7 @@ describe('ask_user', () => {
             if (number === 1) {
                 void options.tools
                     .find(tool => tool.name === 'ask_user')!
-                    .execute({ title: 'Which?', options: [{ id: 'a', label: 'A' }] }, options.signal)
+                    .execute(questionInput(), options.signal)
                     .catch(() => undefined);
                 yield { type: 'text', delta: 'continued without an answer', done: true };
                 yield { type: 'done', result: 'wrong' };
@@ -1734,7 +1735,7 @@ describe('ask_user', () => {
             yield { type: 'session', sessionId: 's-1' };
             void options.tools
                 .find(tool => tool.name === 'ask_user')!
-                .execute({ title: 'Which?', options: [{ id: 'a', label: 'A' }] }, options.signal)
+                .execute(questionInput(), options.signal)
                 .catch(() => undefined);
             yield { type: 'tool', toolCallId: 'wrapper', name: 'Execute', input: {}, state: 'running' };
             yield { type: 'done', result: 'wrong' };
@@ -1766,9 +1767,7 @@ describe('ask_user', () => {
             yield { type: 'session', sessionId: 's-1' };
             yield { type: 'tool', toolCallId: 'read', name: 'Read', input: { path: 'a.ts' }, state: 'done' };
             yield { type: 'tool', toolCallId: 'q', name: 'MCP: tool', input: {}, state: 'running' };
-            await options.tools
-                .find(tool => tool.name === 'ask_user')!
-                .execute({ title: 'Which?', options: [{ id: 'a', label: 'A' }] }, options.signal);
+            await options.tools.find(tool => tool.name === 'ask_user')!.execute(questionInput(), options.signal);
         });
         const h = await startHarness(
             {},
@@ -1799,9 +1798,7 @@ describe('ask_user', () => {
             yield { type: 'session', sessionId: 's-1' };
             yield { type: 'tool', toolCallId: 'q', name: 'Vendor question', input: {}, state: 'running' };
             yield { type: 'tool', toolCallId: 'other', name: 'MCP: tool', input: {}, state: 'done' };
-            await options.tools
-                .find(tool => tool.name === 'ask_user')!
-                .execute({ title: 'Which?', options: [{ id: 'a', label: 'A' }] }, options.signal);
+            await options.tools.find(tool => tool.name === 'ask_user')!.execute(questionInput(), options.signal);
         });
         const agents = new AgentRegistry({
             providers: [
@@ -1846,7 +1843,7 @@ describe('ask_user', () => {
             yield { type: 'session', sessionId: 's-1' };
             if (number === 1) {
                 const ask = options.tools.find(tool => tool.name === 'ask_user')!;
-                await ask.execute({ title: 'Which?', options: [{ id: 'a', label: 'A' }] }, options.signal);
+                await ask.execute(questionInput(), options.signal);
                 yield { type: 'text', delta: 'should not happen', done: true };
             }
             yield { type: 'done', result: 'done' };
@@ -1884,9 +1881,7 @@ describe('ask_user', () => {
         const engine = new ScriptEngine(async function* ({ options, number }) {
             yield { type: 'session', sessionId: 's-1' };
             if (number === 1) {
-                await options.tools
-                    .find(tool => tool.name === 'ask_user')!
-                    .execute({ title: 'Which?', options: [{ id: 'a', label: 'A' }] }, options.signal);
+                await options.tools.find(tool => tool.name === 'ask_user')!.execute(questionInput(), options.signal);
             }
             yield { type: 'done', result: 'done' };
         });
@@ -2010,14 +2005,7 @@ describe('ask_user', () => {
             if (number === 1)
                 await options.tools
                     .find(tool => tool.name === 'ask_user')!
-                    .execute(
-                        {
-                            title: 'Which?',
-                            description: 'Context for the decision',
-                            options: [{ id: 'a', label: 'A' }],
-                        },
-                        options.signal
-                    );
+                    .execute(questionInput('Which?', undefined, 'Context for the decision'), options.signal);
             yield { type: 'done', result: 'done' };
         });
         const agents = new AgentRegistry();
@@ -2051,9 +2039,7 @@ describe('ask_user', () => {
         const engine = new ScriptEngine(async function* ({ options, number }) {
             yield { type: 'session', sessionId: 's-1' };
             if (number === 1)
-                await options.tools
-                    .find(tool => tool.name === 'ask_user')!
-                    .execute({ title: 'Which?', options: [{ id: 'a', label: 'A' }] }, options.signal);
+                await options.tools.find(tool => tool.name === 'ask_user')!.execute(questionInput(), options.signal);
             if (number === 2)
                 await new Promise<void>(resolve => {
                     if (options.signal.aborted) resolve();
@@ -2091,7 +2077,7 @@ describe('ask_user', () => {
             await gate.promise;
             await options.tools
                 .find(tool => tool.name === 'ask_user')!
-                .execute({ title: 'New?', options: [{ id: 'b', label: 'B' }] }, options.signal);
+                .execute(questionInput('New?', { id: 'b', label: 'B' }), options.signal);
         });
         const agents = new AgentRegistry();
         agents.questionElicitation = () => false;
@@ -2121,9 +2107,7 @@ describe('ask_user', () => {
     test('does not open a durable question when stopping the agent fails', async () => {
         const engine = new ScriptEngine(async function* ({ options }) {
             yield { type: 'session', sessionId: 's-1' };
-            await options.tools
-                .find(tool => tool.name === 'ask_user')!
-                .execute({ title: 'Which?', options: [{ id: 'a', label: 'A' }] }, options.signal);
+            await options.tools.find(tool => tool.name === 'ask_user')!.execute(questionInput(), options.signal);
         });
         const start = engine.start.bind(engine);
         engine.start = options => {
@@ -2156,9 +2140,7 @@ describe('ask_user', () => {
     test('stopping a run while a durable question is open withdraws it', async () => {
         const engine = new ScriptEngine(async function* ({ options }) {
             yield { type: 'session', sessionId: 's-1' };
-            await options.tools
-                .find(tool => tool.name === 'ask_user')!
-                .execute({ title: 'Which?', options: [{ id: 'a', label: 'A' }] }, options.signal);
+            await options.tools.find(tool => tool.name === 'ask_user')!.execute(questionInput(), options.signal);
         });
         const agents = new AgentRegistry();
         agents.questionElicitation = () => false;
@@ -2182,9 +2164,7 @@ describe('ask_user', () => {
         const gate = Promise.withResolvers<void>();
         const engine = new ScriptEngine(async function* ({ options }) {
             yield { type: 'session', sessionId: 's-1' };
-            await options.tools
-                .find(tool => tool.name === 'ask_user')!
-                .execute({ title: 'Which?', options: [{ id: 'a', label: 'A' }] }, options.signal);
+            await options.tools.find(tool => tool.name === 'ask_user')!.execute(questionInput(), options.signal);
         });
         const start = engine.start.bind(engine);
         engine.start = options => {
@@ -2236,9 +2216,7 @@ describe('ask_user', () => {
             yield { type: 'session', sessionId: `s-${number}` };
             if (options.prompt.includes('hold the slot')) await gate.promise;
             else if (number === 1)
-                await options.tools
-                    .find(tool => tool.name === 'ask_user')!
-                    .execute({ title: 'Which?', options: [{ id: 'a', label: 'A' }] }, options.signal);
+                await options.tools.find(tool => tool.name === 'ask_user')!.execute(questionInput(), options.signal);
             yield { type: 'done', result: 'done' };
         });
         const agents = new AgentRegistry();
@@ -2270,9 +2248,7 @@ describe('ask_user', () => {
             yield { type: 'session', sessionId: `s-${number}` };
             if (options.prompt.includes('hold the slot')) await untilAborted(options.signal);
             else if (number === 1)
-                await options.tools
-                    .find(tool => tool.name === 'ask_user')!
-                    .execute({ title: 'Which?', options: [{ id: 'a', label: 'A' }] }, options.signal);
+                await options.tools.find(tool => tool.name === 'ask_user')!.execute(questionInput(), options.signal);
             yield { type: 'done', result: 'done' };
         });
         const agents = new AgentRegistry();
@@ -2306,9 +2282,7 @@ describe('ask_user', () => {
             yield { type: 'session', sessionId: 's-1' };
             if (number === 1) {
                 yield { type: 'background', items: [{ id: 'job', kind: 'command', title: 'long test' }] };
-                await options.tools
-                    .find(tool => tool.name === 'ask_user')!
-                    .execute({ title: 'Which?', options: [{ id: 'a', label: 'A' }] }, options.signal);
+                await options.tools.find(tool => tool.name === 'ask_user')!.execute(questionInput(), options.signal);
             }
             yield { type: 'done', result: 'done' };
         });
@@ -2347,9 +2321,7 @@ describe('ask_user', () => {
             yield { type: 'session', sessionId: 's-1' };
             if (number === 1) {
                 yield { type: 'background', items: [{ id: 'job', kind: 'command', title: 'long test' }] };
-                await options.tools
-                    .find(tool => tool.name === 'ask_user')!
-                    .execute({ title: 'Which?', options: [{ id: 'a', label: 'A' }] }, options.signal);
+                await options.tools.find(tool => tool.name === 'ask_user')!.execute(questionInput(), options.signal);
             }
             yield { type: 'done', result: 'done' };
         });
@@ -2384,9 +2356,7 @@ describe('ask_user', () => {
                 await finishOtherTurn.promise;
             } else {
                 const ask = options.tools.find(tool => tool.name === 'ask_user')!;
-                void ask
-                    .execute({ title: 'First?', options: [{ id: 'a', label: 'A' }] }, options.signal)
-                    .catch(() => {});
+                void ask.execute(questionInput('First?'), options.signal).catch(() => {});
                 await finishQuestionTurn.promise;
             }
             yield { type: 'done', result: 'done' };
@@ -2421,7 +2391,7 @@ describe('ask_user', () => {
         const engine = new ScriptEngine(async function* ({ options }) {
             yield { type: 'session', sessionId: 's-1' };
             const ask = options.tools.find(tool => tool.name === 'ask_user')!;
-            void ask.execute({ title: 'First?', options: [{ id: 'a', label: 'A' }] }, options.signal).catch(() => {});
+            void ask.execute(questionInput('First?'), options.signal).catch(() => {});
             await gate.promise;
             yield { type: 'done', result: 'done without an answer' };
         });
@@ -2450,7 +2420,7 @@ describe('ask_user', () => {
         const engine = new ScriptEngine(async function* ({ options }) {
             yield { type: 'session', sessionId: 's-1' };
             const ask = options.tools.find(tool => tool.name === 'ask_user')!;
-            const pending = ask.execute({ title: 'First?', options: [{ id: 'a', label: 'A' }] }, withdrawal.signal);
+            const pending = ask.execute(questionInput('First?'), withdrawal.signal);
             await pending.catch(() => undefined);
             await gate.promise;
             yield { type: 'done', result: 'ok' };
@@ -2480,9 +2450,9 @@ describe('ask_user', () => {
             yield { type: 'session', sessionId: 's-1' };
 
             const ask = options.tools.find(tool => tool.name === 'ask_user')!;
-            const first = ask.execute({ title: 'First?', options: [{ id: 'a', label: 'A' }] }, options.signal);
+            const first = ask.execute(questionInput('First?'), options.signal);
             const second = await ask
-                .execute({ title: 'Second?', options: [{ id: 'b', label: 'B' }] }, options.signal)
+                .execute(questionInput('Second?', { id: 'b', label: 'B' }), options.signal)
                 .catch((error: Error) => error.message);
 
             outcomes.push(`second: ${second}`);
@@ -2509,7 +2479,7 @@ describe('ask_user', () => {
         await waitFor(() => h.run(runId).status === 'succeeded', 'the run to finish');
         expect(outcomes).toEqual([
             'second: Another question is waiting for the user. Ask one question at a time and wait for its answer.',
-            'first: {"answer":"A"}',
+            'first: {"answer":"A","answers":{"First?":"A"}}',
         ]);
         expect(
             h.store.db

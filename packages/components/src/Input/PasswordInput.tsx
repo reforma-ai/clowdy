@@ -1,4 +1,6 @@
+import * as m from '@clowdy/i18n/messages';
 import { Eye, EyeClosed } from '@clowdy/icons/20';
+import { observer } from 'mobx-react-lite';
 import { type Ref, useState } from 'react';
 
 import { Button } from '../Button';
@@ -18,7 +20,12 @@ const ICON_SIZE_MAP = {
     lg: 20,
 };
 
-export function PasswordInput({ className, isDisabled, size = 'md', ...props }: PasswordInputProps) {
+export const PasswordInput = observer(function PasswordInput({
+    className,
+    isDisabled,
+    size = 'md',
+    ...props
+}: PasswordInputProps) {
     const [showPassword, setShowPassword] = useState(false);
 
     const handleTogglePassword = () => {
@@ -44,7 +51,7 @@ export function PasswordInput({ className, isDisabled, size = 'md', ...props }: 
                 size="xs"
                 iconOnly
                 isDisabled={isDisabled}
-                tooltip={showPassword ? 'Hide password' : 'Show password'}
+                tooltip={showPassword ? m.common_hide_password() : m.common_show_password()}
                 onPress={handleTogglePassword}
             >
                 {showPassword ? (
@@ -55,6 +62,6 @@ export function PasswordInput({ className, isDisabled, size = 'md', ...props }: 
             </Button>
         </Input>
     );
-}
+});
 
 PasswordInput.displayName = 'PasswordInput';

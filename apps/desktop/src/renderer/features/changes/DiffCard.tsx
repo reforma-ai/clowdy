@@ -8,6 +8,7 @@ import { Show } from '@clowdy/components/Show';
 import { Spinner } from '@clowdy/components/Spinner';
 import { Text } from '@clowdy/components/Text';
 import { DiffView } from '@clowdy/file-manager/react';
+import * as m from '@clowdy/i18n/messages';
 import { ChevronDown, ChevronRight } from '@clowdy/icons/14';
 import { cn } from '@clowdy/lib';
 import { type CSSProperties, useEffect, useId, useRef, useState } from 'react';
@@ -54,7 +55,7 @@ function Body({
             // The box the diff will take, so the list does not move when the text comes in.
             return (
                 <div className={styles.loading} style={{ '--diff-lines': estimatedLines(file) } as CSSProperties}>
-                    <Spinner size="xs" aria-label="Loading the file" />
+                    <Spinner size="xs" aria-label={m.desktop_workspace_loading_the_file()} />
                 </div>
             );
         case 'diff':
@@ -193,7 +194,9 @@ export function DiffCard({
                                         truncate
                                         className={styles.from}
                                         title={renamedFrom}
-                                    >{`Renamed from ${renamedFrom}`}</Text>
+                                    >
+                                        {m.desktop_renamed_from({ path: renamedFrom })}
+                                    </Text>
                                 )}
                             </span>
                         </Button>
@@ -207,7 +210,9 @@ export function DiffCard({
                         )}
                         {(file.additions === undefined || file.deletions === undefined) && (
                             <span id={countsId} hidden>
-                                {file.binary ? 'Binary' : 'Line counts unavailable'}
+                                {file.binary
+                                    ? m.desktop_conversation_binary()
+                                    : m.desktop_conversation_line_counts_unavailable()}
                             </span>
                         )}
                         <Separator orientation="vertical" spacing={0} className={styles.divider} aria-hidden="true" />
@@ -216,11 +221,11 @@ export function DiffCard({
                             className={styles.viewed}
                             isSelected={viewed}
                             isDisabled={model.readonlyTarget && !model.viewedWritable}
-                            aria-label={`Viewed ${file.path}`}
+                            aria-label={m.desktop_viewed_path({ path: file.path })}
                             onChange={selected => void model.setViewed(file, selected)}
                         >
                             <Text variant="xs" color="secondary">
-                                Viewed
+                                {m.desktop_conversation_viewed()}
                             </Text>
                         </Checkbox>
                     </div>

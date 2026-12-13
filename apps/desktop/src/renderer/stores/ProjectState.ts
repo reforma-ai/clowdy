@@ -2,6 +2,7 @@ import { makeAutoObservable, observable, observableRef, observableShallow, runIn
 
 import { TransportError } from '../daemon/transport';
 import { type BackendTaskExtras, claimRun, type MappedBoard } from '../features/backends/taskMapping';
+import { displayError } from '../shared/i18nDaemon';
 
 import type {
     Chat,
@@ -82,7 +83,13 @@ export class ProjectState implements TaskHost {
     /** What the backend knows of each task on the board that `Task` has no field for: revision, assignee, claim. Empty without a source. */
     backendExtras = new Map<TaskId, BackendTaskExtras>();
     status: LoadStatus = 'loading';
-    error = '';
+    errorData: unknown = '';
+    get error(): string {
+        return displayError(this.errorData);
+    }
+    set error(value: unknown) {
+        this.errorData = value;
+    }
     /** Cursor of the last event this project has taken in: the snapshot's, then each applied event's. */
     cursor = 0;
     /** Counts `artifact.added` events; a task detail that shows artifacts refetches when it changes. */
@@ -175,7 +182,7 @@ export class ProjectState implements TaskHost {
                 runInAction(() => {
                     if (this.status !== 'ready') this.status = 'failed';
 
-                    this.error = error instanceof Error ? error.message : String(error);
+                    this.error = error;
                     this.#queue.length = 0;
                 });
             }

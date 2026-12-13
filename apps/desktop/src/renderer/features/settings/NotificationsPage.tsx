@@ -4,6 +4,7 @@ import { ListBoxItem, RowActionButton, RowControls } from '@clowdy/components/Li
 import { Select } from '@clowdy/components/Select';
 import { SettingsLayout } from '@clowdy/components/SettingsLayout';
 import { Switch } from '@clowdy/components/Switch';
+import * as m from '@clowdy/i18n/messages';
 import { Play, Stop } from '@clowdy/icons/12';
 import { observer } from 'mobx-react-lite';
 
@@ -17,25 +18,90 @@ import {
 import { type SoundPreview, soundPreview } from '../notifications/soundPreview';
 
 const INDICATOR_OPTIONS = [
-    { id: 'hidden', label: 'Hidden' },
-    { id: 'header', label: 'In the app (header)' },
-    { id: 'menu-bar', label: 'In menu bar' },
+    {
+        id: 'hidden',
+        get label() {
+            return m.desktop_settings_copy_hidden();
+        },
+    },
+    {
+        id: 'header',
+        get label() {
+            return m.desktop_settings_copy_in_the_app_header();
+        },
+    },
+    {
+        id: 'menu-bar',
+        get label() {
+            return m.desktop_settings_copy_in_menu_bar();
+        },
+    },
 ] as const;
 const DELIVERY_OPTIONS = [
-    { id: 'system', label: 'System notification' },
-    { id: 'toast', label: 'In-app toast' },
+    {
+        id: 'system',
+        get label() {
+            return m.desktop_settings_copy_system_notification();
+        },
+    },
+    {
+        id: 'toast',
+        get label() {
+            return m.desktop_settings_copy_in_app_toast();
+        },
+    },
 ] as const;
 const SCOPE_OPTIONS = [
-    { id: 'chats', label: 'Chats' },
-    { id: 'chats-and-threads', label: 'Chats and threads' },
-    { id: 'attention', label: 'Chats needing attention' },
-    { id: 'none', label: 'None' },
+    {
+        id: 'chats',
+        get label() {
+            return m.desktop_settings_copy_chats();
+        },
+    },
+    {
+        id: 'chats-and-threads',
+        get label() {
+            return m.desktop_settings_copy_chats_and_threads();
+        },
+    },
+    {
+        id: 'attention',
+        get label() {
+            return m.desktop_settings_copy_chats_needing_attention();
+        },
+    },
+    {
+        id: 'none',
+        get label() {
+            return m.desktop_settings_copy_none();
+        },
+    },
 ] as const;
 const OPEN_CHAT_OPTIONS = [
-    { id: 'sound-and-notification', label: 'Sound and notification' },
-    { id: 'sound', label: 'Sound only' },
-    { id: 'notification', label: 'Notification only' },
-    { id: 'off', label: 'Disabled' },
+    {
+        id: 'sound-and-notification',
+        get label() {
+            return m.desktop_settings_copy_sound_and_notification();
+        },
+    },
+    {
+        id: 'sound',
+        get label() {
+            return m.desktop_settings_copy_sound_only();
+        },
+    },
+    {
+        id: 'notification',
+        get label() {
+            return m.desktop_settings_copy_notification_only();
+        },
+    },
+    {
+        id: 'off',
+        get label() {
+            return m.desktop_settings_copy_disabled();
+        },
+    },
 ] as const;
 
 export const NotificationsPage = observer(function NotificationsPage({
@@ -49,12 +115,17 @@ export const NotificationsPage = observer(function NotificationsPage({
     const menuBarSupported = supportsMenuBarActivity();
     const indicatorOptions = INDICATOR_OPTIONS.filter(option => option.id !== 'menu-bar' || menuBarSupported);
     return (
-        <SettingsLayout.Page description="Choose how Clowdy notifies you about agent activity">
-            <SettingsLayout.Section title="Activity indicator">
+        <SettingsLayout.Page
+            description={m.desktop_settings_extra_choose_how_clowdy_notifies_you_about_agent_activity()}
+        >
+            <SettingsLayout.Section title={m.desktop_settings_extra_activity_indicator()}>
                 <SettingsLayout.Card>
-                    <SettingsLayout.Row title="Show activity" description="Show running agents and unread chats">
+                    <SettingsLayout.Row
+                        title={m.desktop_settings_extra_show_activity()}
+                        description={m.desktop_settings_extra_show_running_agents_and_unread_chats()}
+                    >
                         <Select
-                            aria-label="Show activity"
+                            aria-label={m.desktop_settings_extra_show_activity()}
                             size="sm"
                             items={indicatorOptions}
                             selectedKey={preferences.effectiveIndicator(menuBarSupported)}
@@ -69,22 +140,22 @@ export const NotificationsPage = observer(function NotificationsPage({
                 </SettingsLayout.Card>
             </SettingsLayout.Section>
             <SettingsLayout.Section
-                title="Notifications"
+                title={m.desktop_notifications()}
                 description={
                     window.desktop && (!window.desktop.showNotification || !window.desktop.notificationFailureDetails)
-                        ? 'Update the app to show system notifications; in-app notifications are still available'
+                        ? m.desktop_settings_notifications_update_app()
                         : !activitySupported
-                          ? 'Update the daemon to enable notifications'
+                          ? m.desktop_settings_notifications_update_daemon()
                           : undefined
                 }
             >
                 <SettingsLayout.Card divided>
                     <SettingsLayout.Row
-                        title="Notify me about"
-                        description="Choose which chat events play sounds and show notifications"
+                        title={m.desktop_settings_extra_notify_me_about()}
+                        description={m.desktop_settings_extra_choose_which_chat_events_play_sounds_and_show_notifications()}
                     >
                         <Select
-                            aria-label="Notify me about"
+                            aria-label={m.desktop_settings_extra_notify_me_about()}
                             size="sm"
                             items={SCOPE_OPTIONS}
                             selectedKey={preferences.scope}
@@ -98,11 +169,11 @@ export const NotificationsPage = observer(function NotificationsPage({
                     </SettingsLayout.Row>
 
                     <SettingsLayout.Row
-                        title="In the open chat"
-                        description="What happens when the chat is open and the window is focused"
+                        title={m.desktop_settings_extra_in_the_open_chat()}
+                        description={m.desktop_settings_extra_what_happens_when_the_chat_is_open_and_the_window_is_focused()}
                     >
                         <Select
-                            aria-label="In the open chat"
+                            aria-label={m.desktop_settings_extra_in_the_open_chat()}
                             size="sm"
                             items={OPEN_CHAT_OPTIONS}
                             selectedKey={preferences.openChat}
@@ -116,11 +187,11 @@ export const NotificationsPage = observer(function NotificationsPage({
                     </SettingsLayout.Row>
 
                     <SettingsLayout.Row
-                        title="Show notifications as"
+                        title={m.desktop_settings_extra_show_notifications_as()}
                         description={
                             preferences.delivery === 'system'
-                                ? 'Allow notifications in your system settings; if delivery fails, an in-app toast appears'
-                                : 'Toasts appear in the bottom-right corner of the app'
+                                ? m.desktop_settings_notifications_system_desc()
+                                : m.desktop_settings_notifications_toast_desc()
                         }
                     >
                         <Box direction="row" align="center" gap="sm">
@@ -139,18 +210,18 @@ export const NotificationsPage = observer(function NotificationsPage({
                                         void window.desktop
                                             .showNotification({
                                                 title: 'Clowdy',
-                                                body: 'System notifications are working',
+                                                body: m.desktop_settings_notifications_test_body(),
                                                 projectId: TEST_NOTIFICATION_ID,
                                                 chatId: TEST_NOTIFICATION_ID,
                                             })
                                             .catch(reportTestNotificationFailure);
                                     }}
                                 >
-                                    Test notification
+                                    {m.desktop_settings_notifications_test()}
                                 </Button>
                             )}
                             <Select
-                                aria-label="Show notifications as"
+                                aria-label={m.desktop_settings_extra_show_notifications_as()}
                                 size="sm"
                                 items={DELIVERY_OPTIONS}
                                 selectedKey={preferences.delivery}
@@ -164,12 +235,12 @@ export const NotificationsPage = observer(function NotificationsPage({
                         </Box>
                     </SettingsLayout.Row>
                     <SettingsLayout.Row
-                        title="Replies while agents work"
-                        description="Notify when a chat replies while nested agents or threads are still working"
+                        title={m.desktop_settings_extra_replies_while_agents_work()}
+                        description={m.desktop_settings_extra_notify_when_a_chat_replies_while_nested_agents_or_threads_are_still_working()}
                     >
                         <Switch
                             size="sm"
-                            aria-label="Replies while agents work"
+                            aria-label={m.desktop_settings_extra_replies_while_agents_work()}
                             isSelected={preferences.intermediateReply}
                             onChange={value => preferences.setIntermediateReply(value)}
                         />
@@ -177,18 +248,18 @@ export const NotificationsPage = observer(function NotificationsPage({
                 </SettingsLayout.Card>
             </SettingsLayout.Section>
             <SettingsLayout.Section
-                title="Sounds"
-                description="Sounds follow your choices in Notify me about and In the open chat"
+                title={m.desktop_settings_copy_sounds()}
+                description={m.desktop_settings_extra_sounds_follow_your_choices_in_notify_me_about_and_in_the_open_chat()}
             >
                 <SettingsLayout.Card divided>
                     <SoundRow
-                        title="Chat completed"
+                        title={m.desktop_settings_extra_chat_completed()}
                         value={preferences.completionSound}
                         onSelect={value => preferences.setCompletionSound(value)}
                         preview={preview}
                     />
                     <SoundRow
-                        title="Attention needed"
+                        title={m.desktop_settings_extra_attention_needed()}
                         value={preferences.attentionSound}
                         onSelect={value => preferences.setAttentionSound(value)}
                         preview={preview}
@@ -213,7 +284,7 @@ function SoundRow({
     return (
         <SettingsLayout.Row title={title}>
             <Select
-                aria-label={`${title} sound`}
+                aria-label={m.desktop_settings_notifications_sound_label({ title })}
                 size="sm"
                 items={SOUND_OPTIONS}
                 selectedKey={value}
@@ -248,7 +319,11 @@ const PreviewButton = observer(function PreviewButton({
         <RowControls>
             <RowActionButton
                 icon={playing ? <Stop /> : <Play />}
-                label={`${playing ? 'Stop' : 'Play'} ${sound.label}`}
+                label={
+                    playing
+                        ? m.desktop_settings_notifications_stop_sound({ sound: sound.label })
+                        : m.desktop_settings_notifications_play_sound({ sound: sound.label })
+                }
                 tooltip={null}
                 onPress={() => preview.toggle(sound.id)}
             />

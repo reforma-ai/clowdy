@@ -2,6 +2,7 @@ import { Button } from '@clowdy/components/Button';
 import { SettingsLayout } from '@clowdy/components/SettingsLayout';
 import { Switch } from '@clowdy/components/Switch';
 import { toast } from '@clowdy/components/Toast';
+import * as m from '@clowdy/i18n/messages';
 import { observer } from 'mobx-react-lite';
 import { useEffect } from 'react';
 
@@ -21,29 +22,30 @@ export const BrowserEnabledCard = observer(function BrowserEnabledCard() {
     return (
         <SettingsLayout.Card>
             <SettingsLayout.Row
-                title="Built-in browser"
+                title={m.desktop_connections_built_in_browser()}
                 description={
                     store.error === 'load'
-                        ? 'Could not load browser settings'
+                        ? m.desktop_connections_could_not_load_browser_settings()
                         : store.error === 'unknown'
-                          ? 'Could not confirm browser settings'
-                          : 'Show the Browser tab and let agents use it'
+                          ? m.desktop_connections_could_not_confirm_browser_settings()
+                          : m.desktop_connections_show_the_browser_tab_and_let_agents_use_it()
                 }
             >
                 <Switch
                     size="sm"
-                    aria-label="Built-in browser"
+                    aria-label={m.desktop_connections_built_in_browser()}
                     isSelected={store.enabled}
                     isDisabled={!store.ready}
                     onChange={enabled =>
                         void store.setEnabled(enabled).then(confirmed => {
-                            if (!confirmed) toast.error({ message: 'Could not confirm the browser setting' });
+                            if (!confirmed)
+                                toast.error({ message: m.desktop_connections_could_not_confirm_the_browser_setting() });
                         })
                     }
                 />
                 {failed && (
                     <Button size="sm" variant="ghost" isDisabled={store.saving} onPress={() => void store.load()}>
-                        Retry
+                        {m.common_retry()}
                     </Button>
                 )}
             </SettingsLayout.Row>

@@ -10,6 +10,7 @@ import { Spinner } from '@clowdy/components/Spinner';
 import { SplitButton, type SplitButtonProps } from '@clowdy/components/SplitButton';
 import { Text } from '@clowdy/components/Text';
 import { Textarea } from '@clowdy/components/Textarea';
+import * as m from '@clowdy/i18n/messages';
 import { AiStar, Refresh, Undo } from '@clowdy/icons/14';
 import { commitMessageAgent, writesCommitMessages } from '@clowdy/protocol';
 import { runInAction } from 'mobx';
@@ -184,7 +185,11 @@ function CommitFileList({
     return (
         <div onContextMenu={openMenu} onKeyDown={openMenuFromKey}>
             <GridList
-                aria-label={mergeGroup === 'conflicts' ? 'Conflicting files' : 'Files to commit'}
+                aria-label={
+                    mergeGroup === 'conflicts'
+                        ? m.desktop_workspace_conflicting_files()
+                        : m.desktop_workspace_files_to_commit()
+                }
                 size="sm"
                 onAction={key => {
                     const path = String(key);
@@ -208,7 +213,7 @@ function CommitFileList({
                                 ? [
                                       {
                                           id: 'discard',
-                                          label: 'Discard changes…',
+                                          label: m.desktop_workspace_discard_changes(),
                                           icon: <Undo aria-hidden="true" />,
                                           isDanger: true,
                                           run: discard,
@@ -237,18 +242,19 @@ function ConflictActions({ writing, remote }: { writing: boolean; remote: Remote
                 variant="ghost"
                 color="primary"
                 size="xs"
-                fullWidth
-                aria-label="Ask agent to resolve conflicts"
+                truncate
+                aria-label={m.desktop_workspace_ask_agent_to_resolve_conflicts()}
                 onPress={ask}
             >
                 <AiStar aria-hidden="true" />
-                Ask agent
+                <span className={styles.conflictActionLabel}>{m.desktop_git_ask_agent()}</span>
             </Button>
             <Button
                 variant="bordered"
                 color="secondary"
                 size="xs"
-                fullWidth
+                truncate
+                tooltip={m.desktop_workspace_abort_merge()}
                 isDisabled={writing || remote.busy}
                 isPending={remote.running === 'abort'}
                 onPress={() =>
@@ -257,7 +263,7 @@ function ConflictActions({ writing, remote }: { writing: boolean; remote: Remote
                     })
                 }
             >
-                Abort merge
+                <span className={styles.conflictActionLabel}>{m.desktop_git_conflict_cancel()}</span>
             </Button>
         </div>
     );
@@ -322,10 +328,10 @@ const NativeCommitBox = observer(function NativeCommitBox({ model, place, refres
                 : undefined;
         showGitFailure(
             failure.what === 'sync'
-                ? 'Sync failed'
+                ? m.desktop_workspace_sync_failed()
                 : failure.what === 'generate'
-                  ? 'Could not generate message'
-                  : 'Commit failed',
+                  ? m.desktop_workspace_could_not_generate_message()
+                  : m.desktop_workspace_commit_failed(),
             failure,
             retry,
             transport
@@ -373,17 +379,19 @@ const NativeCommitBox = observer(function NativeCommitBox({ model, place, refres
     const commitFiles = mergeFiles?.staged ?? files;
     const conflicts = merging?.conflicts ?? 0;
     const generating = draft.busy === 'generate';
-    const generateLabel = generating ? 'Stop generating commit message' : 'Generate commit message';
+    const generateLabel = generating
+        ? m.desktop_workspace_stop_generating_commit_message()
+        : m.desktop_workspace_generate_commit_message();
     const hasFiles = commitFiles.length > 0;
     const ticked = mergeFiles ? commitFiles.length : draft.ticked.length;
     const noStagedFiles = mergeStatus !== undefined && !hasFiles && !mergeStatus.truncated;
     const heading = mergeFiles
         ? noStagedFiles
-            ? 'No staged files'
-            : 'Files to commit'
+            ? m.desktop_workspace_no_staged_files()
+            : m.desktop_workspace_files_to_commit()
         : hasFiles
-          ? 'Commit'
-          : 'No changed files';
+          ? m.desktop_conversation_changed_files()
+          : m.desktop_workspace_no_changed_files();
     const count = hasFiles ? (mergeFiles ? commitFiles.length : `${ticked} of ${commitFiles.length}`) : undefined;
     const showConflicts = mergeFiles !== undefined && conflicts > 0;
     const truncationNotice = mergeStatus
@@ -394,14 +402,16 @@ const NativeCommitBox = observer(function NativeCommitBox({ model, place, refres
     const hasCommit = merging ? draft.concluding : ticked > 0;
     const commitAndSync = !!device && hasCommit && syncsByDefault !== shiftHeld;
     const target = commitTarget(status);
-    const localLabel = merging ? 'Complete merge' : commitLabel(ticked);
-    const localOnlyLabel = merging ? 'Complete merge locally' : 'Commit locally';
-    const syncLabel = merging ? 'Complete merge and sync' : 'Commit and sync';
+    const localLabel = merging ? m.desktop_workspace_complete_merge() : commitLabel(ticked);
+    const localOnlyLabel = merging
+        ? m.desktop_workspace_complete_merge_locally()
+        : m.desktop_workspace_commit_locally();
+    const syncLabel = merging ? m.desktop_workspace_complete_merge_and_sync() : m.desktop_workspace_commit_and_sync();
     const label =
         draft.busy === 'sync'
             ? draft.syncPhase
                 ? SYNC_WORDS[draft.syncPhase]
-                : 'Syncing…'
+                : m.desktop_workspace_syncing()
             : shiftHeld && hasCommit
               ? commitAndSync
                   ? syncLabel
@@ -425,7 +435,7 @@ const NativeCommitBox = observer(function NativeCommitBox({ model, place, refres
         isPending: draft.writing,
         tooltip:
             hasChangesToCommit && reason === undefined && !merging && !commitAndSync && target
-                ? `Commit to ${target.name}`
+                ? m.desktop_git_commit_to({ name: target.name })
                 : undefined,
         tooltipPlacement: 'top',
         onPress: (event: PressEvent) => commit(event.shiftKey),
@@ -433,14 +443,14 @@ const NativeCommitBox = observer(function NativeCommitBox({ model, place, refres
     } satisfies Omit<SplitButtonProps, 'menu' | 'menuLabel'>;
 
     return (
-        <section className={styles.root} aria-label="Commit">
+        <section className={styles.root} aria-label={m.desktop_workspace_commit()}>
             {draft.rebasing && (
                 <Text variant="xs" color="warning" role="status">
-                    Rebase paused. Continue or abort the rebase in this checkout
+                    {m.desktop_git_rebase_paused()}
                 </Text>
             )}
             <CommitSectionHeading
-                label={showConflicts ? 'Conflicts' : heading}
+                label={showConflicts ? m.desktop_workspace_conflicts() : heading}
                 count={
                     showConflicts
                         ? mergeFiles.conflicts.length < conflicts
@@ -456,7 +466,7 @@ const NativeCommitBox = observer(function NativeCommitBox({ model, place, refres
                             isSelected={draft.allTicked}
                             isIndeterminate={!draft.allTicked && !draft.noneTicked}
                             isDisabled={draft.writing}
-                            aria-label="Tick every file"
+                            aria-label={m.desktop_workspace_tick_every_file()}
                             onChange={on => draft.setAll(on)}
                         />
                     )
@@ -496,8 +506,8 @@ const NativeCommitBox = observer(function NativeCommitBox({ model, place, refres
                 size="sm"
                 rows={3}
                 isResizable={false}
-                aria-label="Commit message"
-                placeholder={generating ? 'Writing the message' : 'Message'}
+                aria-label={m.desktop_workspace_commit_message()}
+                placeholder={generating ? m.desktop_workspace_writing_the_message() : m.desktop_workspace_message()}
                 value={draft.message}
                 isReadOnly={draft.busy !== undefined}
                 alwaysShowEndAction
@@ -515,7 +525,7 @@ const NativeCommitBox = observer(function NativeCommitBox({ model, place, refres
                             tooltip={
                                 generating || canWrite
                                     ? (!generating && draft.generateBlock) || generateLabel
-                                    : 'Set up commit message generation'
+                                    : m.desktop_workspace_set_up_commit_message_generation()
                             }
                             tooltipPlacement="top"
                             onPress={() => {
@@ -551,7 +561,11 @@ const NativeCommitBox = observer(function NativeCommitBox({ model, place, refres
                     menuPlacement="top end"
                     menuWidth={220}
                     menu={
-                        <Menu aria-label="Commit" size="sm" onAction={() => void draft.commit(!syncsByDefault)}>
+                        <Menu
+                            aria-label={m.desktop_workspace_commit()}
+                            size="sm"
+                            onAction={() => void draft.commit(!syncsByDefault)}
+                        >
                             <MenuItem
                                 id={syncsByDefault ? 'local' : 'sync'}
                                 icon={syncsByDefault ? undefined : <Refresh />}

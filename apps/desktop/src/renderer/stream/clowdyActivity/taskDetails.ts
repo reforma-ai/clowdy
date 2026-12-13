@@ -1,3 +1,5 @@
+import * as m from '@clowdy/i18n/messages';
+
 import { isRecord } from '../toolView';
 import { countLine, keyList, place, references } from './detailPrimitives';
 
@@ -10,10 +12,14 @@ export function taskProgress(entry: Record<string, unknown>) {
             typeof entry.checklist.total !== 'number'
         )
             throw new Error('Result needs the shell display');
-        checklist = `Checklist: ${entry.checklist.done}/${entry.checklist.total}`;
+        checklist = m.desktop_conversation_checklist_value0_value1({
+            value0: entry.checklist.done,
+            value1: entry.checklist.total,
+        });
     }
     let children: string | undefined;
-    if (Array.isArray(entry.children)) children = `Children: ${references(entry.children)}`;
+    if (Array.isArray(entry.children))
+        children = m.desktop_conversation_children_value0({ value0: references(entry.children) });
     else if (entry.children !== undefined) {
         if (!isRecord(entry.children) || Object.values(entry.children).some(count => typeof count !== 'number'))
             throw new Error('Result needs the shell display');
@@ -52,10 +58,18 @@ export function taskWork(entry: Record<string, unknown>, line: (entry: unknown) 
 
 export function taskRelations(entry: Record<string, unknown>) {
     return [
-        Array.isArray(entry.dependsOn) && entry.dependsOn.length > 0 && `Depends on: ${references(entry.dependsOn)}`,
-        Array.isArray(entry.blocks) && entry.blocks.length > 0 && `Blocks: ${references(entry.blocks)}`,
-        Array.isArray(entry.blockedBy) && entry.blockedBy.length > 0 && `Blocked by: ${references(entry.blockedBy)}`,
-        Array.isArray(entry.labels) && entry.labels.length > 0 && `Labels: ${references(entry.labels)}`,
+        Array.isArray(entry.dependsOn) &&
+            entry.dependsOn.length > 0 &&
+            m.desktop_conversation_depends_on_value0({ value0: references(entry.dependsOn) }),
+        Array.isArray(entry.blocks) &&
+            entry.blocks.length > 0 &&
+            m.desktop_conversation_blocks_value0({ value0: references(entry.blocks) }),
+        Array.isArray(entry.blockedBy) &&
+            entry.blockedBy.length > 0 &&
+            m.desktop_conversation_blocked_by_value0({ value0: references(entry.blockedBy) }),
+        Array.isArray(entry.labels) &&
+            entry.labels.length > 0 &&
+            m.desktop_conversation_labels_value0({ value0: references(entry.labels) }),
     ];
 }
 
@@ -76,10 +90,11 @@ export function taskResultDetails(value: Record<string, unknown>, sections: stri
             if (isRecord(item) && typeof item.name === 'string') return item.name;
             throw new Error('Result needs the shell display');
         });
-        if (names.length) sections.push(`Statuses: ${names.join(', ')}`);
+        if (names.length) sections.push(m.desktop_conversation_statuses_value0({ value0: names.join(', ') }));
     }
     if (Array.isArray(value.labels)) {
         if (!value.labels.every(item => typeof item === 'string')) throw new Error('Result needs the shell display');
-        if (value.labels.length) sections.push(`Space labels: ${value.labels.join(', ')}`);
+        if (value.labels.length)
+            sections.push(m.desktop_conversation_space_labels_value0({ value0: value.labels.join(', ') }));
     }
 }

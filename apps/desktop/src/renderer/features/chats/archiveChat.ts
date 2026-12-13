@@ -1,4 +1,5 @@
 import { toast } from '@clowdy/components/Toast';
+import * as m from '@clowdy/i18n/messages';
 import { when } from 'mobx';
 
 import { hotkeys } from '../../hotkeys';
@@ -37,7 +38,7 @@ export async function archiveChat(root: RootStore, ui: ProjectUi, chat: Chat, is
                             timeout: 3000,
                         });
                     } catch {
-                        toast.error({ message: 'Could not check the archived chats' });
+                        toast.error({ message: m.desktop_conversation_could_not_check_the_archived_chats() });
                         return false;
                     }
                     let restored = 0;
@@ -55,7 +56,7 @@ export async function archiveChat(root: RootStore, ui: ProjectUi, chat: Chat, is
                         restored++;
                     }
                     if (restored !== affected.length) {
-                        toast.error({ message: 'Some chats changed since they were archived' });
+                        toast.error({ message: m.desktop_conversation_some_chats_changed_since_they_were_archived() });
                         return false;
                     }
                     showUndone(label);

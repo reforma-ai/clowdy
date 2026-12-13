@@ -1,15 +1,19 @@
+import * as m from '@clowdy/i18n/messages';
+
 import { isRecord } from '../toolView';
 
 /** A checkout, worktree or declared place. A missing path is not guessed. */
 export function place(value: Record<string, unknown>, label: string): string {
     if (typeof value.path !== 'string' || value.path.length === 0) throw new Error('Result needs the shell display');
     const lines = [`${label}: ${value.path}`];
-    if (typeof value.branch === 'string') lines.push(`Branch: ${value.branch}`);
-    if (typeof value.base === 'string') lines.push(`Base: ${value.base}`);
-    if (typeof value.comparisonBase === 'string') lines.push(`Comparison: ${value.comparisonBase}`);
-    if (typeof value.chatId === 'string') lines.push(`Chat: ${value.chatId}`);
-    if (typeof value.prUrl === 'string') lines.push(`Pull request: ${value.prUrl}`);
-    if (value.ready === false) lines.push('Not ready');
+    if (typeof value.branch === 'string') lines.push(m.desktop_conversation_branch_value0({ value0: value.branch }));
+    if (typeof value.base === 'string') lines.push(m.desktop_conversation_base_value0({ value0: value.base }));
+    if (typeof value.comparisonBase === 'string')
+        lines.push(m.desktop_conversation_comparison_value0({ value0: value.comparisonBase }));
+    if (typeof value.chatId === 'string') lines.push(m.desktop_conversation_chat_value0({ value0: value.chatId }));
+    if (typeof value.prUrl === 'string')
+        lines.push(m.desktop_conversation_pull_request_value0({ value0: value.prUrl }));
+    if (value.ready === false) lines.push(m.desktop_conversation_not_ready());
     return lines.join('\n');
 }
 

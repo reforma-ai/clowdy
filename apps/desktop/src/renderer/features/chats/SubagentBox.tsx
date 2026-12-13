@@ -1,4 +1,5 @@
 import { Textarea } from '@clowdy/components/Textarea';
+import * as m from '@clowdy/i18n/messages';
 
 import { Unavailable } from '../../shared/Unavailable';
 import { useRunLabel } from '../../shared/useRunLabel';
@@ -13,7 +14,6 @@ import { useStopRun } from './useStopRun';
 import type { Run } from '@clowdy/protocol';
 
 /** What the box says while nothing is wrong: the daemon has no way to write to a native sub-agent, so the person cannot, and only its parent can. */
-const ONLY_PARENT = 'Only its parent can write to this sub-agent';
 
 const noop = () => {};
 
@@ -30,7 +30,10 @@ export function SubagentBox({ run }: { run: Run }) {
     const working = isRunActive(run);
     const stoppable = working && canStopAlone(run);
     // A sub-agent lives inside its parent's session: when that session cannot end it alone, the daemon refuses to stop it.
-    const hint = working && !stoppable ? `Runs inside ${parent ? label(parent) : 'its parent'}` : ONLY_PARENT;
+    const hint =
+        working && !stoppable
+            ? `Runs inside ${parent ? label(parent) : 'its parent'}`
+            : m.desktop_conversation_only_its_parent_can_write_to_this_sub_agent();
 
     return (
         <div className={composer.surface} data-disabled>
@@ -39,7 +42,7 @@ export function SubagentBox({ run }: { run: Run }) {
                 rows={1}
                 isResizable={false}
                 isDisabled
-                aria-label="Message"
+                aria-label={m.desktop_conversation_message()}
                 placeholder={hint}
                 className={styles.field}
             />
@@ -51,7 +54,7 @@ export function SubagentBox({ run }: { run: Run }) {
                     {stoppable ? (
                         <ComposerSend canSend={false} running isStopping={isStopping} onSend={noop} onStop={stop} />
                     ) : (
-                        <Unavailable label="Send" hint={hint}>
+                        <Unavailable label={m.desktop_conversation_send()} hint={hint}>
                             <ComposerSend
                                 canSend={false}
                                 running={false}

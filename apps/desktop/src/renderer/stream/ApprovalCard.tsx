@@ -1,6 +1,7 @@
 import { Button } from '@clowdy/components/Button';
 import { Text } from '@clowdy/components/Text';
 import { toast } from '@clowdy/components/Toast';
+import * as m from '@clowdy/i18n/messages';
 import { ChevronDown } from '@clowdy/icons/8';
 import { Check, Close, Globe, Page, Terminal, Tool } from '@clowdy/icons/14';
 import { Fragment, useState } from 'react';
@@ -29,15 +30,42 @@ const BUTTONS: readonly {
     variant: 'ghost' | 'bordered' | 'filled';
     color: 'secondary' | 'danger' | 'contrast';
 }[] = [
-    { decision: 'reject', label: 'Deny', variant: 'ghost', color: 'danger' },
-    { decision: 'allow_always', label: 'Allow for session', variant: 'bordered', color: 'secondary' },
-    { decision: 'allow_once', label: 'Allow once', variant: 'filled', color: 'contrast' },
+    {
+        decision: 'reject',
+        get label() {
+            return m.desktop_conversation_deny();
+        },
+        variant: 'ghost',
+        color: 'danger',
+    },
+    {
+        decision: 'allow_always',
+        get label() {
+            return m.desktop_conversation_allow_for_session();
+        },
+        variant: 'bordered',
+        color: 'secondary',
+    },
+    {
+        decision: 'allow_once',
+        get label() {
+            return m.desktop_conversation_allow_once();
+        },
+        variant: 'filled',
+        color: 'contrast',
+    },
 ];
 
 const OUTCOMES: Record<ApprovalDecision, string> = {
-    allow_once: 'Allowed once',
-    allow_always: 'Allowed for the session',
-    reject: 'Denied',
+    get allow_once() {
+        return m.desktop_conversation_allowed_once();
+    },
+    get allow_always() {
+        return m.desktop_conversation_allowed_for_the_session();
+    },
+    get reject() {
+        return m.desktop_conversation_denied();
+    },
 };
 
 const SUBJECT_ICONS: Record<ApprovalSubject['kind'], ComponentType<SVGProps<SVGSVGElement>>> = {
@@ -51,13 +79,15 @@ const SUBJECT_ICONS: Record<ApprovalSubject['kind'], ComponentType<SVGProps<SVGS
 function headingOf(subject: ApprovalSubject): string {
     switch (subject.kind) {
         case 'command':
-            return 'Run this command';
+            return m.desktop_conversation_run_this_command();
         case 'file_change':
-            return subject.paths.length === 1 ? 'Change this file' : 'Change these files';
+            return subject.paths.length === 1
+                ? m.desktop_conversation_change_this_file()
+                : m.desktop_conversation_change_these_files();
         case 'site':
-            return 'Use this site';
+            return m.desktop_conversation_use_this_site();
         case 'tool_use':
-            return `Use ${subject.tool}`;
+            return m.desktop_conversation_use_tool({ tool: subject.tool });
     }
 }
 
@@ -82,7 +112,11 @@ function CommandBlock({ command, cwd }: { command: string; cwd?: string }) {
                     aria-expanded={showsAll}
                     onPress={() => setShowsAll(value => !value)}
                 >
-                    {showsAll ? 'Show less' : hidden === 1 ? 'Show 1 more line' : `Show ${hidden} more lines`}
+                    {showsAll
+                        ? m.desktop_conversation_show_less()
+                        : hidden === 1
+                          ? 'Show 1 more line'
+                          : `Show ${hidden} more lines`}
                     <ChevronDown className="chevron" aria-expanded={showsAll} aria-hidden />
                 </Button>
             )}
@@ -116,7 +150,7 @@ function Subject({ subject, title }: { subject: ApprovalSubject; title: string }
             return <CommandBlock command={subject.command} cwd={subject.cwd} />;
         case 'file_change':
             return (
-                <ul className={styles.paths} aria-label="Files">
+                <ul className={styles.paths} aria-label={m.desktop_files()}>
                     {subject.paths.map(path => (
                         <PathLine key={path} path={path} />
                     ))}
@@ -153,7 +187,7 @@ function Outcome({ approval }: { approval: ApprovalBody }) {
                 {allowed ? <Check aria-hidden /> : <Close aria-hidden />}
                 <Text color={allowed ? undefined : 'secondary'}>
                     {approval.subject.kind === 'site' && decision === 'allow_always'
-                        ? 'Allowed for this chat'
+                        ? m.desktop_conversation_allowed_for_this_chat()
                         : OUTCOMES[decision]}
                 </Text>
             </div>
@@ -162,7 +196,9 @@ function Outcome({ approval }: { approval: ApprovalBody }) {
 
     return (
         <div className={styles.outcome}>
-            <Text color="secondary">{state === 'expired' ? 'Expired' : 'Cancelled'}</Text>
+            <Text color="secondary">
+                {state === 'expired' ? m.desktop_conversation_expired() : m.desktop_conversation_cancelled()}
+            </Text>
         </div>
     );
 }
@@ -187,7 +223,7 @@ export function ApprovalCard({ approval, onDecide }: ApprovalCardProps) {
             // A refusal is shown by the caller, and the card stays open for another try.
             await onDecide(decision);
         } catch {
-            toast.error({ message: 'Could not submit the decision' });
+            toast.error({ message: m.desktop_conversation_could_not_submit_the_decision() });
         } finally {
             setPending(null);
         }
@@ -204,7 +240,7 @@ export function ApprovalCard({ approval, onDecide }: ApprovalCardProps) {
 
             <Subject subject={subject} title={title} />
 
-            {isOpen && !onDecide && <Text color="secondary">Waiting for an answer</Text>}
+            {isOpen && !onDecide && <Text color="secondary">{m.desktop_conversation_waiting_for_an_answer()}</Text>}
 
             {isOpen && onDecide && (
                 <div className={styles.actions}>
@@ -221,7 +257,9 @@ export function ApprovalCard({ approval, onDecide }: ApprovalCardProps) {
                                 isDisabled={pending !== null && pending !== decision}
                                 onPress={() => void decide(decision)}
                             >
-                                {subject.kind === 'site' && decision === 'allow_always' ? 'Allow for this chat' : label}
+                                {subject.kind === 'site' && decision === 'allow_always'
+                                    ? m.desktop_conversation_allow_for_this_chat()
+                                    : label}
                             </Button>
                         )
                     )}

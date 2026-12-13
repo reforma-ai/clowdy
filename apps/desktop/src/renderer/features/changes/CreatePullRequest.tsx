@@ -4,6 +4,7 @@ import { Spinner } from '@clowdy/components/Spinner';
 import { SplitButton } from '@clowdy/components/SplitButton';
 import { Text } from '@clowdy/components/Text';
 import { toast } from '@clowdy/components/Toast';
+import * as m from '@clowdy/i18n/messages';
 import { ArrowUpRight } from '@clowdy/icons/14';
 import { Github, Gitlab } from '@clowdy/icons/logo';
 import { errorMessage } from '@clowdy/lib';
@@ -32,7 +33,7 @@ import type { GitHubRepo, GitPullRequestInfo } from '@clowdy/protocol';
 import type { PlaceFacts } from './gitFacts';
 
 /** Shown when this button must not push because the daemon has not verified the push destination. */
-const PUSH_FIRST = 'Push the commits to origin first';
+const pushFirst = m.desktop_git_pull_request_push_first;
 
 function sameRepository(left: GitHubRepo | undefined, right: GitHubRepo | undefined): boolean {
     return (
@@ -124,10 +125,10 @@ export function CreatePullRequest({ facts }: { facts: PlaceFacts }) {
         const request = kind === 'generated' ? new AbortController() : undefined;
         const progress = request
             ? toast.progress({
-                  title: `Creating ${words.request}`,
+                  title: m.desktop_git_request_creating({ request: words.request }),
                   total: 1,
                   initialValue: null,
-                  format: () => `Creating ${words.request}`,
+                  format: () => m.desktop_git_request_creating({ request: words.request }),
               })
             : undefined;
         runInAction(() => {
@@ -141,10 +142,10 @@ export function CreatePullRequest({ facts }: { facts: PlaceFacts }) {
                 const destination = await transport.getGitPullRequest(facts.key.projectId, place);
                 if (request?.signal.aborted) return;
                 if (!destination.isRepository || !sameRepository(destination.repo, repo)) {
-                    throw new Error('Cannot verify the push destination. Refresh and try again');
+                    throw new Error(m.desktop_git_push_destination_unverified());
                 }
                 if (!mayPush(destination, kind)) {
-                    throw new Error(PUSH_FIRST);
+                    throw new Error(pushFirst());
                 }
                 await transport.pushGit(facts.key.projectId, place, { branch, commit });
             }
@@ -168,10 +169,10 @@ export function CreatePullRequest({ facts }: { facts: PlaceFacts }) {
                 throw changed;
             }
             if (!destination.isRepository || !sameRepository(destination.repo, repo)) {
-                throw new Error('Cannot verify the push destination. Refresh and try again');
+                throw new Error(m.desktop_git_push_destination_unverified());
             }
             if (openPullRequest(destination.pullRequest?.state)) {
-                throw new Error(`A ${words.request} already exists for this branch`);
+                throw new Error(m.desktop_git_request_existing({ request: words.request }));
             }
             if (
                 base &&
@@ -209,9 +210,12 @@ export function CreatePullRequest({ facts }: { facts: PlaceFacts }) {
                 const number = URL.parse(url)?.pathname.match(/\/(?:pull|merge_requests)\/(\d+)\/?$/)?.[1];
                 const reference = number ? `${words.short} ${words.reference(Number(number))}` : undefined;
                 toast.success({
-                    message: `${reference ?? words.Request} created`,
+                    message: m.desktop_git_request_created({ request: reference ?? words.Request }),
                     timeout: 8_000,
-                    press: { label: `Open ${reference ?? words.request}`, onPress: () => openEffects.openUrl(url) },
+                    press: {
+                        label: m.desktop_git_request_open({ request: reference ?? words.request }),
+                        onPress: () => openEffects.openUrl(url),
+                    },
                 });
             } else if (link) {
                 openEffects.openUrl(link);
@@ -220,7 +224,7 @@ export function CreatePullRequest({ facts }: { facts: PlaceFacts }) {
             if (!request?.signal.aborted)
                 runInAction(() => {
                     showGitFailure(
-                        `Could not create ${words.request}`,
+                        m.desktop_git_request_create_failed({ request: words.request }),
                         {
                             message: errorMessage(error),
                             details: error instanceof TransportError ? error.details : undefined,
@@ -264,8 +268,8 @@ export function CreatePullRequest({ facts }: { facts: PlaceFacts }) {
                     size="sm"
                     className={styles.button}
                     isDisabled={disabled}
-                    aria-label="Create merge request"
-                    tooltip="Open GitLab to create a merge request"
+                    aria-label={m.desktop_workspace_create_merge_request()}
+                    tooltip={m.desktop_workspace_open_gitlab_to_create_a_merge_request()}
                     tooltipPlacement="bottom"
                     isPending={facts.creatingPullRequest}
                     onPress={() => void execute('gitlab', gitLabLink)}
@@ -273,9 +277,9 @@ export function CreatePullRequest({ facts }: { facts: PlaceFacts }) {
                     <Text truncate>
                         {facts.creatingPullRequest
                             ? phase === 'push'
-                                ? 'Pushing origin'
-                                : 'Opening GitLab'
-                            : 'Create merge request'}
+                                ? m.desktop_workspace_pushing_origin()
+                                : m.desktop_workspace_opening_gitlab()
+                            : m.desktop_workspace_create_merge_request()}
                     </Text>
                     {!facts.creatingPullRequest && <ArrowUpRight aria-hidden="true" />}
                 </Button>
@@ -284,6 +288,7 @@ export function CreatePullRequest({ facts }: { facts: PlaceFacts }) {
     }
 
     const browserKind = gitlab ? 'gitlab' : 'github';
+    const browserLabel = m.desktop_git_request_create_at({ request: words.short, site: words.site });
     const browserLink = gitlab ? gitLabLink : gitHubPullRequestLink(status, facts.repo);
     const browserAvailable = !!browserLink && mayPush(facts.github, browserKind) && facts.pullRequest.settled;
     const browserDisabled =
@@ -300,8 +305,8 @@ export function CreatePullRequest({ facts }: { facts: PlaceFacts }) {
             color="secondary"
             size="sm"
             className={styles.button}
-            aria-label={`Create ${words.request} on ${words.site}`}
-            tooltip={`Open ${words.site} to create a ${words.request}`}
+            aria-label={m.desktop_git_request_create_at({ request: words.request, site: words.site })}
+            tooltip={m.desktop_git_request_open_to_create({ request: words.request, site: words.site })}
             tooltipPlacement="bottom"
             isDisabled={browserDisabled}
             onPress={openBrowser}
@@ -309,9 +314,9 @@ export function CreatePullRequest({ facts }: { facts: PlaceFacts }) {
             <Text truncate>
                 {facts.creatingPullRequest
                     ? phase === 'push'
-                        ? 'Pushing origin'
+                        ? m.desktop_workspace_pushing_origin()
                         : `Opening ${words.site}`
-                    : `Create ${words.short} on ${words.site}`}
+                    : browserLabel}
             </Text>
             {!facts.creatingPullRequest && <ArrowUpRight aria-hidden="true" />}
         </Button>
@@ -330,7 +335,9 @@ export function CreatePullRequest({ facts }: { facts: PlaceFacts }) {
     }
 
     const ahead = status?.isRepository && status.base.state === 'ready' ? status.base.ahead : 0;
-    const comparison = ahead ? `${commitsWords(ahead)} to include in the ${words.request}` : undefined;
+    const comparison = ahead
+        ? m.desktop_git_request_commits({ commits: commitsWords(ahead), request: words.request })
+        : undefined;
     const held =
         remote.busy ||
         facts.status.stale ||
@@ -341,13 +348,13 @@ export function CreatePullRequest({ facts }: { facts: PlaceFacts }) {
     const generating = !!creation.request;
     const label = facts.creatingPullRequest
         ? creation.stopping
-            ? 'Stopping'
+            ? m.desktop_workspace_stopping()
             : phase === 'push'
-              ? 'Pushing origin'
+              ? m.desktop_workspace_pushing_origin()
               : generating
                 ? `Creating ${words.short}`
                 : `Opening ${words.site}`
-        : `Generate ${words.short}`;
+        : m.desktop_git_request_generate({ request: words.short });
     const content = (
         <>
             {generating ? (
@@ -369,12 +376,14 @@ export function CreatePullRequest({ facts }: { facts: PlaceFacts }) {
         size: 'sm' as const,
         isPending: facts.creatingPullRequest && !generating,
         isDisabled: generating ? creation.stopping : facts.creatingPullRequest || held || pushUnverified,
-        disabledReason: pushUnverified && !facts.creatingPullRequest && !held ? PUSH_FIRST : undefined,
-        'aria-label': generating ? `Stop generating ${words.request}` : `Generate ${words.short}`,
+        disabledReason: pushUnverified && !facts.creatingPullRequest && !held ? pushFirst() : undefined,
+        'aria-label': generating
+            ? m.desktop_git_request_stop_generation({ request: words.request })
+            : m.desktop_git_request_generate({ request: words.short }),
         'aria-describedby': comparison ? comparisonId : undefined,
         tooltip: generating
-            ? `Stop generating ${words.request}`
-            : `AI writes the title and description, then creates the ${words.request}`,
+            ? m.desktop_git_request_stop_generation({ request: words.request })
+            : m.desktop_git_request_ai_help({ request: words.request }),
         tooltipPlacement: 'bottom' as const,
         onPress: () => {
             if (creation.request) {
@@ -398,11 +407,15 @@ export function CreatePullRequest({ facts }: { facts: PlaceFacts }) {
                 fullWidth
                 showMenu={browserAvailable}
                 isMenuDisabled={browserDisabled}
-                menuLabel={`More ${words.request} actions`}
+                menuLabel={m.desktop_git_request_more({ request: words.request })}
                 menuWidth={220}
                 menu={
-                    <Menu aria-label={`${words.Request} actions`} size="sm" onAction={openBrowser}>
-                        <MenuItem id="browser" text={`Create ${words.short} on ${words.site}`} />
+                    <Menu
+                        aria-label={m.desktop_git_request_actions({ request: words.Request })}
+                        size="sm"
+                        onAction={openBrowser}
+                    >
+                        <MenuItem id="browser" text={browserLabel} />
                     </Menu>
                 }
             >

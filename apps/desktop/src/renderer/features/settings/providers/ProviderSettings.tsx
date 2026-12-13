@@ -6,10 +6,12 @@ import { Show } from '@clowdy/components/Show';
 import { Switch } from '@clowdy/components/Switch';
 import { Text } from '@clowdy/components/Text';
 import { Textarea } from '@clowdy/components/Textarea';
+import * as m from '@clowdy/i18n/messages';
 import { ChevronDown } from '@clowdy/icons/8';
 import { cn } from '@clowdy/lib';
 import { useState } from 'react';
 
+import { i18nDaemon } from '../../../shared/i18nDaemon';
 import { useDraftField } from '../useDraftField';
 import styles from './ProviderSettings.module.css';
 import { formatEnv, parseEnv } from './providerView';
@@ -28,7 +30,7 @@ function AdvancedTrigger() {
     return (
         <CollapsibleTrigger asChild>
             <Button type="button" variant="inline" color="secondary" size="sm" className={styles.trigger}>
-                Advanced
+                {m.desktop_advanced()}
                 <ChevronDown className={cn('chevron', 'next')} aria-expanded={state.isExpanded} aria-hidden />
             </Button>
         </CollapsibleTrigger>
@@ -52,13 +54,13 @@ function AdvancedPanel({ children }: { children: React.ReactNode }) {
 function programNoteOf(savedPath: string, foundPath: string | undefined): { text: string; tone?: 'warning' } {
     if (savedPath) {
         return foundPath
-            ? { text: 'Clowdy uses this one instead of the one it found. Reset to go back.' }
-            : { text: "There's no program at this path. Fix it, or reset to the one Clowdy finds.", tone: 'warning' };
+            ? { text: m.desktop_settings_provider_custom_path_desc() }
+            : { text: m.desktop_settings_provider_path_missing(), tone: 'warning' };
     }
 
     return foundPath
-        ? { text: 'Clowdy uses the one it found on this computer. Enter a path to use another.' }
-        : { text: "Clowdy couldn't find it on this computer. Enter the path to the program.", tone: 'warning' };
+        ? { text: m.desktop_settings_provider_path_default() }
+        : { text: m.desktop_settings_provider_path_not_found(), tone: 'warning' };
 }
 
 /**
@@ -95,7 +97,7 @@ export function ProviderAdvanced({ agent, commands }: SettingsProps) {
             <AdvancedPanel>
                 <SettingsLayout.Row
                     stacked
-                    title="Program"
+                    title={m.desktop_settings_copy_program()}
                     description={<Text color={programNote.tone ?? 'secondary'}>{programNote.text}</Text>}
                 >
                     <div className={styles.inputs}>
@@ -114,15 +116,15 @@ export function ProviderAdvanced({ agent, commands }: SettingsProps) {
                             isDisabled={!canReset || commands.pending.has('path')}
                             onPress={() => void reset()}
                         >
-                            Reset
+                            {m.desktop_settings_copy_reset()}
                         </Button>
                     </div>
                 </SettingsLayout.Row>
 
                 <SettingsLayout.Row
                     stacked
-                    title="Environment"
-                    description="Variables the program starts with, one KEY=VALUE per line. An empty box clears them. They apply to the next run."
+                    title={m.desktop_settings_copy_environment()}
+                    description={m.desktop_settings_provider_environment_desc()}
                     footer={
                         <div className={styles.envFooter}>
                             {envError && (
@@ -140,7 +142,7 @@ export function ProviderAdvanced({ agent, commands }: SettingsProps) {
                                     void commands.setEnv(parsed.env).then(ok => ok && setEnvDraft(undefined))
                                 }
                             >
-                                Save
+                                {m.common_save()}
                             </Button>
                         </div>
                     }
@@ -167,9 +169,18 @@ export function ProviderSettings({
     commands,
 }: Pick<SettingsProps, 'commands'> & { name: string; settings: AgentSetting[] }) {
     return (
-        <ul className={styles.list} aria-label={`${name} settings`}>
+        <ul className={styles.list} aria-label={m.desktop_provider_settings({ name })}>
             {settings.map(setting => (
-                <SettingsLayout.Row key={setting.id} as="li" title={setting.label} description={setting.description}>
+                <SettingsLayout.Row
+                    key={setting.id}
+                    as="li"
+                    title={i18nDaemon(setting.label, setting.labelMessage)}
+                    description={
+                        setting.description === undefined
+                            ? undefined
+                            : i18nDaemon(setting.description, setting.descriptionMessage)
+                    }
+                >
                     <Switch
                         size="sm"
                         isSelected={setting.value}

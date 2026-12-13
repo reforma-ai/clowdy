@@ -1,5 +1,6 @@
 import { Menu, MenuItem } from '@clowdy/components/List';
 import { PopoverScroll } from '@clowdy/components/Popover';
+import * as m from '@clowdy/i18n/messages';
 import { Archive } from '@clowdy/icons/14';
 
 export interface SubagentMenuProps {
@@ -13,7 +14,7 @@ export function SubagentMenu({ onClose, onArchive }: SubagentMenuProps) {
     return (
         <PopoverScroll>
             <Menu
-                aria-label="Sub-agent actions"
+                aria-label={m.desktop_conversation_sub_agent_actions()}
                 size="sm"
                 onAction={key => {
                     onClose();
@@ -21,8 +22,8 @@ export function SubagentMenu({ onClose, onArchive }: SubagentMenuProps) {
                     if (key === 'archive') onArchive();
                 }}
             >
-                <MenuItem id="archive" icon={<Archive />} textValue="Archive">
-                    Archive
+                <MenuItem id="archive" icon={<Archive />} textValue={m.desktop_conversation_archive()}>
+                    {m.desktop_conversation_archive()}
                 </MenuItem>
             </Menu>
         </PopoverScroll>

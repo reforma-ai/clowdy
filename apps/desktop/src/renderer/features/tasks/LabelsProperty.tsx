@@ -1,3 +1,4 @@
+import * as m from '@clowdy/i18n/messages';
 import { Tag } from '@clowdy/icons/14';
 import { useRef, useState } from 'react';
 
@@ -42,15 +43,20 @@ export function LabelsProperty({ task, onChange, canAdminister = true }: LabelsP
     // What the task carries that the project has a label for: a stale id is never sent back.
     const labelIds = labels.map(label => label.id);
     const [first] = labels;
-    const text = labels.length === 0 ? 'Labels' : labels.length === 1 ? first.name : `${labels.length} labels`;
+    const text =
+        labels.length === 0
+            ? m.desktop_workspace_labels()
+            : labels.length === 1
+              ? first.name
+              : m.desktop_workspace_label_count({ count: labels.length });
 
     return (
         <>
             <PropertyPill
                 ref={trigger}
-                name="Labels"
+                name={m.desktop_workspace_labels()}
                 text={text}
-                spoken={labels.length === 0 ? 'None' : labels.map(label => label.name).join(', ')}
+                spoken={labels.length === 0 ? m.desktop_workspace_none() : labels.map(label => label.name).join(', ')}
                 icon={
                     labels.length === 0 ? (
                         <Tag />

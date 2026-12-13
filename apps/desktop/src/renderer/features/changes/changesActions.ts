@@ -1,3 +1,6 @@
+import { formatRelativeTime, getLocale } from '@clowdy/i18n';
+import * as m from '@clowdy/i18n/messages';
+
 import { baseDisplayName } from './baseName';
 
 import type {
@@ -77,10 +80,18 @@ export function remoteActions(status: GitStatus | undefined, switching: boolean)
         (tracking.kind !== 'published' || (ahead > 0 && behind === 0));
 
     return [
-        { id: 'fetch', label: 'Fetch origin', disabled: blocked },
+        {
+            id: 'fetch',
+            get label() {
+                return m.desktop_workspace_fetch_origin_text();
+            },
+            disabled: blocked,
+        },
         {
             id: 'pull',
-            label: 'Pull origin',
+            get label() {
+                return m.desktop_workspace_pull_origin_text();
+            },
             ...(behind > 0 && { count: behind }),
             disabled:
                 blocked ||
@@ -89,24 +100,33 @@ export function remoteActions(status: GitStatus | undefined, switching: boolean)
                 !!status.merging ||
                 !!status.rebasing,
         },
-        { id: 'push', label: 'Push origin', ...(ahead > 0 && { count: ahead }), disabled: !canPush },
+        {
+            id: 'push',
+            get label() {
+                return m.desktop_workspace_push_origin_text();
+            },
+            ...(ahead > 0 && { count: ahead }),
+            disabled: !canPush,
+        },
     ];
 }
 
 /** `1 commit`, `2 commits`. */
-export const commitsWords = (count: number): string => `${count} ${count === 1 ? 'commit' : 'commits'}`;
+export const commitsWords = (count: number): string => m.desktop_settings_git_commit_count({ count });
 
 /**
  * When the last fetch was, in GitHub Desktop's words: `Last fetched 3 minutes ago`, `Last fetched just now` under a minute, and `Never fetched` for a repository that has not fetched
  * (`GitStatus.lastFetchedAt` is absent). The unit is the largest that fits, rounded down: minutes, hours, days, weeks, months, years.
  */
 export function lastFetchedWords(at: number | undefined, now: number): string {
-    if (at === undefined) return 'Never fetched';
+    if (at === undefined) return m.desktop_workspace_never_fetched_text();
 
     const minutes = Math.floor(Math.max(0, now - at) / 60_000);
-    const ago = (count: number, unit: string) => `Last fetched ${count} ${unit}${count === 1 ? '' : 's'} ago`;
+    const style = getLocale() === 'ru' ? 'short' : 'long';
+    const ago = (count: number, unit: Intl.RelativeTimeFormatUnit) =>
+        m.desktop_settings_git_fetched_time({ when: formatRelativeTime(-count, unit, { style }) });
 
-    if (minutes < 1) return 'Last fetched just now';
+    if (minutes < 1) return m.desktop_workspace_last_fetched_just_now_text();
 
     if (minutes < 60) return ago(minutes, 'minute');
 
@@ -152,18 +172,34 @@ export interface SyncView {
 
 /** The words of the state where the sync button makes a folder a repository, and of the toast that says it failed, in one place so the view and its tests say the same words. */
 export const CREATE_REPOSITORY_TEXT = {
-    action: 'Create repository',
-    running: 'Creating repository',
-    line: 'On main, with a first commit',
-    title: 'Make this folder a git repository',
-    failed: "Couldn't create the repository",
+    get action() {
+        return m.desktop_git_create_action();
+    },
+    get running() {
+        return m.desktop_git_create_running();
+    },
+    get line() {
+        return m.desktop_git_create_line();
+    },
+    get title() {
+        return m.desktop_git_init_folder();
+    },
+    get failed() {
+        return m.desktop_git_create_failed();
+    },
 } as const;
 
 /** The words of the state where the sync button publishes a repository that has no origin to GitHub (GitHub Desktop's own), in one place so the view and its tests say the same words. */
 export const PUBLISH_REPOSITORY_TEXT = {
-    action: 'Publish repository',
-    line: 'Publish this repository to GitHub',
-    title: 'Create a repository on GitHub and publish this branch',
+    get action() {
+        return m.desktop_git_publish_sync_action();
+    },
+    get line() {
+        return m.desktop_git_publish_sync_line();
+    },
+    get title() {
+        return m.desktop_git_create_repo_to_publish();
+    },
 } as const;
 
 /**
@@ -216,24 +252,54 @@ export function syncButton(
 
         return {
             kind: 'no_origin',
-            label: 'No origin',
+            get label() {
+                return m.desktop_workspace_no_origin_text();
+            },
             line: 'Nothing to sync with',
-            reason: 'No origin',
-            title: 'Add an origin remote to sync this repository',
+            reason: m.desktop_workspace_no_origin_text(),
+            title: m.desktop_git_add_origin_for_sync(),
         };
     }
 
     const { head, merging, rebasing } = status;
     const blocked =
         head.kind === 'detached'
-            ? { line: 'HEAD is detached', title: 'Check out a branch before syncing' }
+            ? {
+                  line: m.desktop_workspace_head_is_detached_text(),
+                  get title() {
+                      return m.desktop_workspace_check_out_a_branch_before_syncing_text();
+                  },
+              }
             : head.kind === 'unborn'
-              ? { line: 'No commits yet', title: 'Make your first commit before syncing' }
+              ? {
+                    line: m.desktop_workspace_no_commits_yet_text(),
+                    get title() {
+                        return m.desktop_workspace_make_your_first_commit_before_syncing_text();
+                    },
+                }
               : rebasing
-                ? { line: 'Rebase in progress', title: 'Continue or abort the rebase first' }
-                : merging && { line: 'Merge in progress', title: 'Complete or abort the merge first' };
+                ? {
+                      line: m.desktop_workspace_rebase_in_progress_text(),
+                      get title() {
+                          return m.desktop_workspace_continue_or_abort_the_rebase_first_text();
+                      },
+                  }
+                : merging && {
+                      line: m.desktop_workspace_merge_in_progress_text(),
+                      get title() {
+                          return m.desktop_workspace_complete_or_abort_the_merge_first_text();
+                      },
+                  };
 
-    if (blocked) return { kind: 'blocked', label: 'Sync', ...blocked, reason: blocked.line };
+    if (blocked)
+        return {
+            kind: 'blocked',
+            get label() {
+                return m.desktop_workspace_sync();
+            },
+            ...blocked,
+            reason: blocked.line,
+        };
 
     const tracking = trackingOf(status);
     const fetched = lastFetchedWords(status.lastFetchedAt, now);
@@ -247,7 +313,16 @@ export function syncButton(
 
     if (tracking.kind === 'foreign') {
         const line = foreignWords(tracking.upstream);
-        return updateView ?? { kind: 'fetch', label: 'Fetch origin', line, action: 'fetch' };
+        return (
+            updateView ?? {
+                kind: 'fetch',
+                get label() {
+                    return m.desktop_workspace_fetch_origin_text();
+                },
+                line,
+                action: 'fetch',
+            }
+        );
     }
 
     const publish = `Publish as ${ORIGIN}/${branchOf(status)}`;
@@ -278,7 +353,12 @@ export function syncButton(
     const { ahead, behind } = tracking.upstream;
     if (ahead > 0 || behind > 0) {
         const kind = ahead > 0 ? (behind > 0 ? 'sync' : 'push') : 'pull';
-        const label = kind === 'sync' ? 'Sync' : kind === 'push' ? 'Push origin' : 'Pull origin';
+        const label =
+            kind === 'sync'
+                ? m.desktop_workspace_sync()
+                : kind === 'push'
+                  ? m.desktop_workspace_push_origin_text()
+                  : m.desktop_workspace_pull_origin_text();
         const details = [behind > 0 && `${commitsWords(behind)} to pull`, ahead > 0 && `${commitsWords(ahead)} to push`]
             .filter(Boolean)
             .join(' and ');
@@ -296,7 +376,9 @@ export function syncButton(
     return (
         updateView ?? {
             kind: 'fetch',
-            label: 'Fetch origin',
+            get label() {
+                return m.desktop_workspace_fetch_origin_text();
+            },
             line: fetched,
             action: 'fetch',
         }
@@ -325,11 +407,11 @@ export function remoteNotice(result: GitRemoteResult | GitSyncResult): { words: 
 
 /** Sync can follow a first commit or a completed merge. Origin and a named branch are required. */
 export function syncBlock(status: GitStatus | undefined): string | undefined {
-    if (status?.isRepository !== true) return 'Not a repository';
-    if (!status.origin) return 'No origin';
-    if (status.head.kind === 'detached') return 'HEAD is detached';
-    if (status.rebasing) return 'Continue or abort the rebase first';
-    if ((status.merging?.conflicts ?? 0) > 0) return 'A merge is in progress';
+    if (status?.isRepository !== true) return m.desktop_conversation_not_a_repository();
+    if (!status.origin) return m.desktop_workspace_no_origin_text();
+    if (status.head.kind === 'detached') return m.desktop_workspace_head_is_detached_text();
+    if (status.rebasing) return m.desktop_workspace_continue_or_abort_the_rebase_first_text();
+    if ((status.merging?.conflicts ?? 0) > 0) return m.desktop_workspace_a_merge_is_in_progress_text();
 
     const tracking = trackingOf(status);
     return tracking.kind === 'foreign' ? foreignWords(tracking.upstream) : undefined;
@@ -338,14 +420,20 @@ export function syncBlock(status: GitStatus | undefined): string | undefined {
 export const SYNC_WORDS: Record<GitSyncProgress['phase'], string> = {
     fetch: 'Fetching origin',
     merge: 'Merging from origin',
-    push: 'Pushing origin',
+    get push() {
+        return m.desktop_workspace_pushing_origin();
+    },
 };
 
 export const RUNNING_WORDS: Record<RemoteActionId, string> = {
     fetch: 'Fetching origin',
     pull: 'Pulling origin',
-    push: 'Pushing origin',
-    sync: 'Syncing…',
+    get push() {
+        return m.desktop_workspace_pushing_origin();
+    },
+    get sync() {
+        return m.desktop_workspace_syncing();
+    },
     update: 'Updating',
     abort: 'Aborting merge',
 };
@@ -385,7 +473,7 @@ export function updateFromBase(
         return undefined;
 
     return {
-        label: `Update from ${name}`,
+        label: m.desktop_git_update_from({ name }),
         behind: base.behind,
         title: `${commitsWords(base.behind)} to merge from ${name}`,
     };
@@ -488,14 +576,14 @@ export function commitTarget(status: GitStatus | undefined): CommitTarget | unde
 }
 
 export function commitLabel(files: number): string {
-    return `Commit ${files} ${files === 1 ? 'file' : 'files'}`;
+    return m.desktop_git_commit_files({ count: files });
 }
 
 /** Why a commit is not taken, as GitHub Desktop's tooltips say it: no summary first, then no file ticked. Nothing when it can be made. */
 export function commitBlock(message: string, ticked: number): string | undefined {
-    if (message.trim() === '') return 'A commit summary is required to commit';
+    if (message.trim() === '') return m.desktop_workspace_a_commit_summary_is_required_to_commit_text();
 
-    return ticked === 0 ? 'Select one or more files to commit' : undefined;
+    return ticked === 0 ? m.desktop_workspace_select_one_or_more_files_to_commit_text() : undefined;
 }
 
 /** Whether git's line is a push that origin refused because it has commits the branch lacks (`! [rejected] main -> main (fetch first)`): a fetch is what comes next, as GitHub Desktop's `Newer Commits on Remote` offers. */

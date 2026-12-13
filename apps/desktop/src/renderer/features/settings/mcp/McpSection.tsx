@@ -7,6 +7,7 @@ import { SettingsLayout } from '@clowdy/components/SettingsLayout';
 import { ShimmerBlock } from '@clowdy/components/Shimmer';
 import { Text } from '@clowdy/components/Text';
 import { toast } from '@clowdy/components/Toast';
+import * as m from '@clowdy/i18n/messages';
 import { AttentionTriangle, Folder, Globe, Plus } from '@clowdy/icons/14';
 import { folderNames } from '@clowdy/protocol';
 import { observer } from 'mobx-react-lite';
@@ -45,7 +46,7 @@ export const McpSection = observer(function McpSection() {
     };
 
     const options = [
-        { id: 'global', name: 'Global MCPs', count: countOf(''), project: undefined },
+        { id: 'global', name: m.desktop_settings_mcp_global(), count: countOf(''), project: undefined },
         ...root.projects.map(item => ({
             id: item.id,
             name: item.name,
@@ -87,7 +88,9 @@ export const McpSection = observer(function McpSection() {
         try {
             openPath(await ensureProviderConfig(config, project?.id));
         } catch (error) {
-            toast.error({ message: error instanceof Error ? error.message : 'Could not open provider config' });
+            toast.error({
+                message: error instanceof Error ? error.message : m.desktop_settings_mcp_open_provider_failed(),
+            });
         } finally {
             setOpeningKey(current => (current === key ? undefined : current));
         }
@@ -101,7 +104,9 @@ export const McpSection = observer(function McpSection() {
             const { path } = await root.transport.createMcpProviderConfig({ providerId: 'clowdy' });
             openPath(path);
         } catch (error) {
-            toast.error({ message: error instanceof Error ? error.message : 'Could not open .mcp.json' });
+            toast.error({
+                message: error instanceof Error ? error.message : m.desktop_settings_mcp_open_file_failed(),
+            });
         } finally {
             setOpeningKey(current => (current === key ? undefined : current));
         }
@@ -113,11 +118,11 @@ export const McpSection = observer(function McpSection() {
 
     const confirmRemove = (server: McpServerEntry) => {
         openConfirmModal({
-            title: `Remove "${server.name}"?`,
+            title: m.desktop_settings_mcp_remove_confirm({ name: server.name }),
             message: project
-                ? `Sessions in ${project.name} will stop receiving this MCP server`
-                : 'Agent sessions will stop receiving this MCP server',
-            confirmLabel: 'Remove',
+                ? m.desktop_settings_mcp_remove_project_desc({ name: project.name })
+                : m.desktop_settings_mcp_remove_global_desc(),
+            confirmLabel: m.common_remove(),
             destructive: true,
             initialFocus: 'cancel',
             onConfirm: () => remove(server.id, project?.id),
@@ -125,17 +130,19 @@ export const McpSection = observer(function McpSection() {
     };
 
     const error = (message: string) => (
-        <ReadFailed message={`MCP configuration could not be loaded: ${message}`} onRetry={reload} />
+        <ReadFailed message={m.desktop_settings_mcp_config_failed({ detail: message })} onRetry={reload} />
     );
 
     const addServer = (
         <Button color="contrast" size="sm" onPress={() => openServerDialog()}>
-            <Plus aria-hidden="true" /> Add MCP server
+            <Plus aria-hidden="true" /> {m.desktop_settings_mcp_add()}
         </Button>
     );
 
     return (
-        <SettingsLayout.Page description="MCP servers give agents external tools and integrations">
+        <SettingsLayout.Page
+            description={m.desktop_settings_extra_mcp_servers_give_agents_external_tools_and_integrations()}
+        >
             {warnings.length > 0 && (
                 <Alert color="warning" role="status">
                     <AlertIcon>
@@ -152,10 +159,10 @@ export const McpSection = observer(function McpSection() {
             )}
 
             <SettingsLayout.Section
-                title="Clowdy MCP servers"
+                title={m.desktop_settings_copy_clowdy_mcp_servers()}
                 action={
                     <Select
-                        aria-label="MCP scope"
+                        aria-label={m.desktop_settings_copy_mcp_scope()}
                         size="sm"
                         icon={project ? <ProjectIcon project={project} /> : <Globe />}
                         items={options}
@@ -208,8 +215,8 @@ export const McpSection = observer(function McpSection() {
                     <SettingsLayout.EmptyCard
                         label={
                             project
-                                ? `No MCP servers configured in ${project.name}`
-                                : 'No global MCP servers configured'
+                                ? m.desktop_settings_mcp_project_empty({ name: project.name })
+                                : m.desktop_settings_mcp_global_empty()
                         }
                         action={addServer}
                     />
@@ -217,11 +224,11 @@ export const McpSection = observer(function McpSection() {
             </SettingsLayout.Section>
 
             <SettingsLayout.Section
-                title="Provider config files"
+                title={m.desktop_settings_copy_provider_config_files()}
                 description={
                     project
-                        ? `Native provider MCP config files in ${project.name}`
-                        : 'Open each provider’s global MCP config file'
+                        ? m.desktop_settings_mcp_provider_project_desc({ name: project.name })
+                        : m.desktop_settings_mcp_provider_global_desc()
                 }
             >
                 {active.status === 'loading' ? (
@@ -279,8 +286,8 @@ export const McpSection = observer(function McpSection() {
                     <SettingsLayout.EmptyCard
                         label={
                             project
-                                ? `No provider config files available for ${project.name}`
-                                : 'No installed providers with known MCP config files'
+                                ? m.desktop_settings_mcp_provider_project_empty({ name: project.name })
+                                : m.desktop_settings_mcp_provider_empty()
                         }
                     />
                 )}
@@ -315,7 +322,7 @@ function groupProviderConfigs(configs: readonly McpProviderConfig[], project?: P
 
 function McpSkeleton() {
     return (
-        <div role="status" aria-label="Loading MCP configuration">
+        <div role="status" aria-label={m.desktop_settings_copy_loading_mcp_configuration()}>
             <SettingsLayout.Card divided>
                 {[0, 1].map(row => (
                     <SettingsLayout.Block key={row} className={styles.skeletonRow}>

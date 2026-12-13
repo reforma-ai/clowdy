@@ -1,3 +1,5 @@
+import * as m from '@clowdy/i18n/messages';
+
 import { baseDisplayName } from './baseName';
 import { isCommitScope, isRunScope } from './changeScopes';
 
@@ -23,8 +25,12 @@ export type ListState =
 
 /** The titles and sentences of the states, in one place so the view and its tests say the same words. */
 export const LIST_TEXT = {
-    loading: 'Loading',
-    notRepository: 'Not a git repository',
+    get loading() {
+        return m.common_loading();
+    },
+    get notRepository() {
+        return m.desktop_conversation_not_a_git_repository();
+    },
     notRepositoryHint: 'Changes show here once the folder is one',
     failed: "Couldn't read the changes",
     noChanges: 'No changes',
@@ -40,11 +46,11 @@ export const LIST_TEXT = {
 export function baseStateWords(state: GitBaseState | undefined): string | undefined {
     switch (state) {
         case 'unborn':
-            return 'The branch has no commits yet';
+            return m.desktop_git_branch_has_no_commits();
         case 'no_base':
-            return 'There is no base branch to compare with yet';
+            return m.desktop_conversation_there_is_no_base_branch_to_compare_with_yet();
         case 'no_merge_base':
-            return 'The branch shares no history with its base';
+            return m.desktop_git_branch_has_no_common_history();
         default:
             return undefined;
     }
@@ -75,10 +81,10 @@ export function listStateOf(model: PlaceChanges): ListState {
             return { kind: 'empty', title: LIST_TEXT.noChanges, description: LIST_TEXT.everythingCommitted };
 
         if (isCommitScope(scope))
-            return { kind: 'empty', title: LIST_TEXT.noChanges, description: 'This commit changes no files' };
+            return { kind: 'empty', title: LIST_TEXT.noChanges, description: m.desktop_commit_no_files() };
 
         if (isRunScope(scope))
-            return { kind: 'empty', title: LIST_TEXT.noChanges, description: 'That run changed no files' };
+            return { kind: 'empty', title: LIST_TEXT.noChanges, description: m.desktop_run_no_files() };
 
         return {
             kind: 'empty',
@@ -86,7 +92,7 @@ export function listStateOf(model: PlaceChanges): ListState {
             ...(missing
                 ? { description: missing }
                 : base
-                  ? { description: `Nothing differs from ${baseDisplayName(base.name)}` }
+                  ? { description: m.desktop_git_unchanged_from({ base: baseDisplayName(base.name) }) }
                   : {}),
         };
     }

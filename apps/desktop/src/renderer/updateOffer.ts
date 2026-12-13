@@ -1,12 +1,18 @@
 import { toast } from '@clowdy/components/Toast';
 import { GITHUB_URL } from '@clowdy/constants';
+import * as m from '@clowdy/i18n/messages';
 
 import type { DesktopBridge } from '../shared/bridge';
 import type { Transport } from './daemon/transport';
 
 /** How often an installed update asks whether the daemon is idle yet. */
 const IDLE_CHECK_MS = 10_000;
-const CHANGELOG_LINK = { label: 'View changelog', href: `${GITHUB_URL}/blob/main/CHANGELOG.md` };
+const CHANGELOG_LINK = {
+    get label() {
+        return m.desktop_update_view_changelog();
+    },
+    href: `${GITHUB_URL}/blob/main/CHANGELOG.md`,
+};
 
 export interface UpdateOfferOptions {
     intervalMs?: number;
@@ -17,15 +23,15 @@ export interface UpdateOfferOptions {
 
 const showToast = (restart: () => void) =>
     toast.info({
-        title: 'Update ready',
-        message: 'Restart Clowdy to use the new version',
+        title: m.desktop_settings_copy_update_ready(),
+        message: m.desktop_update_restart_description(),
         timeout: 0,
         actionLink: CHANGELOG_LINK,
-        action: { label: 'Restart', onPress: restart },
+        action: { label: m.desktop_settings_about_restart(), onPress: restart },
     });
 
 export function showUpdateApplied(): void {
-    toast.info({ title: 'Clowdy updated', timeout: 0, actionLink: CHANGELOG_LINK });
+    toast.info({ title: m.desktop_update_applied(), timeout: 0, actionLink: CHANGELOG_LINK });
 }
 
 /**

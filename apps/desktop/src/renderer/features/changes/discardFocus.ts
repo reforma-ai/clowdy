@@ -1,6 +1,6 @@
 const CARD = '[data-card]';
 /** The field above the cards: where the focus goes when the last card has gone. */
-const FILTER_FIELD = 'input[aria-label="Filter files"]';
+const FILTER_FIELD = '[data-changes-filter] input';
 /** How long the focus is looked after once a discard went through: the card goes with the next read of the place, a round trip or two later. */
 const WAIT_MS = 5000;
 

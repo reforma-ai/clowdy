@@ -126,6 +126,7 @@ beforeEach(async () => {
         store,
         tunnels,
         secrets,
+        pool: new BackendPool(),
         daemon: async () => async () => ({ status: 200, body: { memberships: [] } }),
         startLocal: async () => ({ kind: 'unavailable', detail: 'Fixture' }),
     });

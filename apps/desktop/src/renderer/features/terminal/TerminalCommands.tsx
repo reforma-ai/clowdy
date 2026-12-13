@@ -2,6 +2,7 @@ import { Button } from '@clowdy/components/Button';
 import { GridList, GridListItem } from '@clowdy/components/List';
 import { Popover, PopoverTrigger } from '@clowdy/components/Popover';
 import { Text } from '@clowdy/components/Text';
+import * as m from '@clowdy/i18n/messages';
 import { Server, Settings } from '@clowdy/icons/14';
 import { observer } from 'mobx-react-lite';
 import { useState } from 'react';
@@ -54,7 +55,7 @@ export const TerminalCommandsContent = observer(function TerminalCommandsContent
     const rows = servers?.settled ? servers.rows.filter(row => row.server.kind === 'server') : [];
 
     return (
-        <GridList aria-label="Commands" size="sm" keyboardNavigationBehavior="tab">
+        <GridList aria-label={m.desktop_workspace_commands()} size="sm" keyboardNavigationBehavior="tab">
             {rows.map(row => (
                 <ServerGridItem
                     key={row.key}
@@ -73,14 +74,16 @@ export const TerminalCommandsContent = observer(function TerminalCommandsContent
             {actions.canEdit !== false && (
                 <GridListItem
                     id="edit"
-                    textValue="Edit commands and links"
+                    textValue={m.desktop_workspace_edit_commands_and_links()}
                     icon={<Settings />}
                     onAction={() => {
                         close();
                         void actions.addServer('Couldn’t open the launch file');
                     }}
                 >
-                    {rows.length === 0 ? 'Add a command or link' : 'Edit commands and links'}
+                    {rows.length === 0
+                        ? m.desktop_workspace_add_a_command_or_link()
+                        : m.desktop_workspace_edit_commands_and_links()}
                 </GridListItem>
             )}
         </GridList>
@@ -98,14 +101,14 @@ export function TerminalCommandsButton({ place }: { place: Place }) {
                 color="secondary"
                 size="sm"
                 iconOnly
-                aria-label="Commands"
-                tooltip="Commands"
+                aria-label={m.desktop_workspace_commands()}
+                tooltip={m.desktop_workspace_commands()}
                 tooltipPlacement="bottom"
                 tooltipDisabled={isOpen}
             >
                 <Server aria-hidden="true" />
             </Button>
-            <Popover placement="bottom end" spacing="xs" width={340} aria-label="Commands">
+            <Popover placement="bottom end" spacing="xs" width={340} aria-label={m.desktop_workspace_commands()}>
                 <TerminalCommandsContent place={place} close={() => setIsOpen(false)} />
             </Popover>
         </PopoverTrigger>

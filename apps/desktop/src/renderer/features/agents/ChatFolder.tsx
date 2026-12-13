@@ -2,6 +2,7 @@ import { MenuTrigger } from '@clowdy/components/List';
 import { Popover } from '@clowdy/components/Popover';
 import { Text } from '@clowdy/components/Text';
 import { Tooltip } from '@clowdy/components/Tooltip';
+import * as m from '@clowdy/i18n/messages';
 import { Folder, Version, WorktreeFolder } from '@clowdy/icons/14';
 
 import { useProjectState, useProjectUi, useRootStore } from '../../stores';
@@ -35,12 +36,16 @@ export function ChatFolder({ name, folder, missing, workspace, showFolder = true
     const path = workspace?.path ?? folder.path;
     const repair = useFolderRepair(folder, gone && workspace === undefined);
     const branch = git?.branch;
-    const place = branch ?? (workspace ? 'Worktree' : undefined);
+    const place = branch ?? (workspace ? m.desktop_conversation_worktree() : undefined);
     // A non-git folder still needs a name when it is the project's only folder.
     const label = [showFolder || !place ? name : undefined, place].filter(Boolean).join(', ');
     const detail = branch ? (git?.detached ? `detached at ${branch}` : `branch ${branch}`) : undefined;
-    const ariaLabel = `Current place: ${[showFolder || !place ? name : undefined, workspace ? 'Worktree' : undefined, detail].filter(Boolean).join(', ')}`;
-    const note = gone ? (workspace ? 'This worktree no longer exists' : 'This folder no longer exists') : undefined;
+    const ariaLabel = `Current place: ${[showFolder || !place ? name : undefined, workspace ? m.desktop_conversation_worktree() : undefined, detail].filter(Boolean).join(', ')}`;
+    const note = gone
+        ? workspace
+            ? m.desktop_conversation_this_worktree_no_longer_exists()
+            : m.desktop_conversation_this_folder_no_longer_exists()
+        : undefined;
     const tooltip = <PlaceTooltip path={path} worktree={!!workspace} note={note} detached={git?.detached} />;
     const icon = workspace ? (
         <WorktreeFolder aria-hidden="true" />
@@ -108,7 +113,9 @@ export function ChatFolder({ name, folder, missing, workspace, showFolder = true
                               })
                             : undefined
                     }
-                    aria-label={workspace ? 'Worktree actions' : 'Open folder'}
+                    aria-label={
+                        workspace ? m.desktop_conversation_worktree_actions() : m.desktop_conversation_open_folder()
+                    }
                 />
             </Popover>
         </MenuTrigger>

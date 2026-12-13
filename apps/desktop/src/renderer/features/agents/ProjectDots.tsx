@@ -1,3 +1,4 @@
+import * as m from '@clowdy/i18n/messages';
 import { useRef, useState } from 'react';
 
 import { ProjectCard } from '../../shell/ProjectCard';
@@ -20,7 +21,7 @@ export function ProjectDots() {
         <nav
             ref={nav}
             className={styles.dots}
-            aria-label="Switch space"
+            aria-label={m.desktop_conversation_switch_space()}
             onPointerMove={event => {
                 if (event.pointerType === 'touch') return;
                 if (event.clientX === position.current.x && event.clientY === position.current.y) return;

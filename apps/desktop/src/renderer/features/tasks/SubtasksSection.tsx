@@ -1,4 +1,5 @@
 import { GridList, GridListItem } from '@clowdy/components/List';
+import * as m from '@clowdy/i18n/messages';
 import { Plus } from '@clowdy/icons/14';
 import { useEffect, useRef, useState } from 'react';
 
@@ -91,8 +92,11 @@ export function SubtasksSection({
     };
 
     return (
-        <Section title="Sub-tasks" aside={rollUp && <RollUpChip rollUp={rollUp} taskKey={task.key} />}>
-            <GridList aria-label="Sub-tasks" className={styles.list}>
+        <Section
+            title={m.desktop_workspace_sub_tasks()}
+            aside={rollUp && <RollUpChip rollUp={rollUp} taskKey={task.key} />}
+        >
+            <GridList aria-label={m.desktop_workspace_sub_tasks()} className={styles.list}>
                 {subtasks.map(subtask => {
                     const status = statuses.find(candidate => candidate.id === subtask.statusId);
                     return (
@@ -109,7 +113,7 @@ export function SubtasksSection({
                     <GridListItem
                         ref={createRow}
                         id="create-subtask"
-                        text="New sub-task"
+                        text={m.desktop_workspace_new_sub_task()}
                         icon={<Plus />}
                         isDisabled={!canHaveChildren}
                         description={!canHaveChildren ? DEPTH_LIMIT_HINT : undefined}

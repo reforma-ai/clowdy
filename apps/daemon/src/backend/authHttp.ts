@@ -2,6 +2,7 @@ import { randomBytes } from 'node:crypto';
 
 import { BackendAuth } from './auth';
 import { BackendInvitations } from './invitations';
+import { explicitLocale, headerLocale } from './locale';
 import { BackendProfiles } from './profiles';
 import { BackendPublicAccounts } from './publicAccounts';
 import { backendAuthMode } from './publicAuthConfig';
@@ -170,6 +171,10 @@ export class BackendAuthHttp {
             return value;
         };
         const path = url.pathname;
+        const messageLocale = (userId?: string) =>
+            explicitLocale(body.locale) ??
+            headerLocale(request.headers.get('accept-language')) ??
+            (userId ? this.auth.store.preferredLocale(userId) : undefined);
         if (request.method === 'POST') {
             // Hash identifiers so rate-limit memory retains neither login names nor one-time secrets.
             const identifier =
@@ -209,17 +214,24 @@ export class BackendAuthHttp {
             const signupCookie = (value: string, age: number) =>
                 `${signupName}=${value}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${age}${secure ? '; Secure' : ''}`;
             if (path === '/auth/register/start') {
-                only('email', 'name', 'password');
-                const started = await this.accounts.startSignup(origin, body.email, body.name, body.password);
+                only('email', 'name', 'password', 'locale');
+                const started = await this.accounts.startSignup(
+                    origin,
+                    body.email,
+                    body.name,
+                    body.password,
+                    messageLocale()
+                );
                 headers.append('set-cookie', signupCookie(started.binder, 900));
                 return reply({ ok: true });
             }
             if (path === '/auth/register/verify' || path === '/auth/register/resend') {
-                only(...(path.endsWith('/verify') ? ['code'] : []));
+                only('locale', ...(path.endsWith('/verify') ? ['code'] : []));
                 const binders = cookiesNamed(request, signupName);
                 if (binders.length !== 1) throw new BackendError('conflict');
-                if (path.endsWith('/resend')) return reply(this.accounts.resendSignup(origin, binders[0]!));
-                const session = this.accounts.verifySignup(origin, binders[0]!, body.code);
+                if (path.endsWith('/resend'))
+                    return reply(this.accounts.resendSignup(origin, binders[0]!, messageLocale()));
+                const session = this.accounts.verifySignup(origin, binders[0]!, body.code, explicitLocale(body.locale));
                 setCookie(session.token, 604800);
                 headers.append('set-cookie', signupCookie('', 0));
                 return reply({
@@ -231,24 +243,32 @@ export class BackendAuthHttp {
                 });
             }
             if (path === '/auth/register') {
-                only('email');
-                return reply(this.accounts.register(origin, body.email));
+                only('email', 'locale');
+                return reply(this.accounts.register(origin, body.email, messageLocale()));
             }
             if (path === '/auth/register/inspect') {
                 only('token');
                 return reply(this.accounts.inspectRegistration(origin, body.token));
             }
             if (path === '/auth/register/complete') {
-                only('token', 'name', 'password');
-                return reply(await this.accounts.completeRegistration(origin, body.token, body.name, body.password));
+                only('token', 'name', 'password', 'locale');
+                return reply(
+                    await this.accounts.completeRegistration(
+                        origin,
+                        body.token,
+                        body.name,
+                        body.password,
+                        explicitLocale(body.locale)
+                    )
+                );
             }
             if (path === '/auth/recover') {
-                only('email');
-                return reply(this.accounts.recover(origin, body.email));
+                only('email', 'locale');
+                return reply(this.accounts.recover(origin, body.email, messageLocale()));
             }
             if (path === '/auth/reset') {
-                only('token', 'password');
-                return reply(await this.accounts.reset(origin, body.token, body.password));
+                only('token', 'password', 'locale');
+                return reply(await this.accounts.reset(origin, body.token, body.password, explicitLocale(body.locale)));
             }
             if (path === '/auth/setup') {
                 await this.auth.setup(string('token'), string('login'), string('password'));
@@ -290,7 +310,10 @@ export class BackendAuthHttp {
                 });
             }
             if (path === '/auth/login') {
+                const locale = explicitLocale(body.locale);
                 const session = await this.auth.login(string('login'), string('password'), origin);
+                if (locale)
+                    this.auth.store.db.run('UPDATE users SET preferred_locale=? WHERE id=?', [locale, session.userId]);
                 setCookie(session.token, 604800);
                 return reply({
                     backendId: this.auth.store.backendId,
@@ -372,7 +395,7 @@ export class BackendAuthHttp {
             if (digest(request.headers.get('x-clowdy-csrf') ?? '') !== session.csrf)
                 throw new BackendError('forbidden');
             if (path === '/auth/profile') {
-                only('name', 'avatar');
+                only('name', 'avatar', 'preferredLocale');
                 return reply(new BackendProfiles(this.auth.store).update(session.userId, body));
             }
             if (path === '/auth/ai-members') {
@@ -416,12 +439,22 @@ export class BackendAuthHttp {
                 );
             }
             if (path === '/auth/email') {
-                only('email', 'password');
-                return reply(await this.accounts.requestEmail(origin, session.userId, body.email, body.password));
+                only('email', 'password', 'locale');
+                return reply(
+                    await this.accounts.requestEmail(
+                        origin,
+                        session.userId,
+                        body.email,
+                        body.password,
+                        messageLocale(session.userId)
+                    )
+                );
             }
             if (path === '/auth/email/confirm') {
-                only('token');
-                return reply(this.accounts.confirmEmail(origin, session.userId, body.token));
+                only('token', 'locale');
+                return reply(
+                    this.accounts.confirmEmail(origin, session.userId, body.token, messageLocale(session.userId))
+                );
             }
             if (path === '/auth/social/unlink') {
                 only('provider');

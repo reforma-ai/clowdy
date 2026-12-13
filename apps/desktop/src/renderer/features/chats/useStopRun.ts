@@ -1,6 +1,8 @@
 import { toast } from '@clowdy/components/Toast';
+import * as m from '@clowdy/i18n/messages';
 import { useState } from 'react';
 
+import { displayError } from '../../shared/i18nDaemon';
 import { useRunLabel } from '../../shared/useRunLabel';
 import { useRootStore } from '../../stores';
 
@@ -23,7 +25,13 @@ export function useStopRun(run: Run | undefined): { stop: () => void; isStopping
         try {
             const result = await root.command({ type: 'run.cancel', runId: run.id });
 
-            if (!result.ok) toast.error({ message: `Could not stop ${label(run)}: ${result.error.message}` });
+            if (!result.ok)
+                toast.error({
+                    message: m.desktop_conversation_could_not_stop_name_error({
+                        name: label(run),
+                        error: displayError(result.error),
+                    }),
+                });
         } finally {
             setIsStopping(false);
         }

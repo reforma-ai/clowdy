@@ -1,3 +1,6 @@
+import { formatDateTime, getLocale } from '@clowdy/i18n';
+import * as m from '@clowdy/i18n/messages';
+
 /**
  * Calendar-day label for chat day separators.
  *
@@ -16,22 +19,22 @@ export function formatChatDayLabel(date: Date | string | number, now: Date = new
     const dayDiff = calendarDayDiff(resolved, now);
 
     if (dayDiff === 0) {
-        return 'Today';
+        return m.common_today();
     }
 
     if (dayDiff === 1) {
-        return 'Yesterday';
+        return m.common_yesterday();
     }
 
     if (resolved.getFullYear() === now.getFullYear()) {
-        return resolved.toLocaleDateString('en-US', {
+        return formatDateTime(resolved, {
             weekday: 'short',
             month: 'short',
             day: 'numeric',
         });
     }
 
-    return resolved.toLocaleDateString('en-US', {
+    return formatDateTime(resolved, {
         month: 'short',
         day: 'numeric',
         year: 'numeric',
@@ -50,7 +53,10 @@ export function formatChatDayLabel(date: Date | string | number, now: Date = new
  */
 export function formatRelativeDate(date: Date | string): string {
     const now = Date.now();
-    const then = new Date(date).getTime();
+    const resolved = toDate(date);
+    if (!resolved) return m.common_invalid_date();
+
+    const then = resolved.getTime();
     const diff = now - then;
 
     const minutes = Math.floor(diff / 60_000);
@@ -58,22 +64,22 @@ export function formatRelativeDate(date: Date | string): string {
     const days = Math.floor(diff / 86_400_000);
 
     if (minutes < 1) {
-        return 'Just now';
+        return m.common_just_now();
     }
 
     if (minutes < 60) {
-        return `${minutes}m ago`;
+        return m.common_minutes_ago({ count: minutes });
     }
 
     if (hours < 24) {
-        return `${hours}h ago`;
+        return m.common_hours_ago({ count: hours });
     }
 
     if (days < 7) {
-        return `${days}d ago`;
+        return m.common_days_ago({ count: days });
     }
 
-    return new Date(date).toLocaleDateString('en-US', {
+    return formatDateTime(resolved, {
         month: 'short',
         day: 'numeric',
         year: days > 365 ? 'numeric' : undefined,
@@ -193,7 +199,7 @@ function formatDateMaskToken(token: string, parts: DateParts): string {
 }
 
 function formatDateWithMask(date: Date, mask: string, locale?: Intl.LocalesArgument): string {
-    const parts = getDateParts(date, locale);
+    const parts = getDateParts(date, locale ?? getLocale());
 
     return mask.replace(DATE_MASK_TOKEN_RE, (match, literal: string | undefined) => {
         if (literal != null) {

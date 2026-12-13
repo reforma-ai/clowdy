@@ -1,4 +1,5 @@
 import { Lightbox } from '@clowdy/components/Lightbox';
+import * as m from '@clowdy/i18n/messages';
 import { Gallery } from '@clowdy/icons/14';
 import { use, useCallback, useEffect, useMemo, useState } from 'react';
 
@@ -151,10 +152,15 @@ export function ViewedImages({ items }: { items: StreamItem[] }) {
     const calls = items.flatMap(item => (item.body.kind === 'tool' ? [item.body] : []));
     const running = calls.some(call => call.state === 'running');
     const failed = calls.filter(call => call.state === 'error').length;
-    const label = `${running ? 'Viewing' : 'Viewed'} ${count === 1 ? 'image' : `${count} images`}${failed ? `, ${failed} failed` : ''}`;
+    const label =
+        (running ? m.desktop_conversation_viewing_images({ count }) : m.desktop_conversation_viewed_images({ count })) +
+        (failed ? m.desktop_conversation_images_failed_suffix({ count: failed }) : '');
     const previews = sources.flatMap(key => (resolved[key] ? [{ key, ...resolved[key] }] : []));
 
-    const gallery = previews.map(preview => ({ src: preview.src, alt: preview.name ?? 'Viewed image' }));
+    const gallery = previews.map(preview => ({
+        src: preview.src,
+        alt: preview.name ?? m.desktop_conversation_viewed_image(),
+    }));
 
     return (
         <>
@@ -168,7 +174,7 @@ export function ViewedImages({ items }: { items: StreamItem[] }) {
                             <Lightbox
                                 key={preview.key}
                                 src={preview.src}
-                                alt={preview.name ?? 'Viewed image'}
+                                alt={preview.name ?? m.desktop_conversation_viewed_image()}
                                 gallery={gallery}
                             >
                                 {open => (
@@ -176,10 +182,12 @@ export function ViewedImages({ items }: { items: StreamItem[] }) {
                                         type="button"
                                         className={styles.thumbnail}
                                         onClick={open}
-                                        aria-label={`View ${preview.name ?? 'viewed image'}`}
+                                        aria-label={m.desktop_view_name({
+                                            name: preview.name ?? m.desktop_viewed_image_file_name(),
+                                        })}
                                         title={
                                             preview.currentFile
-                                                ? 'Current file, which may have changed since it was viewed'
+                                                ? m.desktop_conversation_current_file_which_may_have_changed_since_it_was_viewed()
                                                 : undefined
                                         }
                                     >

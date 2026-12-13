@@ -67,9 +67,9 @@ it('asks only for an email and a password, then a pasted code creates the accoun
     expect(requests).toEqual([
         {
             path: '/auth/register/start',
-            body: { email: 'max.k@example.test', name: 'max.k', password: 'T3st!x' },
+            body: { locale: 'en', email: 'max.k@example.test', name: 'max.k', password: 'T3st!x' },
         },
-        { path: '/auth/register/verify', body: { code: '123456' } },
+        { path: '/auth/register/verify', body: { locale: 'en', code: '123456' } },
     ]);
     expect(signedIn).toHaveBeenCalledOnce();
 });

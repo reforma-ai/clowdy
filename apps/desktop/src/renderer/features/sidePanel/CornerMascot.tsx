@@ -1,3 +1,4 @@
+import * as m from '@clowdy/i18n/messages';
 import { observer } from 'mobx-react-lite';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 
@@ -555,7 +556,7 @@ export const CornerMascot = observer(function CornerMascot() {
             <button
                 type="button"
                 className={styles.poke}
-                aria-label="Poke mascot"
+                aria-label={m.desktop_workspace_poke_mascot()}
                 onClick={() => {
                     setPoked(true);
                     window.clearTimeout(pokeTimer.current);

@@ -6,6 +6,7 @@ import { DialogLayout, openFormDialog } from '@clowdy/components/modals';
 import { Text } from '@clowdy/components/Text';
 import { Textarea } from '@clowdy/components/Textarea';
 import { toast } from '@clowdy/components/Toast';
+import * as m from '@clowdy/i18n/messages';
 import { Github } from '@clowdy/icons/logo';
 import { errorMessage } from '@clowdy/lib';
 import { runInAction } from 'mobx';
@@ -34,8 +35,10 @@ export function teamPullRequestBlock(facts: PlaceFacts, gate: GitHubGate | undef
     if (gate.kind === 'blocked') return gate.reason;
     if (gate.reasons.create_pull_request) return gate.reasons.create_pull_request;
     const status = facts.status.value;
-    if (status?.isRepository !== true || status.head.kind !== 'branch') return 'Check out a branch first';
-    if (!githubBaseName(status.base) || !canCreatePullRequest(status)) return 'No commits to include';
+    if (status?.isRepository !== true || status.head.kind !== 'branch')
+        return m.desktop_workspace_check_out_a_branch_first();
+    if (!githubBaseName(status.base) || !canCreatePullRequest(status))
+        return m.desktop_workspace_no_commits_to_include();
     if (pullRequestPushState(status) === 'push' && gate.reasons.push) return gate.reasons.push;
     return undefined;
 }
@@ -57,10 +60,10 @@ async function createTeamPullRequest(
     const gitFacts = gitFactsOf(transport);
     const release = gitFacts.observe(key);
     const progress = toast.progress({
-        title: 'Creating pull request',
+        title: m.desktop_workspace_creating_pull_request(),
         total: 1,
         initialValue: null,
-        format: () => 'Creating pull request',
+        format: () => m.desktop_workspace_creating_pull_request(),
     });
     runInAction(() => {
         facts.creatingPullRequest = true;
@@ -70,7 +73,7 @@ async function createTeamPullRequest(
             await transport.pushGit(key.projectId, place, { branch: status.head.name, commit: status.head.commit });
         }
         await gate.execute('create_pull_request', fields);
-        toast.success({ message: 'Pull request created' });
+        toast.success({ message: m.desktop_workspace_pull_request_created() });
     } catch (error) {
         showGitFailure('Could not create pull request', { message: errorMessage(error) }, undefined, transport);
     } finally {
@@ -101,8 +104,8 @@ function PullRequestForm({
 
     return (
         <DialogLayout
-            title="Create pull request"
-            description={`${head} into ${base} in ${repository} with the team GitHub App`}
+            title={m.desktop_workspace_create_pull_request()}
+            description={m.desktop_git_team_pull_request({ head, base, repository })}
             onSubmit={() => {
                 if (!canSubmit) return;
                 modal.cancel();
@@ -110,17 +113,23 @@ function PullRequestForm({
             }}
             actions={
                 <Button type="submit" color="primary" fullWidth isDisabled={!canSubmit}>
-                    Create pull request
+                    {m.desktop_workspace_create_pull_request()}
                 </Button>
             }
         >
             <FormField layout="vertical">
-                <FormField.Label>Title</FormField.Label>
-                <Input type="text" aria-label="Title" value={title} onChange={setTitle} autoSelect />
+                <FormField.Label>{m.desktop_workspace_title()}</FormField.Label>
+                <Input
+                    type="text"
+                    aria-label={m.desktop_workspace_title()}
+                    value={title}
+                    onChange={setTitle}
+                    autoSelect
+                />
             </FormField>
             <FormField layout="vertical">
-                <FormField.Label>Description</FormField.Label>
-                <Textarea aria-label="Description" value={body} onChange={setBody} autoResize />
+                <FormField.Label>{m.desktop_workspace_description()}</FormField.Label>
+                <Textarea aria-label={m.desktop_workspace_description()} value={body} onChange={setBody} autoResize />
             </FormField>
         </DialogLayout>
     );
@@ -149,8 +158,8 @@ export function TeamPullRequest({ facts }: { facts: PlaceFacts }) {
             isDisabled={block !== undefined || held}
             disabledReason={block ?? (gate.kind === 'blocked' ? gateReason(gate) : undefined)}
             isPending={facts.creatingPullRequest}
-            aria-label="Create pull request"
-            tooltip="Create the pull request with the team GitHub App"
+            aria-label={m.desktop_workspace_create_pull_request()}
+            tooltip={m.desktop_workspace_create_the_pull_request_with_the_team_github_app()}
             tooltipPlacement="bottom"
             onPress={() => {
                 if (block || held || gate.kind !== 'team' || !head || !base) return;
@@ -171,7 +180,11 @@ export function TeamPullRequest({ facts }: { facts: PlaceFacts }) {
             }}
         >
             <Github size={14} aria-hidden="true" />
-            <Text truncate>{facts.creatingPullRequest ? 'Creating PR' : 'Create pull request'}</Text>
+            <Text truncate>
+                {facts.creatingPullRequest
+                    ? m.desktop_workspace_creating_pr()
+                    : m.desktop_workspace_create_pull_request()}
+            </Text>
         </Button>
     );
 }

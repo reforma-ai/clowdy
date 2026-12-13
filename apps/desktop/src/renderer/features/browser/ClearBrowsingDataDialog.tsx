@@ -4,6 +4,7 @@ import { useModalContext } from '@clowdy/components/Modal';
 import { DialogLayout, openFormDialog } from '@clowdy/components/modals';
 import { Text } from '@clowdy/components/Text';
 import { toast } from '@clowdy/components/Toast';
+import * as m from '@clowdy/i18n/messages';
 import { useState } from 'react';
 
 import styles from './ClearBrowsingDataDialog.module.css';
@@ -16,7 +17,11 @@ export const canClearBrowsingData = () => typeof window.desktop?.browser?.clearB
 export function openClearBrowsingData(): void {
     if (!canClearBrowsingData()) return;
 
-    openFormDialog({ width: 420, ariaLabel: 'Clear browsing data', component: <ClearBrowsingDataForm /> });
+    openFormDialog({
+        width: 420,
+        ariaLabel: m.desktop_connections_clear_browsing_data(),
+        component: <ClearBrowsingDataForm />,
+    });
 }
 
 function ClearBrowsingDataForm() {
@@ -33,45 +38,45 @@ function ClearBrowsingDataForm() {
             await bridge.clearBrowsingData({ cookies, cache });
             // The icons of the sites that were opened are a cache of those sites.
             if (cache) siteIcons.clear();
-            toast.success({ message: 'Browsing data cleared' });
+            toast.success({ message: m.desktop_connections_browsing_data_cleared() });
             modal.cancel();
         } catch {
-            toast.error({ message: 'Couldn’t clear browsing data' });
+            toast.error({ message: m.desktop_connections_couldn_t_clear_browsing_data() });
             setPending(false);
         }
     };
 
     return (
         <DialogLayout
-            title="Clear browsing data"
-            description="Deletes what the Clowdy browser stored, for all time"
+            title={m.desktop_connections_clear_browsing_data()}
+            description={m.desktop_connections_deletes_what_the_clowdy_browser_stored_for_all_time()}
             onSubmit={() => void clear()}
             actions={
                 <>
                     <Button type="button" variant="ghost" isDisabled={pending} onPress={() => modal.cancel()}>
-                        Cancel
+                        {m.common_cancel()}
                     </Button>
                     <Button type="submit" color="danger" isPending={pending} isDisabled={!cookies && !cache}>
-                        Delete data
+                        {m.desktop_connections_delete_data()}
                     </Button>
                 </>
             }
         >
-            <div className={styles.options} role="group" aria-label="What to delete">
+            <div className={styles.options} role="group" aria-label={m.desktop_connections_what_to_delete()}>
                 <div className={styles.option}>
                     <Checkbox isSelected={cookies} isDisabled={pending} onChange={setCookies}>
-                        Cookies and site data
+                        {m.desktop_connections_cookies_and_site_data()}
                     </Checkbox>
                     <Text variant="sm" color="secondary" className={styles.hint}>
-                        Signs you out of most sites
+                        {m.desktop_connections_signs_you_out_of_most_sites()}
                     </Text>
                 </div>
                 <div className={styles.option}>
                     <Checkbox isSelected={cache} isDisabled={pending} onChange={setCache}>
-                        Cached images and files
+                        {m.desktop_connections_cached_images_and_files()}
                     </Checkbox>
                     <Text variant="sm" color="secondary" className={styles.hint}>
-                        Frees space on this computer
+                        {m.desktop_connections_frees_space_on_this_computer()}
                     </Text>
                 </div>
             </div>

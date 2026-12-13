@@ -1,4 +1,5 @@
 import { toast } from '@clowdy/components/Toast';
+import * as m from '@clowdy/i18n/messages';
 
 let reported = false;
 let waiting = false;
@@ -10,7 +11,7 @@ function showWhenFocused(): void {
     waiting = false;
     if (reported) return;
     reported = true;
-    toast.warning({ message: "Couldn't show system notifications. Check your system notification settings" });
+    toast.warning({ message: m.desktop_conversation_notification_failure_75() });
 }
 
 /** Keep the warning until the user can see it, and show it only once per session. */
@@ -29,8 +30,7 @@ export function reportTestNotificationFailure(): void {
         window.removeEventListener('focus', show);
         document.removeEventListener('visibilitychange', show);
         toast.error({
-            message:
-                "Couldn't show the system notification. Check your system notification settings. Clowdy will use an in-app toast instead",
+            message: m.desktop_conversation_notification_failure_119(),
             timeout: 12_000,
         });
     };

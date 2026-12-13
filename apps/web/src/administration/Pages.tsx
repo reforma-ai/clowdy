@@ -1,5 +1,6 @@
 import { Button } from '@clowdy/components/Button';
 import { Text } from '@clowdy/components/Text';
+import * as m from '@clowdy/i18n/messages';
 import { Projects } from '@clowdy/icons/16';
 import { useOutletContext } from 'react-router-dom';
 
@@ -27,9 +28,11 @@ export function OrganizationsPage() {
     return (
         <div className={styles.empty}>
             <Projects />
-            <Text variant="heading-4">Your team starts here</Text>
-            <Text color="secondary">Ask an organization administrator for an invitation to join your team</Text>
-            <Button onPress={openSettings}>Profile settings</Button>
+            <Text variant="heading-4">{m.web_your_team_starts_here()}</Text>
+            <Text color="secondary">
+                {m.web_ask_an_organization_administrator_for_an_invitation_to_join_your_team()}
+            </Text>
+            <Button onPress={openSettings}>{m.web_profile_settings()}</Button>
         </div>
     );
 }
@@ -58,7 +61,7 @@ export function SpaceDetailPage() {
             refresh={reload}
         />
     ) : (
-        <Text role="alert">This Space isn’t in this Organization, or you no longer have access to it</Text>
+        <Text role="alert">{m.web_this_space_isn_t_in_this_organization_or_you_no_longer_have_access_to_it()}</Text>
     );
 }
 export function PeoplePage() {
@@ -73,7 +76,7 @@ export function PeoplePage() {
             headerAction={headerAction}
         />
     ) : (
-        <Text role="alert">Only organization administrators can manage people</Text>
+        <Text role="alert">{m.web_only_organization_administrators_can_manage_people()}</Text>
     );
 }
 export function PolicyPage() {

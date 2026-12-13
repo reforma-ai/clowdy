@@ -1,4 +1,5 @@
 import { toast } from '@clowdy/components/Toast';
+import * as m from '@clowdy/i18n/messages';
 
 import { fileUrl } from '../../../shared/browser';
 import { useOptionalPlaceTransport } from '../../daemon/usePlaceTransport';
@@ -29,6 +30,6 @@ export function useOpenFileInBrowser(): ((path: string) => void) | undefined {
         ui.openSidePanelTab('browser');
         void browser
             .command({ type: 'new', url })
-            .catch(() => toast.error({ message: 'Couldn’t open the file in the browser' }));
+            .catch(() => toast.error({ message: m.desktop_connections_couldn_t_open_the_file_in_the_browser() }));
     };
 }

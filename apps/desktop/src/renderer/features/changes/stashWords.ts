@@ -1,3 +1,5 @@
+import * as m from '@clowdy/i18n/messages';
+
 import { TransportError } from '../../daemon/transport';
 
 /** The daemon's `error.details` of a refusal that concerns a managed stash, as far as the app reads them. */
@@ -31,21 +33,21 @@ export function stashRefusal(error: unknown): StashRefusal | undefined {
  * daemon gives itself (`3 files changed`).
  */
 export function stashHint({ reason, branch }: StashRefusal): string | undefined {
-    const of = branch === undefined ? 'the branch' : branch;
+    const of = branch === undefined ? m.desktop_git_stash_unnamed_branch() : branch;
 
     switch (reason) {
         case 'stash_occupied':
-            return `Restore or delete the stash of ${of} first`;
+            return m.desktop_git_stash_occupied({ branch: of });
         case 'stash_save_failed':
-            return `Check the stash of ${of} before trying again`;
+            return m.desktop_git_stash_save_failed({ branch: of });
         case 'stash_recovery_required':
-            return "The saved files wait in the repository's clowdy-stashes folder for a manual recovery";
+            return m.desktop_git_stash_recover_files();
         case 'stash_changed':
-            return 'The stash was changed elsewhere, look at it again before retrying';
+            return m.desktop_git_stash_changed_elsewhere();
         case 'stash_restore_failed':
-            return `The stash of ${of} is kept until you delete it`;
+            return m.desktop_git_stash_restore_failed({ branch: of });
         case 'stash_switch_failed':
-            return `Your changes are kept in the stash of ${of}`;
+            return m.desktop_git_stash_switch_failed({ branch: of });
         default:
             return undefined;
     }

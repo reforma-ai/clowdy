@@ -3,6 +3,7 @@ import { Hotkey } from '@clowdy/components/Hotkey';
 import { Menu, MenuItem, MenuSeparator, MenuTrigger, RowActionButton, RowControls } from '@clowdy/components/List';
 import { Popover } from '@clowdy/components/Popover';
 import { Text } from '@clowdy/components/Text';
+import * as m from '@clowdy/i18n/messages';
 import { More, Undo } from '@clowdy/icons/14';
 import { useState } from 'react';
 
@@ -34,7 +35,7 @@ function ZoomControls({ hasPage, zoom, send }: Pick<PageMenuProps, 'hasPage' | '
                     size="xs"
                     iconOnly
                     preventFocusOnPress
-                    aria-label="Zoom out"
+                    aria-label={m.desktop_connections_zoom_out()}
                     isDisabled={!hasPage}
                     onPress={() => send({ type: 'zoom', step: 'out' })}
                 >
@@ -48,7 +49,7 @@ function ZoomControls({ hasPage, zoom, send }: Pick<PageMenuProps, 'hasPage' | '
                     size="xs"
                     iconOnly
                     preventFocusOnPress
-                    aria-label="Zoom in"
+                    aria-label={m.desktop_connections_zoom_in()}
                     isDisabled={!hasPage}
                     onPress={() => send({ type: 'zoom', step: 'in' })}
                 >
@@ -57,7 +58,7 @@ function ZoomControls({ hasPage, zoom, send }: Pick<PageMenuProps, 'hasPage' | '
             </span>
             <RowActionButton
                 icon={<Undo />}
-                label="Reset zoom"
+                label={m.desktop_connections_reset_zoom()}
                 isDisabled={!hasPage || zoom === 100}
                 onPress={() => send({ type: 'zoom', step: 'reset' })}
             />
@@ -78,15 +79,15 @@ export function PageMenuContent({ hasPage, zoom, send, onOpenSettings, onClearDa
     return (
         // The wrapper only listens: a menu has no key handler of its own, and the zoom row's arrows bubble up to here.
         <div onKeyDown={zoomKeys}>
-            <Menu aria-label="Page" size="sm">
+            <Menu aria-label={m.desktop_connections_page()} size="sm">
                 <MenuItem
                     id="zoom"
-                    textValue="Zoom"
+                    textValue={m.desktop_connections_zoom()}
                     isDisabled={!hasPage}
                     shouldCloseOnSelect={false}
                     endAffix={<ZoomControls hasPage={hasPage} zoom={zoom} send={send} />}
                 >
-                    Zoom
+                    {m.desktop_connections_zoom()}
                 </MenuItem>
                 <MenuItem
                     id="find"
@@ -97,7 +98,7 @@ export function PageMenuContent({ hasPage, zoom, send, onOpenSettings, onClearDa
                         send({ type: 'openFind' });
                     }}
                 >
-                    Find in page
+                    {m.desktop_settings_copy_find_in_page()}
                 </MenuItem>
                 <MenuItem
                     id="print"
@@ -108,16 +109,16 @@ export function PageMenuContent({ hasPage, zoom, send, onOpenSettings, onClearDa
                         send({ type: 'print' });
                     }}
                 >
-                    Print
+                    {m.desktop_connections_print()}
                 </MenuItem>
                 <MenuSeparator />
                 {onClearData && (
                     <MenuItem id="clear" onAction={onClearData}>
-                        Clear browsing data…
+                        {m.desktop_connections_open_clear_data_dialog()}
                     </MenuItem>
                 )}
                 <MenuItem id="settings" onAction={onOpenSettings}>
-                    Browser settings
+                    {m.desktop_connections_browser_settings()}
                 </MenuItem>
             </Menu>
         </div>
@@ -135,8 +136,8 @@ export function PageMenuButton({ onOpenSettings, onClearData, ...page }: Omit<Pa
                 color="secondary"
                 size="sm"
                 iconOnly
-                aria-label="More"
-                tooltip="More"
+                aria-label={m.desktop_conversation_more()}
+                tooltip={m.desktop_conversation_more()}
                 tooltipDisabled={isOpen}
             >
                 <More />

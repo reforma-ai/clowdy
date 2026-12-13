@@ -17,6 +17,7 @@ it('sends profile changes with the current origin proof and CSRF token', async (
     expect({ name: result.name, headers: request?.headers, body: request?.body, mode: request?.mode }).toEqual({
         name: 'Alex',
         headers: {
+            'Accept-Language': 'en',
             'x-clowdy-proof': 'origin-proof',
             'Content-Type': 'application/json',
             'x-clowdy-csrf': 'csrf-token',

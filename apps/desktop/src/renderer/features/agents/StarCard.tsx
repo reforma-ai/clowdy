@@ -1,6 +1,7 @@
 import { Button } from '@clowdy/components/Button';
 import { Text } from '@clowdy/components/Text';
 import { GITHUB_URL } from '@clowdy/constants';
+import * as m from '@clowdy/i18n/messages';
 import { Close } from '@clowdy/icons/14';
 import { Github } from '@clowdy/icons/logo';
 
@@ -25,23 +26,23 @@ export function StarCard() {
 
     return (
         // Not an `aside`: the list is one, and a complementary landmark inside another is flagged by accessibility checkers.
-        <section className={styles.card} aria-label="Star on GitHub">
+        <section className={styles.card} aria-label={m.desktop_conversation_star_on_github()}>
             <div className={styles.header}>
                 <Text variant="sm" weight="medium">
-                    Having a good time with Clowdy?
+                    {m.desktop_conversation_enjoying_clowdy()}
                 </Text>
                 <Button
                     variant="filling"
                     size="xs"
                     iconOnly
-                    aria-label="Close"
+                    aria-label={m.desktop_conversation_close()}
                     onPress={() => starCardPreferences.dismiss()}
                 >
                     <Close />
                 </Button>
             </div>
             <Text variant="sm" color="secondary">
-                A star on GitHub helps us grow
+                {m.desktop_conversation_github_star_help()}
             </Text>
             <Button
                 variant="filled"
@@ -55,7 +56,7 @@ export function StarCard() {
                 }}
             >
                 <Github size={14} />
-                Star on GitHub
+                {m.desktop_conversation_star_on_github()}
             </Button>
         </section>
     );

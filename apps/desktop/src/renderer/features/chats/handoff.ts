@@ -1,5 +1,6 @@
 import { type ComposerDoc, docMentions, mentionNodes } from '@clowdy/components/RichInput';
 import { toast } from '@clowdy/components/Toast';
+import * as m from '@clowdy/i18n/messages';
 import { when } from 'mobx';
 
 import { chatProvider } from './chatProvider';
@@ -88,7 +89,7 @@ export async function startHandoff({
     engine: startOn,
 }: Handoff): Promise<boolean> {
     if (!chat.orchestratorRunId) {
-        toast.error({ message: 'There is nothing to hand off yet: the chat has no messages' });
+        toast.error({ message: m.desktop_there_is_nothing_to_hand_off_yet_the_chat_has_no_messages() });
 
         return false;
     }
@@ -110,7 +111,11 @@ export async function startHandoff({
         if (!stillOpen()) return false;
 
         if (stream.status !== 'ready') {
-            toast.error({ message: `The conversation could not be loaded${stream.error ? `: ${stream.error}` : ''}` });
+            toast.error({
+                message: m.desktop_the_conversation_could_not_be_loaded_detail({
+                    detail: stream.error ? `: ${stream.error}` : '',
+                }),
+            });
 
             return false;
         }
@@ -118,14 +123,14 @@ export async function startHandoff({
         const items = itemId === undefined ? stream.items : itemsUpTo(stream.items, itemId);
 
         if (!items) {
-            toast.error({ message: 'That answer is no longer in the conversation' });
+            toast.error({ message: m.desktop_that_answer_is_no_longer_in_the_conversation() });
 
             return false;
         }
 
         const anchor = itemId ? items.find(item => item.id === itemId) : items.at(-1);
         if (!anchor || !items.some(item => ['user', 'assistant', 'question'].includes(item.body.kind))) {
-            toast.error({ message: 'There is nothing to hand off yet: the chat has no messages' });
+            toast.error({ message: m.desktop_there_is_nothing_to_hand_off_yet_the_chat_has_no_messages() });
             return false;
         }
 
@@ -141,7 +146,9 @@ export async function startHandoff({
         const workspace = chat.workspace?.ready ? { mode: 'existing' as const, path: chat.workspace.path } : null;
         const matches = ui.newChatDrafts.findPlaces(folderId, workspace, daemonId);
         if (matches.length > 1) {
-            toast.error({ message: 'Multiple drafts use this location. Finish or move one before handing off' });
+            toast.error({
+                message: m.desktop_multiple_drafts_use_this_location_finish_or_move_one_before_handing_off(),
+            });
             return false;
         }
         const existing = matches[0];
@@ -153,7 +160,7 @@ export async function startHandoff({
                 existing.firstMessage ||
                 (existingKey && isDraftSending(existingKey)))
         ) {
-            toast.error({ message: 'Finish sending the existing draft before handing off' });
+            toast.error({ message: m.desktop_finish_sending_the_existing_draft_before_handing_off() });
             return false;
         }
         const draft = existing ?? ui.newChatDrafts.createOrOpen(folderId, workspace, daemonId);

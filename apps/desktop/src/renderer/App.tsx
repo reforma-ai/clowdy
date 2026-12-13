@@ -1,5 +1,6 @@
 import { FileIconColorScheme } from '@clowdy/components/FileIcon';
 import { ToastRegion } from '@clowdy/components/Toast';
+import { LocaleProvider } from '@clowdy/i18n/react';
 import { useEffect } from 'react';
 
 import { root } from './root';
@@ -29,11 +30,13 @@ export function App() {
     }, []);
 
     return (
-        <RootStoreProvider value={root}>
-            <FileIconColorScheme value={scheme}>
-                <Shell />
-                <ToastRegion wheelInversion={wheelInversion} />
-            </FileIconColorScheme>
-        </RootStoreProvider>
+        <LocaleProvider>
+            <RootStoreProvider value={root}>
+                <FileIconColorScheme value={scheme}>
+                    <Shell />
+                    <ToastRegion wheelInversion={wheelInversion} />
+                </FileIconColorScheme>
+            </RootStoreProvider>
+        </LocaleProvider>
     );
 }

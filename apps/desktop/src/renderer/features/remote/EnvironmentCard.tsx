@@ -4,6 +4,7 @@ import { openConfirmModal } from '@clowdy/components/modals';
 import { SettingsLayout } from '@clowdy/components/SettingsLayout';
 import { Text } from '@clowdy/components/Text';
 import { toast } from '@clowdy/components/Toast';
+import * as m from '@clowdy/i18n/messages';
 import { Cloud, EditPen, Trash } from '@clowdy/icons/14';
 import { useEffect, useRef, useState } from 'react';
 
@@ -56,9 +57,10 @@ function CardTitle({ icon, name, badge }: { icon: ReactNode; name: string; badge
 /** Asks, then removes the environment and its trusted host key; the server and what runs on it stay as they are. */
 function removeEnvironment(bridge: RemoteBridge, environment: RemoteEnvironment): void {
     openConfirmModal({
-        title: `Remove ${environment.name}?`,
-        message: 'Clowdy forgets this environment and the host key you trusted. Nothing changes on the server.',
-        confirmLabel: 'Remove environment',
+        title: m.desktop_connections_confirm_remove({ v0: environment.name }),
+        message:
+            m.desktop_connections_clowdy_forgets_this_environment_and_the_host_key_you_trusted_nothing_changes_on_the_server(),
+        confirmLabel: m.desktop_connections_remove_environment(),
         destructive: true,
         onConfirm: async () => {
             await bridge.remove(environment.id);
@@ -88,12 +90,12 @@ export function EnvironmentCard({
 }: EnvironmentCardProps) {
     const { running, call } = useBridgeCall();
     const [updateCheck, setUpdateCheck] = useState<{ version: number; available: boolean }>();
-    const [updateError, setUpdateError] = useState('');
+    const [updateError, setUpdateError] = useState<string | Error>('');
     const [checkingUpdate, setCheckingUpdate] = useState(false);
     const [updated, setUpdated] = useState(false);
     const [installChecked, setInstallChecked] = useState(false);
     const [checkingInstall, setCheckingInstall] = useState(false);
-    const [checkError, setCheckError] = useState('');
+    const [checkError, setCheckError] = useState<string | Error>('');
     const [checkAttempt, setCheckAttempt] = useState(0);
     const bridgeRef = useRef(bridge);
     bridgeRef.current = bridge;
@@ -116,7 +118,7 @@ export function EnvironmentCard({
                     if (current) setInstallChecked(true);
                 },
                 error => {
-                    if (current) setCheckError(reasonOf(error));
+                    if (current) setCheckError(error instanceof Error ? error : String(error));
                 }
             )
             .finally(() => {
@@ -157,7 +159,7 @@ export function EnvironmentCard({
                             isDisabled={isInstallationRunning}
                             onPress={() => void call('connect', () => bridge.connect(environment.id))}
                         >
-                            Connect
+                            {m.desktop_connections_connect()}
                         </Button>
                     )}
                     {canRetry && (
@@ -176,7 +178,7 @@ export function EnvironmentCard({
                                 })
                             }
                         >
-                            Try again
+                            {m.desktop_try_again()}
                         </Button>
                     )}
                     {environment.transport !== 'direct' && status.state === 'connected' && !isUpdating && (
@@ -199,12 +201,16 @@ export function EnvironmentCard({
                                     setUpdated(false);
                                     void bridge
                                         .checkUpdate(environment.id)
-                                        .then(setUpdateCheck, error => setUpdateError(reasonOf(error)))
+                                        .then(setUpdateCheck, error =>
+                                            setUpdateError(error instanceof Error ? error : String(error))
+                                        )
                                         .finally(() => setCheckingUpdate(false));
                                 }
                             }}
                         >
-                            {updateCheck?.available ? 'Update server' : 'Check for server updates'}
+                            {updateCheck?.available
+                                ? m.desktop_connections_update_server()
+                                : m.desktop_connections_check_for_server_updates()}
                         </Button>
                     )}
                     {needsInstallCheck && (
@@ -225,8 +231,8 @@ export function EnvironmentCard({
                                 : checkingInstall
                                   ? 'Checking…'
                                   : installChecked
-                                    ? 'Install server'
-                                    : 'Check again'}
+                                    ? m.desktop_connections_install_server()
+                                    : m.desktop_connections_check_again()}
                         </Button>
                     )}
                     {live && !waiting && (
@@ -237,7 +243,7 @@ export function EnvironmentCard({
                             isPending={running === 'disconnect'}
                             onPress={() => void call('disconnect', () => bridge.disconnect(environment.id))}
                         >
-                            Disconnect
+                            {m.desktop_connections_disconnect()}
                         </Button>
                     )}
                     <Button
@@ -245,10 +251,10 @@ export function EnvironmentCard({
                         color="secondary"
                         size="sm"
                         iconOnly
-                        aria-label={`Edit ${environment.name}`}
-                        tooltip="Edit"
+                        aria-label={m.desktop_connections_edit_v0({ v0: environment.name })}
+                        tooltip={m.desktop_settings_copy_edit()}
                         isDisabled={live || waiting}
-                        disabledReason="Disconnect to edit"
+                        disabledReason={m.desktop_connections_disconnect_to_edit()}
                         onPress={() => openEnvironmentDialog({ bridge, environment })}
                     >
                         <EditPen />
@@ -258,8 +264,8 @@ export function EnvironmentCard({
                         color="secondary"
                         size="sm"
                         iconOnly
-                        aria-label={`Remove ${environment.name}`}
-                        tooltip="Remove"
+                        aria-label={m.desktop_connections_remove_v0({ v0: environment.name })}
+                        tooltip={m.common_remove()}
                         isDisabled={isInstalling || isUpdating}
                         onPress={() => removeEnvironment(bridge, environment)}
                     >
@@ -275,14 +281,14 @@ export function EnvironmentCard({
                         role={updateError || updateResult?.failed ? 'alert' : 'status'}
                     >
                         {isUpdating
-                            ? 'Updating server…'
-                            : updateError ||
+                            ? m.desktop_connections_updating_server()
+                            : (updateError ? reasonOf(updateError) : '') ||
                               (updated
-                                  ? 'Server updated'
+                                  ? m.desktop_connections_server_updated()
                                   : updateCheck
                                     ? updateCheck.available
-                                        ? `Server ${updateCheck.version} can be updated`
-                                        : `Server ${updateCheck.version} is up to date`
+                                        ? m.desktop_connections_server_v0_can_be_updated({ v0: updateCheck.version })
+                                        : m.desktop_connections_server_v0_is_up_to_date({ v0: updateCheck.version })
                                     : updateResult?.message)}
                     </Text>
                 </SettingsLayout.Block>
@@ -290,14 +296,14 @@ export function EnvironmentCard({
             {needsInstallCheck && !isInstalling && checkError && (
                 <SettingsLayout.Block>
                     <Text variant="sm" color="danger" role="alert">
-                        {checkError}
+                        {reasonOf(checkError)}
                     </Text>
                 </SettingsLayout.Block>
             )}
             {isInstalling && status.state !== 'failed' && (
                 <SettingsLayout.Block>
                     <Text variant="sm" color="secondary" role="status">
-                        Installing server…
+                        {m.desktop_connections_installing_server()}
                     </Text>
                 </SettingsLayout.Block>
             )}

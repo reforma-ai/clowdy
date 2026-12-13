@@ -1,3 +1,4 @@
+import * as m from '@clowdy/i18n/messages';
 import { commitScope, turnScopeTrees } from '@clowdy/protocol';
 import { makeAutoObservable, observable, runInAction } from 'mobx';
 

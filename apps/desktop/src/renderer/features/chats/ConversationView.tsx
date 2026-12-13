@@ -2,10 +2,12 @@ import { Alert, AlertAction, AlertDescription, AlertIcon } from '@clowdy/compone
 import { Button } from '@clowdy/components/Button';
 import { ContentColumn } from '@clowdy/components/ContentColumn';
 import { PanelLoadingState } from '@clowdy/components/Panel';
+import * as m from '@clowdy/i18n/messages';
 import { AttentionCircle } from '@clowdy/icons/14';
 import { shownRunStatus } from '@clowdy/protocol';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
+import { i18nDaemon } from '../../shared/i18nDaemon';
 import { useAgents, useRootStore } from '../../stores';
 import {
     CancelledAnswerContext,
@@ -201,7 +203,12 @@ export function ConversationView({
         isRunActive(run) &&
         shown !== undefined &&
         !usageLimit &&
-        (shown === 'waiting_background' && backgroundLine ? backgroundLine : liveLine(shown, run.statusReason));
+        (shown === 'waiting_background' && backgroundLine
+            ? backgroundLine
+            : liveLine(
+                  shown,
+                  run.statusReason === undefined ? undefined : i18nDaemon(run.statusReason, run.statusReasonMessage)
+              ));
 
     return (
         <div className={styles.page}>
@@ -216,7 +223,7 @@ export function ConversationView({
                         <AlertDescription>{`The messages could not be loaded. ${stream.error}`}</AlertDescription>
                         <AlertAction>
                             <Button size="sm" variant="bordered" onPress={() => void stream.reload()}>
-                                Retry
+                                {m.common_retry()}
                             </Button>
                         </AlertAction>
                     </Alert>
@@ -224,7 +231,7 @@ export function ConversationView({
             )}
 
             {((stream && (stream.status === 'idle' || stream.status === 'loading') && !hasItems) || holding) && (
-                <PanelLoadingState label="Loading messages…" />
+                <PanelLoadingState label={m.desktop_conversation_loading_messages()} />
             )}
 
             {composerInset !== undefined &&

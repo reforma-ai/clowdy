@@ -11,7 +11,7 @@ import { closeWorkerStore, workerStoreFor } from '../src/backend/client';
 import { GitHubInstallationIssuer } from '../src/backend/githubIssuer';
 import { BackendMachines } from '../src/backend/machines';
 import { startBackend } from '../src/backend/server';
-import { BackendStore } from '../src/backend/store';
+import { BackendStore, SCHEMA_VERSION } from '../src/backend/store';
 import { WorkerChatActivity } from '../src/backend/worker/chatActivity';
 import { SpaceSettingsPolicies, spaceBranchPrefix } from '../src/backend/worker/settings';
 import { BackendWorker } from '../src/backend/worker/worker';
@@ -274,7 +274,9 @@ describe('Stage C1: backend chat registry survivors', () => {
 
         const upgraded = new BackendStore(dir);
         cleanup.push(() => upgraded.close());
-        expect((upgraded.db.query('PRAGMA user_version').get() as { user_version: number }).user_version).toBe(25);
+        expect((upgraded.db.query('PRAGMA user_version').get() as { user_version: number }).user_version).toBe(
+            SCHEMA_VERSION
+        );
         expect(upgraded.db.query("SELECT 1 FROM sqlite_master WHERE type='table' AND name='chats'").get()).toBeNull();
         expect(
             upgraded.db.query("SELECT 1 FROM sqlite_master WHERE type='table' AND name='chat_tasks'").get()

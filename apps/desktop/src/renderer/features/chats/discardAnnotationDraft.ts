@@ -1,4 +1,5 @@
 import { toast } from '@clowdy/components/Toast';
+import * as m from '@clowdy/i18n/messages';
 
 import { TransportError } from '../../daemon/transport';
 import { isDraftSending, setDraftSending } from './draftSending';
@@ -26,16 +27,18 @@ export async function discardAnnotationDraft(
                 const binding = await transport.getAnnotationDraft(projectId, key);
                 if (binding.state === 'unbound') {
                     if (!drafts.cancelDiscard(id)) throw new Error('Could not save draft');
-                    toast.warning({ message: 'This draft contains comments or a capture from another window' });
+                    toast.warning({
+                        message: m.desktop_this_draft_contains_comments_or_a_capture_from_another_window(),
+                    });
                     return false;
                 }
                 if (binding.state === 'bound' || binding.state === 'discarded') return drafts.remove(id);
                 throw new Error('Unknown draft binding');
             } catch {
-                toast.error({ message: 'Could not check the draft; try again' });
+                toast.error({ message: m.desktop_could_not_check_the_draft_try_again() });
             }
         } else {
-            toast.error({ message: 'Could not delete draft; try again' });
+            toast.error({ message: m.desktop_could_not_delete_draft_try_again() });
         }
         return false;
     } finally {

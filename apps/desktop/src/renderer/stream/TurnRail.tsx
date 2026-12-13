@@ -1,6 +1,7 @@
 import { Scrollable } from '@clowdy/components/Scrollable';
 import { Show } from '@clowdy/components/Show';
 import { Text } from '@clowdy/components/Text';
+import * as m from '@clowdy/i18n/messages';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 
@@ -216,7 +217,7 @@ export function TurnRail({ marks, scroller }: TurnRailProps) {
         <div ref={railRef} className={styles.frame} onPointerMove={move} onPointerLeave={rest}>
             <Scrollable
                 role="navigation"
-                aria-label="Messages"
+                aria-label={m.desktop_conversation_messages()}
                 scrollbar={false}
                 edgeFade
                 vertical

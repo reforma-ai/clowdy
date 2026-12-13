@@ -1,5 +1,6 @@
 import { Hotkey } from '@clowdy/components/Hotkey';
 import { Text } from '@clowdy/components/Text';
+import * as m from '@clowdy/i18n/messages';
 
 import styles from './ChordHud.module.css';
 import { type HotkeyRegistry, hotkeys } from './registry';
@@ -15,7 +16,7 @@ export function ChordHud({ registry = hotkeys }: { registry?: HotkeyRegistry }) 
 
     return (
         <div className={styles.layer}>
-            <div className={styles.hud} role="status" aria-label="Shortcut in progress">
+            <div className={styles.hud} role="status" aria-label={m.desktop_connections_shortcut_in_progress()}>
                 <Hotkey sequence={pending.typed} size="xs" className={styles.typed} />
                 <ul className={styles.next}>
                     {pending.candidates.map(({ command, remaining }, index) => (

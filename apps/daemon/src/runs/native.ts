@@ -368,7 +368,11 @@ export class NativeAgents {
 
         // A failure is the last line of its stream, as a failed thread's is, so its page says it too: the card of its call in the parent's stream is not the only place.
         if (state === 'error')
-            appendItem(this.store, agent.run.id, { kind: 'error', text: summary ?? 'The sub-agent failed' });
+            appendItem(this.store, agent.run.id, {
+                kind: 'error',
+                text: summary ?? 'The sub-agent failed',
+                ...(!summary && { textMessage: { key: 'daemon_subagent_failed' } }),
+            });
 
         if (state === 'done') {
             this.runs.setStatus(agent.run.id, 'succeeded', { result: summary });

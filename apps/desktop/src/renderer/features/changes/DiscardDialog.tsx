@@ -3,6 +3,7 @@ import { openConfirmModal } from '@clowdy/components/modals';
 import { Show } from '@clowdy/components/Show';
 import { Text } from '@clowdy/components/Text';
 import { toast } from '@clowdy/components/Toast';
+import * as m from '@clowdy/i18n/messages';
 
 import { discardWords } from './discardRules';
 import { splitPath } from './gitSummary';
@@ -44,19 +45,21 @@ export function openDiscardDialog({ file, discard, context }: DiscardDialogOptio
         {
             title: words.title,
             message: <DiscardMessage file={file} body={context ? `${words.body} ${context}` : words.body} />,
-            confirmLabel: 'Discard changes',
-            cancelLabel: 'Cancel',
+            get confirmLabel() {
+                return m.common_discard_changes();
+            },
+            cancelLabel: m.common_cancel(),
             cancelVariant: 'filled',
             destructive: true,
             initialFocus: 'cancel',
             errorIn: 'dialog',
             onConfirm: async () => {
                 const { warning } = await discard();
+                const title = m.desktop_git_file_discarded({ name });
 
                 // The file is discarded all the same: only the person's own hook said no after it, which the dialog's failure line would have called a failure.
-                if (warning !== undefined)
-                    toast.warning({ title: `${name} discarded`, message: warning, timeout: 8000 });
-                else toast.success({ message: `${name} discarded` });
+                if (warning !== undefined) toast.warning({ title, message: warning, timeout: 8000 });
+                else toast.success({ message: title });
             },
         },
         { width: 420 }

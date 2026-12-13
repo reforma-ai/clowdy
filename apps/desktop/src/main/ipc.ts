@@ -18,10 +18,12 @@ import {
     type UpdateStatus,
 } from '../shared/bridge';
 import { isValidDaemonId } from '../shared/daemons';
+import { isLocaleChoice, type LocaleSnapshot } from '../shared/locale';
 import { REMOTE_CHANNELS } from '../shared/remote';
 import { registerBackendsIpc } from './backends/ipc';
 import { computerIssue } from './computer/diagnostics';
 import { readComputerInfo as defaultReadComputerInfo } from './computerInfo';
+import { changeLocale, localeSnapshot } from './locale';
 import { nativeScrollAvailable, nativeScrollSnapshot } from './nativeScroll';
 import { isTrustedUrl } from './security';
 import { registerSpeechIpc, type SpeechIpcService } from './speech/ipc';
@@ -107,6 +109,7 @@ function diagnostic(value: unknown): { key: string; description: string } | unde
 }
 
 export interface IpcActions {
+    localeChanged?: (snapshot: LocaleSnapshot) => void;
     setThemeSource: (theme: Theme) => void;
     /** Where the named (or default) daemon listens, or `undefined` when unavailable. */
     getDaemon: (daemonId?: string) => Promise<DesktopBridge['daemon']>;
@@ -142,6 +145,7 @@ export function registerIpc(
     ipcMain: Pick<IpcMain, 'handle' | 'on'>,
     trustedOrigin: string,
     {
+        localeChanged,
         setThemeSource,
         getDaemon,
         ready,
@@ -159,6 +163,20 @@ export function registerIpc(
         readComputerInfo = defaultReadComputerInfo,
     }: IpcActions
 ): void {
+    ipcMain.handle(IPC_CHANNELS.getLocale, event => {
+        assertTrustedSender(event, trustedOrigin);
+        return localeSnapshot();
+    });
+    ipcMain.handle(IPC_CHANNELS.setLocale, (event, choice: unknown) => {
+        assertTrustedSender(event, trustedOrigin);
+        if (!isLocaleChoice(choice)) throw new Error('Invalid locale choice');
+        const snapshot = changeLocale(choice);
+        localeChanged?.(snapshot);
+        for (const window of BrowserWindow.getAllWindows()) {
+            window.webContents.send(IPC_CHANNELS.localeChanged, snapshot);
+        }
+        return snapshot;
+    });
     ipcMain.handle(IPC_CHANNELS.taskAttachment, async (event, input: unknown) => {
         assertTrustedSender(event, trustedOrigin);
         if (!input || typeof input !== 'object') throw new Error('Invalid attachment');

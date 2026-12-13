@@ -11,6 +11,7 @@ import {
 } from '@clowdy/components/List';
 import { OverlayTriggerStateContext, Popover, PopoverScroll } from '@clowdy/components/Popover';
 import { Text } from '@clowdy/components/Text';
+import * as m from '@clowdy/i18n/messages';
 import { Broom, EditPen, Robot2 } from '@clowdy/icons/14';
 import { shownRunStatus } from '@clowdy/protocol';
 import { use, useState } from 'react';
@@ -31,18 +32,20 @@ function rowStatus(entry: ActivityEntry, activity: ActivityStore) {
     if (status === 'failed' || status === 'blocked' || status === 'queued')
         return { label: RUN_STATUS_VIEW[status].label, tone: RUN_STATUS_VIEW[status].tone, ring: false };
     if (entry.attention || (entry.kind === 'chat' && entry.askingInside))
-        return { label: 'Waiting for you', tone: 'accent' as const, ring: false };
+        return { label: m.desktop_settings_activity_waiting(), tone: 'accent' as const, ring: false };
     if (entry.unread && entry.intermediateReply)
-        return { label: 'Unread reply', tone: 'warning' as const, ring: false };
+        return { label: m.desktop_settings_activity_unread_reply(), tone: 'warning' as const, ring: false };
     if (entry.context || (entry.kind === 'chat' && entry.workingInside && status !== 'running'))
-        return { label: 'Agents work inside', tone: 'success' as const, ring: true };
+        return { label: m.desktop_settings_activity_agents_inside(), tone: 'success' as const, ring: true };
     if (entry.unread)
         return {
-            label: entry.intermediateReply ? 'Unread reply' : 'Unread completion',
+            label: entry.intermediateReply
+                ? m.desktop_settings_activity_unread_reply()
+                : m.desktop_settings_activity_unread_completion(),
             tone: 'warning' as const,
             ring: false,
         };
-    return { label: 'Working', tone: 'success' as const, ring: false };
+    return { label: m.desktop_settings_activity_working(), tone: 'success' as const, ring: false };
 }
 
 /** A window-wide view of active agents, kept separate from the selected Space. */
@@ -52,7 +55,12 @@ function ActivityPopover() {
     const { activity } = root;
 
     return (
-        <Popover placement="bottom start" spacing="none" aria-label="Agent activity" className={styles.popover}>
+        <Popover
+            placement="bottom start"
+            spacing="none"
+            aria-label={m.desktop_settings_copy_agent_activity()}
+            className={styles.popover}
+        >
             <PopoverScroll maxHeight="min(70vh, 34rem)">
                 <div
                     className={styles.panel}
@@ -68,16 +76,16 @@ function ActivityPopover() {
                         }
                     }}
                 >
-                    <Menu aria-label="Activity" size="sm">
+                    <Menu aria-label={m.desktop_settings_copy_activity()} size="sm">
                         {activity.status === 'loading' && !activity.draftTotal ? (
-                            <MenuItem id="loading" text="Loading activity" isDisabled />
+                            <MenuItem id="loading" text={m.desktop_settings_activity_loading()} isDisabled />
                         ) : activity.status === 'unavailable' && !activity.draftTotal ? (
-                            <MenuItem id="unavailable" text="Activity unavailable" isDisabled />
+                            <MenuItem id="unavailable" text={m.desktop_settings_activity_unavailable()} isDisabled />
                         ) : activity.total === 0 &&
                           activity.unreadTotal === 0 &&
                           activity.attentionTotal === 0 &&
                           activity.draftTotal === 0 ? (
-                            <MenuItem id="empty" text="No activity" isDisabled />
+                            <MenuItem id="empty" text={m.desktop_settings_activity_empty()} isDisabled />
                         ) : (
                             root.projects.map(project => {
                                 const space = activity.spaces.find(candidate => candidate.projectId === project.id);
@@ -113,7 +121,10 @@ function ActivityPopover() {
                                                     endAffix={
                                                         <span className={styles.end}>
                                                             {entry.draft && (
-                                                                <span role="img" aria-label="Draft">
+                                                                <span
+                                                                    role="img"
+                                                                    aria-label={m.desktop_settings_copy_draft()}
+                                                                >
                                                                     <EditPen />
                                                                 </span>
                                                             )}
@@ -136,7 +147,15 @@ function ActivityPopover() {
                                                                     <RowActionButton
                                                                         icon={<Broom />}
                                                                         data-show={listBoxItemDataShow.itemHover}
-                                                                        label={`Mark ${entry.title} ${entry.intermediateReply ? 'reply' : 'completion'} seen`}
+                                                                        label={
+                                                                            entry.intermediateReply
+                                                                                ? m.desktop_settings_activity_mark_reply(
+                                                                                      { title: entry.title }
+                                                                                  )
+                                                                                : m.desktop_settings_activity_mark_completion(
+                                                                                      { title: entry.title }
+                                                                                  )
+                                                                        }
                                                                         onPress={() => {
                                                                             // Keep the row mounted until the pointer click finishes.
                                                                             setTimeout(() => {
@@ -207,16 +226,16 @@ export function ActivityStatus() {
 
     const label = !ready
         ? activity.status === 'loading'
-            ? 'Loading activity'
-            : 'Activity unavailable'
+            ? m.desktop_settings_activity_loading()
+            : m.desktop_settings_activity_unavailable()
         : [
-              activity.total > 0 && `${activity.total} ${activity.total === 1 ? 'agent' : 'agents'}`,
-              activity.unreadTotal > 0 && `${activity.unreadTotal} unread`,
-              attention > 0 && `${attention} waiting for you`,
-              activity.draftTotal > 0 && `${activity.draftTotal} ${activity.draftTotal === 1 ? 'draft' : 'drafts'}`,
+              activity.total > 0 && m.desktop_settings_activity_agent_count({ count: activity.total }),
+              activity.unreadTotal > 0 && m.desktop_settings_activity_unread_count({ count: activity.unreadTotal }),
+              attention > 0 && m.desktop_settings_activity_waiting_count({ count: attention }),
+              activity.draftTotal > 0 && m.desktop_settings_activity_draft_count({ count: activity.draftTotal }),
           ]
               .filter(Boolean)
-              .join(', ') || 'No activity';
+              .join(', ') || m.desktop_settings_activity_empty();
 
     return (
         <MenuTrigger isOpen={isOpen} onOpenChange={setOpen}>
@@ -225,7 +244,7 @@ export function ActivityStatus() {
                 size="sm"
                 tone={ready && activity.total > 0 ? 'success' : 'neutral'}
                 className={styles.badge}
-                aria-label={`Agent activity: ${label}`}
+                aria-label={m.desktop_settings_activity_badge({ status: label })}
                 icon={
                     ready ? (
                         <ActivityIndicator

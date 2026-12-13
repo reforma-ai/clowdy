@@ -2,6 +2,7 @@ import { Button } from '@clowdy/components/Button';
 import { SettingsLayout } from '@clowdy/components/SettingsLayout';
 import { Text } from '@clowdy/components/Text';
 import { GITHUB_URL, LICENSE_URL, LICENSES_URL, RELEASES_URL } from '@clowdy/constants';
+import * as m from '@clowdy/i18n/messages';
 import { ArrowUpRight } from '@clowdy/icons/14';
 import { Github } from '@clowdy/icons/logo';
 import { useEffect, useState } from 'react';
@@ -19,7 +20,14 @@ interface Host {
     detail: string;
 }
 
-const LOCAL_HOST: Host = { name: 'Local', detail: 'This computer' };
+const LOCAL_HOST: Host = {
+    get name() {
+        return m.desktop_conversation_local();
+    },
+    get detail() {
+        return m.desktop_connections_this_computer();
+    },
+};
 
 /**
  * Settings > About: where Clowdy lives (the repository and the releases), the versions running on each host, the maintenance of what the daemon keeps (Maintenance), and what it is built with. Apart from
@@ -31,43 +39,55 @@ export function AboutPage() {
     const update = useUpdateStatus();
 
     return (
-        <SettingsLayout.Page description="Links, versions, maintenance and credits of Clowdy">
+        <SettingsLayout.Page description={m.desktop_settings_extra_links_versions_maintenance_and_credits_of_clowdy()}>
             <SettingsLayout.Section title="Clowdy">
                 <SettingsLayout.Card divided>
-                    <SettingsLayout.Row title="Repository" description="Source code, issues and stars">
+                    <SettingsLayout.Row
+                        title={m.desktop_settings_copy_repository()}
+                        description={m.desktop_settings_extra_source_code_issues_and_stars()}
+                    >
                         <LinkButton href={GITHUB_URL} icon={<Github size={14} />}>
-                            Open in GitHub
+                            {m.desktop_settings_about_open_github()}
                         </LinkButton>
                     </SettingsLayout.Row>
-                    <SettingsLayout.Row title="Download" description="The installers of the latest release">
-                        <LinkButton href={RELEASES_URL}>Open releases</LinkButton>
+                    <SettingsLayout.Row
+                        title={m.desktop_settings_copy_download()}
+                        description={m.desktop_settings_extra_the_installers_of_the_latest_release()}
+                    >
+                        <LinkButton href={RELEASES_URL}>{m.desktop_settings_extra_open_releases()}</LinkButton>
                     </SettingsLayout.Row>
                     <SettingsLayout.Row
-                        title="License"
-                        description="Clowdy is open source under the Apache License 2.0"
+                        title={m.desktop_settings_copy_license()}
+                        description={m.desktop_settings_extra_clowdy_is_open_source_under_the_apache_license_2_0()}
                     >
                         <LinkButton href={LICENSE_URL}>Apache-2.0</LinkButton>
                     </SettingsLayout.Row>
                 </SettingsLayout.Card>
             </SettingsLayout.Section>
 
-            <SettingsLayout.Section title="Updates" description="The versions running on your hosts">
+            <SettingsLayout.Section
+                title={m.desktop_settings_copy_updates()}
+                description={m.desktop_settings_extra_the_versions_running_on_your_hosts()}
+            >
                 <HostCard host={LOCAL_HOST} transport={transport} update={update} />
             </SettingsLayout.Section>
 
-            <SettingsLayout.Section title="Maintenance" description="Keeping what Clowdy stores on this computer small">
+            <SettingsLayout.Section
+                title={m.desktop_settings_copy_maintenance()}
+                description={m.desktop_settings_extra_keeping_what_clowdy_stores_on_this_computer_small()}
+            >
                 <SettingsLayout.Card>
                     <DatabaseMaintenanceRow />
                 </SettingsLayout.Card>
             </SettingsLayout.Section>
 
-            <SettingsLayout.Section title="Credits">
+            <SettingsLayout.Section title={m.desktop_settings_copy_credits()}>
                 <SettingsLayout.Card>
                     <SettingsLayout.Row
-                        title="Open source licenses"
-                        description="The libraries, fonts and icons Clowdy is built with"
+                        title={m.desktop_settings_copy_open_source_licenses()}
+                        description={m.desktop_settings_extra_the_libraries_fonts_and_icons_clowdy_is_built_with()}
                     >
-                        <LinkButton href={LICENSES_URL}>Open licenses</LinkButton>
+                        <LinkButton href={LICENSES_URL}>{m.desktop_settings_extra_open_licenses()}</LinkButton>
                     </SettingsLayout.Row>
                 </SettingsLayout.Card>
             </SettingsLayout.Section>
@@ -107,33 +127,42 @@ function HostCard({ host, transport, update }: { host: Host; transport: Transpor
         <SettingsLayout.Card as="section" divided aria-label={host.name}>
             <SettingsLayout.Row title={host.name} description={host.detail} />
             {update && (
-                <SettingsLayout.Row title="Clowdy app" description="The installed app and its interface">
+                <SettingsLayout.Row
+                    title={m.desktop_settings_extra_clowdy_app()}
+                    description={m.desktop_settings_extra_the_installed_app_and_its_interface()}
+                >
                     <Text variant="sm" color="secondary">
                         {appText(update)}
                     </Text>
                 </SettingsLayout.Row>
             )}
-            <SettingsLayout.Row title="Daemon" description="Runs the agents and keeps the chats">
+            <SettingsLayout.Row
+                title={m.desktop_settings_about_daemon()}
+                description={m.desktop_settings_extra_runs_the_agents_and_keeps_the_chats()}
+            >
                 <Text variant="sm" color="secondary" role="status">
                     {readingText(reading)}
                 </Text>
             </SettingsLayout.Row>
             {update?.ready != null && (
-                <SettingsLayout.Row title="Update ready" description="Starts the next time Clowdy opens">
+                <SettingsLayout.Row
+                    title={m.desktop_settings_copy_update_ready()}
+                    description={m.desktop_settings_extra_starts_the_next_time_clowdy_opens()}
+                >
                     <Button
                         variant="filling"
                         color="secondary"
                         size="sm"
                         onPress={() => void window.desktop?.restartToUpdate()}
                     >
-                        Restart
+                        {m.desktop_settings_about_restart()}
                     </Button>
                 </SettingsLayout.Row>
             )}
             {update?.daemonWaiting && (
                 <SettingsLayout.Row
-                    title="Daemon update"
-                    description="Waits for the agent runs to finish. Restarting now stops them, and they continue when you send a message."
+                    title={m.desktop_settings_copy_daemon_update()}
+                    description={m.desktop_settings_extra_waits_for_the_agent_runs_to_finish_restarting_now_stops_them_and_they_continue_when_you_send_a_message()}
                 >
                     <Button
                         variant="filling"
@@ -141,7 +170,7 @@ function HostCard({ host, transport, update }: { host: Host; transport: Transpor
                         size="sm"
                         onPress={() => void window.desktop?.replaceDaemon()}
                     >
-                        Restart now
+                        {m.desktop_settings_about_restart_now()}
                     </Button>
                 </SettingsLayout.Row>
             )}

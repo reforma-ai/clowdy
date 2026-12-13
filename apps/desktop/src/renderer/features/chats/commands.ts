@@ -1,5 +1,7 @@
 import { toast } from '@clowdy/components/Toast';
 
+import { displayError } from '../../shared/i18nDaemon';
+
 import type { CommandResult } from '@clowdy/protocol';
 import type { CommandInput } from '../../daemon/transport';
 import type { RootStore } from '../../stores';
@@ -8,7 +10,7 @@ import type { RootStore } from '../../stores';
 export async function perform(root: RootStore, input: CommandInput): Promise<CommandResult> {
     const result = await root.command(input);
 
-    if (!result.ok) toast.error({ message: result.error.message });
+    if (!result.ok) toast.error({ message: displayError(result.error) });
     else if (input.type === 'chat.send' || input.type === 'chat.sendQueued') {
         window.dispatchEvent(new Event('clowdy:message-sent'));
     }

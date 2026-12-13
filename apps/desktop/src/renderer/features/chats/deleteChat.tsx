@@ -3,19 +3,21 @@ import { Checkbox } from '@clowdy/components/Checkbox';
 import { openConfirmModal } from '@clowdy/components/modals';
 import { Show } from '@clowdy/components/Show';
 import { Text } from '@clowdy/components/Text';
+import * as m from '@clowdy/i18n/messages';
 import { useEffect, useState } from 'react';
 
+import { displayError } from '../../shared/i18nDaemon';
 import { perform } from './commands';
 
 import type { Chat } from '@clowdy/protocol';
 import type { RootStore } from '../../stores';
 
 export function deleteMessage(threadCount: number): string {
-    const consequences = 'You can’t undo this. Tasks stay in the space.';
+    const consequences = m.desktop_settings_chat_delete_consequences();
 
     if (threadCount === 0) return consequences;
 
-    return `This will also delete ${threadCount} ${threadCount === 1 ? 'thread' : 'threads'}. ${consequences}`;
+    return m.desktop_settings_chat_delete_threads({ count: threadCount, consequences });
 }
 
 /** What the person chose in the confirmation besides deleting the chat: it is read when Delete is pressed. */
@@ -79,7 +81,7 @@ function DeleteChatMessage({ root, chat, text, choice }: DeleteChatMessageProps)
                         setChecked(selected);
                     }}
                 >
-                    Also remove the worktree and its branch
+                    {m.desktop_settings_chat_delete_worktree()}
                 </Checkbox>
             </Show>
         </Box>
@@ -102,9 +104,9 @@ export function deleteChat(root: RootStore, chat: Chat, hasRuns: boolean, thread
     const choice: DeleteChoice = { removeWorkspace: false };
 
     openConfirmModal({
-        title: `Delete “${chat.title}”?`,
+        title: m.desktop_settings_chat_delete_title({ title: chat.title }),
         message: <DeleteChatMessage root={root} chat={chat} text={deleteMessage(threadCount)} choice={choice} />,
-        confirmLabel: 'Delete chat',
+        confirmLabel: m.desktop_conversation_delete_chat(),
         destructive: true,
         onConfirm: async () => {
             const result = await root.command({
@@ -114,7 +116,7 @@ export function deleteChat(root: RootStore, chat: Chat, hasRuns: boolean, thread
             });
 
             // The dialog shows a thrown message as an error and stays open.
-            if (!result.ok) throw new Error(result.error.message);
+            if (!result.ok) throw new Error(displayError(result.error));
         },
     });
 }

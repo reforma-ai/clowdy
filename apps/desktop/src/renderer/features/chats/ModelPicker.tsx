@@ -7,6 +7,7 @@ import { Show } from '@clowdy/components/Show';
 import { Spinner } from '@clowdy/components/Spinner';
 import { Text } from '@clowdy/components/Text';
 import { Tooltip } from '@clowdy/components/Tooltip';
+import * as m from '@clowdy/i18n/messages';
 import { ChevronDown } from '@clowdy/icons/10';
 import { Close } from '@clowdy/icons/12';
 import { BoltBordered, BoltFilled, Check, Completed, Plus } from '@clowdy/icons/14';
@@ -170,7 +171,7 @@ function recentEntries(recent: readonly RecentModel[], providers: readonly Picke
 function recentNoteOf(providers: readonly PickerProvider[]): ReturnType<typeof noteOf> {
     return providers.some(provider => noteOf(provider)?.busy)
         ? { busy: true }
-        : { busy: false, text: 'Recent models are not available' };
+        : { busy: false, text: m.desktop_conversation_recent_models_are_not_available() };
 }
 
 function Trigger({
@@ -236,7 +237,7 @@ function FrozenPopover({ children }: { children: ReactNode }) {
             placement="top"
             spacing="none"
             width={320}
-            aria-label="Model and reasoning effort"
+            aria-label={m.desktop_conversation_model_and_reasoning_effort()}
             shouldCloseOnInteractOutside={target => !target.closest(OWN_LAYERS)}
             getTargetRect={target => {
                 frozen.current ??= target.getBoundingClientRect();
@@ -267,7 +268,7 @@ function Face({ choice, held, buttonRef, onOpenList, onFast }: FaceProps) {
                 color="secondary"
                 size="md"
                 className={styles.modelButton}
-                aria-label="Select model"
+                aria-label={m.desktop_conversation_select_model()}
                 onPress={onOpenList}
             >
                 {held.defaulted ? (
@@ -276,7 +277,9 @@ function Face({ choice, held, buttonRef, onOpenList, onFast }: FaceProps) {
                     <ProviderIcon agentId={choice.engine} size={16} aria-hidden="true" />
                 )}
                 <span className={styles.modelLabel}>
-                    <span className={styles.modelTitle}>{held.defaulted ? 'Default model' : held.title}</span>
+                    <span className={styles.modelTitle}>
+                        {held.defaulted ? m.desktop_conversation_default_model() : held.title}
+                    </span>
                     <Show when={held.level}>{level => <span className={styles.level}>{levelLabel(level)}</span>}</Show>
                 </span>
                 <ChevronDown aria-hidden="true" />
@@ -287,10 +290,10 @@ function Face({ choice, held, buttonRef, onOpenList, onFast }: FaceProps) {
                     variant="filling"
                     color="secondary"
                     className={styles.fastButton}
-                    aria-label="Fast mode"
+                    aria-label={m.desktop_conversation_fast_mode()}
                     iconOnly
                     isPressed={choice.fast === true}
-                    tooltip="Fast mode: faster responses, increased usage"
+                    tooltip={m.desktop_conversation_fast_mode_faster_responses_increased_usage()}
                     onPress={onFast}
                 >
                     {choice.fast ? (
@@ -320,7 +323,7 @@ function EffortFooter({
                 {disabled ? (
                     <>
                         <Text variant="label" color="secondary">
-                            Reasoning effort
+                            {m.desktop_conversation_reasoning_effort()}
                         </Text>
                         <ReasoningSlider levels={['1', '2', '3', '4', '5']} value="3" onChange={onLevel} disabled />
                     </>
@@ -329,7 +332,7 @@ function EffortFooter({
                         {level => (
                             <>
                                 <Text variant="label" color="secondary">
-                                    Reasoning effort
+                                    {m.desktop_conversation_reasoning_effort()}
                                 </Text>
                                 {held.levels.length > 1 ? (
                                     <ReasoningSlider levels={held.levels} value={level} onChange={onLevel} />
@@ -397,7 +400,13 @@ function ProviderStrip({ tabs, value, active, onChange }: StripProps) {
 
     return (
         <Scrollable className={styles.stripScroll} horizontal vertical={false} scrollbar={false} edgeFade>
-            <div ref={strip} className={styles.strip} role="tablist" aria-label="Provider" onKeyDown={onKeyDown}>
+            <div
+                ref={strip}
+                className={styles.strip}
+                role="tablist"
+                aria-label={m.desktop_conversation_provider()}
+                onKeyDown={onKeyDown}
+            >
                 <For each={tabs}>
                     {item => {
                         const tab = (
@@ -537,7 +546,9 @@ function ModelList({
         [...main, ...moreRows].map(entry => [rowKey(entry.provider.id, entry.model.id), entry] as const)
     );
     const tabs: StripTab[] = [
-        ...(hasRecent ? [{ id: RECENT_TAB, name: 'Recent models', icon: <History aria-hidden="true" /> }] : []),
+        ...(hasRecent
+            ? [{ id: RECENT_TAB, name: m.desktop_conversation_recent_models(), icon: <History aria-hidden="true" /> }]
+            : []),
         ...providers.map(provider => ({
             id: provider.id,
             name: provider.name,
@@ -622,7 +633,7 @@ function ModelList({
     return (
         <div className={styles.models}>
             <div className={styles.listHead}>
-                <Text className={styles.listTitle}>Select model</Text>
+                <Text className={styles.listTitle}>{m.desktop_conversation_select_model()}</Text>
 
                 <Show when={providers.length > 1 && (recentView ? RECENT_TAB : shown?.id)}>
                     {current => (
@@ -642,7 +653,7 @@ function ModelList({
             <Scrollable className={styles.modelScroll}>
                 {!shown && !recentView && (
                     <div className={styles.note}>
-                        <Text className={styles.noteText}>No available provider</Text>
+                        <Text className={styles.noteText}>{m.desktop_conversation_no_available_provider()}</Text>
                     </div>
                 )}
                 <Show when={main.length > 0 || defaultProvider !== undefined || Boolean(alternatives?.options.length)}>
@@ -651,7 +662,7 @@ function ModelList({
                         <ListBox
                             key={shown?.id ?? RECENT_TAB}
                             interactive={false}
-                            aria-label="Model"
+                            aria-label={m.desktop_conversation_model()}
                             size="sm"
                             selectionMode="single"
                             disallowEmptySelection
@@ -680,9 +691,11 @@ function ModelList({
                                 <ListBoxItem
                                     id="default-provider"
                                     data-engine={defaultProvider.id}
-                                    text="Use provider default"
+                                    text={m.desktop_provider_default()}
                                     aria-label={
-                                        recentView ? `Use provider default, ${defaultProvider.name}` : undefined
+                                        recentView
+                                            ? m.desktop_use_provider_default_name({ name: defaultProvider.name })
+                                            : undefined
                                     }
                                     icon={<Completed size={16} aria-hidden="true" />}
                                     endAffix={
@@ -701,7 +714,11 @@ function ModelList({
                                 onPress={() => setExpandedFor(expanded ? undefined : shown.id)}
                                 data-model-reveal
                                 className={styles.reveal}
-                                text={expanded ? 'Show fewer models' : 'Show all models'}
+                                text={
+                                    expanded
+                                        ? m.desktop_conversation_show_fewer_models()
+                                        : m.desktop_conversation_show_all_models()
+                                }
                                 icon={
                                     <span className={styles.markSlot}>
                                         <ChevronDown
@@ -722,14 +739,16 @@ function ModelList({
                             {current.busy ? (
                                 <span className={styles.noteBusy}>
                                     <Spinner size="xs" />
-                                    <Text className={styles.noteText}>Reading the models…</Text>
+                                    <Text className={styles.noteText}>
+                                        {m.desktop_conversation_reading_the_models()}
+                                    </Text>
                                 </span>
                             ) : (
                                 <>
                                     <Text className={styles.noteText}>{current.text}</Text>
                                     {shown && (
                                         <Button size="xs" variant="bordered" onPress={() => void shown.list.reload()}>
-                                            Retry
+                                            {m.common_retry()}
                                         </Button>
                                     )}
                                 </>
@@ -1007,8 +1026,8 @@ export function ModelPicker({
 /** The pill of a composer with no provider to pick from: off, and the caller says why (see `Unavailable` in the composer). */
 export function ModelPickerOff() {
     return (
-        <ComposerPill className={styles.trigger} isDisabled aria-label="No provider">
-            <Text truncate>No provider</Text>
+        <ComposerPill className={styles.trigger} isDisabled aria-label={m.desktop_conversation_no_provider()}>
+            <Text truncate>{m.desktop_conversation_no_provider()}</Text>
         </ComposerPill>
     );
 }

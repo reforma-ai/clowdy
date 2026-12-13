@@ -1,5 +1,7 @@
 import { Spinner } from '@clowdy/components/Spinner';
 import { Text } from '@clowdy/components/Text';
+import * as m from '@clowdy/i18n/messages';
+import { LocaleProvider } from '@clowdy/i18n/react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 
@@ -40,7 +42,11 @@ if (entry.social || entry.socialLinked || entry.socialError) {
 }
 
 export function App() {
-    return <Router />;
+    return (
+        <LocaleProvider>
+            <Router />
+        </LocaleProvider>
+    );
 }
 
 export function AppContent() {
@@ -91,11 +97,14 @@ export function AppContent() {
     /** A step that ended the page's errand: the desktop is authorized, an invitation accepted. */
     const [finished, setFinished] = useState<{ title: string; message: string; isError?: boolean } | null>(
         entry.desktopCompleted
-            ? { title: 'Clowdy desktop is signed in', message: 'You can close this page and return to Clowdy' }
+            ? {
+                  title: m.web_clowdy_desktop_is_signed_in(),
+                  message: m.web_you_can_close_this_page_and_return_to_clowdy(),
+              }
             : entry.desktopFailed
               ? {
-                    title: 'Sign-in could not be completed',
-                    message: 'Return to Clowdy and try again',
+                    title: m.web_sign_in_could_not_be_completed(),
+                    message: m.web_return_to_clowdy_and_try_again(),
                     isError: true,
                 }
               : null
@@ -145,7 +154,7 @@ export function AppContent() {
         try {
             await action();
         } catch (cause) {
-            setError(cause instanceof AuthError ? cause.message : 'Couldn’t reach the backend. Try again.');
+            setError(cause instanceof AuthError ? cause.message : m.web_couldn_t_reach_the_backend_try_again());
             if (cause instanceof AuthError && cause.status === 401) {
                 setSession(null);
                 setFreshSignIn(false);
@@ -208,7 +217,7 @@ export function AppContent() {
             }
             await refresh();
             if (entry.socialError) setError(socialErrorMessage(entry.socialError, entry.socialProvider));
-            if (entry.socialLinked) setNotice('Provider connected');
+            if (entry.socialLinked) setNotice(m.web_provider_connected());
         });
         window.addEventListener('storage', handleStorage);
         window.addEventListener('focus', handleFocus);
@@ -278,10 +287,10 @@ export function AppContent() {
                 }
                 setGrantError(
                     cause instanceof AuthError && cause.status === 409
-                        ? 'This sign-in request expired or was cancelled. Start again from Clowdy.'
+                        ? m.web_this_sign_in_request_expired_or_was_cancelled_start_again_from_clowdy()
                         : cause instanceof AuthError
                           ? cause.message
-                          : 'Couldn’t complete sign-in. Return to Clowdy and try again.'
+                          : m.web_couldn_t_complete_sign_in_return_to_clowdy_and_try_again()
                 );
             });
     }, [desktopKey, session, desktop]);
@@ -290,8 +299,8 @@ export function AppContent() {
         setGrantError('');
         forgetDesktopRequest();
         setFinished({
-            title: 'Request dismissed',
-            message: 'Return to Clowdy to cancel the sign-in or start it again',
+            title: m.web_request_dismissed(),
+            message: m.web_return_to_clowdy_to_cancel_the_sign_in_or_start_it_again(),
         });
     }
     const feedback = (
@@ -304,7 +313,7 @@ export function AppContent() {
             {notice && <Text role="status">{notice}</Text>}
             {entry.invalidDesktop && (
                 <Text role="alert" color="danger">
-                    Incomplete desktop request. Start again from Clowdy.
+                    {m.web_incomplete_desktop_request_start_again_from_clowdy()}
                 </Text>
             )}
         </>
@@ -317,8 +326,8 @@ export function AppContent() {
         );
     if (capabilities?.mode === 'token')
         return (
-            <AuthCard title="This backend uses token access">
-                <Text>Connect from Clowdy with a backend token provided by your administrator</Text>
+            <AuthCard title={m.web_this_backend_uses_token_access()}>
+                <Text>{m.web_connect_from_clowdy_with_a_backend_token_provided_by_your_administrator()}</Text>
             </AuthCard>
         );
     const loginHref = '/login' + (desktop ? window.location.search : '');
@@ -336,15 +345,19 @@ export function AppContent() {
     if ((route === '/reset-password' && !entryFlow) || (route === '/desktop-authorize' && !desktop && !finished))
         return (
             <AuthCard
-                title={route === '/reset-password' ? 'Open your password reset link' : 'Start from Clowdy desktop'}
+                title={
+                    route === '/reset-password'
+                        ? m.web_open_your_password_reset_link()
+                        : m.web_start_from_clowdy_desktop()
+                }
             >
                 <Text>
                     {route === '/reset-password'
-                        ? 'Request a new email if your reset link has already been used or this page was reloaded'
-                        : 'Start a sign-in request in Clowdy to authorize this browser'}
+                        ? m.web_request_a_new_email_if_your_reset_link_has_already_been_used_or_this_page_was_reloaded()
+                        : m.web_start_a_sign_in_request_in_clowdy_to_authorize_this_browser()}
                 </Text>
                 <a className={authStyles.link} href={loginHref}>
-                    Back to sign in
+                    {m.web_back_to_sign_in()}
                 </a>
             </AuthCard>
         );
@@ -352,9 +365,9 @@ export function AppContent() {
         const social = !!capabilities?.socialRegistration && providers.length > 0;
         if (!capabilities?.registration && !social)
             return (
-                <AuthCard title="This feature is unavailable">
-                    <Text role="alert">This backend couldn’t enable this account flow</Text>
-                    <Button onPress={() => navigate('/login')}>Back to sign in</Button>
+                <AuthCard title={m.web_this_feature_is_unavailable()}>
+                    <Text role="alert">{m.web_this_backend_couldn_t_enable_this_account_flow()}</Text>
+                    <Button onPress={() => navigate('/login')}>{m.web_back_to_sign_in()}</Button>
                 </AuthCard>
             );
         return (
@@ -382,9 +395,9 @@ export function AppContent() {
                   : capabilities?.passwordRecovery;
         if (!available)
             return (
-                <AuthCard title="This feature is unavailable">
-                    <Text role="alert">This backend couldn’t enable this account flow</Text>
-                    <Button onPress={() => navigate('/login')}>Back to sign in</Button>
+                <AuthCard title={m.web_this_feature_is_unavailable()}>
+                    <Text role="alert">{m.web_this_backend_couldn_t_enable_this_account_flow()}</Text>
+                    <Button onPress={() => navigate('/login')}>{m.web_back_to_sign_in()}</Button>
                 </AuthCard>
             );
         return (
@@ -425,7 +438,7 @@ export function AppContent() {
                             if (route === '/desktop-authorize') navigate(session ? returnPage.current : '/login', true);
                         }}
                     >
-                        Continue
+                        {m.web_continue()}
                     </Button>
                 </div>
             </AuthCard>
@@ -443,7 +456,10 @@ export function AppContent() {
                 accepted={organization => {
                     setInvitation('');
                     entry.invitation = '';
-                    setFinished({ title: `You joined ${organization}`, message: 'Its Spaces now appear in Clowdy' });
+                    setFinished({
+                        title: m.web_joined({ organization }),
+                        message: m.web_its_spaces_now_appear_in_clowdy(),
+                    });
                 }}
                 dismiss={() => {
                     setInvitation('');
@@ -464,11 +480,17 @@ export function AppContent() {
             );
         return (
             <AuthCard
-                title={setup ? 'Set up your account' : desktop ? 'Sign in to authorize Clowdy' : 'Sign in'}
+                title={
+                    setup
+                        ? m.web_set_up_your_account()
+                        : desktop
+                          ? m.web_sign_in_to_authorize_clowdy()
+                          : m.web_sign_in()
+                }
                 caption={
                     !setup && capabilities?.registration ? (
                         <>
-                            Don't have an account?{' '}
+                            {m.web_don_t_have_an_account()}{' '}
                             <a
                                 href={'/signup' + (desktop ? window.location.search : '')}
                                 className={authStyles.link}
@@ -485,7 +507,7 @@ export function AppContent() {
                                     navigate('/signup');
                                 }}
                             >
-                                Create account
+                                {m.web_create_account()}
                             </a>
                         </>
                     ) : undefined
@@ -493,18 +515,17 @@ export function AppContent() {
             >
                 {setup && (
                     <Text>
-                        Choose a login and password. If the account already had one, its sessions and desktop sign-ins
-                        end.
+                        {m.web_choose_a_login_and_password_if_the_account_already_had_one_its_sessions_and_desktop_sign_ins_end()}
                     </Text>
                 )}
                 {feedback}
                 {emailFlow?.kind === 'email' && !session && (
-                    <Text>Sign in to the account that requested this email change</Text>
+                    <Text>{m.web_sign_in_to_the_account_that_requested_this_email_change()}</Text>
                 )}
                 {!setup && providers.length > 0 && (
                     <>
                         {socialButtons('sign-in')}
-                        {showPasswordForm && <div className={authStyles.divider}>or</div>}
+                        {showPasswordForm && <div className={authStyles.divider}>{m.web_or()}</div>}
                     </>
                 )}
                 {showPasswordForm ? (
@@ -519,7 +540,7 @@ export function AppContent() {
                                         setToken('');
                                         entry.token = '';
                                         setSession(null);
-                                        setNotice('Password saved. Sign in to continue.');
+                                        setNotice(m.web_password_saved_sign_in_to_continue());
                                     } else {
                                         setFreshSignIn(true);
                                         setSession(await auth<Session>('login', { login, password }));
@@ -533,7 +554,7 @@ export function AppContent() {
                     >
                         <AuthField
                             type="text"
-                            label={setup ? 'Login' : 'Email or username'}
+                            label={setup ? m.web_login() : m.web_email_or_username()}
                             value={login}
                             onChange={setLogin}
                             isRequired
@@ -545,8 +566,8 @@ export function AppContent() {
                         />
                         <AuthField
                             type="password"
-                            label="Password"
-                            description={setup ? '6 to 256 characters' : undefined}
+                            label={m.web_password()}
+                            description={setup ? m.web_6_to_256_characters() : undefined}
                             value={password}
                             onChange={setPassword}
                             isRequired
@@ -572,12 +593,12 @@ export function AppContent() {
                                     navigate('/forgot-password');
                                 }}
                             >
-                                Forgot password?
+                                {m.web_forgot_password()}
                             </a>
                         )}
                         <div className={authStyles.actions}>
                             <Button size="lg" type="submit" color="primary" fullWidth isPending={pending}>
-                                {setup ? 'Save password' : 'Sign in'}
+                                {setup ? m.web_save_password() : m.web_sign_in()}
                             </Button>
                             {setup && (
                                 <Button
@@ -591,7 +612,7 @@ export function AppContent() {
                                         setPassword('');
                                     }}
                                 >
-                                    Cancel setup
+                                    {m.web_cancel_setup()}
                                 </Button>
                             )}
                             {desktop && !setup && (
@@ -602,7 +623,7 @@ export function AppContent() {
                                     isDisabled={pending}
                                     onPress={cancelDesktop}
                                 >
-                                    Cancel desktop request
+                                    {m.web_cancel_desktop_request()}
                                 </Button>
                             )}
                         </div>
@@ -611,7 +632,7 @@ export function AppContent() {
                     desktop && (
                         <div className={authStyles.actions}>
                             <Button size="lg" variant="bordered" fullWidth isDisabled={pending} onPress={cancelDesktop}>
-                                Cancel desktop request
+                                {m.web_cancel_desktop_request()}
                             </Button>
                         </div>
                     )
@@ -621,7 +642,7 @@ export function AppContent() {
                     !capabilities?.registration &&
                     !capabilities?.socialRegistration && (
                         <Text variant="sm" color="secondary">
-                            Ask your administrator for a setup or recovery link
+                            {m.web_ask_your_administrator_for_a_setup_or_recovery_link()}
                         </Text>
                     )}
             </AuthCard>
@@ -631,8 +652,8 @@ export function AppContent() {
         if (desktop.port !== undefined && canAutoGrant)
             return (
                 <AuthCard
-                    title="Signing in to Clowdy desktop"
-                    caption={grantError ? undefined : 'Returning to Clowdy…'}
+                    title={m.web_signing_in_to_clowdy_desktop()}
+                    caption={grantError ? undefined : m.web_returning_to_clowdy()}
                 >
                     {grantError ? (
                         <Text role="alert" color="danger">
@@ -652,7 +673,7 @@ export function AppContent() {
                             isDisabled={pending}
                             onPress={cancelDesktop}
                         >
-                            Cancel desktop request
+                            {m.web_cancel_desktop_request()}
                         </Button>
                     </div>
                 </AuthCard>
@@ -679,7 +700,7 @@ export function AppContent() {
                     )}
                 </div>
                 <Text variant="sm" color="secondary">
-                    Signed in
+                    {m.web_signed_in()}
                 </Text>
             </div>
         );
@@ -693,7 +714,7 @@ export function AppContent() {
                     isDisabled={pending}
                     onPress={switchAccount}
                 >
-                    Sign out and use another account
+                    {m.web_sign_out_and_use_another_account()}
                 </Button>
                 <Button
                     size="lg"
@@ -703,15 +724,15 @@ export function AppContent() {
                     isDisabled={pending}
                     onPress={cancelDesktop}
                 >
-                    Cancel desktop request
+                    {m.web_cancel_desktop_request()}
                 </Button>
             </>
         );
         if (desktop.port !== undefined)
             return (
                 <AuthCard
-                    title="Authorize Clowdy desktop?"
-                    caption="Continue only if you started this request in Clowdy"
+                    title={m.web_authorize_clowdy_desktop()}
+                    caption={m.web_continue_only_if_you_started_this_request_in_clowdy()}
                 >
                     {grantError && (
                         <Text role="alert" color="danger">
@@ -728,14 +749,17 @@ export function AppContent() {
                             isDisabled={pending}
                             onPress={() => setGrantConfirmed(true)}
                         >
-                            Authorize desktop
+                            {m.web_authorize_desktop()}
                         </Button>
                         {secondaryActions}
                     </div>
                 </AuthCard>
             );
         return (
-            <AuthCard title="Authorize Clowdy desktop?" caption="Continue only if you started this request in Clowdy">
+            <AuthCard
+                title={m.web_authorize_clowdy_desktop()}
+                caption={m.web_continue_only_if_you_started_this_request_in_clowdy()}
+            >
                 {feedback}
                 {accountSummary}
                 <form
@@ -753,15 +777,18 @@ export function AppContent() {
                             } catch (cause) {
                                 // 409: wrong code, missing request, or five wrong codes dropped it. The session is fine.
                                 if (cause instanceof AuthError && cause.status === 409)
-                                    throw new AuthError(0, 'Wrong code or expired request. Check the code in Clowdy.');
+                                    throw new AuthError(
+                                        0,
+                                        m.web_wrong_code_or_expired_request_check_the_code_in_clowdy()
+                                    );
                                 throw cause;
                             }
                             setDesktop(null);
                             setCode('');
                             forgetDesktopRequest();
                             setFinished({
-                                title: 'Clowdy desktop is signed in',
-                                message: 'You can close this page and return to Clowdy',
+                                title: m.web_clowdy_desktop_is_signed_in(),
+                                message: m.web_you_can_close_this_page_and_return_to_clowdy(),
                             });
                             await refresh();
                         });
@@ -769,8 +796,8 @@ export function AppContent() {
                 >
                     <AuthField
                         type="text"
-                        label="Verification code"
-                        description="The code Clowdy shows next to this sign-in"
+                        label={m.web_verification_code()}
+                        description={m.web_the_code_clowdy_shows_next_to_this_sign_in()}
                         placeholder="XXXX-XXXX"
                         value={code}
                         onChange={setCode}
@@ -782,7 +809,7 @@ export function AppContent() {
                     />
                     <div className={authStyles.actions}>
                         <Button size="lg" type="submit" color="primary" fullWidth isDisabled={pending || !code.trim()}>
-                            Authorize desktop
+                            {m.web_authorize_desktop()}
                         </Button>
                         {secondaryActions}
                     </div>

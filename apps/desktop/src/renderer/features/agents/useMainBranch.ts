@@ -1,7 +1,9 @@
 import { toast } from '@clowdy/components/Toast';
+import * as m from '@clowdy/i18n/messages';
 import { useEffect, useState } from 'react';
 
 import { usePlaceTransport } from '../../daemon/usePlaceTransport';
+import { displayError } from '../../shared/i18nDaemon';
 import { useProjectState, useRootStore } from '../../stores';
 import { type GitPlaceKey, gitFactsOf } from '../changes/gitFacts';
 import { useBranchSwitch } from '../changes/useBranchSwitch';
@@ -28,7 +30,7 @@ export interface MainBranch {
 function refusalOf(result: Extract<CommandResult, { ok: false }>): MainBranchBlock {
     const hint = (result.error.details as { hint?: unknown } | undefined)?.hint;
 
-    return { message: result.error.message, ...(typeof hint === 'string' && { hint }) };
+    return { message: displayError(result.error), ...(typeof hint === 'string' && { hint }) };
 }
 
 /**
@@ -87,7 +89,11 @@ export function useMainBranch(
                           const warning = (result.data as { warning?: unknown } | undefined)?.warning;
 
                           if (typeof warning === 'string')
-                              toast.warning({ title: `Switched to ${branch}`, message: warning, timeout: 12_000 });
+                              toast.warning({
+                                  title: m.desktop_switched_to_branch({ branch: branch }),
+                                  message: warning,
+                                  timeout: 12_000,
+                              });
                       }
 
                       return result;

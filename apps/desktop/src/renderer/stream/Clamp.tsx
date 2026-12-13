@@ -1,5 +1,6 @@
 import { Button } from '@clowdy/components/Button';
 import { Show } from '@clowdy/components/Show';
+import * as m from '@clowdy/i18n/messages';
 import { ChevronDown } from '@clowdy/icons/8';
 import { type CSSProperties, type ReactNode, useLayoutEffect, useRef, useState } from 'react';
 
@@ -55,7 +56,7 @@ export function Clamp({ children, lines, moreLabel, align = 'end' }: ClampProps)
                     aria-expanded={expanded}
                     onPress={() => setExpanded(!expanded)}
                 >
-                    {expanded ? 'Show less' : moreLabel}
+                    {expanded ? m.desktop_conversation_show_less() : moreLabel}
                     <ChevronDown className="chevron" aria-expanded={expanded} aria-hidden />
                 </Button>
             </Show>

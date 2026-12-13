@@ -59,18 +59,21 @@
     padding-inline: var(--spacing-lg);
 }
 
-/* Ask agent and Abort merge share the width of the box half and half. */
+/* Give each action room for its label. Stack the actions when they cannot share a row. */
 .conflictActions {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+    display: flex;
+    flex-wrap: wrap;
     gap: var(--spacing-xs);
     padding-inline: var(--spacing-xs);
 }
 
-@container (max-width: 12rem) {
-    .conflictActions {
-        grid-template-columns: minmax(0, 1fr);
-    }
+.conflictActions > button {
+    flex: 1 1 auto;
+}
+
+.conflictActionLabel {
+    overflow: hidden;
+    text-overflow: ellipsis;
 }
 
 /* The row's label: the letter, then the path, cut at its start so the name stays. */

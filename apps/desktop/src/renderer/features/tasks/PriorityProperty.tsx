@@ -1,3 +1,4 @@
+import * as m from '@clowdy/i18n/messages';
 import { useRef, useState } from 'react';
 
 import { type PickerOption, PickerPopover } from '../../shared/PickerPopover';
@@ -52,7 +53,7 @@ function ChoiceProperty<Value extends string>({
                 ref={trigger}
                 name={name}
                 text={value === undefined ? name : text(value)}
-                spoken={value === undefined ? 'None' : undefined}
+                spoken={value === undefined ? m.desktop_workspace_none() : undefined}
                 icon={icon}
                 isEmpty={value === undefined}
                 isStatic={!onChange}
@@ -88,7 +89,7 @@ export function PriorityProperty({ priority, onChange }: PriorityPropertyProps) 
             text={value => PRIORITY_NAMES[value]}
             icon={<PriorityIcon priority={priority} />}
             options={priorityOptions()}
-            placeholder="Set priority…"
+            placeholder={m.desktop_workspace_set_priority()}
             onChange={onChange}
         />
     );
@@ -108,7 +109,7 @@ export function EstimateProperty({ estimate, onChange }: EstimatePropertyProps) 
             text={value => ESTIMATE_NAMES[value]}
             icon={<EstimateIcon />}
             options={estimateOptions()}
-            placeholder="Set estimate…"
+            placeholder={m.desktop_workspace_set_estimate()}
             onChange={onChange}
         />
     );

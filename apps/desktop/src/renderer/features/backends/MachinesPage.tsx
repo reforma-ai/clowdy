@@ -7,6 +7,7 @@ import { SettingsLayout } from '@clowdy/components/SettingsLayout';
 import { Switch } from '@clowdy/components/Switch';
 import { Text } from '@clowdy/components/Text';
 import { toast } from '@clowdy/components/Toast';
+import * as m from '@clowdy/i18n/messages';
 import { ChevronDown } from '@clowdy/icons/8';
 import { Desktop, Laptop, LinkChain, More, Mug, Plug, Plus, Refresh, TerminalSquare } from '@clowdy/icons/14';
 import { OsLinux, OsWindows } from '@clowdy/icons/assets';
@@ -39,7 +40,6 @@ import type { BackendMachineController, BackendMachineView, SleepMode } from '@c
 import type { BackendConnection } from '../../../shared/backends';
 import type { ComputerInfo } from '../../../shared/bridge';
 
-const DESCRIPTION = 'Control this computer remotely, or connect and run agents on other machines';
 const PLATFORM_ICONS = { darwin: Apple, linux: OsLinux, windows: OsWindows };
 const POLL_MS = 10_000;
 
@@ -79,7 +79,7 @@ function machineSubtitle(
     computerInfo: ComputerInfo | undefined,
     modelDetail: string | undefined
 ): string {
-    if (!computerInfo) return `Your current device, ${osSummary}`;
+    if (!computerInfo) return m.desktop_connections_your_current_device_v0({ v0: osSummary });
     const parts: string[] = [];
     if (modelDetail) parts.push(modelDetail);
     if (computerInfo.memory) parts.push(computerInfo.memory);
@@ -229,17 +229,15 @@ export const MachinesPage = observer(function MachinesPage() {
             return;
         }
         openConfirmModal({
-            title: `Turn off remote connections to ${computerPhrase}?`,
-            message: `Connected devices will lose remote access to ${computerPhrase} immediately`,
-            confirmLabel: 'Turn off',
+            title: m.desktop_connections_turn_off_remote_connections_to_v0({ v0: computerPhrase }),
+            message: m.desktop_connections_connected_devices_will_lose_remote_access_to_v0_immediately({
+                v0: computerPhrase,
+            }),
+            confirmLabel: m.desktop_connections_turn_off(),
             destructive: true,
             errorIn: 'dialog',
             onConfirm: async () => {
-                try {
-                    await disableRemoteControl(backends, cloud, cloudMachine);
-                } catch (error) {
-                    throw new Error(reasonOf(error));
-                }
+                await disableRemoteControl(backends, cloud, cloudMachine);
             },
         });
     };
@@ -268,17 +266,16 @@ export const MachinesPage = observer(function MachinesPage() {
     const confirmRevokeController = (controller: BackendMachineController) => {
         if (!cloud || !cloudMachine) return;
         openConfirmModal({
-            title: `Remove ${controller.name}?`,
-            message: `${controller.name} will no longer be able to control ${computerPhrase}`,
-            confirmLabel: 'Remove',
+            title: m.desktop_connections_confirm_remove({ v0: controller.name }),
+            message: m.desktop_connections__v0_will_no_longer_be_able_to_control_v1({
+                v0: controller.name,
+                v1: computerPhrase,
+            }),
+            confirmLabel: m.common_remove(),
             destructive: true,
             errorIn: 'dialog',
             onConfirm: async () => {
-                try {
-                    await revokeControllerDevice(backends, cloud, cloudMachine.id, controller.id);
-                } catch (error) {
-                    throw new Error(reasonOf(error));
-                }
+                await revokeControllerDevice(backends, cloud, cloudMachine.id, controller.id);
             },
         });
     };
@@ -309,7 +306,7 @@ export const MachinesPage = observer(function MachinesPage() {
     };
 
     return (
-        <SettingsLayout.Page description={DESCRIPTION}>
+        <SettingsLayout.Page description={m.desktop_machine_page_description()}>
             <SettingsLayout.Card as="section" divided={false} aria-label={name}>
                 <SettingsLayout.Block className={styles.deviceCard}>
                     <div className={styles.computerHeader}>
@@ -321,7 +318,7 @@ export const MachinesPage = observer(function MachinesPage() {
                                 <Text variant="heading-4" truncate>
                                     {headline}
                                 </Text>
-                                <Chip size="xs">This device</Chip>
+                                <Chip size="xs">{m.desktop_connections_this_device()}</Chip>
                             </div>
                             <Text variant="xs" color="secondary">
                                 {subtitle}
@@ -333,8 +330,10 @@ export const MachinesPage = observer(function MachinesPage() {
                             <SettingsLayout.Card divided>
                                 <SettingsLayout.Row
                                     icon={<Plug size={16} />}
-                                    title="Remote access"
-                                    description={`Allow other devices to control ${computerPhrase}`}
+                                    title={m.desktop_connections_remote_access()}
+                                    description={m.desktop_connections_allow_other_devices_to_control_v0({
+                                        v0: computerPhrase,
+                                    })}
                                 >
                                     <Switch
                                         size="sm"
@@ -347,8 +346,8 @@ export const MachinesPage = observer(function MachinesPage() {
                                 {remoteControlOn && (
                                     <SettingsLayout.Row
                                         icon={<Mug size={16} />}
-                                        title={`Keep ${computerPhrase} awake`}
-                                        description="Prevent idle sleep while remote access is enabled"
+                                        title={m.desktop_connections_keep_v0_awake({ v0: computerPhrase })}
+                                        description={m.desktop_connections_prevent_idle_sleep_while_remote_access_is_enabled()}
                                     >
                                         <Switch
                                             size="sm"
@@ -365,10 +364,10 @@ export const MachinesPage = observer(function MachinesPage() {
                                     <SettingsLayout.Card divided={false} className={styles.pairEmptyCard}>
                                         <Laptop size={20} className={styles.pairEmptyIcon} aria-hidden />
                                         <Text variant="md" weight="medium">
-                                            {`Devices that can control ${computerPhrase} appear here`}
+                                            {m.desktop_machine_devices_can_control({ computer: computerPhrase })}
                                         </Text>
                                         <Text variant="xs" color="secondary">
-                                            Use a pairing code to connect another device
+                                            {m.desktop_machine_use_pairing_code()}
                                         </Text>
                                         <Button
                                             variant="ghost"
@@ -378,14 +377,16 @@ export const MachinesPage = observer(function MachinesPage() {
                                             isPending={openingPairing}
                                             onPress={() => void openPairingCode()}
                                         >
-                                            Get pairing code
+                                            {m.desktop_machine_get_pairing_code()}
                                         </Button>
                                     </SettingsLayout.Card>
                                 ) : (
                                     <div className={styles.pairedSection}>
                                         <div className={styles.pairedHeader}>
                                             <div className={styles.pairedTitle}>
-                                                <Text variant="heading-5">Paired devices</Text>
+                                                <Text variant="heading-5">
+                                                    {m.desktop_connections_paired_devices()}
+                                                </Text>
                                                 <Text variant="sm" color="secondary">
                                                     {controllers.length}
                                                 </Text>
@@ -396,7 +397,7 @@ export const MachinesPage = observer(function MachinesPage() {
                                                     color="secondary"
                                                     size="xs"
                                                     iconOnly
-                                                    aria-label="Refresh devices"
+                                                    aria-label={m.desktop_connections_refresh_devices()}
                                                     isPending={refreshing}
                                                     onPress={() => void refreshDevices()}
                                                 >
@@ -410,7 +411,7 @@ export const MachinesPage = observer(function MachinesPage() {
                                                     onPress={() => void openPairingCode()}
                                                 >
                                                     <Plus size={14} aria-hidden />
-                                                    Pair device
+                                                    {m.desktop_connections_pair_device()}
                                                 </Button>
                                             </div>
                                         </div>
@@ -435,7 +436,12 @@ export const MachinesPage = observer(function MachinesPage() {
                                                         <div className={styles.pairedMeta}>
                                                             {controller.lastSeenAt !== null && (
                                                                 <Text variant="xs" color="secondary">
-                                                                    {`Last seen ${formatAgo(controller.lastSeenAt, backends.now)}`}
+                                                                    {m.desktop_connections_last_seen_v0({
+                                                                        v0: formatAgo(
+                                                                            controller.lastSeenAt,
+                                                                            backends.now
+                                                                        ),
+                                                                    })}
                                                                 </Text>
                                                             )}
                                                             <Button
@@ -444,7 +450,7 @@ export const MachinesPage = observer(function MachinesPage() {
                                                                 size="sm"
                                                                 onPress={() => confirmRevokeController(controller)}
                                                             >
-                                                                Revoke access
+                                                                {m.desktop_connections_revoke_access()}
                                                             </Button>
                                                         </div>
                                                     </li>
@@ -459,20 +465,20 @@ export const MachinesPage = observer(function MachinesPage() {
             </SettingsLayout.Card>
             {(hasPairing || hasSsh) && (
                 <SettingsLayout.Section
-                    title="Remote machines"
-                    description="Connect to another computer or server remotely"
+                    title={m.desktop_connections_remote_machines()}
+                    description={m.desktop_connections_connect_to_another_computer_or_server_remotely()}
                     action={
                         hasMachines ? (
                             <div className={styles.remoteSectionAction}>
                                 <MenuTrigger>
                                     <Button variant="filling" color="secondary" size="sm">
                                         <Plus size={14} aria-hidden />
-                                        Connect machine
+                                        {m.desktop_connections_connect_machine()}
                                         <ChevronDown aria-hidden />
                                     </Button>
                                     <Popover placement="bottom end" width={200}>
                                         <Menu
-                                            aria-label="Connect machine"
+                                            aria-label={m.desktop_connections_connect_machine()}
                                             size="md"
                                             onAction={key => {
                                                 if (key === 'pairing') connectOtherMachine();
@@ -480,10 +486,18 @@ export const MachinesPage = observer(function MachinesPage() {
                                             }}
                                         >
                                             {hasPairing && (
-                                                <MenuItem id="pairing" text="Pairing code" icon={<LinkChain />} />
+                                                <MenuItem
+                                                    id="pairing"
+                                                    text={m.desktop_connections_pairing_code()}
+                                                    icon={<LinkChain />}
+                                                />
                                             )}
                                             {hasSsh && (
-                                                <MenuItem id="ssh" text="SSH connection" icon={<TerminalSquare />} />
+                                                <MenuItem
+                                                    id="ssh"
+                                                    text={m.desktop_connections_ssh_connection()}
+                                                    icon={<TerminalSquare />}
+                                                />
                                             )}
                                         </Menu>
                                     </Popover>
@@ -494,7 +508,7 @@ export const MachinesPage = observer(function MachinesPage() {
                 >
                     {remoteEnvironments.readFailed && sshEnvironments.length === 0 && (
                         <Text variant="xs" color="danger" role="alert">
-                            Couldn&apos;t read saved SSH machines
+                            {m.desktop_connections_couldn_t_read_saved_ssh_machines()}
                         </Text>
                     )}
                     {!hasMachines ? (
@@ -502,10 +516,10 @@ export const MachinesPage = observer(function MachinesPage() {
                             <div className={styles.remoteEmptyHeader}>
                                 <Desktop size={20} className={styles.pairEmptyIcon} aria-hidden />
                                 <Text variant="md" weight="medium">
-                                    Connect to a machine
+                                    {m.desktop_connections_connect_to_a_machine()}
                                 </Text>
                                 <Text variant="xs" color="secondary">
-                                    Work on another computer or server remotely
+                                    {m.desktop_connections_work_on_another_computer_or_server_remotely()}
                                 </Text>
                             </div>
                             <div className={styles.connectOptions}>
@@ -515,7 +529,7 @@ export const MachinesPage = observer(function MachinesPage() {
                                         color="secondary"
                                         size="unset"
                                         fullWidth
-                                        aria-label="Pairing code"
+                                        aria-label={m.desktop_connections_pairing_code()}
                                         className={styles.connectOptionCard}
                                         contentClassName={styles.connectOptionContent}
                                         onPress={connectOtherMachine}
@@ -525,10 +539,10 @@ export const MachinesPage = observer(function MachinesPage() {
                                         </span>
                                         <span className={styles.connectOptionBody}>
                                             <Text variant="sm" weight="medium">
-                                                Pairing code
+                                                {m.desktop_connections_pairing_code()}
                                             </Text>
                                             <Text variant="xs" color="secondary">
-                                                Connect to another Clowdy installation
+                                                {m.desktop_connections_connect_to_another_clowdy_installation()}
                                             </Text>
                                         </span>
                                     </Button>
@@ -552,7 +566,7 @@ export const MachinesPage = observer(function MachinesPage() {
                                                 SSH
                                             </Text>
                                             <Text variant="xs" color="secondary">
-                                                Connect directly to a remote server
+                                                {m.desktop_connections_connect_directly_to_a_remote_server()}
                                             </Text>
                                         </span>
                                     </Button>
@@ -569,7 +583,7 @@ export const MachinesPage = observer(function MachinesPage() {
                                 const details = [
                                     machineDescription(item, backends.now),
                                     teamName,
-                                    needsCode ? 'Pairing code required' : undefined,
+                                    needsCode ? m.desktop_connections_pairing_code_required() : undefined,
                                 ]
                                     .filter(Boolean)
                                     .join(', ');
@@ -591,7 +605,9 @@ export const MachinesPage = observer(function MachinesPage() {
                                                     <Text variant="sm" weight="medium" truncate>
                                                         {item.name}
                                                     </Text>
-                                                    {!needsCode && <Chip size="xs">Paired</Chip>}
+                                                    {!needsCode && (
+                                                        <Chip size="xs">{m.desktop_connections_paired()}</Chip>
+                                                    )}
                                                 </div>
                                                 <Text variant="xs" color="secondary" truncate>
                                                     {details}
@@ -600,7 +616,9 @@ export const MachinesPage = observer(function MachinesPage() {
                                         </div>
                                         <div className={styles.pairedMeta}>
                                             <Chip tone={item.online ? 'success' : 'neutral'} size="sm" shape="pill">
-                                                {item.online ? 'Online' : 'Offline'}
+                                                {item.online
+                                                    ? m.desktop_connections_online()
+                                                    : m.desktop_conversation_offline()}
                                             </Chip>
                                             {needsCode ? (
                                                 <Button
@@ -609,7 +627,7 @@ export const MachinesPage = observer(function MachinesPage() {
                                                     size="sm"
                                                     onPress={connectOtherMachine}
                                                 >
-                                                    Enter code
+                                                    {m.desktop_connections_enter_code()}
                                                 </Button>
                                             ) : (
                                                 root &&
@@ -642,7 +660,7 @@ export const MachinesPage = observer(function MachinesPage() {
                                                             >
                                                                 <MenuItem
                                                                     id="add-space"
-                                                                    text="Add space"
+                                                                    text={m.desktop_settings_copy_add_space()}
                                                                     icon={<Plus />}
                                                                 />
                                                             </Menu>

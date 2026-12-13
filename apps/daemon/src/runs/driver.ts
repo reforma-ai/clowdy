@@ -6,6 +6,7 @@ import {
     isTerminalRunStatus,
     mergeContextPolicy,
     STOPPED_TOOL,
+    STOPPED_TOOL_MESSAGE,
 } from '@clowdy/protocol';
 
 import { messageWithFiles } from '../attachments/message';
@@ -1577,7 +1578,11 @@ export class RunDriver {
                             // The call of a command the person stopped ends failed with whatever the agent says about the kill: it was stopped, as a Stop of the run reads.
                             writer.tool(
                                 toolEvent.state === 'error' && live.stopped?.has(toolEvent.toolCallId)
-                                    ? { ...toolEvent, error: STOPPED_TOOL }
+                                    ? {
+                                          ...toolEvent,
+                                          error: STOPPED_TOOL,
+                                          errorMessage: STOPPED_TOOL_MESSAGE,
+                                      }
                                     : toolEvent
                             );
                         } else {
@@ -1909,6 +1914,10 @@ export class RunDriver {
                 store.emit(run.projectId, {
                     type: 'notice',
                     level: far ? 'error' : 'warn',
+                    textMessage: {
+                        key: far ? 'daemon_limit_far' : 'daemon_limit_retry',
+                        values: { engine: engineName(run.engine, this.deps.agents), until },
+                    },
                     text: `${engineName(run.engine, this.deps.agents)} reached its usage limit${far ? ` and is paused until ${formatMoment(until, now)}, more than a day from now` : `; its runs will retry at ${formatMoment(until, now)}`}`,
                 })
             );

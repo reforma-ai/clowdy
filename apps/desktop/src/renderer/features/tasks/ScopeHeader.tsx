@@ -1,5 +1,7 @@
 import { Button } from '@clowdy/components/Button';
 import { Text } from '@clowdy/components/Text';
+import * as m from '@clowdy/i18n/messages';
+import * as localizedMessages from '@clowdy/i18n/messages';
 import { Box } from '@clowdy/icons/14';
 
 import styles from './ScopeHeader.module.css';
@@ -29,7 +31,7 @@ export interface ScopeHeaderProps {
  */
 export function ScopeHeader({ task, status, rollUp, onDetails }: ScopeHeaderProps) {
     return (
-        <section className={styles.scope} aria-label={`Inside ${task.key}`}>
+        <section className={styles.scope} aria-label={m.desktop_inside_task({ key: task.key })}>
             <span className={styles.key}>
                 <Box aria-hidden width={12} height={12} />
                 {task.key}
@@ -43,7 +45,7 @@ export function ScopeHeader({ task, status, rollUp, onDetails }: ScopeHeaderProp
             <span className={styles.spacer} />
 
             <Button variant="bordered" size="sm" onPress={onDetails}>
-                Details
+                {localizedMessages.desktop_workspace_details()}
             </Button>
         </section>
     );

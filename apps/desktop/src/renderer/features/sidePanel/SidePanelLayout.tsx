@@ -1,4 +1,5 @@
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup, usePanelRef } from '@clowdy/components/Resizable';
+import * as m from '@clowdy/i18n/messages';
 import { cn } from '@clowdy/lib';
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 
@@ -188,7 +189,7 @@ function SideColumn({
     return (
         <>
             <ResizableHandle
-                aria-label="Resize the side panel"
+                aria-label={m.desktop_workspace_resize_the_side_panel()}
                 className={cn(styles.edge, expanded && styles.edgeCovered)}
                 disableDoubleClick
                 onDoubleClick={

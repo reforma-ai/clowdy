@@ -1,5 +1,7 @@
 import { makeAutoObservable, runInAction } from 'mobx';
 
+import { displayError } from '../shared/i18nDaemon';
+
 import type { GitLabSetup } from '@clowdy/protocol';
 import type { Transport } from '../daemon/transport';
 
@@ -13,7 +15,13 @@ export class GitLabStore {
     setup: GitLabSetup | undefined = undefined;
     /** `idle` until the first ask; `failed` when the last read failed (`setup` then keeps what was known). */
     status: 'idle' | 'loading' | 'ready' | 'failed' = 'idle';
-    error = '';
+    errorData: unknown = '';
+    get error(): string {
+        return displayError(this.errorData);
+    }
+    set error(value: unknown) {
+        this.errorData = value;
+    }
     #seq = 0;
     #inflight: Promise<void> | undefined;
     #scheduled = false;
@@ -55,7 +63,7 @@ export class GitLabStore {
 
             runInAction(() => {
                 this.status = 'failed';
-                this.error = error instanceof Error ? error.message : String(error);
+                this.error = error;
             });
         }
     }

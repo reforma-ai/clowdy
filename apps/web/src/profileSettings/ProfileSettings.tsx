@@ -1,15 +1,19 @@
 import { Button } from '@clowdy/components/Button';
 import { Input } from '@clowdy/components/Input';
-import { Menu, MenuItem, MenuTrigger } from '@clowdy/components/List';
+import { ListBoxItem, Menu, MenuItem, MenuTrigger } from '@clowdy/components/List';
 import { Dialog, Modal, useModalContext } from '@clowdy/components/Modal';
 import { Popover } from '@clowdy/components/Popover';
+import { Select } from '@clowdy/components/Select';
 import { SettingsLayout, useSettingsLayout } from '@clowdy/components/SettingsLayout';
 import { Text } from '@clowdy/components/Text';
+import { getLocale } from '@clowdy/i18n';
+import * as m from '@clowdy/i18n/messages';
 import { Close, Devices, Settings, UserSettings } from '@clowdy/icons/16';
 import { useEffect, useRef, useState } from 'react';
 
 import { Policy } from '../administration/Policy';
 import { UserAvatar } from '../administration/UserAvatar';
+import { getLocaleChoice, isLocaleChoice, setLocaleChoice } from '../locale';
 import { AccountSecurity, SignOut } from './AccountSecurity';
 import { AppearancePicker } from './AppearancePicker';
 import { readAppearance, setAppearance } from './appearance';
@@ -20,6 +24,7 @@ import { Field } from './SettingsField';
 import type { BackendSocialProviderId } from '@clowdy/protocol';
 import type { ReactNode } from 'react';
 import type { Session } from '../auth';
+import type { LocaleChoice } from '../locale';
 
 export interface ProfileSettingsProps {
     session: Session;
@@ -39,7 +44,7 @@ export function ProfileSettingsModal(
         <Dialog
             isOpen={props.isOpen}
             onOpenChange={props.onOpenChange}
-            ariaLabel="Profile settings"
+            ariaLabel={m.web_profile_settings()}
             overlay
             clickOut
             closeOnEscape
@@ -77,9 +82,9 @@ export function ProfileSettings(props: ProfileSettingsProps & { close: () => voi
             className={styles.window}
             defaultSelected={props.initialSection ?? 'profile'}
             items={[
-                { id: 'profile', label: 'Profile', icon: <Settings /> },
-                { id: 'security', label: 'Account and Security', icon: <Devices /> },
-                { id: 'preferences', label: 'Personal preferences', icon: <UserSettings /> },
+                { id: 'profile', label: m.web_profile(), icon: <Settings /> },
+                { id: 'security', label: m.web_account_and_security(), icon: <Devices /> },
+                { id: 'preferences', label: m.web_personal_preferences(), icon: <UserSettings /> },
             ]}
         >
             <Body {...props} />
@@ -97,7 +102,11 @@ function Body(props: ProfileSettingsProps & { close: () => void }) {
     }, [selectedId, stack.length]);
     return (
         <>
-            <SettingsLayout.Sidebar className={styles.sidebar} title="Settings" footer={<SignOut {...props} />} />
+            <SettingsLayout.Sidebar
+                className={styles.sidebar}
+                title={m.web_settings()}
+                footer={<SignOut {...props} />}
+            />
             <SettingsLayout.Content
                 headerRight={
                     <Button
@@ -105,7 +114,7 @@ function Body(props: ProfileSettingsProps & { close: () => void }) {
                         variant="transparent"
                         className={styles.close}
                         iconOnly
-                        aria-label="Close settings"
+                        aria-label={m.web_close_settings()}
                         onPress={props.close}
                     >
                         <Close />
@@ -134,6 +143,7 @@ function ProfilePane({ session, onProfileChange }: ProfileSettingsProps) {
     const [notice, setNotice] = useState('');
     const [failedSrc, setFailedSrc] = useState<string>();
     const [pending, setPending] = useState(false);
+    const [retryLanguageSave, setRetryLanguageSave] = useState(false);
     const [appearance, updateAppearance] = useState(readAppearance);
     const upload = useRef<HTMLInputElement>(null);
     const busy = useRef(false);
@@ -141,7 +151,7 @@ function ProfilePane({ session, onProfileChange }: ProfileSettingsProps) {
         let active = true;
         void loadProfile()
             .then(value => {
-                if (value.id !== session.userId) throw new Error('Account changed. Reopen settings');
+                if (value.id !== session.userId) throw new Error(m.web_account_changed_reopen_settings());
                 if (active) {
                     setProfile(value);
                     setName(value.name);
@@ -163,11 +173,21 @@ function ProfilePane({ session, onProfileChange }: ProfileSettingsProps) {
         try {
             await action();
         } catch (cause) {
-            setError(cause instanceof Error ? cause.message : 'Couldn’t save your profile');
+            setError(cause instanceof Error ? cause.message : m.web_couldn_t_save_your_profile());
         } finally {
             busy.current = false;
             setPending(false);
         }
+    }
+    function saveLanguage(value: LocaleChoice) {
+        void run(async () => {
+            setLocaleChoice(value);
+            setRetryLanguageSave(true);
+            const saved = await saveProfile({ preferredLocale: getLocale() }, session.csrf);
+            if (saved.id !== session.userId) throw new Error(m.web_account_changed_reopen_settings());
+            setProfile(saved);
+            setRetryLanguageSave(false);
+        });
     }
     const shown = avatar ?? profile?.avatar;
     const src =
@@ -184,11 +204,11 @@ function ProfilePane({ session, onProfileChange }: ProfileSettingsProps) {
                 void run(async () => {
                     if (!profile || !name.trim()) return;
                     const saved = await saveProfile({ name: name.trim(), ...(avatar ? { avatar } : {}) }, session.csrf);
-                    if (saved.id !== session.userId) throw new Error('Account changed. Reopen settings');
+                    if (saved.id !== session.userId) throw new Error(m.web_account_changed_reopen_settings());
                     setProfile(saved);
                     setName(saved.name);
                     setAvatar(undefined);
-                    setNotice('Profile saved');
+                    setNotice(m.web_profile_saved());
                     onProfileChange?.(saved);
                 });
             }}
@@ -199,22 +219,22 @@ function ProfilePane({ session, onProfileChange }: ProfileSettingsProps) {
                 </Text>
             )}
             {notice && <Text role="status">{notice}</Text>}
-            {!profile && !error && <Text role="status">Loading profile…</Text>}
-            <Field label="Avatar" description="Upload an image to represent your profile">
+            {!profile && !error && <Text role="status">{m.web_loading_profile()}</Text>}
+            <Field label={m.web_avatar()} description={m.web_upload_an_image_to_represent_your_profile()}>
                 <div className={styles.avatarControl}>
                     <MenuTrigger>
                         <Button
                             size="md"
                             variant="transparent"
                             iconOnly
-                            aria-label="Change avatar"
+                            aria-label={m.web_change_avatar()}
                             isDisabled={!profile || pending}
                         >
                             {src && failedSrc !== src ? (
                                 <img
                                     className={styles.avatar}
                                     src={src}
-                                    alt="Your avatar"
+                                    alt={m.web_your_avatar()}
                                     referrerPolicy="no-referrer"
                                     onError={() => setFailedSrc(src)}
                                 />
@@ -223,18 +243,26 @@ function ProfilePane({ session, onProfileChange }: ProfileSettingsProps) {
                             )}
                         </Button>
                         <Popover placement="bottom end">
-                            <Menu aria-label="Avatar options">
-                                <MenuItem id="upload" text="Upload image" onAction={() => upload.current?.click()} />
+                            <Menu aria-label={m.web_avatar_options()}>
+                                <MenuItem
+                                    id="upload"
+                                    text={m.web_upload_image()}
+                                    onAction={() => upload.current?.click()}
+                                />
                                 {profile?.email && (
                                     <MenuItem
                                         id="gravatar"
-                                        text="Use Gravatar"
-                                        description="Shares a hash of your verified email when saved"
+                                        text={m.web_use_gravatar()}
+                                        description={m.web_shares_a_hash_of_your_verified_email_when_saved()}
                                         onAction={() => setAvatar({ kind: 'gravatar' })}
                                     />
                                 )}
                                 {shown?.kind !== 'gaze' && (
-                                    <MenuItem id="remove" text="Remove" onAction={() => setAvatar({ kind: 'gaze' })} />
+                                    <MenuItem
+                                        id="remove"
+                                        text={m.web_remove()}
+                                        onAction={() => setAvatar({ kind: 'gaze' })}
+                                    />
                                 )}
                             </Menu>
                         </Popover>
@@ -245,7 +273,7 @@ function ProfilePane({ session, onProfileChange }: ProfileSettingsProps) {
                     hidden
                     type="file"
                     accept="image/png,image/jpeg"
-                    aria-label="Avatar image"
+                    aria-label={m.web_avatar_image()}
                     onChange={event => {
                         const file = event.target.files?.[0];
                         event.target.value = '';
@@ -255,14 +283,14 @@ function ProfilePane({ session, onProfileChange }: ProfileSettingsProps) {
                 />
                 {avatar?.kind === 'gravatar' && (
                     <Text variant="xs" color="secondary">
-                        Gravatar selected
+                        {m.web_gravatar_selected()}
                     </Text>
                 )}
             </Field>
-            <Field label="Name" description="Your name as it will appear to others">
+            <Field label={m.web_name()} description={m.web_your_name_as_it_will_appear_to_others()}>
                 <Input
                     type="text"
-                    aria-label="Name"
+                    aria-label={m.web_name()}
                     value={name}
                     onChange={setName}
                     isRequired
@@ -270,7 +298,37 @@ function ProfilePane({ session, onProfileChange }: ProfileSettingsProps) {
                     isDisabled={!profile || pending}
                 />
             </Field>
-            <Field label="Appearance" description="Choose your preferred color theme">
+            <Field
+                label={m.web_language()}
+                description={m.web_choose_the_language_for_this_browser_and_future_account_emails()}
+            >
+                <Select
+                    aria-label={m.web_language()}
+                    selectedKey={getLocaleChoice()}
+                    isDisabled={!profile || pending}
+                    items={[
+                        { id: 'system', name: m.web_system() },
+                        { id: 'en', name: 'English' },
+                        { id: 'es', name: 'Español' },
+                        { id: 'ru', name: 'Русский' },
+                    ]}
+                    onSelectionChange={(value: unknown) => {
+                        if (isLocaleChoice(value)) saveLanguage(value);
+                    }}
+                >
+                    {item => (
+                        <ListBoxItem id={item.id} textValue={item.name}>
+                            {item.name}
+                        </ListBoxItem>
+                    )}
+                </Select>
+                {retryLanguageSave && !pending && (
+                    <Button type="button" variant="inline" onPress={() => saveLanguage(getLocaleChoice())}>
+                        {m.web_retry_saving_email_language()}
+                    </Button>
+                )}
+            </Field>
+            <Field label={m.web_appearance()} description={m.web_choose_your_preferred_color_theme()}>
                 <AppearancePicker
                     theme={appearance}
                     setTheme={value => {
@@ -278,7 +336,7 @@ function ProfilePane({ session, onProfileChange }: ProfileSettingsProps) {
                             setAppearance(value);
                             updateAppearance(value);
                         } catch {
-                            setError('Couldn’t save appearance on this browser');
+                            setError(m.web_couldn_t_save_appearance_on_this_browser());
                         }
                     }}
                 />
@@ -290,7 +348,7 @@ function ProfilePane({ session, onProfileChange }: ProfileSettingsProps) {
                         isPending={pending}
                         isDisabled={!profile || !name.trim() || (name === profile.name && !avatar)}
                     >
-                        Save changes
+                        {m.web_save_changes()}
                     </Button>
                 </div>
             )}

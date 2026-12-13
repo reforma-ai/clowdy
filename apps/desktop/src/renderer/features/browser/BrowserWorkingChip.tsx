@@ -1,4 +1,5 @@
 import { Chip } from '@clowdy/components/Chip';
+import * as m from '@clowdy/i18n/messages';
 import { CursorClick } from '@clowdy/icons/14';
 
 import type { ChipProps } from '@clowdy/components/Chip';
@@ -15,13 +16,13 @@ export function BrowserWorkingChip({
             tone="neutral"
             icon={<CursorClick />}
             className={className}
-            aria-label="Agent working"
-            tooltip="The agent is working in this tab. Show in the browser panel"
+            aria-label={m.desktop_connections_agent_working()}
+            tooltip={m.desktop_connections_the_agent_is_working_in_this_tab_show_in_the_browser_panel()}
             tooltipPlacement={tooltipPlacement}
             onPress={onPress}
         >
             <span role="status" aria-live="polite">
-                Agent working
+                {m.desktop_connections_agent_working()}
             </span>
         </Chip>
     );

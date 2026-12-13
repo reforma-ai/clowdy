@@ -7,11 +7,13 @@ import { DialogLayout, openFormDialog } from '@clowdy/components/modals';
 import { Text } from '@clowdy/components/Text';
 import { Textarea } from '@clowdy/components/Textarea';
 import { GITHUB_URL } from '@clowdy/constants';
+import * as m from '@clowdy/i18n/messages';
 import { AttentionCircle } from '@clowdy/icons/14';
 import { folderNames } from '@clowdy/protocol';
 import { reaction } from 'mobx';
 import { useEffect, useState, useSyncExternalStore } from 'react';
 
+import { messageWithPart } from '../../../shared/messageWithPart';
 import { RootStoreProvider } from '../../../stores';
 import { refreshFolderGit } from '../../openWith';
 import styles from './FolderWorkspaceDialog.module.css';
@@ -165,29 +167,33 @@ function FolderWorkspaceForm({ root, projectId, folderId, name, section, draft }
 
     return (
         <DialogLayout
-            title={naming ? `Rename ${name}` : `Worktree setup for ${name}`}
-            description={naming ? undefined : 'Configure new worktrees created from this folder'}
+            title={naming ? m.desktop_rename_name({ name }) : m.desktop_worktree_setup_for_name({ name })}
+            description={naming ? undefined : m.desktop_configure_new_worktrees_created_from_this_folder()}
             onSubmit={() => void submit()}
             actions={
                 // No Cancel: the window's close button, Escape and a click outside already close it.
                 !project?.personal && (
                     <Button type="submit" color="contrast" fullWidth isDisabled={!canSubmit} isPending={isPending}>
-                        Save
+                        {m.common_save()}
                     </Button>
                 )
             }
         >
             {project?.personal ? (
-                <Text color="secondary">Folder settings are unavailable in the personal space</Text>
+                <Text color="secondary">
+                    {m.desktop_settings_extra_folder_settings_are_unavailable_in_the_personal_space()}
+                </Text>
             ) : (
                 <>
                     {naming ? (
                         <FormField layout="vertical">
-                            <FormField.Label>Folder name</FormField.Label>
-                            <FormField.Description>Optional name shown in this space</FormField.Description>
+                            <FormField.Label>{m.desktop_settings_copy_folder_name()}</FormField.Label>
+                            <FormField.Description>
+                                {m.desktop_settings_extra_optional_name_shown_in_this_space()}
+                            </FormField.Description>
                             <Input
                                 type="text"
-                                aria-label="Folder name"
+                                aria-label={m.desktop_settings_copy_folder_name()}
                                 value={folderName}
                                 onChange={folderName => draft.update({ folderName })}
                                 placeholder={defaultName ?? name}
@@ -198,17 +204,17 @@ function FolderWorkspaceForm({ root, projectId, folderId, name, section, draft }
                     ) : (
                         <>
                             <FormField layout="vertical">
-                                <FormField.Label>Base branch</FormField.Label>
-                                <FormField.Description>
-                                    Empty uses the default branch of the repository
-                                </FormField.Description>
+                                <FormField.Label>{m.desktop_settings_copy_base_branch()}</FormField.Label>
+                                <FormField.Description>{m.desktop_workspace_inherit_base()}</FormField.Description>
                                 <Input
                                     type="text"
-                                    aria-label="Base branch"
+                                    aria-label={m.desktop_settings_copy_base_branch()}
                                     value={fields.baseBranch}
                                     onChange={baseBranch => change({ baseBranch })}
                                     placeholder={
-                                        detected && detected !== saved?.baseBranch ? detected : 'Default branch'
+                                        detected && detected !== saved?.baseBranch
+                                            ? detected
+                                            : m.desktop_default_branch()
                                     }
                                 />
                             </FormField>
@@ -221,8 +227,8 @@ function FolderWorkspaceForm({ root, projectId, folderId, name, section, draft }
                             )}
 
                             <FormField layout="vertical">
-                                <FormField.Label>Files to copy</FormField.Label>
-                                <FormField.Description>One path per line, such as .env or .env*</FormField.Description>
+                                <FormField.Label>{m.desktop_settings_extra_files_to_copy()}</FormField.Label>
+                                <FormField.Description>{m.desktop_workspace_one_path()}</FormField.Description>
                                 <Textarea
                                     value={fields.files}
                                     onChange={files => change({ files })}
@@ -235,10 +241,8 @@ function FolderWorkspaceForm({ root, projectId, folderId, name, section, draft }
                             </FormField>
 
                             <FormField layout="vertical">
-                                <FormField.Label>Command</FormField.Label>
-                                <FormField.Description>
-                                    Runs in the new worktree once the files are copied
-                                </FormField.Description>
+                                <FormField.Label>{m.desktop_settings_copy_command()}</FormField.Label>
+                                <FormField.Description>{m.desktop_workspace_run_after_copy()}</FormField.Description>
                                 <Textarea
                                     value={fields.command}
                                     onChange={command => change({ command })}
@@ -249,9 +253,12 @@ function FolderWorkspaceForm({ root, projectId, folderId, name, section, draft }
                                     textareaClassName={styles.code}
                                 />
                                 <Text as="p" variant="sm" color="secondary" className={styles.configNote}>
-                                    Share your setup in <code>.clowdy/config.json</code>.{' '}
+                                    {messageWithPart(
+                                        file => m.desktop_settings_workspace_share_setup({ file }),
+                                        <code>.clowdy/config.json</code>
+                                    )}{' '}
                                     <a href={WORKTREE_SETUP_GUIDE} target="_blank" rel="noreferrer">
-                                        Read the guide on GitHub
+                                        {m.desktop_workspace_read_guide()}
                                     </a>
                                 </Text>
                             </FormField>
@@ -261,9 +268,7 @@ function FolderWorkspaceForm({ root, projectId, folderId, name, section, draft }
                                     <AlertIcon>
                                         <AttentionCircle />
                                     </AlertIcon>
-                                    <AlertDescription>
-                                        Worktrees need a git repository, and this folder is not one
-                                    </AlertDescription>
+                                    <AlertDescription>{m.desktop_worktree_requires_git()}</AlertDescription>
                                 </Alert>
                             )}
                         </>
@@ -273,7 +278,9 @@ function FolderWorkspaceForm({ root, projectId, folderId, name, section, draft }
                             <AlertIcon>
                                 <AttentionCircle />
                             </AlertIcon>
-                            <AlertDescription>This folder is no longer in the space</AlertDescription>
+                            <AlertDescription>
+                                {m.desktop_settings_extra_this_folder_is_no_longer_in_the_space()}
+                            </AlertDescription>
                         </Alert>
                     )}
                 </>

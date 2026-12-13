@@ -1,4 +1,5 @@
 import { crc32, deflateSync } from 'node:zlib';
+import * as m from '@clowdy/i18n/messages';
 
 import { BADGE_SPRITES } from './nativeActivitySprites';
 
@@ -275,12 +276,12 @@ export function encodePng(width: number, height: number, rgba: Uint8Array): Buff
 export function nativeActivityLabel(counts: Counts): string {
     return (
         [
-            counts.working && `${counts.working} working`,
-            counts.unread && `${counts.unread} unread`,
-            counts.attention && `${counts.attention} waiting for you`,
-            counts.drafts && `${counts.drafts} ${counts.drafts === 1 ? 'draft' : 'drafts'}`,
+            counts.working && m.main_count_working({ count: counts.working }),
+            counts.unread && m.main_count_unread({ count: counts.unread }),
+            counts.attention && m.main_count_attention({ count: counts.attention }),
+            counts.drafts && m.main_count_drafts({ count: counts.drafts }),
         ]
             .filter(Boolean)
-            .join(', ') || 'No activity'
+            .join(', ') || m.main_no_activity()
     );
 }

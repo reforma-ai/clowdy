@@ -1,6 +1,7 @@
 import { Button } from '@clowdy/components/Button';
 import { Input } from '@clowdy/components/Input';
 import { Text } from '@clowdy/components/Text';
+import * as m from '@clowdy/i18n/messages';
 import { useRef, useState } from 'react';
 
 import { AuthError, auth, type Session } from '../auth';
@@ -28,7 +29,7 @@ export function CreateOrganization({ session, created }: { session: Session; cre
                         created(result.shortId);
                     })
                     .catch(cause =>
-                        setError(cause instanceof AuthError ? cause.message : 'Couldn’t create the Organization')
+                        setError(cause instanceof AuthError ? cause.message : m.web_couldn_t_create_the_organization())
                     )
                     .finally(() => {
                         busy.current = false;
@@ -43,8 +44,8 @@ export function CreateOrganization({ session, created }: { session: Session; cre
             )}
             <Input
                 type="text"
-                aria-label="Organization name"
-                placeholder="Organization name"
+                aria-label={m.web_organization_name()}
+                placeholder={m.web_organization_name()}
                 className={styles.compactField}
                 value={name}
                 onChange={setName}
@@ -53,7 +54,7 @@ export function CreateOrganization({ session, created }: { session: Session; cre
                 isDisabled={pending}
             />
             <Button type="submit" color="primary" isPending={pending}>
-                Create organization
+                {m.web_create_organization()}
             </Button>
         </form>
     );

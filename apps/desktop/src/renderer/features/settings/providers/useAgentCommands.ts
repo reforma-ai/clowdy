@@ -1,6 +1,8 @@
 import { toast } from '@clowdy/components/Toast';
+import * as m from '@clowdy/i18n/messages';
 import { useCallback, useEffect, useRef, useState } from 'react';
 
+import { displayError } from '../../../shared/i18nDaemon';
 import { useRootStore } from '../../../stores';
 import { terminalsStoreOf } from '../../terminal/useTerminalsStore';
 
@@ -61,7 +63,7 @@ export function useAgentCommands(agentId: string) {
                 await root.refreshAgents();
                 if (root.disposed) return false;
                 await settle?.();
-            } else toast.error({ message: result.error.message });
+            } else toast.error({ message: displayError(result.error) });
 
             setPending(keys => {
                 const rest = new Set(keys);
@@ -99,7 +101,11 @@ export function useAgentCommands(agentId: string) {
 
             const session = await store.startSignIn(agentId);
 
-            if (!session) toast.error({ title: 'Couldn’t start a terminal', message: store.error || undefined });
+            if (!session)
+                toast.error({
+                    title: m.desktop_workspace_couldn_t_start_a_terminal(),
+                    message: store.error || undefined,
+                });
 
             setPending(keys => {
                 const rest = new Set(keys);

@@ -2,6 +2,7 @@ import { ListBoxItem } from '@clowdy/components/List';
 import { Select } from '@clowdy/components/Select';
 import { SettingsLayout } from '@clowdy/components/SettingsLayout';
 import { toast } from '@clowdy/components/Toast';
+import * as m from '@clowdy/i18n/messages';
 import { observer } from 'mobx-react-lite';
 
 import { useRootStore } from '../../stores';
@@ -9,8 +10,18 @@ import { useRootStore } from '../../stores';
 import type { BrowserSiteAccess as SiteAccess } from '@clowdy/protocol';
 
 const SITE_ACCESS: { id: SiteAccess; label: string }[] = [
-    { id: 'ask', label: 'Ask once per site' },
-    { id: 'allow', label: 'Allow all sites' },
+    {
+        id: 'ask',
+        get label() {
+            return m.desktop_connections_ask_once_per_site();
+        },
+    },
+    {
+        id: 'allow',
+        get label() {
+            return m.desktop_connections_allow_all_sites();
+        },
+    },
 ];
 
 /** Settings > Browser > Agent access: when an agent needs the user's approval to use a site. The setting is the daemon's, read and written through `BrowserSettingsStore`. */
@@ -18,12 +29,15 @@ export const BrowserSiteAccess = observer(function BrowserSiteAccess() {
     const { browserSettings: store } = useRootStore();
 
     return (
-        <SettingsLayout.Section title="Agent access">
+        <SettingsLayout.Section title={m.desktop_connections_agent_access()}>
             <SettingsLayout.Card>
-                <SettingsLayout.Row title="Site access" description="Choose when agents need approval to use a site">
+                <SettingsLayout.Row
+                    title={m.desktop_connections_site_access()}
+                    description={m.desktop_connections_choose_when_agents_need_approval_to_use_a_site()}
+                >
                     <Select
                         size="sm"
-                        aria-label="Site access"
+                        aria-label={m.desktop_connections_site_access()}
                         items={SITE_ACCESS}
                         selectedKey={store.settings?.siteAccess ?? null}
                         isDisabled={!store.ready}
@@ -31,7 +45,8 @@ export const BrowserSiteAccess = observer(function BrowserSiteAccess() {
                             const choice = SITE_ACCESS.find(option => option.id === key);
                             if (!choice) return;
                             void store.setSiteAccess(choice.id).then(confirmed => {
-                                if (!confirmed) toast.error({ message: 'Could not confirm site access' });
+                                if (!confirmed)
+                                    toast.error({ message: m.desktop_connections_could_not_confirm_site_access() });
                             });
                         }}
                     >

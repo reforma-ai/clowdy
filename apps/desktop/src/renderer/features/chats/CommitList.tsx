@@ -1,6 +1,7 @@
 import { Collapsible } from '@clowdy/components/Collapsible';
 import { GridListItem } from '@clowdy/components/List';
 import { Text } from '@clowdy/components/Text';
+import * as m from '@clowdy/i18n/messages';
 import { ChevronDown } from '@clowdy/icons/14';
 import { cn } from '@clowdy/lib';
 import { useState } from 'react';
@@ -41,13 +42,17 @@ export function CommitList({
         <>
             {motion.rows.length ? (
                 <Collapsible as="Fragment" defaultOpen>
-                    <ComposerBannerList label="Branch commits" listRef={motion.listRef}>
+                    <ComposerBannerList label={m.desktop_conversation_branch_commits()} listRef={motion.listRef}>
                         {motion.rows.map(({ item: commit, phase }, index) => (
                             <GridListItem
                                 key={commit.sha}
                                 id={commit.sha}
                                 textValue={commit.subject}
-                                aria-label={onCommit ? `Open commit ${commit.subject} in Changes` : commit.subject}
+                                aria-label={
+                                    onCommit
+                                        ? m.desktop_open_commit_subject_in_changes({ subject: commit.subject })
+                                        : commit.subject
+                                }
                                 className={cn(styles.commit, phase !== 'stable' && motionStyles[phase])}
                                 data-summary-row-key={commit.sha}
                                 isDisabled={phase === 'exit'}
@@ -74,25 +79,27 @@ export function CommitList({
                                 plateless="always"
                                 className={styles.reveal}
                                 aria-expanded={all}
-                                textValue="Show commits"
+                                textValue={m.desktop_show_commits()}
                                 onAction={() => setAll(value => !value)}
                                 icon={<ChevronDown className={styles.chevron} data-expanded={all || undefined} />}
                             >
                                 <Text slot="label" variant="xs" color="secondary" className={styles.revealLabel}>
-                                    {all ? 'Show fewer commits' : `Show all ${commits.length} commits`}
+                                    {all
+                                        ? m.desktop_conversation_show_fewer_commits()
+                                        : `Show all ${commits.length} commits`}
                                 </Text>
                             </GridListItem>
                         )}
                     </ComposerBannerList>
                 </Collapsible>
             ) : (
-                (empty ?? <SummaryNote>No branch commits</SummaryNote>)
+                (empty ?? <SummaryNote>{m.desktop_conversation_no_branch_commits()}</SummaryNote>)
             )}
         </>
     );
 
     return (
-        <SummaryGroup title="Commits" summary={`${total}`} headingInset={headingInset}>
+        <SummaryGroup title={m.desktop_conversation_commits()} summary={`${total}`} headingInset={headingInset}>
             {wrapContent ? wrapContent(content) : content}
         </SummaryGroup>
     );

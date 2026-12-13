@@ -1,3 +1,5 @@
+import type { MessageDescriptor } from './messages';
+
 /**
  * Where a project folder keeps the documents its work is written down in: the roots the Docs tab shows, each a gray label with its Markdown file tree. One registry for
  * the daemon (which lists them for the `@` mentions and the palette, from the disk) and the app (which finds them in the file tree it holds, so a root an agent creates
@@ -9,6 +11,7 @@ export interface DocSourceDef {
     id: string;
     /** What the Docs tab calls it: the tool's name, and what the root holds where one tool has several roots. */
     label: string;
+    labelMessage?: MessageDescriptor;
     /** The folder, relative to the project folder, with `/` separators. */
     root: string;
     /** A folder that has to exist beside it for the root to count: `specs` is Spec Kit's only where `.specify` is (a bare `specs` is anybody's). */
@@ -20,16 +23,47 @@ export interface DocSourceDef {
  * is done from. `.clowdy/docs` is kept as one more source while the format of project documents is open; the agents' skills still write there.
  */
 export const DOC_SOURCES: readonly DocSourceDef[] = [
-    { id: 'briefback', label: 'Briefback', root: '.briefback' },
-    { id: 'documents', label: 'Documents', root: '.clowdy/docs' },
-    { id: 'speckit', label: 'Spec Kit', root: 'specs', requires: '.specify' },
-    { id: 'speckit-memory', label: 'Spec Kit memory', root: '.specify/memory' },
-    { id: 'speckit-bugs', label: 'Spec Kit bugs', root: '.specify/bugs' },
-    { id: 'speckit-assessments', label: 'Spec Kit assessments', root: '.specify/assessments' },
-    { id: 'openspec-specs', label: 'OpenSpec specs', root: 'openspec/specs' },
-    { id: 'openspec-changes', label: 'OpenSpec changes', root: 'openspec/changes' },
-    { id: 'kiro-specs', label: 'Kiro specs', root: '.kiro/specs' },
-    { id: 'kiro-steering', label: 'Kiro steering', root: '.kiro/steering' },
+    { id: 'briefback', label: 'Briefback', labelMessage: { key: 'daemon_efdce651536c' }, root: '.briefback' },
+    { id: 'documents', label: 'Documents', labelMessage: { key: 'daemon_b4e929d8bcfe' }, root: '.clowdy/docs' },
+    {
+        id: 'speckit',
+        label: 'Spec Kit',
+        labelMessage: { key: 'daemon_853d7b7d05a1' },
+        root: 'specs',
+        requires: '.specify',
+    },
+    {
+        id: 'speckit-memory',
+        label: 'Spec Kit memory',
+        labelMessage: { key: 'daemon_fb92394b797c' },
+        root: '.specify/memory',
+    },
+    { id: 'speckit-bugs', label: 'Spec Kit bugs', labelMessage: { key: 'daemon_f48047e9b02e' }, root: '.specify/bugs' },
+    {
+        id: 'speckit-assessments',
+        label: 'Spec Kit assessments',
+        labelMessage: { key: 'daemon_6450a2c3d0ac' },
+        root: '.specify/assessments',
+    },
+    {
+        id: 'openspec-specs',
+        label: 'OpenSpec specs',
+        labelMessage: { key: 'daemon_9e7c415942d4' },
+        root: 'openspec/specs',
+    },
+    {
+        id: 'openspec-changes',
+        label: 'OpenSpec changes',
+        labelMessage: { key: 'daemon_5f4ad4630def' },
+        root: 'openspec/changes',
+    },
+    { id: 'kiro-specs', label: 'Kiro specs', labelMessage: { key: 'daemon_2ee10a88d294' }, root: '.kiro/specs' },
+    {
+        id: 'kiro-steering',
+        label: 'Kiro steering',
+        labelMessage: { key: 'daemon_5557740451a0' },
+        root: '.kiro/steering',
+    },
 ];
 
 /** Whether a name is a Markdown file: a document is one. */

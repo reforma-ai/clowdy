@@ -9,6 +9,7 @@ import { Spinner } from '@clowdy/components/Spinner';
 import { SplitButton } from '@clowdy/components/SplitButton';
 import { Text } from '@clowdy/components/Text';
 import { toast } from '@clowdy/components/Toast';
+import * as m from '@clowdy/i18n/messages';
 import { AttentionCircle, Check, ChevronDown } from '@clowdy/icons/14';
 import { errorMessage } from '@clowdy/lib';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -37,8 +38,6 @@ import type {
     GitSyncProgress,
 } from '@clowdy/protocol';
 import type { RemoteActions } from './RemoteActions';
-
-export const MERGE_LABELS = { from: 'Merge from branch…', into: 'Merge into branch…' } as const;
 
 type MergeDirection = GitBranchMergeSelection['direction'];
 type DialogStrategy = Exclude<GitBranchMergeStrategy, 'fast-forward-only'>;
@@ -101,11 +100,27 @@ const failureOf = (error: unknown): Failure => ({
 
 const STRATEGIES: Record<DialogStrategy, { label: string; description: string }> = {
     merge: {
-        label: 'Merge',
-        description: 'Join the branch histories, using a fast-forward when possible',
+        get label() {
+            return m.desktop_workspace_merge();
+        },
+        get description() {
+            return m.desktop_workspace_join_the_branch_histories_using_a_fast_forward_when_possible();
+        },
     },
-    squash: { label: 'Squash and merge', description: 'Combine incoming changes into one new commit' },
-    rebase: { label: 'Rebase', description: 'Replay the current branch’s commits on the selected branch' },
+    squash: {
+        get label() {
+            return m.desktop_workspace_squash_and_merge();
+        },
+        get description() {
+            return m.desktop_workspace_combine_incoming_changes_into_one_new_commit();
+        },
+    },
+    rebase: {
+        label: 'Rebase',
+        get description() {
+            return m.desktop_workspace_replay_the_current_branch_s_commits_on_the_selected_branch();
+        },
+    },
 };
 
 function mergeBlock(
@@ -115,10 +130,10 @@ function mergeBlock(
 ): Failure | undefined {
     if (mode === 'up-to-date') return undefined;
     if (fastForwardOnly && mode === 'merge-commit')
-        return { message: `Can't merge into ${target} because Git is configured to require a fast-forward` };
+        return { message: m.desktop_git_merge_requires_fast_forward({ target }) };
     if (direction === 'into' && !targetPath)
         return {
-            message: `Check out ${target} in the main worktree or another worktree, then reopen this dialog`,
+            message: m.desktop_git_checkout_to_merge_reopen({ target }),
             ...(request && {
                 hint: `If ${target} is on your remote, you can create a ${request} targeting it instead`,
             }),
@@ -126,12 +141,15 @@ function mergeBlock(
 
     if (conflictCheck === 'conflicts')
         return {
-            message: `Can't ${mode === 'squash' ? 'squash' : 'merge'} into ${target} because the branches conflict`,
+            message:
+                mode === 'squash'
+                    ? m.desktop_git_squash_conflict({ target })
+                    : m.desktop_git_merge_conflict({ target }),
             hint: `In a chat on ${target}, use Merge from branch to merge ${source} and resolve the conflicts`,
         };
 
     if ((mode === 'squash' || (direction === 'into' && mode === 'merge-commit')) && conflictCheck !== 'clean')
-        return { message: "Couldn't check for merge conflicts" };
+        return { message: m.desktop_workspace_couldn_t_check_for_merge_conflicts() };
 }
 
 function FailureText({ failure }: { failure: Failure }) {
@@ -228,13 +246,13 @@ function BranchMergeDialog({
                     ...(method !== 'merge' && { strategy: method }),
                 });
 
-                if (response.state !== 'preview') throw new Error("Couldn't compare the branches");
+                if (response.state !== 'preview') throw new Error(m.desktop_git_compare_branches_failed());
                 if (
                     (method === 'squash' || method === 'rebase') &&
                     response.mode !== method &&
                     response.mode !== 'up-to-date'
                 )
-                    throw new Error(`Update Clowdy to use ${STRATEGIES[method].label}`);
+                    throw new Error(m.desktop_git_branch_action_update_required({ action: STRATEGIES[method].label }));
                 if (round === previewRound.current) setPreview(response);
             } catch (error) {
                 if (round === previewRound.current) setFailure(failureOf(error));
@@ -276,7 +294,7 @@ function BranchMergeDialog({
                         .find(project => project.projectId === projectId)
                         ?.folders.find(folder => folder.folderId === placeKey.folderId);
                     if (!folder?.exists || folder.detached || !folder.branch || folder.branch === current)
-                        throw new Error('The main checkout is no longer on a different branch');
+                        throw new Error(m.desktop_git_main_checkout_branch_changed());
 
                     preferredCheckout = folder.branch;
                 }
@@ -298,7 +316,10 @@ function BranchMergeDialog({
 
                     if (!fetch.ok) {
                         originAvailable = false;
-                        setFetchFailed({ message: "Couldn't fetch origin", hint: fetch.failure.message });
+                        setFetchFailed({
+                            message: m.desktop_workspace_couldn_t_fetch_origin(),
+                            hint: fetch.failure.message,
+                        });
                     }
                 }
 
@@ -411,19 +432,23 @@ function BranchMergeDialog({
                 }
 
                 const response = await transport.branchMergeGit(projectId, placeRef(placeKey), request);
-                if (response.state !== 'aborted') throw new Error("Couldn't apply the branch action");
+                if (response.state !== 'aborted') throw new Error(m.desktop_git_apply_branch_action_failed());
 
                 modal.cancel();
                 toast.info({
                     message:
                         response.operation === 'rebase'
-                            ? `Rebase of ${response.target} aborted`
-                            : `Merge into ${response.target} aborted`,
+                            ? m.desktop_git_rebase_aborted({ target: response.target })
+                            : m.desktop_git_merge_aborted({ target: response.target }),
                 });
             });
         } catch (error) {
             const cause = failureOf(error);
-            setFailure(request.action === 'sync' ? { ...cause, message: `Sync failed: ${cause.message}` } : cause);
+            setFailure(
+                request.action === 'sync'
+                    ? { ...cause, message: m.desktop_git_sync_failed_reason({ reason: cause.message }) }
+                    : cause
+            );
         } finally {
             gitFactsOf(transport).refreshFolder(placeKey);
             setPending(undefined);
@@ -464,8 +489,9 @@ function BranchMergeDialog({
                 initialStrategy: strategy,
                 initialFailure,
             });
-        const activeLabel = strategy === 'rebase' ? 'Rebasing branches' : 'Merging branches';
-        let phase = activeLabel;
+        const activeLabel =
+            strategy === 'rebase' ? m.desktop_workspace_rebasing_branches() : m.desktop_workspace_merging_branches();
+        let phase: string = activeLabel;
         const progress = toast.progress({ title: phase, total: 1, initialValue: null, format: () => phase });
         modal.cancel();
         void (async () => {
@@ -483,12 +509,20 @@ function BranchMergeDialog({
                             const conflicts = response;
                             notice = () =>
                                 toast.warning({
-                                    title: `${strategy === 'rebase' ? 'Rebase' : 'Merge'} needs attention`,
+                                    title:
+                                        strategy === 'rebase'
+                                            ? m.desktop_workspace_rebase_attention()
+                                            : m.desktop_workspace_merge_attention(),
                                     message: conflicts.conflicts
                                         ? `${conflicts.conflicts} ${conflicts.conflicts === 1 ? 'conflict' : 'conflicts'} in ${conflicts.target}`
-                                        : `Paused in ${conflicts.target}`,
+                                        : m.desktop_git_paused_in({ target: conflicts.target }),
                                     timeout: 0,
-                                    action: { label: 'Details', onPress: () => reopen(conflicts) },
+                                    action: {
+                                        get label() {
+                                            return m.desktop_workspace_details();
+                                        },
+                                        onPress: () => reopen(conflicts),
+                                    },
                                 });
                         } else if (response.state === 'done') {
                             outcome = response;
@@ -496,20 +530,24 @@ function BranchMergeDialog({
                                 const failure = response.sync;
                                 notice = () =>
                                     toast.error({
-                                        title: 'Sync failed',
+                                        title: m.desktop_workspace_sync_failed(),
                                         message: failure.message,
                                         timeout: 0,
                                         action: {
-                                            label: 'Details',
+                                            get label() {
+                                                return m.desktop_workspace_details();
+                                            },
                                             onPress: () =>
                                                 reopen(response, {
                                                     ...failure,
-                                                    message: `Sync failed: ${failure.message}`,
+                                                    message: m.desktop_git_sync_failed_reason({
+                                                        reason: failure.message,
+                                                    }),
                                                 }),
                                         },
                                     });
                             } else if (response.canPush && autoSync) {
-                                phase = 'Syncing changes';
+                                phase = m.desktop_workspace_syncing();
                                 progress.update(null);
                                 const synced =
                                     response.sync ??
@@ -532,12 +570,17 @@ function BranchMergeDialog({
                                     };
                                     notice = () =>
                                         toast.warning({
-                                            title: 'Sync needs attention',
+                                            title: m.desktop_workspace_sync_needs_attention(),
                                             message: conflicts.conflicts
                                                 ? `${conflicts.conflicts} ${conflicts.conflicts === 1 ? 'conflict' : 'conflicts'} in ${conflicts.target}`
-                                                : `Paused in ${conflicts.target}`,
+                                                : m.desktop_git_paused_in({ target: conflicts.target }),
                                             timeout: 0,
-                                            action: { label: 'Details', onPress: () => reopen(conflicts) },
+                                            action: {
+                                                get label() {
+                                                    return m.desktop_workspace_details();
+                                                },
+                                                onPress: () => reopen(conflicts),
+                                            },
                                         });
                                 } else
                                     notice = () =>
@@ -551,14 +594,19 @@ function BranchMergeDialog({
                                     toast.success({
                                         message: mergeMessage(response.target),
                                         timeout: 0,
-                                        action: { label: 'Sync', onPress: () => reopen(response) },
+                                        action: {
+                                            get label() {
+                                                return m.desktop_workspace_sync();
+                                            },
+                                            onPress: () => reopen(response),
+                                        },
                                     });
                             } else notice = () => toast.success({ message: mergeMessage(response.target) });
-                        } else throw new Error("Couldn't apply the branch action");
+                        } else throw new Error(m.desktop_git_apply_branch_action_failed());
                     },
                     {
                         onQueued: () => {
-                            phase = 'Waiting in queue';
+                            phase = m.desktop_git_waiting_in_queue();
                             progress.update(null);
                         },
                         onStart: () => {
@@ -572,15 +620,30 @@ function BranchMergeDialog({
                 const saved = outcome;
                 notice = () =>
                     toast.error({
-                        title: saved ? 'Sync failed' : strategy === 'rebase' ? 'Rebase failed' : 'Merge failed',
+                        title: saved
+                            ? m.desktop_workspace_sync_failed()
+                            : strategy === 'rebase'
+                              ? m.desktop_workspace_rebase_failed()
+                              : m.desktop_workspace_merge_failed(),
                         message: cause.message,
                         timeout: 0,
                         action: {
-                            label: 'Details',
+                            get label() {
+                                return m.desktop_workspace_details();
+                            },
                             onPress: () => {
                                 if (saved?.state === 'done')
-                                    reopen(saved, { ...cause, message: `Sync failed: ${cause.message}` });
-                                else showGitFailure(strategy === 'rebase' ? 'Rebase failed' : 'Merge failed', cause);
+                                    reopen(saved, {
+                                        ...cause,
+                                        message: m.desktop_git_sync_failed_reason({ reason: cause.message }),
+                                    });
+                                else
+                                    showGitFailure(
+                                        strategy === 'rebase'
+                                            ? m.desktop_workspace_rebase_failed()
+                                            : m.desktop_workspace_merge_failed(),
+                                        cause
+                                    );
                             },
                         },
                     });
@@ -593,13 +656,15 @@ function BranchMergeDialog({
     };
 
     const actionLabel =
-        preview?.mode === 'merge-commit' && strategy === 'merge' ? 'Create merge commit' : STRATEGIES[strategy].label;
+        preview?.mode === 'merge-commit' && strategy === 'merge'
+            ? m.desktop_workspace_create_merge_commit()
+            : STRATEGIES[strategy].label;
     const actionStatus = !selection
-        ? 'Select a branch'
+        ? m.desktop_workspace_select_a_branch()
         : upToDate
-          ? 'Already up to date'
+          ? m.desktop_workspace_already_up_to_date()
           : !preview && !failure
-            ? 'Comparing branches…'
+            ? m.desktop_workspace_comparing_branches_action()
             : undefined;
     const done = result?.state === 'done';
     const isWorking = pending !== undefined;
@@ -611,7 +676,7 @@ function BranchMergeDialog({
     const modeDisabled = !selection || upToDate || (!preview && !failure);
     // The mode menu is part of the merge button alone: while the merge and the sync after it run, one full-width button carries the spinner, so nothing is dimmed, hidden or resized halfway.
     const showMode = !result && !isWorking;
-    const syncLabel = syncPhase ? SYNC_WORDS[syncPhase] : 'Syncing…';
+    const syncLabel = syncPhase ? SYNC_WORDS[syncPhase] : m.desktop_workspace_syncing();
     // While the merge and the sync after it run, the dialog stays: Escape, an outside click and the close button wait for them.
     useEffect(() => {
         modal.setDismissable(!isWorking);
@@ -620,7 +685,7 @@ function BranchMergeDialog({
     const mergeMenu = (
         <Menu
             size="sm"
-            aria-label="Merge mode"
+            aria-label={m.desktop_workspace_merge_mode()}
             selectionMode="single"
             selectedKeys={[strategy]}
             disallowEmptySelection
@@ -664,10 +729,16 @@ function BranchMergeDialog({
             title={
                 <span className={styles.title}>
                     {result?.state === 'conflicts' && result.target === source
-                        ? `Update ${source} from ${target}`
+                        ? m.desktop_git_update_source_from_target({ source, target })
                         : strategy === 'rebase'
-                          ? `${done ? 'Rebased' : 'Rebase'} ${target} onto ${source}`
-                          : `${done ? (strategy === 'squash' ? 'Squashed' : 'Merged') : 'Merge'} ${source} into ${target}`}
+                          ? done
+                              ? m.desktop_git_rebased_branch({ target, source })
+                              : m.desktop_workspace_rebase_branches({ target, source })
+                          : done
+                            ? strategy === 'squash'
+                                ? m.desktop_workspace_squashed_branches({ source, target })
+                                : m.desktop_workspace_merged_branches({ source, target })
+                            : m.desktop_workspace_merge_branches({ source, target })}
                 </span>
             }
         >
@@ -675,7 +746,9 @@ function BranchMergeDialog({
                 <FormField layout="vertical">
                     <FormField.Label>
                         <Text variant="xs" weight="medium">
-                            {direction === 'from' ? 'Source branch' : 'Destination branch'}
+                            {direction === 'from'
+                                ? m.desktop_workspace_source_branch()
+                                : m.desktop_workspace_destination_branch()}
                         </Text>
                     </FormField.Label>
                     <Button
@@ -683,14 +756,21 @@ function BranchMergeDialog({
                         contentClassName={styles.branchValue}
                         variant="bordered"
                         fullWidth
-                        aria-label={direction === 'from' ? 'Source branch' : 'Destination branch'}
+                        aria-label={
+                            direction === 'from'
+                                ? m.desktop_workspace_source_branch()
+                                : m.desktop_workspace_destination_branch()
+                        }
                         aria-haspopup="listbox"
                         aria-expanded={pickerOpen}
                         isDisabled={isWorking || choices.length === 0}
                         onPress={() => setPickerOpen(true)}
                     >
                         <span className={styles.branchLabel}>
-                            {choice?.label ?? (loading ? 'Loading branches…' : 'Select a branch')}
+                            {choice?.label ??
+                                (loading
+                                    ? m.desktop_workspace_loading_branches()
+                                    : m.desktop_workspace_select_a_branch())}
                         </span>
                         <ChevronDown aria-hidden="true" />
                     </Button>
@@ -700,8 +780,12 @@ function BranchMergeDialog({
                             width="trigger"
                             options={choices}
                             selectedIds={selected ? [selected] : []}
-                            aria-label={direction === 'from' ? 'Source branch' : 'Destination branch'}
-                            placeholder="Filter branches"
+                            aria-label={
+                                direction === 'from'
+                                    ? m.desktop_workspace_source_branch()
+                                    : m.desktop_workspace_destination_branch()
+                            }
+                            placeholder={m.desktop_workspace_filter_branches()}
                             onPick={pick}
                             onClose={() => setPickerOpen(false)}
                         />
@@ -720,7 +804,7 @@ function BranchMergeDialog({
                         headingInset={false}
                         empty={
                             <Text variant="sm" color="secondary">
-                                No branch commits
+                                {m.desktop_conversation_no_branch_commits()}
                             </Text>
                         }
                         wrapContent={content => (
@@ -735,13 +819,13 @@ function BranchMergeDialog({
                         )}
                     />
                 ) : (
-                    <SummaryGroup title="Commits" headingInset={false}>
+                    <SummaryGroup title={m.desktop_workspace_commits()} headingInset={false}>
                         <Card variant="filled" padding="xs" className={styles.previewStatus}>
                             {!preview ? (
-                                <Spinner size="xs" aria-label="Comparing branches" />
+                                <Spinner size="xs" aria-label={m.desktop_workspace_comparing_branches()} />
                             ) : (
                                 <Text variant="sm" color="secondary" role="status">
-                                    Commit preview unavailable
+                                    {m.desktop_commit_preview_unavailable()}
                                 </Text>
                             )}
                         </Card>
@@ -752,7 +836,9 @@ function BranchMergeDialog({
                 <Card variant="filled" className={styles.detail} role="status">
                     <Text variant="sm" color={result.conflicts > 0 ? 'warning' : undefined}>
                         {result.conflicts === 0
-                            ? `${result.state === 'conflicts' && result.operation === 'rebase' ? 'Rebase paused' : 'Complete the merge'} in ${result.target}`
+                            ? result.state === 'conflicts' && result.operation === 'rebase'
+                                ? m.desktop_workspace_rebase_paused_at({ target: result.target })
+                                : m.desktop_workspace_merge_paused_at({ target: result.target })
                             : `${result.conflicts} ${result.conflicts === 1 ? 'conflict' : 'conflicts'} in ${result.target}`}
                     </Text>
                     <Text color="secondary" variant="xs" select="text">
@@ -760,19 +846,19 @@ function BranchMergeDialog({
                     </Text>
                     {result.state === 'sync-conflicts' && (
                         <Text color="secondary" variant="xs">
-                            Resolve the conflicts in this checkout and complete the merge to resume sync
+                            {m.desktop_git_finish_merge_for_sync()}
                         </Text>
                     )}
                     {result.state === 'conflicts' && result.operation !== 'rebase' && (
                         <Text color="secondary" variant="xs">
-                            Resolve any conflicts and complete the merge in this checkout, or abort it below
+                            {m.desktop_git_finish_or_abort_merge()}
                         </Text>
                     )}
                     {result.state === 'conflicts' && result.operation === 'rebase' && (
                         <Text color="secondary" variant="xs">
                             {result.conflicts > 0
-                                ? 'Resolve the conflicts and continue the rebase in this checkout'
-                                : 'Continue the rebase in this checkout'}
+                                ? m.desktop_workspace_resolve_the_conflicts_and_continue_the_rebase_in_this_checkout()
+                                : m.desktop_workspace_continue_the_rebase_in_this_checkout()}
                         </Text>
                     )}
                 </Card>
@@ -821,7 +907,9 @@ function BranchMergeDialog({
                                 )
                             }
                         >
-                            {result.operation === 'rebase' ? 'Abort rebase' : 'Abort merge'}
+                            {result.operation === 'rebase'
+                                ? m.desktop_workspace_abort_rebase()
+                                : m.desktop_workspace_abort_merge()}
                         </Button>
                     )}
                     {/* No Cancel or Done: the window's close button and Escape already close it. */}

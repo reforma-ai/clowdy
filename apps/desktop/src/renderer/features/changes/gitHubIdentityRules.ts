@@ -1,3 +1,5 @@
+import * as m from '@clowdy/i18n/messages';
+
 import { browserStorage, type KeyValueStorage, readStored, writeStored } from '../../stores/storage';
 import { NO_ACCESS } from '../backends/backendsStore';
 
@@ -15,14 +17,24 @@ export type TeamGitHubOperation = Exclude<BackendGitHubOperation, 'clone'>;
 export const TEAM_OPERATIONS: readonly TeamGitHubOperation[] = ['fetch', 'push', 'create_pull_request'];
 
 export const TEAM_OPERATION_LABELS: Record<TeamGitHubOperation, string> = {
-    fetch: 'Fetch',
-    push: 'Push',
-    create_pull_request: 'Pull requests',
+    get fetch() {
+        return m.desktop_git_github_fetch();
+    },
+    get push() {
+        return m.desktop_git_github_push();
+    },
+    get create_pull_request() {
+        return m.desktop_git_github_create_pull_request();
+    },
 };
 
 export const IDENTITY_LABELS: Record<GitHubIdentityChoice, string> = {
-    personal: 'Your GitHub account',
-    team: 'Team GitHub App',
+    get personal() {
+        return m.desktop_git_github_personal();
+    },
+    get team() {
+        return m.desktop_git_github_team();
+    },
 };
 
 export const NOT_OWNER = 'Only the machine owner can use their own account';
@@ -100,7 +112,7 @@ export function teamRefusalWords(
             ? `Your team can't create pull requests in ${repository}`
             : `Your team has no ${operation} access to ${repository}`;
     }
-    if (status === 0) return "Can't reach the backend";
+    if (status === 0) return m.desktop_connections_can_t_reach_the_backend();
     return message || 'The team GitHub App could not do it';
 }
 

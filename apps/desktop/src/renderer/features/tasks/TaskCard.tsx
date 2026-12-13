@@ -1,3 +1,4 @@
+import * as m from '@clowdy/i18n/messages';
 import { Box } from '@clowdy/icons/14';
 import { memo } from 'react';
 
@@ -69,7 +70,9 @@ export const TaskCard = memo(function TaskCard({
                 {task.key}
                 <PriorityMark priority={task.priority} />
                 {parentKey && (
-                    <span className={styles.parent} title={`Sub-task of ${parentKey}`}>{`in ${parentKey}`}</span>
+                    <span className={styles.parent} title={m.desktop_task_child_of({ key: parentKey })}>
+                        {m.desktop_task_in_parent({ key: parentKey })}
+                    </span>
                 )}
             </span>
             <button type="button" className={styles.title} aria-pressed={isSelected} aria-current={isOpen || undefined}>

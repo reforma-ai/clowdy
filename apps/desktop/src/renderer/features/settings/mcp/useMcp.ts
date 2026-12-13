@@ -1,6 +1,7 @@
 import { toast } from '@clowdy/components/Toast';
 import { useCallback, useEffect, useState } from 'react';
 
+import { displayError } from '../../../shared/i18nDaemon';
 import { useRootStore } from '../../../stores';
 
 import type { McpCatalog, McpProviderConfig, McpServerInput, Project } from '@clowdy/protocol';
@@ -61,7 +62,7 @@ export function useMcp(projects: readonly Project[]) {
     const upsert = useCallback(
         async (projectId: string | undefined, server: McpServerInput) => {
             const commandResult = await root.command({ type: 'mcp.upsert', projectId, server });
-            if (!commandResult.ok) throw new Error(commandResult.error.message);
+            if (!commandResult.ok) throw new Error(displayError(commandResult.error));
             reload();
         },
         [root, reload]
@@ -72,7 +73,7 @@ export function useMcp(projects: readonly Project[]) {
             setPending(ids => new Set(ids).add(id));
             try {
                 const commandResult = await root.command({ type: 'mcp.setEnabled', id, projectId, enabled });
-                if (!commandResult.ok) toast.error({ message: commandResult.error.message });
+                if (!commandResult.ok) toast.error({ message: displayError(commandResult.error) });
             } catch (error) {
                 toast.error({ message: error instanceof Error ? error.message : String(error) });
             } finally {
@@ -92,7 +93,7 @@ export function useMcp(projects: readonly Project[]) {
             setPending(ids => new Set(ids).add(id));
             try {
                 const commandResult = await root.command({ type: 'mcp.remove', id, projectId });
-                if (!commandResult.ok) toast.error({ message: commandResult.error.message });
+                if (!commandResult.ok) toast.error({ message: displayError(commandResult.error) });
             } catch (error) {
                 toast.error({ message: error instanceof Error ? error.message : String(error) });
             } finally {

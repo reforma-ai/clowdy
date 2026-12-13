@@ -174,6 +174,7 @@ describe('shellChangedSince', () => {
     test('ignores what only a bundle carries, protocol and root manifest included', async () => {
         commit({
             'apps/desktop/src/renderer/main.tsx': 'renderer 2',
+            'packages/i18n/messages/desktop/es.json': '{"desktop_language":"Idioma"}',
             'bun.lock':
                 '    "node-api-headers": ["node-api-headers@1.9.0", "hash-a"],\n    "renderer": ["renderer@2"],\n',
             'packages/protocol/src/api.ts': 'export const PROTOCOL_VERSION = 1;\nexport const ROUTES = {};\n',
@@ -185,6 +186,12 @@ describe('shellChangedSince', () => {
 
     test.each([
         ['the native headers', { 'bun.lock': '    "node-api-headers": ["node-api-headers@1.9.0", "hash-b"],\n' }],
+        ['the main catalog', { 'packages/i18n/messages/main/es.json': '{"main_retry":"Reintentar"}' }],
+        ['the locale runtime', { 'packages/i18n/src/locale.ts': 'locale runtime 2' }],
+        [
+            'the locale compiler settings',
+            { 'packages/i18n/project.inlang/settings.json': '{"locales":["en","es","ru"]}' },
+        ],
         ['the main process', { 'apps/desktop/src/main/index.ts': 'main 2' }],
         ['the daemon data folder', { 'packages/protocol/src/paths.ts': 'paths' }],
         ['the Bun it ships', { 'package.json': JSON.stringify({ packageManager: 'bun@1.3.1' }) }],

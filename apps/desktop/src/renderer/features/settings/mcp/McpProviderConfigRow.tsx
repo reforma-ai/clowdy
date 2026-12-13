@@ -1,6 +1,7 @@
 import { Chip } from '@clowdy/components/Chip';
 import { SettingsLayout } from '@clowdy/components/SettingsLayout';
 import { Text } from '@clowdy/components/Text';
+import * as localizedMessages from '@clowdy/i18n/messages';
 
 import { ProviderIcon } from '../providers/ProviderIcon';
 import { ConfigPathLink } from './ConfigPathLink';
@@ -66,7 +67,7 @@ export function McpProviderConfigRow({ config, canOpen, isPending, onOpen, onCop
                 </div>
             ) : (
                 <Text variant="xs" color="secondary" whitespace="nowrap">
-                    No MCPs
+                    {localizedMessages.desktop_mcp_empty()}
                 </Text>
             )}
         </SettingsLayout.Block>

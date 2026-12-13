@@ -1,5 +1,6 @@
 import { Menu, MenuItem } from '@clowdy/components/List';
 import { Popover, PopoverScroll, type UseContextMenuResult } from '@clowdy/components/Popover';
+import * as m from '@clowdy/i18n/messages';
 import { Archive } from '@clowdy/icons/14';
 
 import { archiveWording } from './archiveRules';
@@ -29,7 +30,7 @@ export function ArchiveMenu({ contextMenu, targets, isOpen, onArchive }: Archive
         <Popover {...contextMenu.popoverProps} placement="bottom start" spacing="xs">
             <PopoverScroll>
                 <Menu
-                    aria-label="Task actions"
+                    aria-label={m.desktop_workspace_task_actions()}
                     size="sm"
                     onAction={key => {
                         contextMenu.close();

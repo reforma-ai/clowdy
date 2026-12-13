@@ -1,4 +1,5 @@
 import { toast } from '@clowdy/components/Toast';
+import * as m from '@clowdy/i18n/messages';
 import { useEffect, useState } from 'react';
 
 import { useOptionalPlaceTransport } from '../../daemon/usePlaceTransport';
@@ -61,7 +62,7 @@ async function openPathIn(path: string, kind: OpenPathApp['kind'], app: OpenApp)
     try {
         await window.desktop?.openPath(path, { kind, id: app.id });
     } catch {
-        toast.error({ message: `Couldn't open it in ${app.name}` });
+        toast.error({ message: m.desktop_connections_couldn_t_open_it_in_v0({ v0: app.name }) });
     }
 }
 
@@ -73,8 +74,8 @@ export const openEffects: OpenEffects = {
     },
     copy: text => {
         navigator.clipboard.writeText(text).then(
-            () => toast.success({ message: 'Path copied' }),
-            () => toast.error({ message: "Couldn't copy the path" })
+            () => toast.success({ message: m.desktop_connections_path_copied() }),
+            () => toast.error({ message: m.desktop_connections_couldn_t_copy_the_path() })
         );
     },
 };

@@ -17,7 +17,11 @@ async function piRead(context: ProbeContext): Promise<ProviderRead> {
     const listed = await piModels(context);
 
     return {
-        signIn: { status: listed.models.length > 0 ? 'signed-in' : 'unknown', detail: PI_NOTE },
+        signIn: {
+            status: listed.models.length > 0 ? 'signed-in' : 'unknown',
+            detail: PI_NOTE,
+            detailMessage: { key: 'daemon_pi_note' },
+        },
         usage: { state: 'unavailable', windows: [] },
     };
 }
@@ -87,6 +91,7 @@ export const pi: Provider = {
                 id: 'full',
                 description:
                     'Pi does not ask before it runs a command or changes a file, so there is nothing to approve',
+                descriptionMessage: { key: 'daemon_67095475da13' },
             },
         ],
         apply: () => ({ answer: 'ask' }),
