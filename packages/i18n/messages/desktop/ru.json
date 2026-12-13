@@ -776,7 +776,7 @@
     "desktop_workspace_github_cli_is_not_installed": "GitHub CLI не установлен",
     "desktop_workspace_github_cli_is_not_signed_in": "Вход в GitHub CLI не выполнен",
     "desktop_workspace_unavailable": "Недоступно",
-    "desktop_workspace_merge": "Слияние",
+    "desktop_workspace_merge": "Слить ветки",
     "desktop_workspace_join_the_branch_histories_using_a_fast_forward_when_possible": "Объединить истории веток через fast-forward, если возможно",
     "desktop_workspace_squash_and_merge": "Объединить и слить",
     "desktop_workspace_combine_incoming_changes_into_one_new_commit": "Собрать изменения из другой ветки в один новый коммит",
