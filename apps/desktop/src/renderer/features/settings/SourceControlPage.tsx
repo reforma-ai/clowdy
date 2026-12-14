@@ -12,6 +12,7 @@ import { useEffect, useRef, useState } from 'react';
 
 import { displayError, i18nDaemon } from '../../shared/i18nDaemon';
 import { useAgents, useRootStore } from '../../stores';
+import { daemonCommand, useTargetTransport } from '../../stores/daemonScope';
 import {
     currentPullRequestAttribution,
     savePullRequestAttribution,
@@ -25,6 +26,7 @@ import type { CommitMessageProvider } from '@clowdy/protocol';
 
 export const SourceControlPage = observer(function SourceControlPage() {
     const root = useRootStore();
+    const transport = useTargetTransport();
     const { agents, status, refresh } = useAgents();
     const [saving, setSaving] = useState(false);
     const [attribution, setAttribution] = useState<boolean>();
@@ -44,10 +46,12 @@ export const SourceControlPage = observer(function SourceControlPage() {
 
     useEffect(() => {
         let active = true;
+        setAttribution(undefined);
+        setAttributionError(false);
         const load = () => {
             if (savingAttributionRef.current) return;
             const epoch = attributionEpoch.current;
-            void currentPullRequestAttribution(root.transport).then(
+            void currentPullRequestAttribution(transport).then(
                 enabled => {
                     if (active && !savingAttributionRef.current && epoch === attributionEpoch.current) {
                         setAttribution(enabled);
@@ -66,14 +70,14 @@ export const SourceControlPage = observer(function SourceControlPage() {
             active = false;
             window.removeEventListener('focus', load);
         };
-    }, [root.transport]);
+    }, [transport]);
 
     async function selectAttribution(enabled: boolean) {
         const epoch = ++attributionEpoch.current;
         savingAttributionRef.current = true;
         setSavingAttribution(true);
         try {
-            const saved = await savePullRequestAttribution(root.transport, enabled);
+            const saved = await savePullRequestAttribution(transport, enabled);
             if (epoch === attributionEpoch.current) {
                 setAttribution(saved);
                 setAttributionError(false);
@@ -91,7 +95,7 @@ export const SourceControlPage = observer(function SourceControlPage() {
 
     async function selectProvider(provider: CommitMessageProvider | null) {
         setSaving(true);
-        const result = await root.command({ type: 'agents.setCommitMessageProvider', provider });
+        const result = await daemonCommand(root, transport, { type: 'agents.setCommitMessageProvider', provider });
 
         if (result.ok) await refresh();
         else toast.error({ message: displayError(result.error) });

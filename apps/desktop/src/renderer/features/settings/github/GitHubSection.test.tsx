@@ -3,6 +3,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { enrolledDaemonId } from '../../../../shared/daemons';
 import {
     FIXTURE_GITHUB_CODE,
     FIXTURE_GITHUB_INSTALL_FAILED_LINE,
@@ -12,6 +13,7 @@ import {
 import { FIXTURE_GITHUB_LOGIN } from '../../../daemon/fixtureGitPublish';
 import { FixtureTransport } from '../../../daemon/fixtureTransport';
 import { overrideTransport } from '../../../daemon/testing';
+import { PlaceTransportProvider } from '../../../daemon/usePlaceTransport';
 import { RootStore, RootStoreProvider } from '../../../stores';
 import { GitHubSection } from './GitHubSection';
 
@@ -427,5 +429,61 @@ describe('reading', () => {
         await flush();
 
         expect(read).toHaveBeenCalledTimes(1);
+    });
+
+    it('reads GitHub setup and GitHub App status from the bound remote transport', async () => {
+        const localTransport = machine();
+        const remoteSetup = vi.fn(async () => ({
+            git: { id: 'git' as const, name: 'Git', installed: true, version: '2.44.0' },
+            gh: {
+                id: 'gh' as const,
+                name: 'GitHub CLI',
+                installed: true,
+                version: '2.50.0',
+                canInstall: false,
+                canSignIn: true,
+            },
+            signIn: { status: 'signed-in' as const, login: 'remote-gh-user', checkedAt: Date.now() },
+        }));
+        const remoteApp = vi.fn(async () => ({ connected: false }) as const);
+        const remoteTransport = overrideTransport(machine(), {
+            getGitHubSetup: remoteSetup,
+            getGitHubAppStatus: remoteApp,
+        });
+        const localSetup = vi.spyOn(localTransport, 'getGitHubSetup');
+
+        store = new RootStore(localTransport, {
+            storage,
+            ensureWorkspace: async ({ connectionId, machineId }) => ({
+                daemonId: enrolledDaemonId(connectionId, machineId),
+                url: 'http://127.0.0.1:4555',
+                token: 'tok',
+                status: 'connected',
+            }),
+            createEnrolledTransport: () => remoteTransport,
+        });
+        await store.load();
+        const peer = await store.openEnrolledDaemon({
+            connectionId: 'conn_1',
+            machineId: 'mach_1',
+            backendId: 'bk_1',
+        });
+        localSetup.mockClear();
+        remoteSetup.mockClear();
+
+        await act(async () => {
+            reactRoot.render(
+                <RootStoreProvider value={store}>
+                    <PlaceTransportProvider value={peer.gatedTransport}>
+                        <GitHubSection />
+                    </PlaceTransportProvider>
+                </RootStoreProvider>
+            );
+        });
+
+        await until(() => expect(container.textContent).toContain('remote-gh-user'));
+        expect(remoteSetup).toHaveBeenCalled();
+        expect(remoteApp).toHaveBeenCalled();
+        expect(localSetup).not.toHaveBeenCalled();
     });
 });

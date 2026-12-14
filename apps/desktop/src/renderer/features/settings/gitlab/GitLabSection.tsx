@@ -14,6 +14,7 @@ import { observer } from 'mobx-react-lite';
 import { useEffect, useRef, useState } from 'react';
 
 import { useRootStore } from '../../../stores';
+import { daemonGitLab, useTargetTransport } from '../../../stores/daemonScope';
 import { GitHubToolLoadingCard, ToolCard } from '../github/ToolCard';
 import { SignInPlate } from '../providers/Account';
 import { OperationDialog } from '../providers/OperationDialog';
@@ -33,7 +34,8 @@ import type { GitLabCommands } from './useGitLabCommands';
  * the user answers. The section reads the setup when it opens, when the window gets the focus back and when the daemon says it changed.
  */
 export const GitLabSection = observer(function GitLabSection() {
-    const { gitlab } = useRootStore();
+    const root = useRootStore();
+    const gitlab = daemonGitLab(root, useTargetTransport());
     const commands = useGitLabCommands();
     const { setup, status, error } = gitlab;
 

@@ -2,13 +2,15 @@ import { toast } from '@clowdy/components/Toast';
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { useRootStore } from '../../../stores';
+import { daemonGitLab, useTargetTransport } from '../../../stores/daemonScope';
 
 /**
  * The commands of the GitLab block, as `useGitHubCommands` sends GitHub's: each reports a refusal as a toast and is `pending` from the press until the setup was read again. Adding a host is the
  * exception: its refusal is the daemon's words under the field, so `addHost` answers them instead of a toast.
  */
 export function useGitLabCommands() {
-    const { gitlab } = useRootStore();
+    const root = useRootStore();
+    const gitlab = daemonGitLab(root, useTargetTransport());
     const [pending, setPending] = useState<ReadonlySet<string>>(new Set());
     const isMounted = useRef(true);
 
