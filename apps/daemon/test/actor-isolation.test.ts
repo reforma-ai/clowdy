@@ -212,7 +212,7 @@ describe('daemon actor isolation (Stage B1)', () => {
             .query('SELECT id, seq, body FROM stream_items WHERE run_id = ? ORDER BY seq')
             .all(bobRun.id) as Array<{ id: string; seq: number; body: string }>;
         const assistantItem = items.find(i => JSON.parse(i.body).kind === 'assistant')!;
-        const commitFork = await prepareFork(h.daemon.services, bobStartedChatId, assistantItem.id);
+        const { apply: commitFork } = await prepareFork(h.daemon.services, bobStartedChatId, assistantItem.id);
         const forked = h.store.tx(() => commitFork()) as { chat: { id: string } };
         expect(getChatOwner(h.store.db, forked.chat.id)).toEqual({ backendId: 'bnd_1', userId: 'usr_bob' });
 

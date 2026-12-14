@@ -2,6 +2,10 @@
 
 Major product additions by date, newest first. Dates describe implementation milestones rather than desktop shell releases. Features awaiting integration are marked accordingly. Preview features may have platform or deployment limitations; availability in the latest installer can differ. Routine fixes, styling changes and internal refactors are omitted.
 
+## 2026-12-14
+
+- Agents can start a delegated thread from an earlier answer in their chat, sharing the history through that answer and giving the thread its own brief (awaiting integration).
+
 ## 2026-12-13
 
 - Added English, Spanish and Russian language selection for Desktop and Web, with device-language detection, live switching and an account preference for transactional emails (preview, awaiting integration).

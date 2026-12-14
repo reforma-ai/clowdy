@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { executeCommandAsync } from '../src/commands';
 import { setDelegationSnapshot } from '../src/db/appSettings';
 import { listChildChats } from '../src/db/chats';
-import { itemRef } from '../src/db/items';
+import { itemRef, listItems } from '../src/db/items';
 import { getRunWork, setRunWork } from '../src/db/runs';
 import { appendItem } from '../src/domain/items';
 import { EngineFailure } from '../src/errors';
@@ -14,6 +14,7 @@ import {
     cleanTempDirs,
     command,
     latch,
+    messageOf,
     restartHarness,
     ScriptEngine,
     scriptEngines,
@@ -77,13 +78,13 @@ function chatOf(
 }
 
 /** `agent`: the agent the chat is made for; `claude` is one that names its chats, which the title tests need. */
-async function setup(script: Script = answering, agent = 'fake') {
+async function setup(script: Script = answering, agent = 'fake', config: Parameters<typeof startHarness>[0] = {}) {
     const engine = new ScriptEngine(script);
 
     engine.canFork = true;
 
     const engines = scriptEngines(engine).set(agent, engine);
-    const h = await startHarness({}, { engines });
+    const h = await startHarness(config, { engines });
 
     harnesses.push(h);
 
@@ -127,6 +128,122 @@ describe('the title of a fork', () => {
         expect(forkTitle('')).toBe('New chat');
         expect(forkTitle('   ')).toBe('New chat');
         expect(forkTitle('New chat')).toBe('New chat');
+    });
+});
+
+describe('thread_spawn from a fork', () => {
+    test.each([
+        ['an earlier answer', false, 2],
+        ['the latest answer', true, 4],
+    ] as const)('starts a child from %s and reports its new work', async (_label, latest, through) => {
+        let chatId: string;
+        let childId: string | undefined;
+        const script: Script = async function* (turn) {
+            if (messageOf(turn.options.prompt).endsWith('Start the review')) {
+                yield* say('Starting the review');
+                const history = yield* turn.call('chat_read', { chat: chatId });
+                const forkFrom = latest
+                    ? 'latest'
+                    : history.messages.find((item: { canFork?: boolean }) => item.canFork).id;
+                const child = yield* turn.call('thread_spawn', { forkFrom, prompt: 'Review the findings' });
+                childId = child.threadId;
+                yield { type: 'done', result: 'Started' };
+                return;
+            }
+
+            yield* answering(turn);
+        };
+        const { h, chat, engine, turn, read, send } = await setup(script, 'claude');
+        chatId = chat.id;
+        await turn('First question');
+        await turn('Second question');
+        const source = await read();
+        send('Start the review');
+
+        await waitFor(
+            () =>
+                childId &&
+                listChildChats(h.store.db, chat.id).some(
+                    child => child.id === childId && h.run(child.orchestratorRunId!).status === 'succeeded'
+                ),
+            'the forked thread to finish'
+        );
+        const [child] = listChildChats(h.store.db, chat.id);
+        const items = await read(child.id);
+
+        expect(child).toMatchObject({
+            parentChatId: chat.id,
+            title: 'Review the findings',
+            mode: 'autopilot',
+            engine: 'claude',
+            forkedFrom: { chatId: chat.id, atSeq: through },
+        });
+        expect(items.slice(0, through).map(item => item.body)).toEqual(source.slice(0, through).map(item => item.body));
+        expect(items[through].body).toMatchObject({
+            kind: 'user',
+            text: 'Review the findings',
+            from: { kind: 'thread', chatId: chat.id },
+        });
+        expect(h.run(child.orchestratorRunId!).sessionId).toBe('s1-fork-1');
+        const childTurn = engine.turns.find(turn => turn.resumeSessionId === 's1-fork-1');
+        expect(childTurn).toMatchObject({ refreshSystemPrompt: true });
+        expect(messageOf(childTurn!.prompt)).toMatch(/Review the findings$/);
+        await waitFor(
+            () =>
+                listItems(h.store.db, source[0].runId, 0).some(
+                    item =>
+                        item.body.kind === 'user' &&
+                        item.body.from?.kind === 'threadNotice' &&
+                        item.body.from.threads.some(thread => thread.chatId === child.id)
+                ),
+            'the parent to receive the report'
+        );
+    });
+
+    test('refuses latest when the caller has no completed fork point', async () => {
+        let refusal: unknown;
+        const script: Script = async function* (turn) {
+            yield { type: 'session', sessionId: 'first-session' };
+            try {
+                yield* turn.call('thread_spawn', { forkFrom: 'latest', prompt: 'Review the findings' });
+            } catch (error) {
+                refusal = error;
+            }
+            yield { type: 'done', result: 'Tried to start a review' };
+        };
+        const { h, chat, engine, turn } = await setup(script, 'claude');
+        await turn('Start the review in the first turn');
+
+        expect(refusal).toMatchObject({ code: 'invalid' });
+        expect({ threads: listChildChats(h.store.db, chat.id), providerForks: engine.forked }).toEqual({
+            threads: [],
+            providerForks: [],
+        });
+    });
+
+    test('a queued forked thread retains its first assignment when stopped and told to continue', async () => {
+        const script: Script = async function* (turn) {
+            if (messageOf(turn.options.prompt).endsWith('Delegate the review')) {
+                const child = yield* turn.call('thread_spawn', { forkFrom: 'latest', prompt: 'Review the findings' });
+                yield* turn.call('thread_stop', { thread: child.threadId });
+                yield* turn.call('thread_tell', { thread: child.threadId, message: 'Also check the tests' });
+                yield { type: 'done', result: 'Started the review' };
+                return;
+            }
+            yield* answering(turn);
+        };
+        const { engine, turn, send } = await setup(script, 'claude', { maxRuns: 1 });
+        await turn('Collect findings');
+        send('Delegate the review');
+
+        const resumed = await waitFor(
+            () => engine.turns.find(turn => turn.resumeSessionId === 's1-fork-1'),
+            'the child to resume'
+        );
+        expect(resumed).toMatchObject({
+            refreshSystemPrompt: true,
+            prompt: expect.stringMatching(/Review the findings[\s\S]+Also check the tests/),
+        });
     });
 });
 

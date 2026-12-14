@@ -48,6 +48,7 @@ import {
     backgroundStoppedMessage,
     CONTINUE_MESSAGE,
     computerUsePrompt,
+    FORKED_THREAD_ASSIGNMENT,
     lostBackgroundMessage,
     PULL_REQUEST_ATTRIBUTION_TURN,
     skillAvailable,
@@ -863,12 +864,12 @@ export class RunDriver {
 
     /**
      * Asks the agent of a chat's orchestrator to copy its session through the rewind point `ref` (`AgentEngine.fork`) and gives the copy's session id. The copy
-     * is opened as a turn of that run opens its session (the same folder, other folders, tools, and a system prompt as for a chat that is no thread, which is
-     * what the fork's chat will be), because an agent keeps its sessions by folder and a later turn of the copy resumes it there. The run's own session is not
+     * is opened with the source run's folder and session settings, because an agent keeps its sessions by folder and a later turn of the copy resumes it
+     * there. The resumed turn gets the new chat's instructions and tools. The run's own session is not
      * touched, so the run may be working. It takes no slot and writes nothing: the caller makes the fork's chat once this answers. Rejects with an
-     * `EngineFailure` when the agent cannot fork or the fork fails; the daemon's stop cancels it.
+     * `EngineFailure` when the agent cannot fork or the fork fails. Stopping the daemon or the calling tool cancels it.
      */
-    async forkSession(runId: string, ref: string): Promise<string> {
+    async forkSession(runId: string, ref: string, signal?: AbortSignal): Promise<string> {
         const { store, runs, engines } = this.deps;
         const run = runs.require(runId);
         const engine = engines.get(run.engine);
@@ -888,7 +889,7 @@ export class RunDriver {
             ...this.surroundings(run, getRunWork(store.db, runId), ownChat, {}, gitDir),
             sessionId: run.sessionId,
             ref,
-            signal: this.stopping.signal,
+            signal: signal ? AbortSignal.any([signal, this.stopping.signal]) : this.stopping.signal,
         });
 
         return sessionId;
@@ -1048,6 +1049,11 @@ export class RunDriver {
             promptSuggestions:
                 run.role === 'orchestrator' && run.chatId !== undefined && !this.isCompactCommand(run.engine, prompt),
             resumeSessionId: run.sessionId?.startsWith('clowdy-promoted:') ? undefined : run.sessionId,
+            // Adapters without a system-prompt channel need the child's instructions with its first assignment on the inherited session.
+            refreshSystemPrompt:
+                ownChat?.parentChatId !== undefined &&
+                ownChat.forkedFrom !== undefined &&
+                work.nextPrompt?.startsWith(FORKED_THREAD_ASSIGNMENT) === true,
             reconstruct: run.sessionId?.startsWith('clowdy-promoted:') || undefined,
             ...(run.sessionId && {
                 history: () =>

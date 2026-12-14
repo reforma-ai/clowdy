@@ -62,6 +62,7 @@ import {
     useAnnotations,
 } from './composerAnnotations';
 import { useRegisterComposer, useRegisterDraftSender } from './composerBridge';
+import { setComposerCollapsed, useComposerCollapsed } from './composerCollapse';
 import { createDocBox, shownDoc } from './composerDocBox';
 import {
     draftOf,
@@ -330,7 +331,9 @@ export function Composer({
     const field = useRef<RichInputHandle>(null);
     const box = useRef<HTMLDivElement>(null);
     const fieldBox = useRef<HTMLDivElement>(null);
-    const [collapsed, setCollapsed] = useState(false);
+    // The words and the files of a message box live under one key: the chat's id, the new-chat page of this project, or the edit session of a message.
+    const key = editMode?.draftKey ?? chat?.id ?? start?.draftKey ?? newChatDraftKey(start?.projectId);
+    const collapsed = useComposerCollapsed(key);
     const [canCollapse, setCanCollapse] = useState(false);
     useEffect(() => {
         const container = fieldBox.current;
@@ -356,7 +359,7 @@ export function Composer({
             }
             const long = contentHeight >= longFrom;
             setCanCollapse(long);
-            if (!long) setCollapsed(false);
+            if (!long) setComposerCollapsed(key, false);
         };
         const resize = new ResizeObserver(measure);
         const mutation = new MutationObserver(measure);
@@ -367,9 +370,7 @@ export function Composer({
             resize.disconnect();
             mutation.disconnect();
         };
-    }, []);
-    // The words and the files of a message box live under one key: the chat's id, the new-chat page of this project, or the edit session of a message.
-    const key = editMode?.draftKey ?? chat?.id ?? start?.draftKey ?? newChatDraftKey(start?.projectId);
+    }, [key]);
     const activeKey = useRef<string | undefined>(key);
     const keyEpoch = useRef(0);
     useLayoutEffect(() => {
@@ -1719,6 +1720,7 @@ export function Composer({
                                 renderMention={MentionChip}
                                 serializeMention={serializeMention}
                                 autoFocus={!hidden && !draftLocked}
+                                revealSelection={collapsed}
                                 className={styles.field}
                                 minHeight={minLines ? minLines * LINE_HEIGHT : undefined}
                                 aria-label={
@@ -1749,6 +1751,7 @@ export function Composer({
                                 color="secondary"
                                 size="xs"
                                 iconOnly
+                                preventFocusOnPress
                                 aria-label={
                                     collapsed
                                         ? m.desktop_conversation_expand_composer()
@@ -1760,7 +1763,7 @@ export function Composer({
                                         ? m.desktop_conversation_expand_composer()
                                         : m.desktop_conversation_collapse_composer()
                                 }
-                                onPress={() => setCollapsed(value => !value)}
+                                onPress={() => setComposerCollapsed(key, !collapsed)}
                             >
                                 {collapsed ? <CollapseAll /> : <ExpandAll />}
                             </Button>

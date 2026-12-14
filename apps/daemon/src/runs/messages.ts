@@ -9,7 +9,7 @@ import { requireProject } from '../domain/projects';
 import { requireStartableTask, requireTask } from '../domain/tasks';
 import { assertChatAvailable } from '../domain/workspaces';
 import { conflict, invalid, unavailable } from '../errors';
-import { boundNote, firstMessage } from './prompts';
+import { boundNote, FORKED_THREAD_ASSIGNMENT, firstMessage } from './prompts';
 import { isAtRest } from './queue';
 
 import type { Command, MessageSource, QueuedMessageMode, StreamItemBody, Task } from '@clowdy/protocol';
@@ -270,10 +270,11 @@ export function sendMessage(
         ...(!input.from && !input.preservePaused && chat.queuePaused === 'stopped' ? unpaused : chat),
         updatedAt: now,
     });
-    // A turn that never reached an agent (its worktree could not be made, say) leaves what it was going to say unsent, and no session has it: it goes first, so a
-    // thread told to try again still has its brief.
-    const unsentWork = run.sessionId === undefined ? getRunWork(store.db, run.id) : undefined;
-    const unsent = unsentWork?.nextPrompt;
+    // A thread stopped before its first brief was sent still needs it on retry. A fork already has a session, but its first brief is new to it.
+    const forkedThread = chat.parentChatId !== undefined && chat.forkedFrom !== undefined;
+    const unsentWork = run.sessionId === undefined || forkedThread ? getRunWork(store.db, run.id) : undefined;
+    const pending = unsentWork?.nextPrompt;
+    const unsent = run.sessionId === undefined || pending?.startsWith(FORKED_THREAD_ASSIGNMENT) ? pending : undefined;
 
     // A first message that was rewritten opens a session with nothing behind it: it is told again which tasks the chat is bound to.
     const notes = input.fresh

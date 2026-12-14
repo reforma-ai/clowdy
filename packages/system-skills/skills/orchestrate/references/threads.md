@@ -11,7 +11,7 @@ A thread is a chat below yours with its own agent, started with a brief. It work
 | Choice | Use when | Cost and limits |
 | --- | --- | --- |
 | **You** | The default: a task's coherent piece, glue, a conflict, a one-line contract fix, anything needing the whole picture. | Uses your context; keep it for decisions. |
-| **Engine sub-agent** (Claude's `Agent` tool; Codex's own sub-agent facility if it has one) | Research, review and file-disjoint edits whose result only you need. | In-process; ends with your session. Choose the number by work and capacity. |
+| **Engine sub-agent** (Claude's `Agent` tool; Codex's own sub-agent facility if it has one) | First choice for a small assignment worth delegating: a lookup, a focused review or a file-disjoint edit whose result only you need. | Starts within your session. Prefer fresh context and a short brief. |
 | **Thread** (`clowdy thread spawn`) | A coarse piece worth its own agent: a task of 30 minutes or more, long-running work that should not hold your turn, an independent check of your build, or a piece for another agent or model. | A full agent session, plus a turn of yours per report. Keeps its chat after a restart. |
 
 Pick the option whose gain in speed, quality or context justifies its coordination. Inspect each stage diff. Use a separate reviewer when risk or blind spots justify the cost, or the applicable workflow requires one; group compatible review scopes and assign the review once. Reviewing yourself: say so. Do not hand off work whose result you cannot check.<!-- skill:workflows --> Three or more independent pieces listed before the work starts, or a fixed gate whose steps each have a checkable output: one workflow can replace a crowd of threads ([workflows](workflows.md)).<!-- /skill -->
@@ -20,7 +20,7 @@ Pick the option whose gain in speed, quality or context justifies its coordinati
 
 ## 2. The brief
 
-The thread does not see this conversation or your plan.<!-- skill:orchestrate --> It has clowdy:orchestrate of its own.<!-- /skill --><!-- skill:thread --> It has clowdy:thread of its own.<!-- /skill --> The brief is all it knows:
+A thread starts with a fresh conversation by default.<!-- skill:orchestrate --> It has clowdy:orchestrate of its own.<!-- /skill --><!-- skill:thread --> It has clowdy:thread of its own.<!-- /skill --> Give it the full assignment:
 
 ```text
 Goal: <one sentence, in product terms>.
@@ -39,6 +39,8 @@ Name the report form for the role. Building: `Done:`, `Partly done:`, `Failed:` 
 A thread cannot ask the user: settle its likely forks before writing the brief and list them under Decisions already made. What it still cannot decide, it reports to you, as blocked or under Left.
 
 Name the role for the work; leave agent and model unset unless the user asked for one or there is a strong reason. Clowdy applies the configured role or Default; none configured: the thread inherits yours. A thread that owns a task gets it via `--tasks`; a reviewer can read a task for context without owning it.
+
+Use `clowdy thread spawn --fork-from latest` when the thread needs the history through your last forkable answer. To start from an earlier answer, pass the item ID of an answer marked `canFork` by `clowdy chat read <your-chat-id>`. Give the thread its own brief and include relevant facts from after the fork point. A fork keeps your agent, model, effort and working folder, and the role still supplies instructions and restrictions. Start fresh if the thread needs a different agent or working folder.
 
 ## 3. Start, then end your turn
 

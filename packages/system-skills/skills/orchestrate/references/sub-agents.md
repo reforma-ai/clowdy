@@ -8,6 +8,8 @@ An engine sub-agent (Claude's `Agent` tool; Codex's own sub-agent facility if it
 
 Choose direct work, sub-agents or threads by work and coordination cost. Coordinate overlapping edits and review fixes. Do not hand off a piece whose result you cannot check.
 
+Use fresh context for brief assignments. In Codex, set `fork_turns` to `none` when the tool offers it. In Claude Code, use an ordinary sub-agent; choose a history fork only when the assignment genuinely needs the conversation.
+
 ## 2. The prompt
 
 A sub-agent does not load these skills: its prompt must hold everything it needs. That means the question or edit, owned paths, "read-only" or not, paths of settled decisions, and the shape of the answer ("at most 15 lines, with file paths"). It writes no documents; a significant fork goes back to you in its answer.

@@ -61,7 +61,7 @@ const CHAT_MENTIONS =
 /** What every chat's orchestrator is told about threads; clowdy:orchestrate says how to delegate. */
 const THREADS = [
     'Threads: you can hand work to other agents as threads, chats below yours that run alongside you, with the shell command `clowdy thread` (`clowdy thread --help` lists its commands; `"$CLOWDY_CLI"` is the same command if your shell does not find `clowdy`). It reaches the Clowdy daemon over loopback: if a sandboxed shell refuses it (`EPERM`), run it again with escalated permissions, outside the sandbox.',
-    'Delegate when it improves execution or provides a separate review. A thread does not see this conversation: give it a self-contained brief.',
+    'Prefer native sub-agents for small assignments. Give each thread a brief. Start a separate root chat only at the user’s explicit request.',
     'Its last message of a turn is its report; the daemon delivers it to you each time it stops. End your turn instead of waiting, and never poll. Never send a thread acknowledgements or thanks.',
 ].join(' ');
 
@@ -120,7 +120,7 @@ function workspaceFacts({ path, branch, folder, nameable }: PromptWorkspace): st
 /** What the orchestrator of a thread is told about its place: who started it, what its report is, and whom it may write to. */
 export function threadIntro(parent: PromptParent, threadEnabled: boolean): string {
     return [
-        `This chat is a thread: the chat "${parent.title}" (${parent.id}) started it, and the first message is your assignment from that chat.`,
+        `This chat is a thread: the chat "${parent.title}" (${parent.id}) started it and sent your assignment. If the chat was forked, the history before the assignment is reference.`,
         parent.worktreeBase &&
             `That chat had a git worktree made for you alone, on a branch started from ${parent.worktreeBase}: commit your work on that branch and name it in your report. Merging it back is your parent's job, so do not merge it or switch branches.`,
         'Your last message of each turn is your report to it, delivered when you stop: open with the result in one plain line (Done, Partly done, Failed or Blocked for work you did; Passed or Failed for a check; the answer itself for research), then what you ran, what you saw and what is left.',
@@ -309,6 +309,10 @@ export function withoutEntryLine(prompt: string): string {
 export function firstMessage(content: string): string {
     return `${clowdyTagged('instruction', `Follow clowdy:${ENTRY_SKILL}.`)}\n\n${content}`;
 }
+
+/** The first assignment of a thread that has a provider session but has not yet received its own instructions or brief. */
+export const FORKED_THREAD_ASSIGNMENT =
+    '[Your parent forked its conversation as reference. The assignment for this thread starts here.]';
 
 /** What the orchestrator of a chat made for a task is told besides the person's words: the chat is bound to the task, and what to hand back. */
 export function boundNote(task: Task): string {
