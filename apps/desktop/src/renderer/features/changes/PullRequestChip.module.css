@@ -42,11 +42,24 @@
     min-width: 0;
 }
 
-.source {
+.source,
+.triagePausedText {
     min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+}
+
+.triagePaused {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--spacing-2);
+    min-width: 0;
+    color: var(--color-warning-text);
+}
+
+.triagePausedIcon {
+    flex-shrink: 0;
 }
 
 .status {

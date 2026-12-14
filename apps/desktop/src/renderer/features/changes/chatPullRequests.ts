@@ -140,8 +140,12 @@ export function mergeChatPullRequestRows(
 ): PullRequestRow[] {
     if (linkedItems.length === 0) return [...branchRows];
 
+    const byUrl = new Map(linkedItems.map(item => [item.link.url, item]));
     const seen = new Set(branchRows.map(row => row.url));
-    const merged = [...branchRows];
+    const merged = branchRows.map(row => {
+        const pausedReason = byUrl.get(row.url)?.link.triagePausedReason;
+        return pausedReason ? { ...row, triagePausedReason: pausedReason } : row;
+    });
 
     for (const item of linkedItems) {
         if (seen.has(item.link.url)) continue;
@@ -164,6 +168,7 @@ export function mergeChatPullRequestRows(
             stale: item.stale === true,
             provider,
             sourceLabel: item.link.sourceTitle ?? item.link.branch,
+            triagePausedReason: item.link.triagePausedReason,
             onUnlink: onUnlink ? () => onUnlink(item.link.url) : undefined,
         });
     }

@@ -15,6 +15,7 @@ export interface PullRequestRow extends GitPullRequestSummary {
     stale: boolean;
     provider?: 'github' | 'gitlab';
     sourceLabel?: string;
+    triagePausedReason?: string;
     onUnlink?: () => void;
 }
 
@@ -66,6 +67,7 @@ export function BranchPullRequestList({
             stale={pr.stale}
             provider={pr.provider === 'gitlab' ? 'gitlab' : pr.provider === 'github' ? undefined : provider}
             sourceLabel={pr.sourceLabel}
+            triagePausedReason={pr.triagePausedReason}
             onOpen={onOpen}
             onUnlink={pr.onUnlink}
         />

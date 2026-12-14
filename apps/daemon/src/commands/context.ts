@@ -31,6 +31,7 @@ import type { ProvidersService } from '../providers/service';
 import type { ArchiveRetentionService } from '../retention';
 import type { Autopilot } from '../runs/autopilot';
 import type { RunDriver } from '../runs/driver';
+import type { PrTriageService } from '../runs/prTriage';
 import type { ChatQueue } from '../runs/queue';
 import type { RunService } from '../runs/service';
 import type { ThreadService } from '../runs/threads';
@@ -69,6 +70,8 @@ export interface Services {
     queue: ChatQueue;
     /** The nudge to an Autopilot orchestrator that stopped with its tasks still open; the person's messages reset its count. */
     autopilot: Autopilot;
+    /** Background PR triage poller for chat-linked PRs under Autopilot delivery. */
+    prTriage: PrTriageService;
     /** Threads: chats an agent of another chat starts and drives with its `thread_*` tools. */
     threads: ThreadService;
     /** Workflows: the scripts an agent starts with its `workflow_*` tools, run in a sandbox with one worker chat per call. */

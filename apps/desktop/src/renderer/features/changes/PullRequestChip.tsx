@@ -61,6 +61,7 @@ export function PullRequestChip({
     stale,
     provider,
     sourceLabel,
+    triagePausedReason,
     onOpen,
     onUnlink,
 }: {
@@ -69,6 +70,7 @@ export function PullRequestChip({
     /** `gitlab` for a merge request. */
     provider?: 'gitlab';
     sourceLabel?: string;
+    triagePausedReason?: string;
     onOpen?: () => void;
     onUnlink?: () => void;
 }) {
@@ -129,6 +131,12 @@ export function PullRequestChip({
                     {sourceLabel && (
                         <span className={styles.source} title={sourceLabel}>
                             {sourceLabel}
+                        </span>
+                    )}
+                    {triagePausedReason && (pr.state === 'open' || pr.state === 'draft') && (
+                        <span className={styles.triagePaused} title={triagePausedReason}>
+                            <CircleWarning size={10} className={styles.triagePausedIcon} aria-hidden="true" />
+                            <span className={styles.triagePausedText}>{triagePausedReason}</span>
                         </span>
                     )}
                 </Text>

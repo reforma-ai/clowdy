@@ -35,6 +35,11 @@ const toLink = (row: ChatPullRequestRow): ChatPullRequestLink => ({
     ...(row.triage_paused_reason !== null && { triagePausedReason: row.triage_paused_reason }),
 });
 
+export function getChatPullRequestLink(db: Database, id: string): ChatPullRequestLink | undefined {
+    const row = db.query('SELECT * FROM chat_pull_requests WHERE id = ?').get(id) as ChatPullRequestRow | null;
+    return row ? toLink(row) : undefined;
+}
+
 export function listChatPullRequestLinks(db: Database, chatId: string): ChatPullRequestLink[] {
     const rows = db
         .query('SELECT * FROM chat_pull_requests WHERE chat_id = ? ORDER BY created_at DESC, id DESC')
@@ -108,4 +113,17 @@ export function updateChatPullRequestTriage(
         patch.pausedReason ?? null,
         id
     );
+}
+
+export function resetChatPullRequestTriageCycles(db: Database, chatId: string): boolean {
+    const result = db
+        .query(`
+            UPDATE chat_pull_requests
+            SET triage_cycles = 0,
+                triage_paused_reason = NULL
+            WHERE chat_id = ?
+              AND (triage_cycles > 0 OR triage_paused_reason IS NOT NULL)
+        `)
+        .run(chatId);
+    return result.changes > 0;
 }

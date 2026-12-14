@@ -3705,4 +3705,41 @@ describe('chat linked pull requests', () => {
         expect(container.textContent).not.toContain('PR #201');
         expect(container.textContent).toContain('PR #202');
     });
+
+    it('shows triagePausedReason indicator on linked pull requests when paused', async () => {
+        const spy = vi.spyOn(FixtureTransport.prototype, 'getChatPullRequests').mockResolvedValue({
+            items: [
+                {
+                    link: {
+                        id: 'cpr_paused',
+                        projectId: FIXTURE_PROJECT_ID,
+                        chatId: 'c-9',
+                        number: 303,
+                        url: 'https://github.com/acme/car-rental/pull/303',
+                        branch: 'feat/paused',
+                        provider: 'github',
+                        createdAt: Date.now(),
+                        triagePausedReason: 'Paused PR triage after 5 cycles on PR #303',
+                    },
+                    pr: {
+                        number: 303,
+                        title: 'Paused triage PR',
+                        url: 'https://github.com/acme/car-rental/pull/303',
+                        state: 'open',
+                        head: 'feat/paused',
+                        base: 'main',
+                        updatedAt: Date.now(),
+                    },
+                },
+            ],
+        });
+        try {
+            await start({ tweak: noPullRequest, chatId: 'c-9' });
+            await settle();
+
+            expect(container.textContent).toContain('Paused PR triage after 5 cycles on PR #303');
+        } finally {
+            spy.mockRestore();
+        }
+    });
 });

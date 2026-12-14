@@ -18,6 +18,7 @@ import type { AgentRegistry } from '../engine/acp/registry';
 import type { Store } from '../store';
 import type { Autopilot } from './autopilot';
 import type { RunDriver } from './driver';
+import type { PrTriageService } from './prTriage';
 import type { ChatQueue } from './queue';
 import type { RunService } from './service';
 
@@ -32,6 +33,8 @@ export interface MessageDeps {
     dataDir?: string;
     /** Told when the person writes, so the nudges Autopilot counts start over. */
     autopilot?: Pick<Autopilot, 'personWrote'>;
+    /** Told when the person writes, so paused PR triage cycles reset. */
+    prTriage?: Pick<PrTriageService, 'personWrote'>;
 }
 
 export interface MessageInput {
@@ -92,7 +95,7 @@ export function sendMessage(
     chatId: string,
     input: MessageInput
 ): { chatId: string; runId: string; delivery: Delivery } {
-    const { store, runs, driver, attachments, agents, queue, autopilot } = deps;
+    const { store, runs, driver, attachments, agents, queue, autopilot, prTriage } = deps;
     const text = input.text.trim();
     const attachmentIds = input.attachmentIds ?? [];
     const draftAnnotations = input.annotations ?? [];
@@ -107,6 +110,7 @@ export function sendMessage(
 
     if (!input.from) {
         autopilot?.personWrote(chatId);
+        prTriage?.personWrote(chatId);
     }
 
     const project = requireProject(store, chat.projectId);

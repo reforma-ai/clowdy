@@ -157,7 +157,7 @@
 
 **Done when:** A PR created by a child `--worktree` thread (or linked via CLI/UI) automatically appears with live status in the parent chat's Changes sidebar and Summary, verified by daemon and desktop tests.
 **Verify:** `bun test apps/daemon/test/chat-pull-requests.test.ts --timeout 20000 && bun run --filter @clowdy/desktop test -- src/renderer/features/changes/ChangesRemote.test.tsx`
-**Commits:** None yet.
+**Commits:** `e71064919` feat(chat): link pull requests across threads and worktrees (`checked:` `@clowdy/protocol` 422/422 + typecheck, `chat-pull-requests.test.ts` 6/6, `storage.test.ts` 37/37, `tools.test.ts` 80/80, `cli.test.ts` 49/49, `@clowdy/daemon` typecheck, `ProjectState.test.ts` + `fixtureTransport.test.ts` + `ChangesRemote.test.tsx` 325/325, `requestScheduler.test.ts` 27/27, biome clean; `not checked:` live UI / interactive socket integration against running Electron; 2 pre-existing TS errors in `MachinesPage.test.tsx` and `RemoteControlDialogs.tsx`)
 
 ## Stage 4 — Background PR Triage Daemon Loop (`Triage PR`, `Auto-reply`, `Merge when ready`)
 
@@ -165,13 +165,13 @@
 
 **This stage:** Implement the dedicated background `PrTriageService` in `apps/daemon` that polls open PRs linked to chats with `delivery.mode === 'pr'` and `triage.enabled === true`, detects new CI failures, merge conflicts, and unread review comments filtered by `bots` vs `all`, wakes the chat with a targeted prompt respecting `autoReply` under a consecutive cycle cap (`5` cycles per PR), and executes `mergeWhenReady` when checks pass and no blockers remain.
 
-- [ ] Complete
-  - [ ] Extend `NativePullRequest` (and GitLab helper if needed) to fetch latest PR review comments / threads with author bot classification (`isBot`) and check failure summaries.
-  - [ ] Implement `PrTriageService` (`apps/daemon/src/runs/prTriage.ts`, create) with state tracking (`pr_triage_state` table or JSON column on `chat_pull_requests`: `last_fingerprint`, `triage_cycles`, `paused_reason`), 60s background polling timer, and cycle cap (`MAX_TRIAGE_CYCLES = 5`, resets on human chat message or new user commit).
-  - [ ] Wake eligible chats via `sendMessage` (`from: { kind: 'autopilot' }`) with structured triage delta (failing checks, conflict status, filtered comments, whether `autoReply` is allowed, and whether `mergeWhenReady` is authorized), skipping chats currently running or marked `Blocked`.
-  - [ ] Handle `mergeWhenReady` execution/confirmation once PR is clean (`MERGEABLE`, passing checks, zero unresolved filtered comments, never merging protected release branches against repo rules) and stop triage for merged/closed PRs.
-  - [ ] Wire `PrTriageService` lifecycle into `apps/daemon/src/daemon.ts` (start, recover, stop) and add surface indicator in Desktop when triage is paused at cap.
-  - [ ] Write comprehensive unit/integration tests in `apps/daemon/test/pr-triage.test.ts` using fake GitHub/GitLab provider and fake run engine.
+- [x] Complete
+  - [x] Extend `NativePullRequest` (and GitLab helper if needed) to fetch latest PR review comments / threads with author bot classification (`isBot`) and check failure summaries.
+  - [x] Implement `PrTriageService` (`apps/daemon/src/runs/prTriage.ts`, create) with state tracking (`pr_triage_state` table or JSON column on `chat_pull_requests`: `last_fingerprint`, `triage_cycles`, `paused_reason`), 60s background polling timer, and cycle cap (`MAX_TRIAGE_CYCLES = 5`, resets on human chat message or new user commit).
+  - [x] Wake eligible chats via `sendMessage` (`from: { kind: 'autopilot' }`) with structured triage delta (failing checks, conflict status, filtered comments, whether `autoReply` is allowed, and whether `mergeWhenReady` is authorized), skipping chats currently running or marked `Blocked`.
+  - [x] Handle `mergeWhenReady` execution/confirmation once PR is clean (`MERGEABLE`, passing checks, zero unresolved filtered comments, never merging protected release branches against repo rules) and stop triage for merged/closed PRs.
+  - [x] Wire `PrTriageService` lifecycle into `apps/daemon/src/daemon.ts` (start, recover, stop) and add surface indicator in Desktop when triage is paused at cap.
+  - [x] Write comprehensive unit/integration tests in `apps/daemon/test/pr-triage.test.ts` using fake GitHub/GitLab provider and fake run engine.
 
 **Read**
 
@@ -190,4 +190,4 @@
 
 **Done when:** Background PR triage polls open chat-linked PRs, wakes chats for CI/conflicts/filtered comments under the 5-cycle cap, supports `autoReply` and `mergeWhenReady`, and passes `pr-triage.test.ts` and daemon typecheck.
 **Verify:** `bun test apps/daemon/test/pr-triage.test.ts --timeout 20000 && bun run --filter @clowdy/daemon typecheck`
-**Commits:** None yet.
+**Commits:** `feat(daemon): add background PR triage service` (`checked:` `pr-triage.test.ts` 10/10, `autopilot.test.ts` 49/49, `git-pull-request.test.ts` 91/91, `ChangesRemote.test.tsx` 175/175, `@clowdy/daemon` typecheck, biome 15/15; `not checked:` live `gh` / `glab` polling against external GitHub/GitLab APIs and full monorepo test run across unrelated MCP/browser diffs)

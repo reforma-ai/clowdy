@@ -26,10 +26,18 @@ import {
 } from './branchPullRequestHistory';
 import { isGitHubComRemote, parseRemote, remoteAccess } from './githubRemote';
 import { asObject, asString, assemblePullRequest, choosePullRequest, readPullRequest } from './pullRequestRollup';
+import {
+    GITHUB_TRIAGE_QUERY,
+    type PullRequestTriageDetails,
+    parseGitHubPullRequestTriageNode,
+    parseGitLabMergeRequestTriage,
+    resolveTriageRepo,
+} from './pullRequestTriage';
 import { workingTreeRoot } from './state';
 import { commitAt } from './status';
 
 import type {
+    ChatPullRequestLink,
     GitBranchPullRequests,
     GitBranchPullRequestView,
     GitHubAccess,
@@ -936,5 +944,87 @@ export class PullRequests {
         if (!chosen || (chosen.state !== 'OPEN' && (await movedPast(cwd, chosen.headCommit)))) return undefined;
 
         return assemblePullRequest(chosen);
+    }
+
+    /** Reads CI checks, mergeability, and comments/review threads for background PR triage. */
+    async readTriageDetails(
+        place: Place | undefined,
+        link: ChatPullRequestLink
+    ): Promise<PullRequestTriageDetails | undefined> {
+        await this.#gitlab?.refresh();
+        const repo = await resolveTriageRepo(place, link, candidate => this.#gitlab?.holds(candidate) ?? false);
+        if (!repo) return undefined;
+
+        const gitlab = this.#gitlabOf(repo);
+        if (gitlab) {
+            const access = await gitlab.access(repo);
+            if (access !== 'ready') return undefined;
+            const raw = await gitlab.triageDetail(repo, link.number);
+            return raw ? parseGitLabMergeRequestTriage(raw.detail, raw.notes) : undefined;
+        }
+
+        const access = await this.#accessTo(repo.host);
+        if (access.kind !== 'ready') return undefined;
+
+        const run = await this.#run(
+            access.gh,
+            [
+                'api',
+                'graphql',
+                '--hostname',
+                repo.host,
+                '--method',
+                'POST',
+                '-f',
+                `query=${GITHUB_TRIAGE_QUERY}`,
+                '-f',
+                `owner=${repo.owner}`,
+                '-f',
+                `name=${repo.name}`,
+                '-F',
+                `number=${link.number}`,
+            ],
+            READ_TIMEOUT_MS,
+            READ_MAX_CHARS
+        );
+        const answered = unanswered(run, 'GitHub');
+        if (answered) throw answered;
+
+        if (run.code !== 0) {
+            const failure = failureOf(run);
+            if (!failure.signedIn) this.forgetLogin(repo.host);
+            throw unavailable(failure.signedIn ? failure.message : 'GitHub CLI is not signed in');
+        }
+        const body = bodyOf(run.stdout);
+        const data = asObject(body?.data);
+        const prNode = asObject(asObject(data?.repository)?.pullRequest);
+        const viewerLogin = asString(asObject(data?.viewer)?.login);
+        return parseGitHubPullRequestTriageNode(prNode, viewerLogin);
+    }
+
+    /** Merges a clean open PR/MR without bypassing repository protection rules. */
+    async mergePullRequest(place: Place | undefined, link: ChatPullRequestLink): Promise<void> {
+        await this.#gitlab?.refresh();
+        const repo = await resolveTriageRepo(place, link, candidate => this.#gitlab?.holds(candidate) ?? false);
+        if (!repo) throw unavailable("Couldn't identify the PR repository");
+
+        const gitlab = this.#gitlabOf(repo);
+        if (gitlab) {
+            await gitlab.merge(repo, link.number);
+            return;
+        }
+
+        const access = await this.#accessTo(repo.host);
+        if (access.kind !== 'ready') throw unavailable('GitHub CLI is not ready');
+
+        const run = await this.#run(access.gh, ['pr', 'merge', link.url, '--merge'], READ_TIMEOUT_MS, READ_MAX_CHARS);
+        const answered = unanswered(run, 'GitHub');
+        if (answered) throw answered;
+
+        if (run.code !== 0) {
+            const failure = failureOf(run, "Couldn't merge the PR");
+            if (!failure.signedIn) this.forgetLogin(repo.host);
+            throw unavailable(failure.signedIn ? failure.message : 'GitHub CLI is not signed in');
+        }
     }
 }

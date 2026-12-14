@@ -66,6 +66,7 @@ import { ChatTitles } from './runs/chatTitles';
 import { ChatCompletions } from './runs/completion';
 import { RunDriver } from './runs/driver';
 import { ThreadNotices } from './runs/notices';
+import { PrTriageService, type PullRequestTriageProvider } from './runs/prTriage';
 import { ChatQueue } from './runs/queue';
 import { RunService } from './runs/service';
 import { ThreadService } from './runs/threads';
@@ -118,7 +119,7 @@ export interface DaemonOptions {
     /** Replaces the reader of pull requests; tests use it to put a `gh` of their own in the place of the person's. */
     nativePullRequests?: NativePullRequests;
     pullRequests?: Pick<PullRequests, 'read' | 'readHistory' | 'archiveHistory' | 'baseHint' | 'forget' | 'stop'> &
-        Partial<Pick<PullRequests, 'clearModeCache'>>;
+        Partial<Pick<PullRequests, 'clearModeCache' | 'readTriageDetails' | 'mergePullRequest'>>;
     /** Replaces the setup of GitHub in Settings (the install of `git` and `gh`, the sign-in); tests use it to put programs of their own in the place of the person's. */
     github?: GitHubSetupService;
     /** Replaces the user's `glab`; tests use it to put a `glab` of their own in its place. */
@@ -143,6 +144,8 @@ export interface DaemonOptions {
     /** The timings of the sweep that deletes old archived chats; tests give it a clock of their own, or `false` to leave it unstarted. */
     archiveRetention?: ArchiveRetentionOptions | false;
     worktreeCleanup?: WorktreeCleanupOptions | false;
+    /** Replaces or disables background PR triage polling (tests pass a fake provider or `false`). */
+    prTriage?: { triageProvider?: PullRequestTriageProvider; pollIntervalMs?: number; maxCycles?: number } | false;
     /** Called once the daemon has stopped because a client asked (`POST /v1/shutdown`); the entry point exits the process here. */
     onShutdown?: () => void;
 }
@@ -308,6 +311,18 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
         };
         const pullRequests =
             options.pullRequests ?? new PullRequests({ github: githubApp, native: nativePullRequests, useApp });
+        const prTriage = new PrTriageService({
+            store,
+            runs,
+            driver,
+            queue,
+            attachments,
+            agents,
+            autopilot,
+            pullRequests,
+            dataDir: config.dataDir,
+            ...(options.prTriage !== false && options.prTriage ? options.prTriage : {}),
+        });
         const previousOrchestratorStatus = runs.onOrchestratorStatus;
         runs.onOrchestratorStatus = run => {
             previousOrchestratorStatus(run);
@@ -367,6 +382,7 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
             driver,
             queue,
             autopilot,
+            prTriage,
             threads,
             workflows,
             files,
@@ -447,6 +463,7 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
                 // Stop delivery timers before the store closes; pending notices remain durable.
                 notices.stop();
                 autopilot.stop();
+                prTriage.stop();
                 completions.stop();
                 unsubscribePower?.();
                 power.stop();
@@ -538,6 +555,7 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
         power.start();
         if (options.archiveRetention !== false) archiveRetention.start();
         if (options.worktreeCleanup !== false) worktreeCleanup.start();
+        if (options.prTriage !== false) prTriage.start();
         // Not on the start path: the first sweep waits, and each chunk yields to the event loop.
         eventLog.start();
         // The machine role: one outgoing connection to each backend this machine is paired with.
