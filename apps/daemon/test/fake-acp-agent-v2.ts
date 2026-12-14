@@ -1393,9 +1393,14 @@ async function turn(session: FakeSession, sessionId: string, text: string, clien
                     break;
                 }
                 case 'context': {
-                    const [used, size] = rest;
+                    const [used, size, model] = rest;
 
-                    await send({ sessionUpdate: 'usage_update', used: Number(used), size: Number(size) });
+                    await send({
+                        sessionUpdate: 'usage_update',
+                        used: Number(used),
+                        size: Number(size),
+                        ...(model && { _meta: { '_claude/model': model } }),
+                    });
                     break;
                 }
                 case '/compact': {

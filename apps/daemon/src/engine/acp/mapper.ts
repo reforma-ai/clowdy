@@ -94,6 +94,7 @@ export interface MapperOptions {
     /** Emit the agent's `messageId` on closed messages so fork/edit rewind points can be recorded. */
     fork?: boolean;
     log?: (line: string) => void;
+    compactWindow?: (model?: string) => number | undefined;
 }
 
 /**
@@ -120,7 +121,7 @@ export class UpdateMapper {
     constructor(private options: MapperOptions) {
         this.message = new Message(Boolean(options.fork));
         this.tools = new ToolLedger(options.toolNames, options.suppressBrowserRows === false ? [] : ['browser']);
-        this.gauges = new Gauges(options.log);
+        this.gauges = new Gauges(options.log, options.compactWindow);
     }
 
     /** The session's cumulative cost in USD, as of the latest `usage_update`. */

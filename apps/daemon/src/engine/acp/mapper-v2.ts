@@ -140,7 +140,7 @@ export class UpdateMapperV2 {
 
     constructor(options: MapperOptions) {
         this.tools = new ToolLedger(options.toolNames, options.suppressBrowserRows === false ? [] : ['browser']);
-        this.gauges = new Gauges(options.log);
+        this.gauges = new Gauges(options.log, options.compactWindow);
         this.costBefore = options.costBefore;
     }
 

@@ -679,6 +679,7 @@ export class V1Layer implements ProtocolLayer {
                 costBefore: deps.costs.get(id),
                 fork: agent.fork,
                 log: deps.log,
+                compactWindow: await host.compactWindow,
             });
 
             if (agent.v1Subagents)

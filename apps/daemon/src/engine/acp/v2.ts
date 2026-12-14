@@ -962,6 +962,7 @@ export class V2Layer implements ProtocolLayer {
                 toolNames: options.tools.map(tool => tool.name),
                 costBefore: deps.costs.get(id),
                 log: deps.log,
+                compactWindow: await host.compactWindow,
             });
 
             this.mapper = mapper;

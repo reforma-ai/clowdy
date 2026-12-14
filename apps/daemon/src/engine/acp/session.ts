@@ -1,5 +1,6 @@
 import { EngineFailure, errorMessage } from '../../errors';
 import { inheritedEnv } from '../../process/env';
+import { readClaudeCompactWindow } from '../../providers/claude/compact-window';
 import { spawnInOwnGroup } from '../process';
 import { buildAgentEnv, withCli, withRtk } from './env';
 import { classifyThrown, failureEvent } from './failure';
@@ -698,6 +699,10 @@ export class AcpSession implements EngineSession {
             signal,
             deps,
             systemPromptInEnv: this.systemPromptInEnv,
+            compactWindow:
+                agent.id === 'claude'
+                    ? readClaudeCompactWindow(options.cwd, { ...inheritedEnv(deps.env), ...agent.env })
+                    : undefined,
             openBridge: () => this.access,
             setImageCapability: supported => this.access?.setImageCapability(supported),
             offerTitle: title => this.offerTitle(title),
