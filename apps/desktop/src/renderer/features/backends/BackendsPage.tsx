@@ -325,8 +325,10 @@ function CloudAccountCard({ bridge, connection }: { bridge: BackendsBridge; conn
         }
     };
 
+    const hasActions = canManage || needsSignIn || enterCredential || canRetry || canRemove || canSignOut;
+
     return (
-        <SettingsLayout.Card as="section" aria-label={name} divided>
+        <SettingsLayout.Card as="section" aria-label={name}>
             <SettingsLayout.Block className={styles.cloudAccountTop}>
                 <div className={styles.cloudAccountHeader}>
                     <div className={styles.cloudAccountUser}>
@@ -334,9 +336,14 @@ function CloudAccountCard({ bridge, connection }: { bridge: BackendsBridge; conn
                             <UserAvatar userId={user.id} avatar={user.avatar} rounded className={styles.cloudAvatar} />
                         )}
                         <div className={styles.cloudAccountIdentity}>
-                            <Text variant="heading-5" truncate>
-                                {displayName}
-                            </Text>
+                            <div className={styles.cloudAccountTitleRow}>
+                                <Text variant="heading-5" truncate>
+                                    {displayName}
+                                </Text>
+                                <Chip tone={status.tone} size="xs" shape="pill">
+                                    {status.label}
+                                </Chip>
+                            </div>
                             <Text variant="sm" color="secondary" truncate>
                                 {subtitle}
                             </Text>
@@ -351,87 +358,84 @@ function CloudAccountCard({ bridge, connection }: { bridge: BackendsBridge; conn
                             )}
                         </div>
                     </div>
-                    <Chip tone={status.tone} size="sm" shape="pill">
-                        {status.label}
-                    </Chip>
+                    {hasActions && (
+                        <div className={styles.cloudAccountActions}>
+                            {canManage && (
+                                <ManageAdministration
+                                    bridge={bridge}
+                                    connectionId={connection.id}
+                                    label={
+                                        isCloud
+                                            ? m.desktop_connections_manage_account()
+                                            : m.desktop_connections_manage_server()
+                                    }
+                                    iconRight={<ArrowUpRight aria-hidden="true" />}
+                                    rounded
+                                />
+                            )}
+                            {needsSignIn && (
+                                <SignInButton
+                                    signingIn={signingIn}
+                                    verificationCode={verificationCode}
+                                    loopback={loopback}
+                                    label={m.desktop_connections_sign_in()}
+                                    variant="filled"
+                                    color="contrast"
+                                    size="sm"
+                                    rounded
+                                    onSignIn={() => void signIn()}
+                                    onCancelSignIn={cancelSignIn}
+                                />
+                            )}
+                            {enterCredential && (
+                                <Button
+                                    variant="filled"
+                                    color="contrast"
+                                    size="sm"
+                                    rounded
+                                    onPress={() => openRenameBackendDialog(bridge, connection, 'credential')}
+                                >
+                                    {m.desktop_connections_enter_credential()}
+                                </Button>
+                            )}
+                            {canRetry && (
+                                <Button
+                                    variant="bordered"
+                                    color="secondary"
+                                    size="sm"
+                                    rounded
+                                    isPending={retrying}
+                                    onPress={() => void retry()}
+                                >
+                                    {m.common_retry()}
+                                </Button>
+                            )}
+                            {canRemove && (
+                                <Button
+                                    variant="bordered"
+                                    color="secondary"
+                                    size="sm"
+                                    rounded
+                                    onPress={() => removeBackend(bridge, connection)}
+                                >
+                                    {m.desktop_connections_remove_server()}
+                                </Button>
+                            )}
+                            {canSignOut && (
+                                <Button
+                                    variant="filled"
+                                    color="secondary"
+                                    size="sm"
+                                    rounded
+                                    onPress={() => signOut(bridge, connection)}
+                                >
+                                    {m.desktop_connections_sign_out()}
+                                </Button>
+                            )}
+                        </div>
+                    )}
                 </div>
                 {signingIn && verificationCode && !loopback && <SignInWaiting code={verificationCode} />}
-            </SettingsLayout.Block>
-            <SettingsLayout.Block className={styles.cloudAccountBar}>
-                <div className={styles.cloudAccountLeft}>
-                    {canManage && (
-                        <ManageAdministration
-                            bridge={bridge}
-                            connectionId={connection.id}
-                            label={
-                                isCloud ? m.desktop_connections_manage_account() : m.desktop_connections_manage_server()
-                            }
-                            iconRight={<ArrowUpRight aria-hidden="true" />}
-                            rounded
-                        />
-                    )}
-                    {needsSignIn && (
-                        <SignInButton
-                            signingIn={signingIn}
-                            verificationCode={verificationCode}
-                            loopback={loopback}
-                            label={m.desktop_connections_sign_in()}
-                            variant="filled"
-                            color="contrast"
-                            size="sm"
-                            rounded
-                            onSignIn={() => void signIn()}
-                            onCancelSignIn={cancelSignIn}
-                        />
-                    )}
-                    {enterCredential && (
-                        <Button
-                            variant="filled"
-                            color="contrast"
-                            size="sm"
-                            rounded
-                            onPress={() => openRenameBackendDialog(bridge, connection, 'credential')}
-                        >
-                            {m.desktop_connections_enter_credential()}
-                        </Button>
-                    )}
-                    {canRetry && (
-                        <Button
-                            variant="bordered"
-                            color="secondary"
-                            size="sm"
-                            rounded
-                            isPending={retrying}
-                            onPress={() => void retry()}
-                        >
-                            {m.common_retry()}
-                        </Button>
-                    )}
-                </div>
-                <div className={styles.cloudAccountLeft}>
-                    {canRemove && (
-                        <Button
-                            variant="bordered"
-                            color="secondary"
-                            size="sm"
-                            rounded
-                            onPress={() => removeBackend(bridge, connection)}
-                        >
-                            {m.desktop_connections_remove_server()}
-                        </Button>
-                    )}
-                    {canSignOut && (
-                        <Button
-                            variant="filled"
-                            color="secondary"
-                            size="sm"
-                            rounded
-                            onPress={() => signOut(bridge, connection)}
-                        >
-                            {m.desktop_connections_sign_out()}
-                        </Button>
-                    )}
-                </div>
             </SettingsLayout.Block>
         </SettingsLayout.Card>
     );

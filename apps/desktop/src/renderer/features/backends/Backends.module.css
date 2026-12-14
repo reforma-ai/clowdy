@@ -87,19 +87,20 @@
     min-width: 0;
 }
 
-.cloudAccountBar {
+.cloudAccountTitleRow {
     display: flex;
-    flex-wrap: wrap;
     align-items: center;
-    justify-content: space-between;
     gap: var(--spacing-md);
+    min-width: 0;
 }
 
-.cloudAccountLeft {
+.cloudAccountActions {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: var(--spacing-md);
+    justify-content: flex-end;
+    gap: var(--spacing-sm);
+    flex-shrink: 0;
 }
 
 .selfHostedAction {
