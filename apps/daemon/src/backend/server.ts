@@ -57,6 +57,8 @@ const MAX_JSON_BODY = 256 * 1024;
 const MAX_IMPORT_JSON_BODY = 32 * 1024 * 1024;
 const isSpaceImportRoute = (method: string, pathname: string) =>
     method === 'POST' && /^\/v1\/spaces\/[^/]+\/import$/.test(pathname);
+const isTaskAttachmentUploadRoute = (method: string, pathname: string) =>
+    method === 'POST' && /^\/v1\/spaces\/[^/]+\/tasks\/[^/]+\/attachments$/.test(pathname);
 
 /** The body as raw bytes, refused at the limit while it streams in rather than after it is all in memory. */
 async function readBytes(request: Request, limit: number): Promise<Uint8Array> {
@@ -943,7 +945,9 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
                         (request.method === 'POST' && /^\/v1\/machines\/[^/]+\/spaces\/[^/]+\/ensure$/.test(ratePath));
                     const routeLimit = isSpaceImportRoute(request.method, ratePath)
                         ? MAX_IMPORT_JSON_BODY
-                        : MAX_JSON_BODY;
+                        : isTaskAttachmentUploadRoute(request.method, ratePath)
+                          ? MAX_ATTACHMENT_BYTES
+                          : MAX_JSON_BODY;
                     if (!largeBodyRoute && Number(request.headers.get('content-length') ?? 0) > routeLimit)
                         throw new BackendError('too_large');
                     const credentialRoute =

@@ -819,6 +819,23 @@ test('task attachments support HTTP upload/download, undo attach/detach, agent t
     expect(detail.attachments).toHaveLength(1);
     expect(detail.attachments[0].id).toBe(uploaded.id);
 
+    const largeBytes = new Uint8Array(300 * 1024).fill(65);
+    const largeUpload = await fetch(`${url}/v1/spaces/${space.id}/tasks/${created.key}/attachments?name=large.bin`, {
+        method: 'POST',
+        headers: {
+            authorization: `Bearer ${alice.token}`,
+            'x-clowdy-backend-protocol': '1',
+            'content-type': 'application/octet-stream',
+        },
+        body: largeBytes,
+    });
+    expect(largeUpload.status).toBe(200);
+    const largeRecord = (await largeUpload.json()) as { id: string };
+    expect(
+        (await call(alice.token, 'DELETE', `spaces/${space.id}/tasks/${created.key}/attachments/${largeRecord.id}`))
+            .status
+    ).toBe(200);
+
     const download = await fetch(`${url}/v1/spaces/${space.id}/tasks/${created.key}/attachments/${uploaded.id}`, {
         headers: { authorization: `Bearer ${alice.token}`, 'x-clowdy-backend-protocol': '1' },
     });

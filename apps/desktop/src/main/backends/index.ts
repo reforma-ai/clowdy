@@ -14,7 +14,6 @@ import {
     ensureLocalWorkerPairing,
     type LocalBackendResult,
 } from './localBackend';
-import { migrateUnlinkedLocalSpaces } from './localMigration';
 import { BackendSecrets } from './secrets';
 import { BackendService } from './service';
 import { BackendTunnels } from './ssh';
@@ -120,18 +119,6 @@ export async function createBackendService({
                 ? `Pairing this computer failed: ${outcome.detail}`
                 : `This computer's pairing: ${outcome.kind}`
         );
-
-        if (outcome.kind !== 'failed' && outcome.machineId) {
-            await migrateUnlinkedLocalSpaces({
-                endpoint: result.endpoint,
-                machineId: outcome.machineId,
-                daemonInfo: running.info,
-                backend: backendCall,
-                daemon: daemonApi,
-                pendingFile: path.join(dir, 'pending-migrations.json'),
-                log,
-            });
-        }
     };
 
     // This computer's own daemon, for leaving a backend (its worker memberships).
