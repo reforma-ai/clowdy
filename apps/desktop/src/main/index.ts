@@ -516,9 +516,9 @@ function start(): void {
             const [width, height] = window.getContentSize();
             const zoom = window.webContents.getZoomFactor();
             const command = parseBrowserCommand(input, Math.ceil(width / zoom), Math.ceil(height / zoom));
-            if (command.type === 'bounds' && command.bounds)
-                command.bounds = zoomBounds(command.bounds, zoom, width, height);
-            if (storageGate.busy && command.type !== 'state' && command.type !== 'bounds')
+            const isBounds = command.type === 'bounds' || command.type === 'previewBounds';
+            if (isBounds && command.bounds) command.bounds = zoomBounds(command.bounds, zoom, width, height);
+            if (storageGate.busy && command.type !== 'state' && !isBounds)
                 throw new Error('Browser site data import is in progress');
             let initialization = browserInitializations.get(window.id);
             if (!initialization) {
@@ -555,7 +555,7 @@ function start(): void {
             const browser = await initialization;
             if (window.isDestroyed() || closingBrowserWindows.has(window.id))
                 throw new Error('Browser window unavailable');
-            if (storageGate.busy && command.type !== 'state' && command.type !== 'bounds')
+            if (storageGate.busy && command.type !== 'state' && !isBounds)
                 throw new Error('Browser site data import is in progress');
             if (command.type === 'openExternal') {
                 const state = browser.state();

@@ -1015,9 +1015,54 @@ async function checkPreview(base, BrowserViews, BrowserAgent) {
     assert.deepEqual(view.getBounds(), { x: 0, y: 12, width: 700, height: 500 });
     assert.equal(views.agentInputScale(tabId), 1);
     await settle(contents, { width: 700, height: 500 }, 'the page lost its size when the panel came back');
-    // 4. Visit another tab in the panel, then collapse while a browser action is starting.
-    const other = views.execute({ type: 'new' }).selectedId;
+    // 4. Switch tabs while the agent is navigating in the open panel. Its native view moves to the ready preview.
+    const other = views.execute({ type: 'new', url: `${base}/viewport` }).selectedId;
     assert.notEqual(other, tabId);
+    const otherContents = views.agentTab('p', other, false, false).contents;
+    otherContents.setBackgroundThrottling(false);
+    await waitFor(
+        () => otherContents.getURL() === `${base}/viewport` && !otherContents.isLoading(),
+        'the other tab did not load'
+    );
+    views.execute({ type: 'select', id: tabId });
+    views.execute({ type: 'previewBounds', bounds: corner, tabId, whenUnselected: true });
+    assert.equal(views.previewShown, false, 'the preview duplicates the selected panel page');
+    const otherContainer = window.contentView.children.find(
+        child => child.children[0].children[0].webContents === otherContents
+    );
+    contents.once('did-start-loading', () => views.execute({ type: 'select', id: other }));
+    const destination = `${base}/viewport?panel-switch`;
+    assert.equal((await ask({ type: 'navigate', url: destination })).url, destination);
+    assert.equal(views.state().selectedId, other);
+    assert.equal(views.agentVisible(tabId, 'p'), true);
+    assert.equal(views.previewShown, true);
+    assert.equal(container.getBounds().width, width);
+    assert.equal(views.agentInputScale(tabId), scale);
+    assert.equal(views.agentInputScale(other), 1);
+    assert.equal(otherContainer.getVisible(), true);
+    assert.deepEqual(otherContainer.getBounds(), area);
+    const panelImage = await views.freeze();
+    assert.match(panelImage, /^data:image\/png;base64,/);
+    assert(Buffer.from(panelImage.split(',')[1], 'base64').readUInt32BE(16) >= area.width);
+
+    views.execute({ type: 'bounds', bounds: null });
+    assert.equal(otherContainer.getVisible(), false);
+    assert.equal(views.agentVisible(tabId, 'p'), true, 'clearing the panel hid the preview');
+    views.execute({ type: 'bounds', bounds: area });
+    views.execute({ type: 'previewBounds', bounds: null });
+    assert.equal(otherContainer.getVisible(), true, 'clearing the preview hid the panel');
+    views.execute({ type: 'previewBounds', bounds: corner, tabId, whenUnselected: true });
+
+    views.execute({ type: 'select', id: tabId });
+    assert.equal(views.previewShown, false);
+    assert.deepEqual(container.getBounds(), area);
+    assert.equal(otherContainer.getVisible(), false);
+    assert.equal(loads, 1, 'moving the native view caused an extra navigation');
+    loads = 0;
+
+    // 5. Collapse while a browser action is starting, with another tab selected in the panel.
+    views.execute({ type: 'select', id: other });
+    views.execute({ type: 'previewBounds', bounds: null });
     views.execute({ type: 'bounds', bounds: null });
     const inspected = ask({ type: 'viewport' }).catch(error => error);
     await pause(75);
@@ -1040,7 +1085,7 @@ async function checkPreview(base, BrowserViews, BrowserAgent) {
     assert.equal(views.agentInputScale(tabId), 350 / 700);
     await settle(contents, { width: 700, height: 500 }, 'the docked preview changed the page layout');
 
-    // 5. A minimized window and a hidden preview stop the agent, and no action runs behind them.
+    // A minimized window and a hidden preview stop the agent, and no action runs behind them.
     window.isMinimized = () => true;
     assert.equal(views.controlVisible, false, 'a minimized window still counts as on screen');
     await assert.rejects(ask({ type: 'click', target: { x: 200, y: 350 } }), /not visible|unavailable/i);

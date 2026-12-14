@@ -15,7 +15,7 @@ import { watchBrowserBounds } from './browserBounds';
 import { dockedStageAspectRatio, PREVIEW_HEIGHT, PREVIEW_WIDTH, previewFrame } from './browserPreviewRoute';
 
 import type { DesktopBridge } from '../../../shared/bridge';
-import type { BrowserState, BrowserTabState } from '../../../shared/browser';
+import type { BrowserBounds, BrowserCommand, BrowserState, BrowserTabState } from '../../../shared/browser';
 
 type BrowserBridge = NonNullable<DesktopBridge['browser']>;
 type Control = NonNullable<BrowserTabState['control']>;
@@ -53,10 +53,9 @@ const STATUS: Record<Exclude<Control['phase'], 'active'>, { label: string; detai
 };
 
 /**
- * The page an agent controls, kept on screen while the browser panel is not: a small live copy of the selected tab in the window's corner, for the project on show only. The
- * page is the tab's own native view, drawn scaled down at the size it had in the panel (`preview` bounds), so the agent's guards see a page that is on screen, and nothing runs
- * where the person cannot see it. Expand opens the panel on the same tab, without loading it again; closing the panel brings the preview back. Minimizing only hides the UI and clears native bounds: the existing visibility guard refuses agent actions while hidden.
-
+ * The native view of the agent's tab stays on screen when the panel shows another tab or closes. It keeps the panel's page size and is drawn scaled down into the preview.
+ * While the full panel shows the agent's tab, the hidden preview still reports its bounds so the native view can move there as soon as the person selects another tab.
+ * Expand returns the same page to the panel. A minimized or obstructed preview clears its bounds, and the visibility guard still applies.
  */
 export function BrowserPreview() {
     const root = useRootStore();
@@ -64,18 +63,27 @@ export function BrowserPreview() {
     const bridge = window.desktop?.browser;
     const project = root.selectedProject;
     const projectId = project && !project.backendOnly ? root.selectedProjectId : null;
+    const browserOpen = panel.open && panel.tab === 'browser';
     const watching =
         !!bridge?.compactPreview &&
         root.browserSettings.enabled &&
         root.showsProjectScreen &&
         !!projectId &&
-        !(panel.open && panel.tab === 'browser');
+        (!browserOpen || !!bridge.independentPreview);
 
     if (!bridge || !projectId || !watching) return null;
-    return <PreviewWatcher key={projectId} bridge={bridge} projectId={projectId} />;
+    return <PreviewWatcher key={projectId} bridge={bridge} projectId={projectId} browserOpen={browserOpen} />;
 }
 
-function PreviewWatcher({ bridge, projectId }: { bridge: BrowserBridge; projectId: string }) {
+function PreviewWatcher({
+    bridge,
+    projectId,
+    browserOpen,
+}: {
+    bridge: BrowserBridge;
+    projectId: string;
+    browserOpen: boolean;
+}) {
     const root = useRootStore();
     const [state, setState] = useState<BrowserState | null>(null);
     // Keep this tab hidden through phase updates; opening the browser panel restores access to the same tab.
@@ -110,6 +118,11 @@ function PreviewWatcher({ bridge, projectId }: { bridge: BrowserBridge; projectI
     }, [bridge]);
 
     const selected = state?.tabs.find(tab => tab.id === state.selectedId);
+    const selectedId = selected?.id;
+    useEffect(() => {
+        if (browserOpen && selectedId) setHidden(hidden => (hidden === selectedId ? null : hidden));
+    }, [browserOpen, selectedId]);
+
     const tab =
         selected?.control &&
         !selected.error &&
@@ -130,6 +143,8 @@ function PreviewWatcher({ bridge, projectId }: { bridge: BrowserBridge; projectI
             control={tab.control}
             onExpand={expand}
             docked={!!dock}
+            browserOpen={browserOpen}
+            standby={browserOpen && tab.id === state?.selectedId}
             onHide={() => setHidden(tab.id)}
         />
     );
@@ -143,6 +158,8 @@ function PreviewCard({
     onExpand,
     onHide,
     docked,
+    browserOpen,
+    standby,
 }: {
     bridge: BrowserBridge;
     tab: BrowserTabState;
@@ -150,6 +167,8 @@ function PreviewCard({
     onExpand: () => void;
     onHide: () => void;
     docked: boolean;
+    browserOpen: boolean;
+    standby: boolean;
 }) {
     const host = useRef<HTMLDivElement>(null);
     const tabId = tab.id;
@@ -158,29 +177,38 @@ function PreviewCard({
         const element = host.current;
         if (!element) return;
         // Anything over the page (a menu, a dialog, a toast, the find bar) hides it: a preview has no picture to hold its place.
-        const stop = watchBrowserBounds(
-            element,
-            bounds =>
-                void bridge
-                    .command(
-                        bounds
-                            ? {
-                                  type: 'bounds',
-                                  bounds,
-                                  preview: true,
-                                  previewTabId: tabId,
-                                  ...(docked && { previewFillWidth: true }),
-                              }
-                            : { type: 'bounds', bounds: null }
-                    )
-                    .catch(console.error),
-            { overlays: PREVIEW_OVERLAYS, requireFullyVisible: true }
-        );
+        const send = (bounds: BrowserBounds | null) => {
+            const command: BrowserCommand = bridge.independentPreview
+                ? bounds
+                    ? {
+                          type: 'previewBounds',
+                          bounds,
+                          tabId,
+                          ...(browserOpen && { whenUnselected: true }),
+                          ...(docked && { fillWidth: true }),
+                      }
+                    : { type: 'previewBounds', bounds: null }
+                : bounds
+                  ? {
+                        type: 'bounds',
+                        bounds,
+                        preview: true,
+                        previewTabId: tabId,
+                        ...(docked && { previewFillWidth: true }),
+                    }
+                  : { type: 'bounds', bounds: null };
+            void bridge.command(command).catch(console.error);
+        };
+        const stop = watchBrowserBounds(element, send, {
+            overlays: PREVIEW_OVERLAYS,
+            requireFullyVisible: true,
+            layoutAnchor: browserOpen ? (document.querySelector('[data-side-panel]') ?? undefined) : undefined,
+        });
         return () => {
             stop();
-            void bridge.command({ type: 'bounds', bounds: null }).catch(console.error);
+            send(null);
         };
-    }, [bridge, docked, tabId]);
+    }, [bridge, docked, tabId, browserOpen]);
 
     const phase = control.phase;
     const status = phase === 'active' ? undefined : STATUS[phase];
@@ -216,6 +244,9 @@ function PreviewCard({
             aria-label={m.desktop_connections_browser_preview()}
             data-browser-preview=""
             data-docked={docked || undefined}
+            data-beside-browser={browserOpen || undefined}
+            data-standby={standby || undefined}
+            aria-hidden={standby || undefined}
         >
             {!docked && stage}
             <div className={styles.bar}>

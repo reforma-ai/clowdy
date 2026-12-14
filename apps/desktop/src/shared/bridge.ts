@@ -328,6 +328,8 @@ export interface DesktopBridge {
         freeze?: () => Promise<string | null>;
         /** The shell draws a page as the compact preview (`bounds` with `preview`), scaled down at the panel's size. An older shell lays the page out again at the preview's size, so the window shows no preview there. */
         compactPreview?: true;
+        /** The shell can render the preview alongside a different tab in the full browser panel. */
+        independentPreview?: true;
         /** Where the app's links open: the main process sends a link to the browser panel or to the system browser by its address. */
         setLinkDestinations: (destinations: LinkDestinations) => Promise<void>;
         /** Where the browser saves downloads. Answers with the folder files go to when the person is not asked. Optional for compatibility with older shells. */

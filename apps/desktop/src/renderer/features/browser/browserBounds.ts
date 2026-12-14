@@ -27,9 +27,10 @@ export function watchBrowserBounds(
     host: HTMLElement,
     send: (bounds: BrowserBounds | null, covered: boolean) => void,
     /** More of what the window draws that hides the page where it overlaps it: the compact preview sits where the app's find bar opens. */
-    options: { overlays?: string; requireFullyVisible?: boolean } = {}
+    options: { overlays?: string; requireFullyVisible?: boolean; layoutAnchor?: Element; reserveBottom?: string } = {}
 ): () => void {
-    const selector = options.overlays ? `${OVERLAYS}, ${options.overlays}` : OVERLAYS;
+    const selector = [OVERLAYS, options.overlays, options.reserveBottom].filter(Boolean).join(', ');
+    const reservesBottom = `[data-toast]${options.reserveBottom ? `, ${options.reserveBottom}` : ''}`;
     let frame = 0;
     let previous = '';
     let stopped = false;
@@ -68,13 +69,13 @@ export function watchBrowserBounds(
         });
         // A toast is a small note that comes and goes, and a progress toast stays for as long as the work lasts. It does not take the page away: the page ends where the toast
         // begins, and both show. Anything else that covers the page (a menu, a dialog) hides it.
-        const covered = covering.some(overlay => !overlay.matches('[data-toast]'));
+        const covered = covering.some(overlay => !overlay.matches(reservesBottom));
         // A card the panel draws in the page's place (the welcome, the empty tab's servers) stands for the page: it has no picture, the page behind it is blank.
         const replaced = covering.some(overlay => overlay.matches('[data-browser-page-overlay]'));
         const toastTop = Math.min(
             rect.bottom,
             ...covering
-                .filter(overlay => overlay.matches('[data-toast]'))
+                .filter(overlay => overlay.matches(reservesBottom))
                 .map(overlay => overlay.getBoundingClientRect().top)
         );
         const x = Math.max(0, Math.ceil(rect.left));
@@ -113,10 +114,16 @@ export function watchBrowserBounds(
         }
 
         // Resizing observers do not fire while a CSS transform moves a panel or overlay.
-        if (ancestors.some(isAnimating) || overlays.some(isAnimating)) schedule();
+        if (
+            ancestors.some(isAnimating) ||
+            overlays.some(isAnimating) ||
+            (options.layoutAnchor && isAnimating(options.layoutAnchor))
+        )
+            schedule();
     };
     const resize = new ResizeObserver(schedule);
     resize.observe(host);
+    if (options.layoutAnchor) resize.observe(options.layoutAnchor);
     if (options.requireFullyVisible) {
         for (let node = host.parentElement; node; node = node.parentElement) resize.observe(node);
     }
@@ -125,6 +132,7 @@ export function watchBrowserBounds(
             records.some(
                 record =>
                     touchesOverlay(record.target, host, selector) ||
+                    (record.target instanceof Element && record.target.hasAttribute('data-browser-preview')) ||
                     [...record.addedNodes, ...record.removedNodes].some(node => touchesOverlay(node, host, selector)) ||
                     (record.type === 'attributes' && record.attributeName === 'role')
             )
@@ -147,6 +155,8 @@ export function watchBrowserBounds(
             'data-modal-clickout-layer',
             'data-toast',
             'data-native-surface',
+            'data-standby',
+            'data-beside-browser',
         ],
     });
     window.addEventListener('resize', schedule);
