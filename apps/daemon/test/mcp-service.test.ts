@@ -55,8 +55,8 @@ describe('McpSettings', () => {
         });
         settings.upsert('prj_1', {
             name: 'linear',
-            transport: 'sse',
-            url: 'https://mcp.linear.app/sse',
+            transport: 'http',
+            url: 'https://mcp.linear.app/mcp',
         });
 
         // Saved as readable plaintext `{ mcpServers }` JSON for external tools/scripts.
@@ -87,8 +87,8 @@ describe('McpSettings', () => {
                             args: ['local-fs.js'],
                         },
                         linear: {
-                            type: 'sse',
-                            url: 'https://mcp.linear.app/sse',
+                            type: 'http',
+                            url: 'https://mcp.linear.app/mcp',
                         },
                     },
                 },
@@ -115,7 +115,7 @@ describe('McpSettings', () => {
             inheritedCount: 2,
             servers: [
                 { id: spaceOverride.id, name: 'filesystem', command: 'node', scope: 'project', projectId: 'prj_1' },
-                { name: 'linear', transport: 'sse', scope: 'project', projectId: 'prj_1' },
+                { name: 'linear', transport: 'http', scope: 'project', projectId: 'prj_1' },
             ],
         });
 
@@ -140,9 +140,9 @@ describe('McpSettings', () => {
             {
                 id: expect.any(String),
                 name: 'linear',
-                transport: 'sse',
+                transport: 'http',
                 enabled: true,
-                url: 'https://mcp.linear.app/sse',
+                url: 'https://mcp.linear.app/mcp',
             },
         ]);
 

@@ -2059,6 +2059,71 @@ export function createRoutes(context: RouteContext): Route[] {
                 );
             },
         },
+        {
+            method: 'POST',
+            pattern: /^\/v1\/mcp\/probe$/,
+            handle: async request => {
+                const body = await readJson(
+                    request,
+                    z.object({
+                        id: z.string().min(1).max(200),
+                        projectId: z.string().min(1).optional(),
+                    })
+                );
+                if (body.projectId) assertProjectAccess(actorOf(request), body.projectId);
+                const project = body.projectId ? requireProject(store, body.projectId) : undefined;
+                return json(await mcp.probe(body, project));
+            },
+        },
+        {
+            method: 'POST',
+            pattern: /^\/v1\/mcp\/oauth\/start$/,
+            handle: async request => {
+                const body = await readJson(
+                    request,
+                    z.object({
+                        id: z.string().min(1).max(200),
+                        projectId: z.string().min(1).optional(),
+                        redirectUri: z.string().min(1).max(2000),
+                    })
+                );
+                if (body.projectId) assertProjectAccess(actorOf(request), body.projectId);
+                const project = body.projectId ? requireProject(store, body.projectId) : undefined;
+                return json(await mcp.startOAuth(body, project));
+            },
+        },
+        {
+            method: 'POST',
+            pattern: /^\/v1\/mcp\/oauth\/finish$/,
+            handle: async request => {
+                const body = await readJson(
+                    request,
+                    z.object({
+                        state: z.string().min(1).max(500),
+                        code: z.string().max(4000).optional(),
+                        error: z.string().max(500).optional(),
+                        errorDescription: z.string().max(2000).optional(),
+                    })
+                );
+                return json(await mcp.finishOAuth(body));
+            },
+        },
+        {
+            method: 'POST',
+            pattern: /^\/v1\/mcp\/oauth\/sign-out$/,
+            handle: async request => {
+                const body = await readJson(
+                    request,
+                    z.object({
+                        id: z.string().min(1).max(200),
+                        projectId: z.string().min(1).optional(),
+                    })
+                );
+                if (body.projectId) assertProjectAccess(actorOf(request), body.projectId);
+                const project = body.projectId ? requireProject(store, body.projectId) : undefined;
+                return json(mcp.signOutOAuth(body, project));
+            },
+        },
     ];
 
     return baseRoutes.map(route => ({

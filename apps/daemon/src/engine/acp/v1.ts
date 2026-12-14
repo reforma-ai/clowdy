@@ -76,8 +76,6 @@ function acpMcpServers(
 
         if (server.transport === 'http' && mcpCapabilities?.http) {
             servers.push({ type: 'http', name: server.name, url: server.url, headers });
-        } else if (server.transport === 'sse' && mcpCapabilities?.sse) {
-            servers.push({ type: 'sse', name: server.name, url: server.url, headers });
         }
     }
 
