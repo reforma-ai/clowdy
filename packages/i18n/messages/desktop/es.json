@@ -443,7 +443,6 @@
     "desktop_conversation_waiting_for_a_free_slot": "Esperando un turno disponible",
     "desktop_conversation_context_compacted": "Contexto compactado",
     "desktop_conversation_the_agent_could_not_compact_its_context": "El agente no pudo compactar su contexto",
-    "desktop_conversation_recap": "Resumen",
     "desktop_conversation_done": "Terminado",
     "desktop_conversation_in_progress": "En curso",
     "desktop_conversation_pending": "Pendiente",

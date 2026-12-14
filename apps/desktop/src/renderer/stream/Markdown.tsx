@@ -1,5 +1,4 @@
 import { Card } from '@clowdy/components/Card';
-import { Text } from '@clowdy/components/Text';
 import * as m from '@clowdy/i18n/messages';
 import { Completed, TaskPlaned, TaskPlaned2 } from '@clowdy/icons/14';
 import { cn } from '@clowdy/lib';
@@ -86,10 +85,7 @@ function Recap({ text, streaming }: { text: string; streaming: boolean }) {
     if (steps?.length === 0) return null;
 
     return (
-        <Card variant="filled" paddingX="lg" paddingY="md" gap="md" className={styles.recap} data-message-recap="">
-            <Text variant="xs" color="secondary">
-                {m.desktop_conversation_recap()}
-            </Text>
+        <Card variant="filled" paddingX="lg" paddingY="md" className={styles.recap} data-message-recap="">
             {steps ? (
                 <ul className={styles.steps}>
                     {steps.map(({ status, text }, index) => {

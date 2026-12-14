@@ -39,11 +39,11 @@ describe('Markdown', () => {
                 </RootStoreProvider>
             );
 
-        it('renders a trailing prose recap inside a labelled card with clickable Markdown links', () => {
+        it('renders a trailing prose recap inside a card with clickable Markdown links', () => {
             const out = reply('Setup is complete.\n\n:::recap\nSee the [guide](https://example.com).\n:::');
 
             expect(out).toMatch(
-                /Setup is complete\..*data-message-recap[^>]*data-variant="filled".*>Recap<.*href="https:\/\/example\.com\/"/s
+                /Setup is complete\..*data-message-recap[^>]*data-variant="filled".*href="https:\/\/example\.com\/"/s
             );
             expect(out).not.toContain(':::');
         });

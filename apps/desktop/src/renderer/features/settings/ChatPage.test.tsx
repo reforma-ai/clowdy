@@ -236,11 +236,7 @@ describe('ChatPage', () => {
         );
         const toggle = named<HTMLInputElement>(container, 'input', 'Show recaps')!;
         const recapShown = () => container.querySelector('[data-message-recap]')?.textContent;
-        expect([new RecapPreference(undefined).enabled, toggle.checked, recapShown()]).toEqual([
-            true,
-            true,
-            `Recap${recap}`,
-        ]);
+        expect([new RecapPreference(undefined).enabled, toggle.checked, recapShown()]).toEqual([true, true, recap]);
 
         act(() => toggle.click());
         expect([toggle.checked, recapShown(), new RecapPreference(localStorage).enabled]).toEqual([
@@ -252,11 +248,7 @@ describe('ChatPage', () => {
         expect(container.textContent).not.toContain(':::recap');
 
         act(() => toggle.click());
-        expect([toggle.checked, recapShown(), new RecapPreference(localStorage).enabled]).toEqual([
-            true,
-            `Recap${recap}`,
-            true,
-        ]);
+        expect([toggle.checked, recapShown(), new RecapPreference(localStorage).enabled]).toEqual([true, recap, true]);
     });
 
     it('saves new chat choices and clears them with Last used', async () => {
