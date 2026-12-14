@@ -460,6 +460,16 @@ export class BrowserAgent {
         if (lease.ended || lease.epoch !== epoch || lease.phase !== 'active') throw new Error(BROWSER_ERROR.paused);
         if (!lease.view.agentVisible(lease.tab, lease.space)) throw new Error(BROWSER_ERROR.tabHidden);
     }
+
+    /** Give the panel and compact preview time to hand over the same native page. */
+    #waitForVisibility(lease: Lease, epoch: number, timeoutMs: number): Promise<boolean> | undefined {
+        return lease.view.waitForAgentVisible?.(
+            lease.tab,
+            lease.space,
+            timeoutMs,
+            () => !lease.ended && lease.epoch === epoch && lease.phase === 'active'
+        );
+    }
     async #moveCursor(lease: Lease, epoch: number, point: Point, serial: number): Promise<void> {
         if (!lease.cursor) {
             const cursor = new BrowserCursor(lease.contents.debugger);
@@ -558,6 +568,11 @@ export class BrowserAgent {
             )
                 throw new Error('Browser lease is unavailable');
             this.setCallTitle(lease.id, request.callTitle);
+            if (request.action.type !== 'open' && !view.agentVisible(lease.tab, lease.space)) {
+                const epoch = lease.epoch;
+                await this.#waitForVisibility(lease, epoch, 1000);
+                this.#check(lease, epoch);
+            }
         }
         if (request.action.type === 'context') {
             if (!lease) throw new Error('Browser lease is unavailable');
@@ -979,15 +994,9 @@ export class BrowserAgent {
             }
         }
         const epoch = lease.epoch;
-        if (request.action.type === 'open' && !lease.view.agentVisible(lease.tab, lease.space)) {
-            await lease.view.waitForAgentVisible?.(
-                lease.tab,
-                lease.space,
-                3000,
-                () => !lease.ended && lease.epoch === epoch && lease.phase === 'active'
-            );
-        }
         try {
+            if (request.action.type === 'open' && !lease.view.agentVisible(lease.tab, lease.space))
+                await this.#waitForVisibility(lease, epoch, 3000);
             this.#check(lease, epoch);
         } catch (error) {
             if (createdLease) this.end(lease.id);

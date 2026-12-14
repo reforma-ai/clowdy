@@ -141,6 +141,7 @@ export class BrowserViews {
     #bounds: BrowserBounds | null = null;
     /** The page is on show as the compact preview: drawn into `#bounds` at the size of the panel's page area, scaled down. */
     #preview = false;
+    #previewTabId: string | undefined;
     /** Whether an un-emulated preview stretches across the dock width and crops excess height at the bottom. */
     #previewFillWidth = false;
     /** The size of the panel's page area when it was last on show, which a preview keeps the page at. */
@@ -192,17 +193,23 @@ export class BrowserViews {
     #agentReadyWithoutBounds(id: string, space: string): boolean {
         return (
             this.#space === space &&
-            this.#selected === id &&
+            !this.#closingAll &&
             !this.#window.isDestroyed() &&
             this.#window.isVisible() &&
             !this.#window.isMinimized() &&
             this.#window.webContents.mainFrame.visibilityState === 'visible' &&
-            this.#tabs.some(tab => tab.id === id && !tab.view.webContents.isDestroyed() && tab.error === null)
+            this.#tabs.some(
+                tab => tab.id === id && tab.space === space && !tab.view.webContents.isDestroyed() && tab.error === null
+            )
         );
     }
 
     agentVisible(id: string, space: string): boolean {
-        return this.#bounds !== null && this.#agentReadyWithoutBounds(id, space);
+        return (
+            this.#bounds !== null &&
+            this.#agentReadyWithoutBounds(id, space) &&
+            this.#tabs.some(tab => tab.id === id && tab.container.getVisible())
+        );
     }
 
     /** Wait until a newly selected tab becomes visible (e.g. after mounting its PiP preview), or fail fast if it cannot. */
@@ -213,12 +220,16 @@ export class BrowserViews {
         shouldContinue: () => boolean = () => true
     ): Promise<boolean> {
         if (this.agentVisible(id, space)) return Promise.resolve(true);
-        if (!this.#agentReadyWithoutBounds(id, space) || !shouldContinue()) return Promise.resolve(false);
+        const canWait = () =>
+            (this.#bounds === null || this.#preview || this.#selected === id) &&
+            this.#agentReadyWithoutBounds(id, space) &&
+            shouldContinue();
+        if (!canWait()) return Promise.resolve(false);
         return new Promise<boolean>(resolve => {
             let settled = false;
             const check = () => {
                 if (this.agentVisible(id, space)) finish(true);
-                else if (!this.#agentReadyWithoutBounds(id, space) || !shouldContinue()) finish(false);
+                else if (!canWait()) finish(false);
             };
             const finish = (value: boolean) => {
                 if (settled) return;
@@ -304,9 +315,8 @@ export class BrowserViews {
     }
 
     agentChanged(): void {
-        this.#annotations.stopUnless(this.#selected, !this.#selected || !this.agentState?.(this.#selected));
+        this.#show();
         this.#emit();
-        this.#notifyVisibilityWaiters();
     }
 
     /** The agent is about to attach its debugger to this tab: the tab's own session, which carries the size the page is drawn at, makes room. */
@@ -370,7 +380,7 @@ export class BrowserViews {
         return { ...fit, viewHeight: fit.height };
     }
 
-    /** The preview is on show: the selected page is drawn small, at the panel's size. */
+    /** The compact preview has an area to draw the page into at the panel's size. */
     get previewShown(): boolean {
         return this.#preview && this.#bounds !== null;
     }
@@ -537,12 +547,17 @@ export class BrowserViews {
 
     #show(): void {
         let pageVisible = false;
+        const shown = this.#previewTabId ?? this.#selected;
         this.#annotations.stopUnless(this.#selected, !this.#selected || !this.agentState?.(this.#selected));
         for (const tab of this.#tabs) {
             // The search belongs to the page that is selected: another tab, or another space, ends it.
             if (tab.find && (tab.id !== this.#selected || tab.space !== this.#space)) this.#endFind(tab);
             const visible =
-                tab.id === this.#selected && tab.space === this.#space && this.#bounds !== null && tab.error === null;
+                tab.id === shown &&
+                tab.space === this.#space &&
+                this.#bounds !== null &&
+                tab.error === null &&
+                (!this.#previewTabId || !!this.agentState?.(tab.id));
             if (visible && this.#bounds) {
                 const { x, y, width, height } = this.#bounds;
                 // A page at a chosen size is drawn at that size in the middle of the area, scaled down when it is larger; one with none fills the area.
@@ -557,7 +572,7 @@ export class BrowserViews {
                 tab.mask.setBounds({ x: 0, y: -above, width: rect.width, height: rect.height + above });
                 tab.view.setBounds({ x: 0, y: above, width: rect.width, height: rect.viewHeight });
                 tab.emulation.set(tab.emulation.viewport, rect.scale, viewport);
-            } else if (!tab.emulation.viewport && (tab.id !== this.#selected || tab.space !== this.#space))
+            } else if (!tab.emulation.viewport && (tab.id !== shown || tab.space !== this.#space))
                 // A page that was the preview and is no longer the selected one gives the panel's size back, and the debugger it took for it: nothing about it is on show.
                 tab.emulation.set(undefined, 1);
             tab.container.setVisible(visible);
@@ -1270,6 +1285,7 @@ export class BrowserViews {
             case 'bounds':
                 this.#bounds = command.bounds;
                 this.#preview = command.bounds !== null && command.preview === true;
+                this.#previewTabId = this.#preview ? command.previewTabId : undefined;
                 this.#previewFillWidth = this.#preview && command.previewFillWidth === true;
                 if (command.bounds && !this.#preview)
                     this.#panelArea = { width: command.bounds.width, height: command.bounds.height };
@@ -1293,13 +1309,13 @@ export class BrowserViews {
      */
     async freeze(): Promise<string | null> {
         const tab = this.#tabs.find(item => item.id === this.#selected);
-        if (!tab || tab.space !== this.#space || this.#bounds === null || tab.error !== null) return null;
+        if (!tab || tab.space !== this.#space || this.#bounds === null || !tab.container.getVisible()) return null;
         const contents = tab.view.webContents;
         if (contents.isDestroyed()) return null;
         try {
             const image = await contents.capturePage();
             // The page that was asked for is not the one on screen any more: its picture would be a wrong one.
-            if (image.isEmpty() || this.#selected !== tab.id || this.#bounds === null) return null;
+            if (image.isEmpty() || this.#selected !== tab.id || !tab.container.getVisible()) return null;
             return image.toDataURL();
         } catch {
             return null;
@@ -1389,6 +1405,7 @@ export class BrowserViews {
         this.#annotations.stop();
         this.#bounds = null;
         this.#preview = false;
+        this.#previewTabId = undefined;
         this.#previewFillWidth = false;
         this.#show();
     }

@@ -110,20 +110,27 @@ function PreviewWatcher({ bridge, projectId }: { bridge: BrowserBridge; projectI
     }, [bridge]);
 
     const selected = state?.tabs.find(tab => tab.id === state.selectedId);
-    const control = selected?.control;
-    const expand = () => root.ui.forProject(projectId).openSidePanelTab('browser');
-    if (!selected || !control || selected.error || (control.phase === 'isolated' && control.isolation === 'cleanup'))
-        return null;
-    if (hidden === selected.id) return null;
+    const tab =
+        selected?.control &&
+        !selected.error &&
+        !(selected.control.phase === 'isolated' && selected.control.isolation === 'cleanup')
+            ? selected
+            : state?.tabs.find(tab => tab.control?.phase === 'active' && !tab.error);
+    if (!tab?.control || hidden === tab.id) return null;
+
+    const expand = () => {
+        if (tab.id !== state?.selectedId) void bridge.command({ type: 'select', id: tab.id }).catch(console.error);
+        root.ui.forProject(projectId).openSidePanelTab('browser');
+    };
 
     const card = (
         <PreviewCard
             bridge={bridge}
-            tab={selected}
-            control={control}
+            tab={tab}
+            control={tab.control}
             onExpand={expand}
             docked={!!dock}
-            onHide={() => setHidden(selected.id)}
+            onHide={() => setHidden(tab.id)}
         />
     );
     return dock ? createPortal(card, dock) : card;
@@ -145,6 +152,7 @@ function PreviewCard({
     docked: boolean;
 }) {
     const host = useRef<HTMLDivElement>(null);
+    const tabId = tab.id;
 
     useEffect(() => {
         const element = host.current;
@@ -156,7 +164,13 @@ function PreviewCard({
                 void bridge
                     .command(
                         bounds
-                            ? { type: 'bounds', bounds, preview: true, ...(docked && { previewFillWidth: true }) }
+                            ? {
+                                  type: 'bounds',
+                                  bounds,
+                                  preview: true,
+                                  previewTabId: tabId,
+                                  ...(docked && { previewFillWidth: true }),
+                              }
                             : { type: 'bounds', bounds: null }
                     )
                     .catch(console.error),
@@ -166,7 +180,7 @@ function PreviewCard({
             stop();
             void bridge.command({ type: 'bounds', bounds: null }).catch(console.error);
         };
-    }, [bridge, docked]);
+    }, [bridge, docked, tabId]);
 
     const phase = control.phase;
     const status = phase === 'active' ? undefined : STATUS[phase];

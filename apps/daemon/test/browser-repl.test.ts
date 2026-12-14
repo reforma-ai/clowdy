@@ -1565,6 +1565,37 @@ test('the desktop open refusal reaches the script unchanged', async () => {
     );
 });
 
+test('a new tab can open after the desktop rejects the first open as hidden', async () => {
+    const broker = new BrowserBroker();
+    let hidden = true;
+    const connection: BrowserConnection = {
+        send(message) {
+            if (message.type !== 'action') return;
+            queueMicrotask(() => {
+                const result = { url: 'https://example.test/', title: 'Example', generation: 1 };
+                broker.reply(
+                    connection,
+                    message.leaseId,
+                    message.actionId,
+                    result,
+                    hidden ? BROWSER_ERROR.tabHidden : undefined
+                );
+            });
+        },
+        close() {},
+    };
+    broker.connect(connection);
+    broker.hello(connection, { type: 'hello', version: BROWSER_CONTRACT_VERSION, actions: [...BROWSER_ACTION_TYPES] });
+    try {
+        await expect(broker.open(owner, 'https://example.test/', signal())).rejects.toThrow(BROWSER_ERROR.tabHidden);
+        hidden = false;
+        const opened = await broker.open(owner, 'https://example.test/', signal(), { newTab: true });
+        expect(opened.result.url).toBe('https://example.test/');
+    } finally {
+        broker.disconnect(connection);
+    }
+});
+
 test('the sandbox exposes no host filesystem, process, network or dynamic constructors', async () => {
     const { repl } = setup();
     const result = await repl.execute(

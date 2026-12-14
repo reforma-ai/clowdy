@@ -193,6 +193,10 @@ describe('browser command boundary', () => {
             expect(() =>
                 parseBrowserCommand({ type: 'bounds', bounds, preview: true, previewFillWidth }, 1000, 800)
             ).toThrow();
+        expect(
+            parseBrowserCommand({ type: 'bounds', bounds, preview: true, previewTabId: 'agent-tab' }, 1000, 800)
+        ).toEqual({ type: 'bounds', bounds, preview: true, previewTabId: 'agent-tab' });
+        expect(() => parseBrowserCommand({ type: 'bounds', bounds, previewTabId: 'agent-tab' }, 1000, 800)).toThrow();
     });
 
     it('refuses unrecognized commands', () => {
