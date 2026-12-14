@@ -1066,6 +1066,46 @@ async function checkPreview(base, BrowserViews, BrowserAgent) {
     await waitFor(() => !contents.debugger.isAttached(), 'the preview left a debugger on the page');
     assert.equal(loads, 0, 'the page was loaded again');
 
+    // 9. Opening with no bounds on screen waits for the compact preview to report bounds and loads at the fallback desktop size.
+    views.execute({ type: 'bounds', bounds: null });
+    const freshViews = new BrowserViews(
+        window,
+        session.fromPartition('persist:browser-preview-open-check'),
+        () => undefined
+    );
+    freshViews.execute({ type: 'space', space: 'p' });
+    const freshAgent = new BrowserAgent(() => undefined);
+    const opening = freshAgent.execute(
+        {
+            type: 'action',
+            actionId: 'a2',
+            leaseId: 'lp-fresh',
+            runId: 'r2',
+            chatId: 'c2',
+            spaceId: 'p',
+            action: { type: 'open', url: `${base}/viewport` },
+        },
+        freshViews
+    );
+    await waitFor(
+        () => freshViews.state().tabs.some(tab => tab.control?.phase === 'active'),
+        'preview control state did not appear'
+    );
+    freshViews.execute({ type: 'bounds', bounds: corner, preview: true });
+    const opened = await opening;
+    assert.equal(opened.url, `${base}/viewport`);
+    const freshContents = freshViews.agentTab('p', opened.tabId).contents;
+    freshContents.setBackgroundThrottling(false);
+    await waitFor(() => !freshContents.isLoading(), 'the fresh preview page did not load');
+    await settle(
+        freshContents,
+        { width: 1280, height: 800 },
+        'the fresh preview did not lay out at the fallback desktop size'
+    );
+    freshAgent.endAll();
+    assert.equal(await freshViews.closeAll(), true);
+    freshViews.dispose();
+
     agent.endAll();
     assert.equal(await views.closeAll(), true);
     views.dispose();

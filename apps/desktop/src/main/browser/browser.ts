@@ -146,6 +146,7 @@ export class BrowserViews {
     /** The size of the panel's page area when it was last on show, which a preview keeps the page at. */
     #panelArea: { width: number; height: number } | null = null;
     readonly #annotations: BrowserAnnotationController;
+    readonly #visibilityWaiters = new Set<() => void>();
     onAgentInput?: (contents: WebContents) => void;
     onAgentCommand?: (id: string, command: 'pause' | 'resume' | 'done' | 'retry' | 'close') => void;
     agentState?: (id: string) => BrowserTabState['control'];
@@ -184,13 +185,58 @@ export class BrowserViews {
         return { id: tab.id, contents: tab.view.webContents };
     }
 
-    agentVisible(id: string, space: string): boolean {
+    #notifyVisibilityWaiters(): void {
+        for (const notify of [...this.#visibilityWaiters]) notify();
+    }
+
+    #agentReadyWithoutBounds(id: string, space: string): boolean {
         return (
             this.#space === space &&
             this.#selected === id &&
-            this.controlVisible &&
+            !this.#window.isDestroyed() &&
+            this.#window.isVisible() &&
+            !this.#window.isMinimized() &&
+            this.#window.webContents.mainFrame.visibilityState === 'visible' &&
             this.#tabs.some(tab => tab.id === id && !tab.view.webContents.isDestroyed() && tab.error === null)
         );
+    }
+
+    agentVisible(id: string, space: string): boolean {
+        return this.#bounds !== null && this.#agentReadyWithoutBounds(id, space);
+    }
+
+    /** Wait until a newly selected tab becomes visible (e.g. after mounting its PiP preview), or fail fast if it cannot. */
+    waitForAgentVisible(
+        id: string,
+        space: string,
+        timeoutMs = 3000,
+        shouldContinue: () => boolean = () => true
+    ): Promise<boolean> {
+        if (this.agentVisible(id, space)) return Promise.resolve(true);
+        if (!this.#agentReadyWithoutBounds(id, space) || !shouldContinue()) return Promise.resolve(false);
+        return new Promise<boolean>(resolve => {
+            let settled = false;
+            const check = () => {
+                if (this.agentVisible(id, space)) finish(true);
+                else if (!this.#agentReadyWithoutBounds(id, space) || !shouldContinue()) finish(false);
+            };
+            const finish = (value: boolean) => {
+                if (settled) return;
+                settled = true;
+                clearTimeout(timer);
+                this.#visibilityWaiters.delete(check);
+                this.#window.off('hide', check);
+                this.#window.off('minimize', check);
+                this.#window.off('closed', check);
+                resolve(value);
+            };
+            const timer = setTimeout(() => finish(this.agentVisible(id, space)), timeoutMs);
+            this.#visibilityWaiters.add(check);
+            this.#window.on('hide', check);
+            this.#window.on('minimize', check);
+            this.#window.on('closed', check);
+            check();
+        });
     }
 
     /** Metadata for the requesting space only; local files never disclose their paths or titles here. */
@@ -260,6 +306,7 @@ export class BrowserViews {
     agentChanged(): void {
         this.#annotations.stopUnless(this.#selected, !this.#selected || !this.agentState?.(this.#selected));
         this.#emit();
+        this.#notifyVisibilityWaiters();
     }
 
     /** The agent is about to attach its debugger to this tab: the tab's own session, which carries the size the page is drawn at, makes room. */
@@ -517,6 +564,7 @@ export class BrowserViews {
             if (visible && !this.agentState?.(tab.id)) pageVisible = true;
         }
         setAnnotationSurfacePageVisible(this.#window, pageVisible);
+        this.#notifyVisibilityWaiters();
     }
 
     #create(existing: WebContents | undefined, activate: boolean, space: string | null, initialLocalUrl?: string): Tab {
@@ -1350,5 +1398,6 @@ export class BrowserViews {
         this.#closingAll = true;
         for (const tab of this.#tabs.splice(0)) if (!tab.view.webContents.isDestroyed()) tab.view.webContents.close();
         this.#selected = null;
+        this.#notifyVisibilityWaiters();
     }
 }

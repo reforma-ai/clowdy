@@ -799,45 +799,50 @@ function start(): void {
 
         const browserAgent = new BrowserAgent((id, phase) => browserControl.state(id, phase));
         const nativeComputer = new NativeComputer();
+        const trustedAppWindows = () =>
+            BrowserWindow.getAllWindows().filter(
+                candidate => !candidate.isDestroyed() && isTrustedUrl(candidate.webContents.getURL(), trustedOrigin)
+            );
+        const resolveBrowser = async (chatId: string) => {
+            const candidates = trustedAppWindows();
+            const window =
+                candidates.find(candidate => browserActiveChats.get(candidate.id) === chatId) ??
+                candidates.find(candidate => browsers.has(candidate.id) || browserInitializations.has(candidate.id));
+            if (!window) throw new Error(BROWSER_ERROR.tabHidden);
+            if (!browsers.has(window.id) && browserInitializations.has(window.id))
+                await browserInitializations.get(window.id)?.catch(() => undefined);
+            const browser = browsers.get(window.id);
+            if (window.isDestroyed() || !browser || browserSessionGate?.busy || closingBrowserWindows.has(window.id))
+                throw new Error(BROWSER_ERROR.tabHidden);
+            return { window, browser };
+        };
         const browserControl = new BrowserControl(
             id => browserAgent.end(id),
             async (request, valid) => {
                 const leasedView = browserAgent.viewForLease(request.leaseId);
-                const candidates = BrowserWindow.getAllWindows().filter(
-                    candidate => !candidate.isDestroyed() && isTrustedUrl(candidate.webContents.getURL(), trustedOrigin)
-                );
-                const window = leasedView
-                    ? candidates.find(candidate => browsers.get(candidate.id) === leasedView)
-                    : (candidates.find(candidate => browserActiveChats.get(candidate.id) === request.chatId) ??
-                      candidates.find(candidate => browsers.has(candidate.id)));
+                if (!leasedView) {
+                    if (request.action.type !== 'open') throw new Error(BROWSER_ERROR.tabHidden);
+                    const { window, browser } = await resolveBrowser(request.chatId);
+                    if (!valid()) throw new Error(BROWSER_ERROR.tabHidden);
+                    const isActiveChat = browserActiveChats.get(window.id) === request.chatId;
+                    if (!isActiveChat && request.action.attachSelected) throw new Error(BROWSER_ERROR.tabHidden);
+                    if (isActiveChat) window.webContents.send(IPC_CHANNELS.browserControlRequested, request.chatId);
+                    // Activate the agent's tab when nothing is on screen so PiP preview opens; never steal an open page for another chat.
+                    return browserAgent.execute(request, browser, isActiveChat || !browser.controlVisible);
+                }
+                const window = trustedAppWindows().find(candidate => browsers.get(candidate.id) === leasedView);
                 if (!window) throw new Error(BROWSER_ERROR.tabHidden);
-                if (!leasedView && browserActiveChats.get(window.id) !== request.chatId) {
-                    if (request.action.type !== 'open' || request.action.attachSelected)
-                        throw new Error(BROWSER_ERROR.tabHidden);
-                    const browser = browsers.get(window.id);
-                    if (!valid() || !browser || browserSessionGate?.busy || closingBrowserWindows.has(window.id))
-                        throw new Error(BROWSER_ERROR.tabHidden);
-                    return browserAgent.execute(request, browser, false);
+                const browser = browsers.get(window.id);
+                if (!browser) throw new Error(BROWSER_ERROR.tabHidden);
+                // Allow a brief panel <-> PiP transition before failing visibility checks inside BrowserAgent.
+                if (!browser.controlVisible && window.isVisible() && !window.isMinimized()) {
+                    const deadline = Date.now() + 500;
+                    while (!browser.controlVisible && Date.now() < deadline && valid() && !window.isDestroyed()) {
+                        await new Promise(resolve => setTimeout(resolve, 25));
+                    }
                 }
-                if (!leasedView) window.webContents.send(IPC_CHANNELS.browserControlRequested, request.chatId);
-                const deadline = Date.now() + 10_000;
-                let browser = browsers.get(window.id);
-                while (
-                    (!browser || !browser.controlVisible) &&
-                    Date.now() < deadline &&
-                    valid() &&
-                    !window.isDestroyed()
-                ) {
-                    await new Promise(resolve => setTimeout(resolve, 50));
-                    browser = browsers.get(window.id);
-                }
-                if (
-                    !valid() ||
-                    window.isDestroyed() ||
-                    (!leasedView && browserActiveChats.get(window.id) !== request.chatId)
-                )
-                    throw new Error('Browser lease is unavailable');
-                if (!browser?.controlVisible || browserSessionGate?.busy || closingBrowserWindows.has(window.id))
+                if (!valid() || window.isDestroyed()) throw new Error('Browser lease is unavailable');
+                if (browserSessionGate?.busy || closingBrowserWindows.has(window.id))
                     throw new Error('Browser is unavailable');
                 return browserAgent.execute(request, browser, browserActiveChats.get(window.id) === request.chatId);
             },
@@ -845,15 +850,7 @@ function start(): void {
             (id, title) => browserAgent.setCallTitle(id, title),
             nativeComputer,
             async ({ chatId, spaceId, mark }) => {
-                const window = BrowserWindow.getAllWindows().find(
-                    candidate =>
-                        !candidate.isDestroyed() &&
-                        isTrustedUrl(candidate.webContents.getURL(), trustedOrigin) &&
-                        browserActiveChats.get(candidate.id) === chatId
-                );
-                const browser = window && browsers.get(window.id);
-                if (!browser || browserSessionGate?.busy || closingBrowserWindows.has(window!.id))
-                    throw new Error(BROWSER_ERROR.tabHidden);
+                const { browser } = await resolveBrowser(chatId);
                 if (mark) {
                     browserAgent.markBlankTab(chatId, spaceId, mark.tabId, browser, mark.marker);
                     return '';
@@ -869,15 +866,8 @@ function start(): void {
                 );
             },
             async ({ chatId, spaceId, tabId }, signal) => {
-                const window = BrowserWindow.getAllWindows().find(
-                    candidate =>
-                        !candidate.isDestroyed() &&
-                        isTrustedUrl(candidate.webContents.getURL(), trustedOrigin) &&
-                        browserActiveChats.get(candidate.id) === chatId
-                );
-                const browser = window && browsers.get(window.id);
-                if (!browser || browserSessionGate?.busy || closingBrowserWindows.has(window!.id))
-                    throw new Error(BROWSER_ERROR.tabHidden);
+                const { browser } = await resolveBrowser(chatId);
+                if (signal.aborted) throw new Error('Browser tab close was cancelled');
                 await browserAgent.closeCreatedTab(chatId, spaceId, tabId, browser, signal);
             }
         );

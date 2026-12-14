@@ -2496,3 +2496,42 @@ it('captures the part of a scaled-down page that a clip names in the page', asyn
     expect(contents.capturePage).toHaveBeenLastCalledWith({ x: 50, y: 20, width: 100, height: 40 });
     agent.end('l');
 });
+
+it('waits for the preview to become visible after announcing control before navigating', async () => {
+    const { view, contents } = sizedTab();
+    const loadURL = vi.spyOn(contents, 'loadURL');
+    let visible = false;
+    let notify = () => {};
+    (view as unknown as { agentVisible: () => boolean }).agentVisible = () => visible;
+    (view as unknown as { agentChanged: () => void }).agentChanged = () => {
+        setTimeout(() => {
+            visible = true;
+            notify();
+        }, 0);
+    };
+    (view as unknown as { waitForAgentVisible: () => Promise<boolean> }).waitForAgentVisible = () =>
+        new Promise<boolean>(resolve => {
+            if (visible) resolve(true);
+            else notify = () => resolve(visible);
+        });
+    const agent = new BrowserAgent(() => {});
+    const result = await agent.execute(request({ type: 'open', url: 'https://example.test' }), view);
+    expect(result.url).toBe('https://example.test');
+    expect(loadURL).toHaveBeenCalledWith('https://example.test');
+    agent.end('l');
+});
+
+it('releases the new lease and debugger when the tab stays invisible on open', async () => {
+    const { view, contents } = sizedTab();
+    const loadURL = vi.spyOn(contents, 'loadURL');
+    (view as unknown as { agentVisible: () => boolean }).agentVisible = () => false;
+    (view as unknown as { waitForAgentVisible: () => Promise<boolean> }).waitForAgentVisible = async () => false;
+    const agent = new BrowserAgent(() => {});
+    await expect(agent.execute(request({ type: 'open', url: 'https://example.test' }), view)).rejects.toThrow(
+        BROWSER_ERROR.tabHidden
+    );
+    expect(loadURL).not.toHaveBeenCalled();
+    expect(agent.viewForLease('l')).toBeUndefined();
+    expect(view.agentState?.('tab')).toBeUndefined();
+    expect(contents.debugger.isAttached()).toBe(false);
+});

@@ -775,6 +775,7 @@ export class BrowserAgent {
     }
     async #execute(request: BrowserActionRequest, view: BrowserViews, activate = true): Promise<BrowserResult> {
         let lease = this.#leases.get(request.leaseId);
+        const createdLease = !lease;
         let completedHandoff = false;
         if (
             request.action.type === 'open' &&
@@ -978,7 +979,20 @@ export class BrowserAgent {
             }
         }
         const epoch = lease.epoch;
-        this.#check(lease, epoch);
+        if (request.action.type === 'open' && !lease.view.agentVisible(lease.tab, lease.space)) {
+            await lease.view.waitForAgentVisible?.(
+                lease.tab,
+                lease.space,
+                3000,
+                () => !lease.ended && lease.epoch === epoch && lease.phase === 'active'
+            );
+        }
+        try {
+            this.#check(lease, epoch);
+        } catch (error) {
+            if (createdLease) this.end(lease.id);
+            throw error;
+        }
         if (lease.running) throw new Error('Browser tab is busy');
         lease.running = true;
         lease.navigating = request.action.type === 'open' || request.action.type === 'navigate';
