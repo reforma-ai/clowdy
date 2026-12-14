@@ -120,15 +120,7 @@ export function SummaryPullRequests({ git }: { git: SummaryGit }) {
     const forge = forgeWords(provider);
     let content: ReactNode;
 
-    if (git.lookupBlock) {
-        // Nothing is read of GitHub with this computer's account for this folder now: the group says why instead of showing nothing.
-        const { reason, retry } = git.lookupBlock;
-        content = (
-            <ChangesNote icon={<MergeInto />} {...(retry && { title: 'Retry', onPress: retry })}>
-                {reason}
-            </ChangesNote>
-        );
-    } else if (pullRequests.length > 0) {
+    if (pullRequests.length > 0) {
         content = <BranchPullRequestList rows={pullRequests} provider={provider} onOpen={closeSummary} />;
     } else if (!hasOwnCommits(git) || !facts) {
         return null;

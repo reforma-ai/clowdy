@@ -6,7 +6,6 @@ import { type Transport, TransportError } from '../../daemon/transport';
 import { type RemoteActionId, remoteNotice, syncBlock } from './changesActions';
 import { forgeWords } from './forgeWords';
 import { type PlaceFacts, placeRef } from './gitFacts';
-import { issuingChat, withIssuingChat } from './gitHubIdentityGate';
 import { enqueueRepoAction } from './repoQueue';
 import { sourceControlPreferences } from './sourceControlPreferences';
 
@@ -101,15 +100,12 @@ export class RemoteActions {
     run(id: DirectAction, { report = true }: { report?: boolean } = {}): Promise<RemoteOutcome> {
         if (this.facts.switching || this.facts.creatingPullRequest) return Promise.resolve(this.#switching(id));
 
-        // The chat that asked: every move to GitHub of this action is gated by it, also the ones after an `await`.
-        const chat = issuingChat();
-
         if (id === 'update') {
             const { key } = this.facts;
             const phase = observable.box<GitSyncProgress['phase'] | undefined>(undefined);
             return this.#track(
                 { id, phase },
-                enqueueRepoAction(this.transport, key.projectId, key.folderId, () => this.#update(phase, report, chat))
+                enqueueRepoAction(this.transport, key.projectId, key.folderId, () => this.#update(phase, report))
             );
         }
 
@@ -124,7 +120,6 @@ export class RemoteActions {
         const runAction = () =>
             this.#perform(
                 id,
-                chat,
                 () => {
                     switch (id) {
                         case 'fetch':
@@ -150,23 +145,21 @@ export class RemoteActions {
         if (this.busy) return Promise.resolve(this.#switching('push'));
 
         const { key } = this.facts;
-        const chat = issuingChat();
         return this.#track(
             { id: 'push' },
             enqueueRepoAction(this.transport, key.projectId, key.folderId, () =>
-                this.#perform('push', chat, () => this.transport.pushGit(key.projectId, placeRef(key), target), true)
+                this.#perform('push', () => this.transport.pushGit(key.projectId, placeRef(key), target), true)
             )
         );
     }
 
     /** An update that changed the local branch can sync exactly that result. Keep both steps under one UI pending state. */
-    async #update(phase: SyncPhase, report: boolean, chat: string | undefined): Promise<RemoteOutcome> {
+    async #update(phase: SyncPhase, report: boolean): Promise<RemoteOutcome> {
         const { key, status } = this.facts;
         const place = placeRef(key);
         const autoSync = sourceControlPreferences.autoSync && syncBlock(status.value) === undefined;
         const outcome = await this.#perform(
             'update',
-            chat,
             () => this.transport.updateGit(key.projectId, place, autoSync),
             report
         );
@@ -185,7 +178,6 @@ export class RemoteActions {
 
         const synced = await this.#perform(
             'sync',
-            chat,
             () =>
                 this.transport.syncGit(key.projectId, place, target, progress =>
                     runInAction(() => phase.set(progress.phase))
@@ -215,7 +207,6 @@ export class RemoteActions {
         if (this.facts.switching || this.facts.creatingPullRequest) return Promise.resolve(this.#switching('sync'));
 
         const { key } = this.facts;
-        const chat = issuingChat();
         const request = {
             id: 'sync' as const,
             phase: observable.box<GitSyncProgress['phase'] | undefined>(undefined),
@@ -225,7 +216,6 @@ export class RemoteActions {
             enqueueRepoAction(this.transport, key.projectId, key.folderId, () =>
                 this.#perform(
                     'sync',
-                    chat,
                     () =>
                         this.transport.syncGit(key.projectId, placeRef(key), target, progress => {
                             runInAction(() => request.phase.set(progress.phase));
@@ -260,7 +250,6 @@ export class RemoteActions {
 
     async #perform<T extends GitRemoteResult | GitSyncResult>(
         id: RemoteActionId,
-        chat: string | undefined,
         perform: () => Promise<T>,
         report: boolean,
         syncBranch?: string
@@ -268,7 +257,7 @@ export class RemoteActions {
         runInAction(() => this.#forget());
 
         try {
-            const result = await withIssuingChat(chat, perform);
+            const result = await perform();
             const notice = report ? remoteNotice(result) : undefined;
 
             if (notice) runInAction(() => this.#say(notice));

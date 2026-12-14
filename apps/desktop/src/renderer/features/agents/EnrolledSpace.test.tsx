@@ -13,7 +13,6 @@ import { PlaceTransportProvider, useOptionalPlaceTransport } from '../../daemon/
 import { ProjectProvider, ProjectUiProvider, RootStore, RootStoreProvider } from '../../stores';
 import { Backends } from '../backends/backendsStore';
 import { fixtureBackends } from '../backends/fixtureBackends';
-import { WindowGitHubPolicy } from '../changes/gitHubPolicy';
 import { named } from '../settings/accessibleName';
 import { addFolders } from '../settings/projects/projectActions';
 import { useProjectsInfo } from '../settings/projects/useProjectsInfo';
@@ -431,59 +430,7 @@ describe('Enrolled machines in one Space', () => {
         root.dispose();
     });
 
-    it('WindowGitHubPolicy gates enrolled peer projects using allProjectIds and spaceTargetFor', async () => {
-        const { root, backends, bridge } = createMultiMachineSetup();
-        await backends.start(bridge).loaded;
-        await backends.refreshDirectory(backends.connectionOf('team')!);
-        runInAction(() => {
-            backends.worker = {
-                memberships: [
-                    {
-                        backendId: 'backend_team',
-                        machineId: 'machine_mac',
-                        url: 'https://backend.example:8443',
-                        pinnedCa: false,
-                    },
-                ],
-                links: [{ projectId: FIXTURE_PROJECT_ID, backendId: 'backend_team', spaceId: 'space_site' }],
-            };
-        });
-        await root.load();
-        root.selectProject(FIXTURE_PROJECT_ID, { instant: true });
-        await vi.waitFor(() => expect(root.projectState('prj_remote')?.status).toBe('ready'));
-
-        expect(root.allProjectIds()).toContain('prj_remote');
-        expect(root.spaceTargetFor({ projectId: 'prj_remote' })).toMatchObject({
-            backendId: 'backend_team',
-            spaceId: 'space_site',
-            machineId: 'machine_build',
-        });
-
-        const policy = new WindowGitHubPolicy(backends, {
-            projectIds: () => root.allProjectIds(),
-            project: projectId => {
-                const state = root.projectState(projectId);
-                return (
-                    state && {
-                        folders: state.project.folders,
-                        chats: state.chats,
-                        space: root.spaceTargetFor({ projectId }),
-                        transport: root.transportFor({ projectId }),
-                        spaceForChat: chatId => root.spaceTargetFor({ projectId, chatId }),
-                    }
-                );
-            },
-        });
-
-        // Enrolled peer project is explicitly bound to its Space + peer machineId, so gateForChat produces a real gate (not un-gated undefined).
-        const gate = policy.gateForChat('prj_remote', 'cht_remote_1');
-        expect(gate).toBeDefined();
-        expect(gate?.kind).toBe('blocked');
-
-        root.dispose();
-    });
-
-    it('WindowGitHubPolicy gates unloaded enrolled peer projects even when workerStatus is ready', async () => {
+    it('resolves allProjectIds and spaceTargetFor for enrolled peer projects even when unloaded', async () => {
         const { root, backends, bridge } = createMultiMachineSetup();
         await backends.start(bridge).loaded;
         await backends.refreshDirectory(backends.connectionOf('team')!);
@@ -507,22 +454,18 @@ describe('Enrolled machines in one Space', () => {
             machineId: 'machine_build',
             backendId: 'backend_team',
         });
-        // Ensure prj_remote is known in peer.projects / allProjectIds() but its ProjectState is unloaded.
         const peer = root.enrolled.get('enrolled:team:machine_build')!;
         runInAction(() => {
             peer.states.delete('prj_remote');
         });
         expect(root.allProjectIds()).toContain('prj_remote');
+        expect(root.spaceTargetFor({ projectId: 'prj_remote' })).toMatchObject({
+            backendId: 'backend_team',
+            spaceId: 'space_site',
+            machineId: 'machine_build',
+        });
         expect(root.projectState('prj_remote')).toBeUndefined();
         expect(root.projectById('prj_remote')?.id).toBe('prj_remote');
-
-        const policy = new WindowGitHubPolicy(backends, {
-            projectIds: () => root.allProjectIds(),
-            project: projectId => root.policyProject(projectId),
-        });
-
-        expect(policy.projectGate('prj_remote')?.kind).toBe('blocked');
-        expect(policy.gateForChat('prj_remote', 'cht_remote_1')?.kind).toBe('blocked');
         root.dispose();
     });
 

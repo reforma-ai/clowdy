@@ -46,9 +46,6 @@ import type { DaemonEntryStatus } from '../daemon/registry';
 import type { CommandInput, CommunicationStatus, FeedStatus, Transport } from '../daemon/transport';
 import type { PlaceTransportTarget } from '../daemon/usePlaceTransport';
 import type { Backends } from '../features/backends/backendsStore';
-import type { PolicyProject } from '../features/changes/gitHubPolicy';
-
-const EMPTY_POLICY_CHATS: ReadonlyMap<string, Chat> = new Map();
 
 /** How long the feed must stay down before the person is told. A reconnect inside this time is invisible. */
 export const BANNER_DELAY_MS = 3000;
@@ -683,57 +680,6 @@ export class RootStore {
         for (const peer of this.enrolled.values()) {
             const remote = peer.projects.find(candidate => candidate.id === projectId);
             if (remote) return remote;
-        }
-        return undefined;
-    }
-
-    /** Project metadata and Space binding for `WindowGitHubPolicy`, including unloaded enrolled peer and Space-linked projects. */
-    policyProject(projectId: ProjectId): PolicyProject | undefined {
-        const state = this.projectState(projectId);
-        const space = this.spaceTargetFor({ projectId });
-        const transport = this.transportFor({ projectId });
-        if (state) {
-            return {
-                folders: state.project.folders,
-                chats: state.chats,
-                loaded: state.status === 'ready',
-                space,
-                transport,
-                spaceForChat: chatId => this.spaceTargetFor({ projectId, chatId }),
-            };
-        }
-        let peerOwner: EnrolledDaemonSession | undefined;
-        let peerProject: Project | undefined;
-        for (const peer of this.enrolled.values()) {
-            const candidate = peer.projects.find(project => project.id === projectId);
-            if (candidate) {
-                peerOwner = peer;
-                peerProject = candidate;
-                break;
-            }
-        }
-        if (peerOwner && peerProject) {
-            return {
-                folders: peerProject.folders,
-                chats: EMPTY_POLICY_CHATS,
-                loaded: false,
-                spaceKnown: peerOwner.phase === 'ready',
-                space,
-                transport,
-                spaceForChat: chatId => this.spaceTargetFor({ projectId, chatId }),
-            };
-        }
-        if (space) {
-            const localProject = this.projects.find(project => project.id === projectId);
-            return {
-                folders: localProject?.folders ?? [],
-                chats: EMPTY_POLICY_CHATS,
-                loaded: false,
-                spaceKnown: true,
-                space,
-                transport,
-                spaceForChat: chatId => this.spaceTargetFor({ projectId, chatId }),
-            };
         }
         return undefined;
     }
