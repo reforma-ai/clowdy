@@ -79,7 +79,33 @@ describe('GitHub access of a repository in the Changes tab', () => {
     it('keeps the GitHub CLI setup and asks nothing of the app while the repository uses Git and GitHub CLI', async () => {
         await render({ state: 'login_required', ...repo });
         expect(container.textContent).toBe('GitHub CLI is not installed');
+        expect(mocks.access).toHaveBeenCalledTimes(1);
         expect(mocks.access).toHaveBeenCalledWith('space', place);
+    });
+
+    it('reports a refresh error for a native repository without offering the app, and recovers on Try again', async () => {
+        await render({ state: 'granted', ...repo });
+        expect(container.textContent).toBe('GitHub CLI is not installed');
+
+        mocks.access.mockRejectedValueOnce(new Error('The request took longer than its time limit'));
+        await act(async () => window.dispatchEvent(new Event('focus')));
+        expect(container.textContent).toContain('GitHub access problem');
+        expect(container.textContent).toContain('The request took longer than its time limit');
+        expect(container.textContent).not.toContain('uses Git and GitHub CLI');
+        expect(button('Use GitHub App')).toBeUndefined();
+        const retry = button('Try again')!;
+        expect(retry).toBeDefined();
+        expect(retry.disabled).toBe(false);
+        expect(retry.getAttribute('data-size')).toBe('xs');
+
+        let finish: (value: Access) => void = () => {};
+        mocks.access.mockReturnValueOnce(new Promise(resolve => (finish = resolve)));
+        await act(async () => retry.click());
+        expect(button('Try again')!.getAttribute('data-pending')).toBe('true');
+        expect(button('Try again')!.disabled).toBe(false);
+
+        await act(async () => finish({ state: 'granted', ...repo }));
+        expect(container.textContent).toBe('GitHub CLI is not installed');
     });
 
     it('shows the GitHub CLI setup before the mode is known and for other hosts', async () => {

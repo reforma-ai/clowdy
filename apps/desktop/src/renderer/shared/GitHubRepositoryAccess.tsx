@@ -103,10 +103,14 @@ export function useGitHubRepositoryAccess({
         const focus = () => void refresh();
         void refresh();
         window.addEventListener('focus', focus);
-        const unsubscribe = watchGitHubChanges(transport, focus, () => {
-            changed.current?.();
-            void refresh();
-        });
+        const unsubscribe = watchGitHubChanges(
+            transport,
+            () => {},
+            () => {
+                changed.current?.();
+                void refresh();
+            }
+        );
         return () => {
             current.active = false;
             window.removeEventListener('focus', focus);
@@ -248,21 +252,13 @@ export function GitHubRepositoryAccess({
                     {access.detail}
                 </Text>
             )}
-            {outlined && repository && (
+            {outlined && repository && app && (
                 <Text variant="xs" weight="medium">
                     {repository.owner}/{repository.name}
                     <Text variant="xs" color="secondary">
-                        {app ? ' uses the Clowdy GitHub App' : ' uses Git and GitHub CLI'}
+                        {' uses the Clowdy GitHub App'}
                     </Text>
                 </Text>
-            )}
-            {outlined && repository && !app && (
-                <>
-                    <Text variant="xs" color="secondary">
-                        {m.desktop_github_access_description()}
-                    </Text>
-                    {switchButton('app', 'Use GitHub App')}
-                </>
             )}
             {repository && app && (
                 <>
@@ -296,7 +292,13 @@ export function GitHubRepositoryAccess({
                 </>
             )}
             {(error || (app && repository?.state === 'unavailable')) && (
-                <Button size="sm" variant="bordered" isDisabled={busy} onPress={recheck}>
+                <Button
+                    size={outlined ? 'xs' : 'sm'}
+                    variant="bordered"
+                    isDisabled={switching !== undefined}
+                    isPending={loading}
+                    onPress={recheck}
+                >
                     {m.desktop_try_again()}
                 </Button>
             )}
