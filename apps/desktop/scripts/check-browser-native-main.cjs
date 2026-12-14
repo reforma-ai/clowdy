@@ -784,7 +784,10 @@ async function checkViewportAgent(base, otherBase, BrowserViews, BrowserAgent) {
     contents.setBackgroundThrottling(false);
     await waitFor(() => !contents.isLoading(), 'the agent’s page did not load');
     const tab = () => views.state().tabs.find(item => item.id === tabId);
+    assert.equal(tab().control?.phase, 'active');
+    views.execute({ type: 'close', id: tabId });
     const responsive = JSON.parse((await ask({ type: 'viewport' })).text);
+    assert.equal(contents.isDestroyed(), false, 'the person closed the tab while the agent was working');
     assert.equal(responsive.width, 700);
     assert.equal(responsive.height, 500);
     assert.equal(responsive.mobile, false);

@@ -4,7 +4,7 @@ import { PanelHeader } from '@clowdy/components/Panel';
 import { AddTab, Tab, TabStrip } from '@clowdy/components/TabStrip';
 import { toast } from '@clowdy/components/Toast';
 import * as m from '@clowdy/i18n/messages';
-import { ArrowLeft, ArrowRight, ArrowUpRight, Close, Refresh } from '@clowdy/icons/14';
+import { ArrowLeft, ArrowRight, ArrowUpRight, Close, CursorClick, Refresh } from '@clowdy/icons/14';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 
 import { browserAddress, canOpenExternally } from '../../../shared/browser';
@@ -273,25 +273,31 @@ export default function BrowserTab() {
                     />
                 }
             >
-                {state.tabs.map(tab => (
-                    <Tab
-                        key={tab.id}
-                        label={
-                            tab.url === 'about:blank'
-                                ? m.desktop_connections_new_tab()
-                                : tab.title || tab.url || m.desktop_connections_new_tab()
-                        }
-                        tooltip={tab.url}
-                        icon={<BrowserFavicon src={tab.favicon} />}
-                        active={!drafting && tab.id === state.selectedId}
-                        closeLabel={m.desktop_connections_close_v0({ v0: tab.title || 'tab' })}
-                        onSelect={() => {
-                            setDraft(null);
-                            send({ type: 'select', id: tab.id });
-                        }}
-                        onClose={() => send({ type: 'close', id: tab.id })}
-                    />
-                ))}
+                {state.tabs.map(tab => {
+                    const agentWorking = tab.control?.phase === 'active';
+                    const status = agentWorking ? m.desktop_connections_agent_working() : undefined;
+
+                    return (
+                        <Tab
+                            key={tab.id}
+                            label={
+                                tab.url === 'about:blank'
+                                    ? m.desktop_connections_new_tab()
+                                    : tab.title || tab.url || m.desktop_connections_new_tab()
+                            }
+                            aria-description={status}
+                            tooltip={status ?? tab.url}
+                            icon={agentWorking ? <CursorClick /> : <BrowserFavicon src={tab.favicon} />}
+                            active={!drafting && tab.id === state.selectedId}
+                            closeLabel={m.desktop_connections_close_v0({ v0: tab.title || 'tab' })}
+                            onSelect={() => {
+                                setDraft(null);
+                                send({ type: 'select', id: tab.id });
+                            }}
+                            onClose={agentWorking ? undefined : () => send({ type: 'close', id: tab.id })}
+                        />
+                    );
+                })}
             </TabStrip>
             <div className={styles.toolbar}>
                 <Button

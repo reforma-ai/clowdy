@@ -1190,11 +1190,13 @@ export class BrowserViews {
             case 'close': {
                 const closing = this.#tabsOf(this.#space).find(item => item.id === command.id);
                 if (closing && !closing.view.webContents.isDestroyed()) {
+                    const phase = this.agentState?.(closing.id)?.phase;
+                    if (phase === 'active') break;
                     const contents = closing.view.webContents;
                     const url = browserUserUrl(contents.getURL() || closing.savedUrl || 'about:blank');
                     if (closing.space && url) this.#userClosing.set(contents.id, { space: closing.space, url });
                     closing.emulation.release();
-                    if (this.agentState?.(closing.id)?.phase === 'isolated') contents.close();
+                    if (phase === 'isolated') contents.close();
                     else contents.close({ waitForBeforeUnload: true });
                 }
                 break;
