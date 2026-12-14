@@ -41,17 +41,12 @@ function otherHintFor(prompt: string): string | undefined {
     return match && isOtherInstruction(match[2]) ? exampleFrom(match[2]) : undefined;
 }
 
-/** Heading plus a real aside; a multi-select question without an aside says so itself. */
+/** Keep the question as written, except for a trailing instruction that belongs in the Other field. */
 export function askQuestionCopy(prompt: string, multiSelect = false): { title: string; note?: string } {
-    const fallback = multiSelect ? MULTI_SELECT_NOTE : undefined;
     const match = prompt.match(TRAILING_ASIDE);
+    const title = match && isOtherInstruction(match[2]) ? `${match[1]}${match[3]}` : prompt;
 
-    if (!match) return { title: prompt, note: fallback };
-
-    const title = `${match[1]}${match[3]}`;
-    if (isOtherInstruction(match[2])) return { title, note: fallback };
-
-    return { title, note: match[2] };
+    return { title, note: multiSelect ? MULTI_SELECT_NOTE : undefined };
 }
 
 /** Grey text in the Other field: the model's example, else the field's default. */
