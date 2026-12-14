@@ -10,6 +10,8 @@ export interface QuestionOwnAnswer {
     /** Per-sub-question own answer box for multi-question cards. */
     forQuestion?: (subQuestionId: string) => OwnAnswer;
     note?: OwnAnswer;
+    /** The main composer had focus when its text moved into the note. */
+    focusNote?: boolean;
     uploading?: boolean;
     cancel?: () => Promise<void>;
     cancelBlocked?: boolean;

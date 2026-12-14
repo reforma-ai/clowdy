@@ -165,6 +165,33 @@ describe('chat draft persistence', () => {
         warning.mockRestore();
     });
 
+    it.each(['chat', 'question:chat:round:'])('preserves the note when restoring cannot write %s', async blockedKey => {
+        const { toast } = await import('@clowdy/components/Toast');
+        const { draftOf, restoreQuestionDraft, saveDraft } = await import('./composerDrafts');
+        const storageModule = await import('../../stores/storage');
+        const question = 'question:chat:round:';
+        const note = plainTextToDoc('An unsent note');
+        saveDraft(question, note);
+        const warning = vi.spyOn(toast, 'error').mockImplementation(() => 'warning');
+        const storage = vi.spyOn(storageModule, 'browserStorage').mockReturnValue({
+            getItem: key => localStorage.getItem(key),
+            setItem: (key, value) => {
+                if (key === `clowdy:existing-composer:${blockedKey}`) throw new Error('Storage write failed');
+                localStorage.setItem(key, value);
+            },
+        });
+        try {
+            expect(restoreQuestionDraft(question, 'chat')).toBe(false);
+            expect(draftOf(question)).toEqual(note);
+        } finally {
+            storage.mockRestore();
+            warning.mockRestore();
+        }
+        vi.resetModules();
+        const reloaded = await import('./composerDrafts');
+        expect([reloaded.draftOf(question), reloaded.messageOf(reloaded.draftOf('chat'))]).toEqual([note, '']);
+    });
+
     it('keeps the saved comment draft when a later write fails', async () => {
         const { annotationDraftOf, setAnnotationDraft } = await import('./composerAnnotations');
         expect(setAnnotationDraft('chat-comments', { annotations: [], annotationEdit: { text: 'saved' } })).toBe(true);

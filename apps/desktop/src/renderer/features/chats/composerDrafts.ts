@@ -1,14 +1,16 @@
 import {
     type ComposerDoc,
     codeBlockFromText,
+    docMentions,
     docToPlainText,
     emptyComposerDoc,
     plainTextToDoc,
 } from '@clowdy/components/RichInput';
 import { startTransition, useEffect, useState, useSyncExternalStore } from 'react';
 
+import { filesOf, syncFiles } from './composerFiles';
 import { serializeMention } from './composerMentions';
-import { existingState, updateExisting } from './existingChatJournal';
+import { existingState, transitionExisting, updateExisting } from './existingChatJournal';
 
 import type { ChatId, ProjectId } from '@clowdy/protocol';
 
@@ -71,6 +73,8 @@ export function isDoc(value: unknown): value is ComposerDoc {
     return true;
 }
 const listeners = new Set<() => void>();
+const docListeners = new Map<string, Set<() => void>>();
+const emptyDraft = emptyComposerDoc();
 let revision = 0;
 
 function changed() {
@@ -81,6 +85,22 @@ function changed() {
 export function subscribeDrafts(listener: () => void) {
     listeners.add(listener);
     return () => void listeners.delete(listener);
+}
+
+/** Rich fields also pick up a document moved into their draft after they mounted. */
+export function useDraftDoc(key: string): ComposerDoc {
+    return useSyncExternalStore(
+        listener => {
+            const subscribers = docListeners.get(key) ?? new Set();
+            docListeners.set(key, subscribers);
+            subscribers.add(listener);
+            return () => {
+                subscribers.delete(listener);
+                if (subscribers.size === 0) docListeners.delete(key);
+            };
+        },
+        () => draftOf(key)
+    );
 }
 
 /**
@@ -119,7 +139,7 @@ export function draftOf(key: string): ComposerDoc {
         drafts.set(key, stored);
         return stored;
     }
-    return emptyComposerDoc();
+    return emptyDraft;
 }
 
 export function saveDraft(key: string, doc: ComposerDoc): void {
@@ -128,20 +148,67 @@ export function saveDraft(key: string, doc: ComposerDoc): void {
     if (persistent(key)) {
         updateExisting(key, { doc });
     }
-    // Only a draft that gains its first words or loses its last is news to the rest of the window: a letter in between is not.
+    docListeners.get(key)?.forEach(listener => listener());
+    // The rest of the window draws only when a draft gains its first words or loses its last.
     if (wasDirty !== hasDraftWords(doc)) changed();
 }
 
 export function syncDraft(key: string, doc: ComposerDoc): void {
     drafts.set(key, doc);
+    docListeners.get(key)?.forEach(listener => listener());
     changed();
+}
+
+/** Moves the typed document into a question note, preserving any text already in the note. */
+export function moveDraftToNote(from: string, to: string): boolean {
+    const source = draftOf(from);
+    if (!hasDraftWords(source) || docMentions(source).some(mention => mention.kind === 'attachment')) return false;
+
+    const destination = draftOf(to);
+    const note = hasDraftWords(destination)
+        ? { ...source, content: [...(source.content ?? []), ...(destination.content ?? [])] }
+        : source;
+    return transferDraft(from, to, note, false);
+}
+
+/** Returns unsent question content to an available message box. A text-only note can rejoin files kept there. */
+export function restoreQuestionDraft(from: string, to: string): boolean {
+    const doc = draftOf(from);
+    const files = filesOf(from);
+    if (hasDraftWords(draftOf(to)) || (files.length && filesOf(to).length)) return false;
+    if (files.some(file => file.status === 'uploading')) return false;
+    if (!hasDraftWords(doc) && files.length === 0) return false;
+    return transferDraft(from, to, doc, files.length > 0);
+}
+
+function transferDraft(from: string, to: string, doc: ComposerDoc, withFiles: boolean): boolean {
+    const destination = existingState(to);
+    const source = existingState(from);
+    const files = withFiles ? filesOf(from) : destination.files;
+    if (!transitionExisting(to, { ...destination, doc, files })) return false;
+    if (!transitionExisting(from, { ...source, doc: emptyDraft, files: withFiles ? [] : source.files })) {
+        updateExisting(to, destination);
+        return false;
+    }
+
+    drafts.set(from, emptyDraft);
+    drafts.set(to, doc);
+    if (withFiles) {
+        syncFiles(to, files);
+        syncFiles(from, []);
+    }
+    docListeners.get(from)?.forEach(listener => listener());
+    docListeners.get(to)?.forEach(listener => listener());
+    changed();
+    return true;
 }
 
 /** Forgets a draft: an edit session that has ended leaves nothing behind. */
 export function dropDraft(key: string): void {
     const wasDirty = hasDraftWords(draftOf(key));
-    drafts.set(key, emptyComposerDoc());
-    if (persistent(key)) updateExisting(key, { doc: emptyComposerDoc() });
+    drafts.set(key, emptyDraft);
+    if (persistent(key)) updateExisting(key, { doc: emptyDraft });
+    docListeners.get(key)?.forEach(listener => listener());
     if (wasDirty) changed();
 }
 

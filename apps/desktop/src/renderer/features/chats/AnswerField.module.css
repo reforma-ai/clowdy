@@ -30,3 +30,8 @@
     top: calc((var(--leading-xl) - var(--leading-md)) / 2 * -1);
     right: 0;
 }
+
+.field[data-note] .attach {
+    top: auto;
+    bottom: 0;
+}

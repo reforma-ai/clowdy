@@ -26,7 +26,7 @@ export function CancelledAnswerDraft({
     const composerFiles = useDraftFiles(chatId);
     const reply = useReplyQuote(chatId);
     const text = messageOf(draftOf(key));
-    const occupied = !!messageOf(draftOf(chatId)) || composerFiles.length > 0 || !!reply;
+    const occupied = !!messageOf(draftOf(chatId)) || (files.length > 0 && composerFiles.length > 0) || !!reply;
 
     if (!text && files.length === 0) return null;
 
@@ -56,7 +56,12 @@ export function CancelledAnswerDraft({
                     ))}
                 </Attachments>
             )}
-            <Button size="sm" variant="filling" isDisabled={occupied} onPress={() => restore(key)}>
+            <Button
+                size="sm"
+                variant="filling"
+                isDisabled={occupied || files.some(file => file.status === 'uploading')}
+                onPress={() => restore(key)}
+            >
                 {localizedMessages.desktop_answer_draft_use()}
             </Button>
         </div>

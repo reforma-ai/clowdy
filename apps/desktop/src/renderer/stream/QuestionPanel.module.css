@@ -290,6 +290,10 @@
     corner-shape: superellipse(var(--squircle-value));
 }
 
+.noteLink {
+    @ruleset typography-text-xs;
+}
+
 /* Sticks to the bottom of the visible stream while the form scrolls, with top border and balanced padding. */
 .footer {
     position: sticky;

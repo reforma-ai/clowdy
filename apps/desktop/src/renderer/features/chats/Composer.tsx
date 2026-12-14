@@ -25,6 +25,7 @@ import { useOptionalPlaceTransport } from '../../daemon/usePlaceTransport';
 import { ATTACHMENT_DRAG_TYPE } from '../../shared/attachmentDrag';
 import { Unavailable } from '../../shared/Unavailable';
 import { useAgents, useProjectState, useRootStore } from '../../stores';
+import { isQuestionPending } from '../../stream/questionDrafts';
 import { folderById } from '../agents/agentTree';
 import { chatPlace } from '../sidePanel/currentPlace';
 import { AutopilotToggle } from './AutopilotToggle';
@@ -69,9 +70,11 @@ import {
     dropDraft,
     isDoc,
     messageOf,
+    moveDraftToNote,
     newChatDraftKey,
     quotedMessage,
     replyPrefix,
+    restoreQuestionDraft,
     saveDraft,
     syncDraft,
     withQuoteLast,
@@ -293,8 +296,10 @@ export interface ComposerProps {
     controls?: ReactNode;
     /** Called when a valid new message is sent from this composer. */
     onSendMessage?: () => void;
-    /** The box is out of the way while a question of the orchestrator waits: it is answered in the stream. It is only hidden, not taken apart: the words, the files and the queue are all there when the question is answered. */
+    /** The box is out of the way while a question of the orchestrator waits and is answered in the stream. */
     hidden?: boolean;
+    /** The open round that can take the words already written in this box. */
+    questionNote?: { questionId: string; draftKey: string; focus: (questionId: string) => void };
     /** Context is already visible in the persistent summary column. */
     hideContextRing?: boolean;
     /** Hide the model picker and the line below the composer for a side chat. */
@@ -321,6 +326,7 @@ export function Composer({
     controls,
     onSendMessage,
     hidden,
+    questionNote,
     hideContextRing = false,
     simplified = false,
     ref,
@@ -497,6 +503,19 @@ export function Composer({
     const picker = useRef<HTMLInputElement>(null);
     const existingPending = chat && !editMode ? existingState(key).pending : undefined;
     const annotations = useAnnotations(key);
+    const noteDraftKey = questionNote?.draftKey;
+    const noteQuestionId = questionNote?.questionId;
+    const focusNote = questionNote?.focus;
+    useLayoutEffect(() => {
+        if (!noteDraftKey || checking || inFlight || isQuestionPending(noteQuestionId)) return;
+        const state = existingState(key);
+        if (state.pending || state.pendingQueueEdit || replyQuoteOf(key) || annotationsOf(key).length) return;
+        const wasTyping = fieldBox.current?.contains(document.activeElement);
+        if (!moveDraftToNote(key, noteDraftKey)) return;
+        setShown({ key, doc: draftOf(key) });
+        if (wasTyping && noteQuestionId) focusNote?.(noteQuestionId);
+    }, [key, noteDraftKey, noteQuestionId, focusNote, checking, inFlight, setShown]);
+
     const authoritativeKey = !editMode && (chat?.id === key || /^@new-chat:[^:]+:[0-9a-f-]{36}$/i.test(key));
     const refreshComments = (draftKey: string) => refreshAnnotationDraft(transport, project.project.id, draftKey);
     useEffect(() => {
@@ -675,14 +694,9 @@ export function Composer({
         ref,
         () => ({
             acceptQuestionDraft: questionKey => {
-                if (messageOf(draftOf(key)) || filesOf(key).length || replyQuoteOf(key) || annotationsOf(key).length)
+                if (replyQuoteOf(key) || annotationsOf(key).length || !restoreQuestionDraft(questionKey, key))
                     return false;
-                const doc = draftOf(questionKey);
-                if (!setFiles(key, filesOf(questionKey))) return false;
-                saveDraft(key, doc);
-                takeFiles(questionKey);
-                dropDraft(questionKey);
-                setShown({ key, doc });
+                setShown({ key, doc: draftOf(key) });
                 return true;
             },
             // While a question waits, the box under the chat is its answer's: the files go there, not into the message that is hidden.

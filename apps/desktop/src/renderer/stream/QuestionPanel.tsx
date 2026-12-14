@@ -472,10 +472,11 @@ export function QuestionPanel({
     const canSubmit = questions.length > 1 ? Boolean(onAnswerQuestions) : Boolean(onAnswer);
     const note = canSubmit && question.acceptsNote ? contextOwn?.note : undefined;
     const showNote = note !== undefined && (noteOpen || !note.empty);
+    const focusNote = showNote && (noteOpen || contextOwn?.focusNote === true);
 
     useEffect(() => {
-        if (noteOpen) scrollQuestionIntoContainer(flowRef.current, noteField.current, 'center');
-    }, [noteOpen]);
+        if (focusNote) scrollQuestionIntoContainer(flowRef.current, noteField.current, 'center');
+    }, [focusNote]);
 
     useEffect(() => {
         setActiveIndex(current => Math.min(current, Math.max(0, questions.length - 1)));
@@ -743,9 +744,10 @@ export function QuestionPanel({
                 <div ref={noteField} className={styles.roundNote} inert={isPending}>
                     {note.render({
                         selected: true,
+                        variant: 'note',
                         label: m.desktop_conversation_additional_note(),
                         placeholder: m.desktop_conversation_additional_note(),
-                        autoFocus: noteOpen,
+                        autoFocus: focusNote,
                         onFocus: noop,
                         onSubmit: () => void submit(),
                     })}
@@ -799,7 +801,7 @@ export function QuestionPanel({
                         {note && !showNote && (
                             <Button
                                 type="button"
-                                size="xs"
+                                className={styles.noteLink}
                                 variant="inline"
                                 color="primary"
                                 isDisabled={isPending}

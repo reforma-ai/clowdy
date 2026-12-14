@@ -8,6 +8,8 @@ export interface OwnAnswerControls {
     placeholder?: string;
     /** Accessible name when the field belongs to the whole card. */
     label?: string;
+    /** The round's note has room for a few lines and puts its attachment action in the bottom corner. */
+    variant?: 'note';
     /** Focus a field opened by an explicit edit action. */
     autoFocus?: boolean;
     /** The caret went into the field: its row is the one picked. */

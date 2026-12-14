@@ -1,7 +1,7 @@
 import { Button } from '@clowdy/components/Button';
 import { toast } from '@clowdy/components/Toast';
 import * as m from '@clowdy/i18n/messages';
-import { useCallback, useMemo, useRef } from 'react';
+import { useCallback, useMemo, useRef, useState } from 'react';
 
 import { useAgents, useChatStream, useProjectState, useProjectUi, useRootStore } from '../../stores';
 import { openQuestion, type StreamEditing, type StreamMessageActions, type StreamViewHandle } from '../../stream';
@@ -33,7 +33,7 @@ import { useCompact } from './useCompact';
 import { useEditMessage } from './useEditMessage';
 import { useFork } from './useFork';
 import { useHandoff } from './useHandoff';
-import { questionAnswerKey, useOwnQuestions } from './useOwnAnswer';
+import { questionAnswerKey, questionNoteKey, useOwnQuestions } from './useOwnAnswer';
 import { useStreamLinks } from './useStreamLinks';
 
 import type { Chat, StreamItem } from '@clowdy/protocol';
@@ -70,6 +70,7 @@ export function ChatView({
     };
     const { fork, forking } = useFork(chat);
     const composer = useRef<ComposerHandle>(null);
+    const [focusedNoteRound, setFocusedNoteRound] = useState<string>();
     const streamView = useRef<StreamViewHandle>(null);
     const messageTarget = useMessageTarget();
     const panel = useSidePanel();
@@ -204,7 +205,9 @@ export function ChatView({
                 ? questionAnswerKey(chat.id, asked.questionId, asked.questions[0]!.id)
                 : questionAnswerKey(chat.id, asked.questionId);
         const result = await perform(root, { type: 'run.cancelQuestion', runId: run.id, questionId: asked.questionId });
-        if (result.ok) composer.current?.acceptQuestionDraft(answerKey);
+        if (result.ok && !composer.current?.acceptQuestionDraft(questionNoteKey(chat.id, asked.questionId))) {
+            composer.current?.acceptQuestionDraft(answerKey);
+        }
     };
 
     return (
@@ -240,6 +243,7 @@ export function ChatView({
                             own: ownQuestions.own,
                             forQuestion: ownQuestions.forQuestion,
                             note: ownQuestions.note,
+                            focusNote: focusedNoteRound === asked.questionId,
                             uploading: ownQuestions.uploading,
                             cancel: cancelQuestion,
                             cancelBlocked: ownQuestions.uploading || ownQuestions.note.uploading,
@@ -288,6 +292,15 @@ export function ChatView({
                                 onSendMessage={followLatest}
                                 recallMessage={recallMessage}
                                 hidden={asked !== undefined}
+                                questionNote={
+                                    asked?.acceptsNote
+                                        ? {
+                                              questionId: asked.questionId,
+                                              draftKey: questionNoteKey(chat.id, asked.questionId),
+                                              focus: setFocusedNoteRound,
+                                          }
+                                        : undefined
+                                }
                             />
                         ) : (
                             <>

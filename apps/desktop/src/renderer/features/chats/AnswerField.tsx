@@ -1,12 +1,12 @@
 import { Attachments, PreviewableAttachment } from '@clowdy/components/Attachment';
 import { Button } from '@clowdy/components/Button';
-import { type ComposerDoc, RichInput, type RichInputHandle } from '@clowdy/components/RichInput';
+import { RichInput, type RichInputHandle } from '@clowdy/components/RichInput';
 import * as m from '@clowdy/i18n/messages';
 import { Clip } from '@clowdy/icons/14';
-import { type RefObject, useEffect, useRef, useState } from 'react';
+import { type RefObject, useEffect, useRef } from 'react';
 
 import styles from './AnswerField.module.css';
-import { draftOf, saveDraft } from './composerDrafts';
+import { saveDraft, useDraftDoc } from './composerDrafts';
 import { serializeMention } from './composerMentions';
 import { MentionChip } from './MentionChip';
 import { useMentionTriggers } from './useMentionTriggers';
@@ -38,7 +38,8 @@ export function AnswerField({ draftKey, chatId, place, field, attach, paste, con
     const box = useRef<HTMLDivElement>(null);
     const picker = useRef<HTMLInputElement>(null);
     const triggers = useMentionTriggers(box, place, chatId);
-    const [doc, setDoc] = useState(() => draftOf(draftKey));
+    const doc = useDraftDoc(draftKey);
+    const isNote = controls.variant === 'note';
     const held = attach.files.length;
 
     // A file put in the answer (dropped on the chat, say) makes it the answer that is given: the files go with the person's own words only.
@@ -46,14 +47,9 @@ export function AnswerField({ draftKey, chatId, place, field, attach, paste, con
         if (held > 0) controls.onFocus();
     }, [held]);
 
-    const edit = (next: ComposerDoc) => {
-        saveDraft(draftKey, next);
-        setDoc(next);
-    };
-
     return (
         // The caret in the words picks the answer, as it does in the plain field.
-        <div ref={box} className={styles.field} onFocus={controls.onFocus}>
+        <div ref={box} className={styles.field} data-note={isNote || undefined} onFocus={controls.onFocus}>
             {held > 0 && (
                 <Attachments size="sm" className={styles.files}>
                     {attach.files.map(file => (
@@ -79,12 +75,12 @@ export function AnswerField({ draftKey, chatId, place, field, attach, paste, con
             <RichInput
                 ref={field}
                 value={doc}
-                onChange={edit}
+                onChange={next => saveDraft(draftKey, next)}
                 triggers={triggers}
                 renderMention={MentionChip}
                 serializeMention={serializeMention}
                 className={styles.input}
-                minHeight={MIN_HEIGHT}
+                minHeight={isNote ? 3 * MIN_HEIGHT : MIN_HEIGHT}
                 aria-label={controls.label ?? m.desktop_conversation_your_own_answer()}
                 placeholder={controls.placeholder ?? m.desktop_conversation_write_it_here()}
                 autoFocus={controls.autoFocus}

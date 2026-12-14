@@ -20,7 +20,7 @@ import { SWIPE } from '../../stream/swipeReply';
 import { filesStoreOf } from '../files/useFilesStore';
 import { ChatView } from './ChatView';
 import styles from './ConversationView.module.css';
-import { draftOf, editDraftKey, messageOf, saveDraft } from './composerDrafts';
+import { docOfMessage, draftOf, dropDraft, editDraftKey, messageOf, saveDraft } from './composerDrafts';
 import { filesOf, setFiles } from './composerFiles';
 import { dropReplyQuote } from './composerQuotes';
 import { swipeToReply } from './swipeReplyPreference';
@@ -2453,8 +2453,16 @@ describe('a chat whose orchestrator waits for an answer', () => {
         expect(container.textContent).toContain('SQLite');
     });
 
-    it('cancels the question without answering it', async () => {
+    it('returns the unsent note to the message box when the question is cancelled', async () => {
         await start();
+        saveDraft('c-3', docOfMessage('Keep this draft'));
+        const heldFile = {
+            key: 'file-already-in-the-box',
+            name: 'bookings.txt',
+            mediaType: 'text/plain',
+            size: 18,
+        } as const;
+        setFiles('c-3', [{ ...heldFile, status: 'error' }]);
         await draw('c-3');
 
         const command = vi.spyOn(store, 'command');
@@ -2465,6 +2473,12 @@ describe('a chat whose orchestrator waits for an answer', () => {
         await draw('c-3');
         expect(container.textContent).toContain('SQLite');
         expect(messageBox()).toBeNull();
+        expect(container.querySelector(`.${styles.overlay} [contenteditable="true"]`)?.textContent).toBe(
+            'Keep this draft'
+        );
+        expect(filesOf('c-3')).toEqual([{ ...heldFile, status: 'error' }]);
+        dropDraft('c-3');
+        setFiles('c-3', []);
     });
 
     it('shows the attach button only while the own answer is selected', async () => {
@@ -2482,15 +2496,32 @@ describe('a chat whose orchestrator waits for an answer', () => {
         expect(own?.querySelector('button[aria-label="Attach files"]')).toBeNull();
     });
 
-    it('keeps the words of the draft while the question is open', async () => {
+    it('continues a message being written in the note when the agent asks a question', async () => {
         await start();
-        saveDraft('c-3', {
-            ...emptyComposerDoc(),
-            content: [{ type: 'paragraph', content: [{ type: 'text', text: 'Half a thought' }] }],
+        const runs = store.selectedProject!.runs;
+        const waiting = runs.get('r-orch-3')!;
+        runs.set(waiting.id, { ...waiting, status: 'running' });
+        await draw('c-3');
+        const editor = field() as HTMLElement & { editor: Editor };
+        await act(async () => {
+            editor.editor.commands.insertContent('Half a thought');
         });
+        runs.set(waiting.id, waiting);
         await draw('c-3');
 
-        expect(form()).not.toBeNull();
-        expect(messageBox()?.textContent).toContain('Half a thought');
+        expect(form()?.querySelector('[contenteditable][aria-label="Additional note"]')?.textContent).toBe(
+            'Half a thought'
+        );
+        expect(messageBox()?.textContent).not.toContain('Half a thought');
+        const command = vi.spyOn(store, 'command');
+        await act(async () => form()?.querySelector<HTMLElement>('[role="row"]')?.click());
+        await act(async () => send()!.click());
+        expect(command).toHaveBeenCalledWith({
+            type: 'run.answerWithNote',
+            runId: waiting.id,
+            questionId: 'q-store',
+            answer: 'SQLite',
+            note: { text: 'Half a thought' },
+        });
     });
 });

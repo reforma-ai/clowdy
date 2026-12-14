@@ -71,6 +71,7 @@ export function QuestionCard({ question, itemId, onAnswer, onAnswerQuestions }: 
                           ? m.desktop_conversation_question_expired()
                           : m.desktop_conversation_question_withdrawn()}
                 </Text>
+                {state !== 'preparing' && cancelledAnswer?.(question.questionId)}
             </div>
         );
     }
