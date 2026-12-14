@@ -564,7 +564,7 @@ export const mcpServerInputSchema = z
             context.addIssue({
                 code: z.ZodIssueCode.custom,
                 path: ['url'],
-                message: 'URL is required for HTTP and SSE servers',
+                message: 'URL is required for HTTP servers',
             });
             return;
         }
