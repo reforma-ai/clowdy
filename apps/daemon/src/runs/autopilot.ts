@@ -52,6 +52,8 @@ export interface ContinueInput {
 
 export type ContinueDecision = { send: false } | { send: true; keys: string[] };
 
+type CompletedTurn = Pick<Run, 'id' | 'finishedAt'>;
+
 /** The tasks that still have work for the agent: to do or in progress, and not waiting for the person. */
 export function openWork(tasks: readonly LinkedTask[]): LinkedTask[] {
     return tasks.filter(task => (task.category === 'todo' || task.category === 'active') && !task.blocked);
@@ -114,7 +116,7 @@ export class Autopilot {
                 const chatId = run.chatId;
 
                 // After the transaction and the queue's own settle: a message that waited in the queue has the next turn already.
-                deps.store.afterCommit(() => queueMicrotask(() => this.consider(chatId, run.id)));
+                deps.store.afterCommit(() => queueMicrotask(() => this.consider(chatId, run)));
             }
         };
     }
@@ -127,10 +129,13 @@ export class Autopilot {
     recover(): void {
         const rows = this.deps.store.db
             .query(
-                'SELECT id, orchestrator_run_id AS runId FROM chats WHERE autopilot_pending = 1 AND orchestrator_run_id IS NOT NULL'
+                `SELECT chats.id AS chatId, runs.id, runs.finished_at AS finishedAt
+                 FROM chats JOIN runs ON runs.id = chats.orchestrator_run_id
+                 WHERE chats.autopilot_pending = 1 AND runs.status = 'succeeded'`
             )
-            .all() as { id: string; runId: string }[];
-        for (const row of rows) this.consider(row.id, row.runId);
+            .all() as { chatId: string; id: string; finishedAt: number | null }[];
+        for (const { chatId, id, finishedAt } of rows)
+            this.consider(chatId, { id, finishedAt: finishedAt ?? undefined });
     }
 
     /** The person wrote to the chat: the count starts over. */
@@ -140,16 +145,50 @@ export class Autopilot {
             .run(chatId);
     }
 
-    private consider(chatId: string, runId: string): void {
+    private pendingTurn(chatId: string, ended: CompletedTurn): { chat: Chat; run: Run } | undefined {
+        const { db } = this.deps.store;
+        const chat = getChat(db, chatId);
+        const run = getRun(db, ended.id);
+        // The orchestrator keeps its ID across turns, including while an older task lookup finishes.
+        if (
+            chat?.orchestratorRunId !== ended.id ||
+            run?.status !== 'succeeded' ||
+            run.finishedAt !== ended.finishedAt
+        ) {
+            return undefined;
+        }
+        if (!db.query('SELECT 1 FROM chats WHERE id = ? AND autopilot_pending = 1').get(chatId)) return undefined;
+        return { chat, run };
+    }
+
+    private clearPending(chatId: string): void {
+        const { store } = this.deps;
+        store.db.query('UPDATE chats SET autopilot_pending = 0 WHERE id = ?').run(chatId);
+        store.afterCommit(store.activitySettled);
+    }
+
+    private finishWithoutContinuation(chatId: string, ended: CompletedTurn): void {
+        this.deps.store.tx(() => {
+            if (this.pendingTurn(chatId, ended)) this.clearPending(chatId);
+        });
+    }
+
+    private consider(chatId: string, ended: CompletedTurn): void {
         if (this.stopped) return;
         const { store, dataDir } = this.deps;
         let fallback: { text: string; sent: number; state: string } | undefined;
 
         try {
+            const turn = this.pendingTurn(chatId, ended);
+            if (!turn) return;
+            if (turn.chat.mode !== 'autopilot' || turn.chat.parentChatId || turn.chat.archivedAt !== undefined) {
+                this.finishWithoutContinuation(chatId, ended);
+                return;
+            }
+
             const linked = store.read(() => {
-                const chat = getChat(store.db, chatId);
-                const run = getRun(store.db, runId);
-                if (!chat || !run || chat.orchestratorRunId !== runId || !dataDir) return undefined;
+                const { chat } = turn;
+                if (!dataDir) return undefined;
                 const link = backendLinkOf(dataDir, chat.projectId);
                 if (!link) return undefined;
                 const ownerUserId = getChatOwner(store.db, chatId)?.userId;
@@ -160,21 +199,12 @@ export class Autopilot {
             });
 
             if (linked) {
-                void this.considerBackend(chatId, runId, linked);
+                void this.considerBackend(chatId, ended, linked);
                 return;
             }
 
             store.tx(() => {
-                const chat = getChat(store.db, chatId);
-                const run = getRun(store.db, runId);
-
-                if (!chat || !run || chat.orchestratorRunId !== runId) {
-                    return;
-                }
-                const pending = store.db.query('SELECT autopilot_pending FROM chats WHERE id = ?').get(chatId) as {
-                    autopilot_pending: number;
-                } | null;
-                if (!pending?.autopilot_pending) return;
+                const { chat, run } = turn;
 
                 const labels = listLabels(store.db, chat.projectId);
                 const blocked = new Set(labels.filter(isBlockedLabel).map(label => label.id));
@@ -196,14 +226,13 @@ export class Autopilot {
                 });
             });
         } catch (error) {
-            console.error(`[clowdy] continuing chat ${chatId} failed: ${errorMessage(error)}`);
-            if (fallback) this.holdFallback(chatId, runId, fallback);
+            this.continuationFailed(chatId, ended, error, fallback);
         }
     }
 
     private async considerBackend(
         chatId: string,
-        runId: string,
+        ended: CompletedTurn,
         context: { link: BackendTaskLink; ownerUserId?: string; localTaskIds: string[] }
     ): Promise<void> {
         if (this.stopped) return;
@@ -222,6 +251,7 @@ export class Autopilot {
                 const remoteLinked = await client
                     .request<BackendTask[]>('GET', `/chats/${encodeURIComponent(chatId)}/tasks`)
                     .catch(() => [] as BackendTask[]);
+                if (this.stopped) return;
                 for (const item of remoteLinked) linkedIds.add(item.id);
             }
             const statusCategory = new Map(board.statuses.map(s => [s.id, s.category]));
@@ -241,20 +271,34 @@ export class Autopilot {
                 });
 
             store.tx(() => {
-                const chat = getChat(store.db, chatId);
-                const run = getRun(store.db, runId);
-                if (!chat || !run || chat.orchestratorRunId !== runId) return;
-                const pending = store.db.query('SELECT autopilot_pending FROM chats WHERE id = ?').get(chatId) as {
-                    autopilot_pending: number;
-                } | null;
-                if (!pending?.autopilot_pending) return;
-                fallback = this.applyDecision(chat, run, tasks, info => {
+                const turn = this.pendingTurn(chatId, ended);
+                if (!turn) return;
+                fallback = this.applyDecision(turn.chat, turn.run, tasks, info => {
                     fallback = info;
                 });
             });
         } catch (error) {
-            console.error(`[clowdy] continuing chat ${chatId} failed: ${errorMessage(error)}`);
-            if (fallback) this.holdFallback(chatId, runId, fallback);
+            this.continuationFailed(chatId, ended, error, fallback);
+        }
+    }
+
+    private continuationFailed(
+        chatId: string,
+        ended: CompletedTurn,
+        error: unknown,
+        fallback: { text: string; sent: number; state: string } | undefined
+    ): void {
+        if (this.stopped) return;
+        console.error(`[clowdy] continuing chat ${chatId} failed: ${errorMessage(error)}`);
+        if (fallback) {
+            this.holdFallback(chatId, ended, fallback);
+            return;
+        }
+        try {
+            // With no continuation to deliver, let the successful turn publish its completion.
+            this.finishWithoutContinuation(chatId, ended);
+        } catch (settleError) {
+            console.error(`[clowdy] settling completion for chat ${chatId} failed: ${errorMessage(settleError)}`);
         }
     }
 
@@ -266,8 +310,7 @@ export class Autopilot {
     ): { text: string; sent: number; state: string } | undefined {
         const { store } = this.deps;
         const chatId = chat.id;
-        store.db.query('UPDATE chats SET autopilot_pending = 0 WHERE id = ?').run(chatId);
-        store.afterCommit(store.activitySettled);
+        this.clearPending(chatId);
 
         // A change of any linked task since the last nudge is progress: the count starts over.
         const state = tasks.map(task => `${task.key}:${task.category}:${task.blocked}`).join(',');
@@ -316,27 +359,19 @@ export class Autopilot {
         return fallback;
     }
 
-    private holdFallback(chatId: string, runId: string, fallback: { text: string; sent: number; state: string }): void {
+    private holdFallback(
+        chatId: string,
+        ended: CompletedTurn,
+        fallback: { text: string; sent: number; state: string }
+    ): void {
         const { store } = this.deps;
         try {
             const { text, sent, state } = fallback;
             store.tx(() => {
-                const chat = getChat(store.db, chatId);
-                const run = getRun(store.db, runId);
-                const pending = store.db.query('SELECT autopilot_pending FROM chats WHERE id = ?').get(chatId) as {
-                    autopilot_pending: number;
-                } | null;
-                if (
-                    !chat ||
-                    !run ||
-                    chat.orchestratorRunId !== runId ||
-                    run.status !== 'succeeded' ||
-                    chat.archivedAt !== undefined ||
-                    chat.queuePaused ||
-                    queueOf(chat).length ||
-                    !pending?.autopilot_pending
-                )
-                    return;
+                const turn = this.pendingTurn(chatId, ended);
+                if (!turn) return;
+                const { chat, run } = turn;
+                if (chat.archivedAt !== undefined || chat.queuePaused || queueOf(chat).length) return;
                 this.deps.queue.enqueue(chat, run, {
                     text,
                     content: text,

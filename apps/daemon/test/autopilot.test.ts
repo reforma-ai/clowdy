@@ -1,5 +1,6 @@
 import { afterAll, afterEach, describe, expect, test } from 'bun:test';
 
+import { workerStoreFor } from '../src/backend/client';
 import { getChat } from '../src/db/chats';
 import { listItems } from '../src/db/items';
 import { listStatuses } from '../src/db/projects';
@@ -531,7 +532,6 @@ describe('a stopped Autopilot orchestrator', () => {
         const { BackendStore } = await import('../src/backend/store');
         const { startBackend } = await import('../src/backend/server');
         const { BackendMachines } = await import('../src/backend/machines');
-        const { workerStoreFor } = await import('../src/backend/client');
         const { mkdtempSync, rmSync } = await import('node:fs');
         const { tmpdir } = await import('node:os');
         const { join } = await import('node:path');
@@ -575,4 +575,52 @@ describe('a stopped Autopilot orchestrator', () => {
             rmSync(backendDir, { recursive: true, force: true });
         }
     });
+
+    test.each([
+        ['autopilot', 1],
+        ['default', 0],
+    ] as const)(
+        'publishes completion in %s mode when the linked task backend is unavailable',
+        async (mode, taskReads) => {
+            const { h, engine, project, chat, send } = await setup(stopsWith([]));
+            const requests: string[] = [];
+            const backend = Bun.serve({
+                hostname: '127.0.0.1',
+                port: 0,
+                fetch: request => {
+                    requests.push(new URL(request.url).pathname);
+                    return Response.json({ error: 'unavailable' }, { status: 503 });
+                },
+            });
+            try {
+                const worker = workerStoreFor(h.config.dataDir);
+                worker.saveMembership({
+                    backendId: 'test-backend',
+                    machineId: 'test-machine',
+                    url: backend.url.origin,
+                    token: 'test-token',
+                    ca: null,
+                });
+                worker.link(project.id, 'test-backend', 'test-space');
+
+                const made = chat({ mode });
+                const { runId } = send(made.id, 'Go');
+                const completion = await waitFor(() => getChat(h.store.db, made.id)?.completion, 'the chat completion');
+
+                expect({
+                    runId: completion.runId,
+                    status: h.run(runId).status,
+                    turns: engine.turns.length,
+                    taskReads: requests.filter(path => path === '/v1/spaces/test-space/tasks').length,
+                }).toEqual({
+                    runId,
+                    status: 'succeeded',
+                    turns: 1,
+                    taskReads,
+                });
+            } finally {
+                backend.stop(true);
+            }
+        }
+    );
 });
