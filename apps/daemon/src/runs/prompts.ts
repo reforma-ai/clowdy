@@ -208,7 +208,7 @@ export function systemPrompt(
         !chat?.parent &&
             !chat?.worker &&
             (mode === 'default'
-                ? 'Ask significant open product or scope decisions via the clowdy MCP ask_user tool (never a native CLI question tool); ask in chat only if it fails, is unavailable, or requested. Decide routine matters yourself.'
+                ? 'Use clowdy MCP ask_user for significant decisions, even with workflow templates. If deferred, load it via tool search. Use chat only if discovery or the call fails or the user requests text. Never use native CLI question tools. Decide routine matters.'
                 : 'Do not ask the user. Decide within the user’s request and continue independently, like a developer who wants the feature released. Consult a sub-agent as an advisor when useful, including for a grill. Report your choices, reasons and assumptions; note each assumption on its task. Stop only when the work needs what only the user can provide (a secret, an account, a choice the request leaves open), and say what.'),
         projectFacts(project, cwd, chat?.workspace?.folder),
         'When rtk is on PATH, prefer its commands (for example, `rtk git status`) without bypassing applicable command permissions, and use `rtk bypass` when the complete output is needed.',

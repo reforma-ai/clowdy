@@ -212,7 +212,12 @@ export class ToolBridge {
             return Response.json({
                 tools: [...registration.tools.values()]
                     .filter(tool => !tool.cli)
-                    .map(({ name, description, inputSchema }) => ({ name, description, inputSchema })),
+                    .map(({ name, description, inputSchema, mcpMeta }) => ({
+                        name,
+                        description,
+                        inputSchema,
+                        _meta: mcpMeta,
+                    })),
             });
         }
 

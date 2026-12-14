@@ -952,7 +952,7 @@ export type StreamItemBody =
           description?: string;
           options: QuestionOption[];
           recommended?: string;
-          /** Multi-question calls (1–4 questions). Absent on older single-question items, which use `title`/`description`/`options`. */
+          /** Questions asked together in one call. Absent on older single-question items, which use `title`/`description`/`options`. */
           questions?: QuestionEntry[];
           /** What the person answered: the option's label or their own words. The line that tells the agent where the files are is not part of it. */
           answer?: string;

@@ -652,6 +652,9 @@ describe('multiple questions at once', () => {
                                 questions: [
                                     { id: 'q1', prompt: 'First?', options: [{ id: 'a', label: 'Alpha' }] },
                                     { id: 'q2', prompt: 'Second?', options: [{ id: 'b', label: 'Beta' }] },
+                                    { id: 'q3', prompt: 'Third?', options: [{ id: 'c', label: 'Gamma' }] },
+                                    { id: 'q4', prompt: 'Fourth?', options: [{ id: 'd', label: 'Delta' }] },
+                                    { id: 'q5', prompt: 'Fifth?', options: [{ id: 'e', label: 'Epsilon' }] },
                                 ],
                             },
                             turn.options.signal
@@ -662,8 +665,9 @@ describe('multiple questions at once', () => {
             { durable: true }
         );
         const file = await upload(h, project.id, 'spec.txt');
-        const { runId } = h.ok('chat.send', { chatId: chat.id, text: 'Ask two' });
+        const { runId } = h.ok('chat.send', { chatId: chat.id, text: 'Ask all five' });
         const question = await opened(h, runId, 0);
+        expect(question.questions?.map(entry => entry.id)).toEqual(['q1', 'q2', 'q3', 'q4', 'q5']);
 
         expect(
             h.send('run.answer', {
@@ -672,6 +676,9 @@ describe('multiple questions at once', () => {
                 answers: {
                     q1: { answer: 'Alpha' },
                     q2: { answer: 'Custom', attachmentIds: [file.id] },
+                    q3: { answer: 'Gamma' },
+                    q4: { answer: 'Delta' },
+                    q5: { answer: 'Epsilon' },
                 },
             }).ok
         ).toBe(true);
@@ -682,5 +689,8 @@ describe('multiple questions at once', () => {
         expect(engine.turns[1].prompt).toContain(
             `Question: Second?\nAnswer: Custom\n\nAttached files:\n${listing(h, file)}`
         );
+        expect(engine.turns[1].prompt).toContain('Question: Third?\nAnswer: Gamma');
+        expect(engine.turns[1].prompt).toContain('Question: Fourth?\nAnswer: Delta');
+        expect(engine.turns[1].prompt).toContain('Question: Fifth?\nAnswer: Epsilon');
     });
 });

@@ -49,14 +49,14 @@ export function defineTool<Schema extends z.ZodType>(
     description: string,
     schema: Schema,
     run: (input: z.infer<Schema>, signal: AbortSignal, directQuestion?: boolean) => Promise<unknown> | unknown,
-    options: Pick<ToolDefinition, 'cli'> = {}
+    options: Pick<ToolDefinition, 'cli' | 'mcpMeta'> = {}
 ): ToolDefinition {
     return {
         name,
         description,
         inputSchema: z.toJSONSchema(schema, { io: 'input' }) as Record<string, unknown>,
         schema,
-        ...(options.cli && { cli: options.cli }),
+        ...options,
         async execute(input, signal, directQuestion) {
             const parsed = schema.safeParse(input);
 

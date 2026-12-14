@@ -133,7 +133,7 @@ export function useOwnAnswer(chat: Chat, run: Run | undefined, questionId: strin
     return useOwnAnswerSlot(chat, run, questionAnswerKey(chat.id, questionId ?? ''), questionId !== undefined);
 }
 
-/** Manages per-sub-question rich answer fields for a pending question card (1–4 questions). */
+/** Manages rich answer fields for each question in a pending card. */
 export function useOwnQuestions(chat: Chat, run: Run | undefined, asked: QuestionBody | undefined): OwnQuestionsResult {
     const normalized = useMemo(() => (asked ? normalizeQuestions(asked) : []), [asked]);
     const [activeIndex, setActiveIndex] = useState(0);

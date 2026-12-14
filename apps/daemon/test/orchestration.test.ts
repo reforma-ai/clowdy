@@ -462,8 +462,10 @@ describe('the prompts of a run', () => {
         expect(prompt).toContain('/work/cars');
         expect(prompt).toContain('CAR-<number>');
         expect(prompt).not.toContain('repository');
-        expect(prompt).toContain('clowdy MCP ask_user tool');
-        expect(prompt).toContain('never a native CLI question tool');
+        expect(prompt).toContain('clowdy MCP ask_user for significant decisions, even with workflow templates');
+        expect(prompt).toContain('If deferred, load it via tool search');
+        expect(prompt).toContain('Use chat only if discovery or the call fails or the user requests text');
+        expect(prompt).toContain('Never use native CLI question tools');
         // The budget includes the CLI guidance, execution rule and rtk hint every run carries.
         expect(prompt.length).toBeLessThan(1700);
         // Autopilot has no one to ask: it is told to report its assumptions instead.
