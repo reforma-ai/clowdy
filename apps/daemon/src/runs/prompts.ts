@@ -7,7 +7,7 @@ import { CLOWDY_TAG_PREFIX, clowdyTagged } from '../engine/tags';
 import { parseSkillFile, SKILL_FILE } from '../skills/frontmatter';
 import { clip } from './tool-kit';
 
-import type { BackgroundItem, ChatMode, Project, ProjectFolder, Task } from '@clowdy/protocol';
+import type { AutopilotPolicy, BackgroundItem, ChatMode, Project, ProjectFolder, Task } from '@clowdy/protocol';
 
 /**
  * The system skill every run the daemon drives starts from: each one is a chat's orchestrator. It is named in the system prompt and the first message, and
@@ -180,6 +180,67 @@ function projectFacts(project: Project, cwd: string, worktreeOf?: string): strin
     ].join('\n');
 }
 
+function autopilotPolicyLines(policy: AutopilotPolicy | undefined, mode: ChatMode): string[] {
+    if (mode === 'default' || policy?.level === 'off') {
+        return [
+            'Use clowdy MCP ask_user for significant decisions, even with workflow templates. If deferred, load it via tool search. Use chat only if discovery or the call fails or the user requests text. Never use native CLI question tools. Decide routine matters.',
+            'Autopilot is Off: do not run unrequested review loops, push, open pull requests, or merge on your own. A user request to push or merge is a one-time action for that change only, never permission for later turns.',
+        ];
+    }
+
+    const level = policy?.level ?? 'safe';
+    const lines: string[] = [
+        level === 'full'
+            ? 'Autopilot Full mode: decide within the request and continue independently with full tool and delivery authority below. Consult an advisor sub-agent when useful; report choices and assumptions (note assumptions on tasks). Stop only for what only the user can provide, and say what.'
+            : 'Autopilot Safe mode: decide within the request and continue without asking questions. Consult an advisor sub-agent when useful, including for a grill; report choices and assumptions (note assumptions on tasks). Never force-push, rewrite shared history, or merge into protected release branches. Stop only for what only the user can provide, and say what.',
+    ];
+
+    if (policy) {
+        lines.push(
+            policy.review.code
+                ? 'Review policy — Code review enabled: before finishing implementation work, run an independent review (`review` role) and fix valid findings.'
+                : 'Review policy — Code review disabled: verify with tests and direct checks without adding a separate review round unless asked.'
+        );
+        lines.push(
+            policy.review.visual
+                ? 'Review policy — Visual review enabled: inspect affected UI in the live app or browser (`design` or `qa` role, reading `DESIGN.md` and `orchestrate/references/visual-review.md` when available) across states and layouts.'
+                : 'Review policy — Visual review disabled: do not autonomously open the browser or external sites to inspect UI; note any unchecked visual behavior in your report unless the user explicitly asks you to open a URL.'
+        );
+
+        switch (policy.delivery.mode) {
+            case 'keep':
+                lines.push(
+                    'Delivery policy — Keep here: commit verified work normally on the current branch/worktree; do not push, merge into another branch, or open a pull request unless the user explicitly asks.'
+                );
+                break;
+            case 'push':
+                lines.push(
+                    'Delivery policy — Push: commit verified work and push the current branch to its remote; do not open a pull request or merge unless the user explicitly asks.'
+                );
+                break;
+            case 'merge-checkout':
+                lines.push(
+                    'Delivery policy — Merge into target branch: after checks and enabled review pass, merge your worktree branch into the main checkout’s active working branch (never alter uncommitted changes there, and stop if conflicts or dirty files prevent a clean merge); do not open a pull request unless asked.'
+                );
+                break;
+            case 'pr': {
+                const { triage } = policy.delivery;
+                lines.push(
+                    'Delivery policy — Open PR: commit verified work, push the feature branch, and open or update a pull request with a full summary.'
+                );
+                lines.push(
+                    triage.enabled
+                        ? `PR triage enabled (comments: ${triage.comments === 'bots' ? 'bots only' : 'all comments'}, auto-reply: ${triage.autoReply ? 'enabled' : 'disabled'}, merge when ready: ${triage.mergeWhenReady ? 'enabled' : 'disabled'}).`
+                        : `PR triage disabled; merge when ready is ${triage.mergeWhenReady ? 'enabled' : 'disabled — do not merge pull requests on your own'}.`
+                );
+                break;
+            }
+        }
+    }
+
+    return lines;
+}
+
 /**
  * The system prompt: where the system skills are, whether to ask the person, the facts about the project and, for a run of a chat, a paragraph on threads; a thread's
  * run is also told whose thread it is, and a workflow worker's has its own frame in place of all of those (`workerIntro`). `terminalsDir`, when given, is where that project's terminal logs are. Everything else is in the skills. `cwd` is
@@ -191,7 +252,8 @@ export function systemPrompt(
     cwd = mainFolder(project).path,
     chat?: PromptChat,
     terminalsDir?: string,
-    skillsDir?: string
+    skillsDir?: string,
+    policy?: AutopilotPolicy
 ): string {
     return [
         !chat?.worker &&
@@ -205,11 +267,14 @@ export function systemPrompt(
             'Start clear work requests in the same turn, including requests phrased as feedback. Do not end with a promise to act: use tools and carry out the authorized work unless a real decision or blocker prevents progress. Respect requests for discussion or planning only.',
         chat?.parent && threadIntro(chat.parent, skillAvailable(skillsDir, THREAD_SKILL)),
         // A thread is told nothing of asking: it has no tool for it, so it decides within its brief and reports to its parent. A worker is told in `workerIntro`.
-        !chat?.parent &&
-            !chat?.worker &&
-            (mode === 'default'
-                ? 'Use clowdy MCP ask_user for significant decisions, even with workflow templates. If deferred, load it via tool search. Use chat only if discovery or the call fails or the user requests text. Never use native CLI question tools. Decide routine matters.'
-                : 'Do not ask the user. Decide within the user’s request and continue independently, like a developer who wants the feature released. Consult a sub-agent as an advisor when useful, including for a grill. Report your choices, reasons and assumptions; note each assumption on its task. Stop only when the work needs what only the user can provide (a secret, an account, a choice the request leaves open), and say what.'),
+        ...(!chat?.parent && !chat?.worker ? autopilotPolicyLines(policy, mode) : []),
+        ...(chat?.parent && !chat?.worker && policy
+            ? [
+                  policy.review.visual
+                      ? 'Parent visual review is enabled: browser/UI verification is permitted within your brief.'
+                      : 'Parent visual review is disabled: do not autonomously open the browser or external sites unless your brief explicitly requires checking a URL.',
+              ]
+            : []),
         projectFacts(project, cwd, chat?.workspace?.folder),
         'When rtk is on PATH, prefer its commands (for example, `rtk git status`) without bypassing applicable command permissions, and use `rtk bypass` when the complete output is needed.',
         terminalsDir &&

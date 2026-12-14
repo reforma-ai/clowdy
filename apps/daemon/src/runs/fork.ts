@@ -157,6 +157,7 @@ export async function prepareFork(services: ForkDeps, chatId: string, itemId?: s
             projectId: source.projectId,
             title,
             mode: thread ? 'autopilot' : source.mode,
+            ...(!thread && source.autopilotPolicy && { autopilotPolicy: source.autopilotPolicy }),
             ...choiceOf(run),
             orchestratorRunId: runId,
             ...(thread && { parentChatId: source.id, delegationRole: thread.role }),

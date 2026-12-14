@@ -644,7 +644,7 @@ describe('approvals of the agent', () => {
         harnesses.push(h);
 
         const { id: projectId } = h.openRepo();
-        const { chat } = h.ok('chat.create', { projectId });
+        const { chat } = h.ok('chat.create', { projectId, mode: 'default' });
         const { runId } = h.ok('chat.send', { chatId: chat.id, text: 'go' });
 
         await waitFor(() => h.run(runId).status === 'succeeded', 'the run to end');

@@ -14,6 +14,7 @@ import {
     renameChat,
     requireChat,
     setChatArchived,
+    setChatAutopilot,
     setChatMode,
     setChatModel,
     titleFrom,
@@ -39,6 +40,7 @@ type ChatCommand =
     | 'chat.promote'
     | 'chat.rename'
     | 'chat.setMode'
+    | 'chat.setAutopilot'
     | 'chat.setModel'
     | 'chat.compact'
     | 'chat.setArchived'
@@ -230,6 +232,8 @@ export const chatHandlers: Pick<Handlers, ChatCommand> = {
     'chat.rename': ({ store }, command) => ({ chat: renameChat(store, command.chatId, command.title) }),
 
     'chat.setMode': ({ store }, command) => ({ chat: setChatMode(store, command.chatId, command.mode) }),
+
+    'chat.setAutopilot': ({ store }, command) => ({ chat: setChatAutopilot(store, command.chatId, command.policy) }),
 
     'chat.setModel': ({ store, runs }, command) => {
         if (command.engine) {

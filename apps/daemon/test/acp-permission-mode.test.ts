@@ -511,4 +511,21 @@ describe.each(PROTOCOLS)('an agent the person has chosen no preset for, through 
         });
         expect(asked).toEqual([]);
     });
+
+    test('safe permissionOverride selects auto when supported and full when auto is unsupported', async () => {
+        const withAuto = agentOn({ permissions: claude.permissions });
+        const resolvedAuto = await withAuto.registry.resolve('stub', 'safe');
+        expect(resolvedAuto.ok && resolvedAuto.agent.permission).toMatchObject({ preset: 'auto', mode: 'auto' });
+
+        const resolvedFull = await withAuto.registry.resolve('stub', 'full');
+        expect(resolvedFull.ok && resolvedFull.agent.permission).toMatchObject({
+            preset: 'full',
+            mode: 'bypassPermissions',
+            answer: 'allow',
+        });
+
+        const withoutAuto = agentOn({});
+        const fallback = await withoutAuto.registry.resolve('stub', 'safe');
+        expect(fallback.ok && fallback.agent.permission).toMatchObject({ preset: 'full', answer: 'allow' });
+    });
 });

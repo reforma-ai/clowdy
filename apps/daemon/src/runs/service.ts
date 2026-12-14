@@ -1,4 +1,11 @@
-import { ACTIVE_RUN_STATUSES, isTerminalRunStatus, STOPPED_TOOL, STOPPED_TOOL_MESSAGE } from '@clowdy/protocol';
+import {
+    ACTIVE_RUN_STATUSES,
+    defaultAutopilotPolicy,
+    isTerminalRunStatus,
+    resolveAutopilotPolicy,
+    STOPPED_TOOL,
+    STOPPED_TOOL_MESSAGE,
+} from '@clowdy/protocol';
 
 import { type ChatOwner, getChatOwner, getRunOwner, LOCAL_OWNER_ACTOR, memberActor } from '../actor';
 import { toAttachment } from '../attachments/service';
@@ -45,7 +52,9 @@ import { canTransition, NEEDS_REASON } from './transitions';
 
 import type {
     ApprovalDecision,
+    AutopilotPolicy,
     BackgroundItem,
+    Chat,
     ChatMode,
     EngineId,
     Project,
@@ -318,6 +327,31 @@ export class RunService {
         return chat?.parentChatId ? 'autopilot' : (chat?.mode ?? 'autopilot');
     }
 
+    /**
+     * Effective Autopilot policy of `run`: root chats resolve their saved `autopilotPolicy` (`Off / Safe / Full`); threads always run autonomously
+     * (falling back to `safe` when the root chat is `off`) and inherit the root chat's `visual` and safety boundaries.
+     */
+    policyOf(run: Run): AutopilotPolicy {
+        const chatId = run.chatId ?? getRun(this.store.db, run.rootRunId)?.chatId;
+        const chat = chatId ? getChat(this.store.db, chatId) : undefined;
+        if (!chat) return defaultAutopilotPolicy('safe');
+        if (!chat.parentChatId) return resolveAutopilotPolicy(chat.autopilotPolicy, chat.mode);
+
+        let root: Chat = chat;
+        const seen = new Set<string>([root.id]);
+        while (root.parentChatId && !seen.has(root.parentChatId)) {
+            const parent = getChat(this.store.db, root.parentChatId);
+            if (!parent) break;
+            seen.add(parent.id);
+            root = parent;
+        }
+        const rootPolicy = resolveAutopilotPolicy(root.autopilotPolicy, root.mode);
+        if (rootPolicy.level === 'off') {
+            return defaultAutopilotPolicy('safe');
+        }
+        return rootPolicy;
+    }
+
     async approveSite(run: Run, origin: string, signal: AbortSignal): Promise<boolean> {
         if (!run.chatId || signal.aborted) return false;
         const chatId = run.chatId;
@@ -332,7 +366,14 @@ export class RunService {
         try {
             await previous;
             if (signal.aborted) return false;
-            if (readBrowserSiteAccess(this.store.db) === 'allow' || this.modeOf(run) === 'autopilot') return true;
+            const policy = this.policyOf(run);
+            if (
+                readBrowserSiteAccess(this.store.db) === 'allow' ||
+                policy.level === 'full' ||
+                (policy.level === 'safe' && policy.review.visual)
+            ) {
+                return true;
+            }
             if (this.siteGrants.get(chatId)?.has(origin)) return true;
             const url = new URL(origin);
             const host = url.hostname.toLowerCase();

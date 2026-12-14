@@ -18,6 +18,125 @@ export type ArtifactId = string;
 /** How a chat's orchestrator works: decides alone, or asks the user about significant forks. */
 export type ChatMode = 'autopilot' | 'default';
 
+/** Top-level Autopilot state shown on the chat control. */
+export type AutopilotLevel = 'off' | 'safe' | 'full';
+
+/** Where an Autopilot chat delivers verified work when finishing. */
+export type AutopilotDeliveryMode = 'keep' | 'push' | 'merge-checkout' | 'pr';
+
+/** Which pull request review comments trigger triage in `Open PR` delivery mode. */
+export type AutopilotTriageComments = 'bots' | 'all';
+
+export interface AutopilotReviewPolicy {
+    /** Run independent code review (`review` role) before finishing work. */
+    code: boolean;
+    /** Run visual/UI review (`design`/`qa` role) and permit autonomous browser checks. */
+    visual: boolean;
+}
+
+export interface AutopilotTriagePolicy {
+    /** Poll and fix CI failures, merge conflicts, and review comments on linked open PRs. */
+    enabled: boolean;
+    /** Filter which PR comments trigger triage. */
+    comments: AutopilotTriageComments;
+    /** Post replies directly to PR review threads when addressing comments. */
+    autoReply: boolean;
+    /** Merge the PR when checks pass and no actionable blockers remain. */
+    mergeWhenReady: boolean;
+}
+
+export interface AutopilotDeliveryPolicy {
+    mode: AutopilotDeliveryMode;
+    triage: AutopilotTriagePolicy;
+}
+
+export interface AutopilotPolicy {
+    level: AutopilotLevel;
+    /** Preserved active level restored when toggling from `off` back on. */
+    lastActiveLevel?: 'safe' | 'full';
+    review: AutopilotReviewPolicy;
+    delivery: AutopilotDeliveryPolicy;
+}
+
+export function defaultAutopilotPolicy(level: AutopilotLevel = 'safe'): AutopilotPolicy {
+    if (level === 'full') {
+        return {
+            level: 'full',
+            lastActiveLevel: 'full',
+            review: { code: true, visual: true },
+            delivery: {
+                mode: 'pr',
+                triage: { enabled: true, comments: 'all', autoReply: true, mergeWhenReady: true },
+            },
+        };
+    }
+
+    return {
+        level,
+        lastActiveLevel: 'safe',
+        review: { code: level === 'safe', visual: false },
+        delivery: {
+            mode: 'keep',
+            triage: { enabled: false, comments: 'bots', autoReply: false, mergeWhenReady: false },
+        },
+    };
+}
+
+export function chatModeForAutopilotLevel(level: AutopilotLevel): ChatMode {
+    return level === 'off' ? 'default' : 'autopilot';
+}
+
+export function resolveAutopilotPolicy(policy: AutopilotPolicy | undefined, mode: ChatMode): AutopilotPolicy {
+    if (!policy) {
+        return defaultAutopilotPolicy(mode === 'default' ? 'off' : 'safe');
+    }
+
+    // Keep legacy callers setting only `mode` consistent with `level`.
+    if (mode === 'default' && policy.level !== 'off') {
+        return {
+            ...policy,
+            level: 'off',
+            lastActiveLevel: policy.level === 'full' ? 'full' : (policy.lastActiveLevel ?? 'safe'),
+        };
+    }
+
+    if (mode === 'autopilot' && policy.level === 'off') {
+        return {
+            ...policy,
+            level: policy.lastActiveLevel ?? 'safe',
+        };
+    }
+
+    return policy;
+}
+
+export function toggleAutopilotPolicy(policy: AutopilotPolicy): AutopilotPolicy {
+    if (policy.level === 'off') {
+        return {
+            ...policy,
+            level: policy.lastActiveLevel ?? 'safe',
+        };
+    }
+
+    return {
+        ...policy,
+        level: 'off',
+        lastActiveLevel: policy.level,
+    };
+}
+
+export function applyAutopilotPreset(policy: AutopilotPolicy, level: AutopilotLevel): AutopilotPolicy {
+    if (level === 'off') {
+        return {
+            ...policy,
+            level: 'off',
+            lastActiveLevel: policy.level === 'off' ? (policy.lastActiveLevel ?? 'safe') : policy.level,
+        };
+    }
+
+    return defaultAutopilotPolicy(level);
+}
+
 /** Where an implicitly based new worktree starts. */
 export type WorktreeStart = 'checkout' | 'base';
 
@@ -217,6 +336,8 @@ export interface Chat {
     projectId: ProjectId;
     title: string;
     mode: ChatMode;
+    /** Granular Autopilot review, delivery, and safety policy for this chat. */
+    autopilotPolicy?: AutopilotPolicy;
     /**
      * The agent that answers this chat, with the model and reasoning level it runs on, in the agent's own spelling.
      * Chosen with the chat, fixed once the first message started the orchestrator; `model` and `effort` may change at any time and

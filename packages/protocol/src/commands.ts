@@ -62,6 +62,34 @@ const hasQuestionAnswer = ({ answer, answers }: { answer?: string; answers?: unk
 const missingQuestionAnswer = { message: 'Either answer or answers is required' };
 
 const chatMode = z.enum(['autopilot', 'default']);
+export const autopilotLevelSchema = z.enum(['off', 'safe', 'full']);
+export const autopilotDeliveryModeSchema = z.enum(['keep', 'push', 'merge-checkout', 'pr']);
+export const autopilotTriageCommentsSchema = z.enum(['bots', 'all']);
+export const autopilotPolicySchema = z
+    .object({
+        level: autopilotLevelSchema,
+        lastActiveLevel: z.enum(['safe', 'full']).optional(),
+        review: z
+            .object({
+                code: z.boolean(),
+                visual: z.boolean(),
+            })
+            .strict(),
+        delivery: z
+            .object({
+                mode: autopilotDeliveryModeSchema,
+                triage: z
+                    .object({
+                        enabled: z.boolean(),
+                        comments: autopilotTriageCommentsSchema,
+                        autoReply: z.boolean(),
+                        mergeWhenReady: z.boolean(),
+                    })
+                    .strict(),
+            })
+            .strict(),
+    })
+    .strict();
 const engine = z.string().min(1).max(64);
 const model = z.string().min(1).max(200);
 const chatWorkspaceChoice = z.union([
@@ -757,6 +785,7 @@ export const commandSchema = z.discriminatedUnion('type', [
         taskId: z.string().min(1).optional(),
         title: z.string().optional(),
         mode: chatMode.optional(),
+        autopilotPolicy: autopilotPolicySchema.optional(),
         engine: engine.optional(),
         model: model.optional(),
         effort: effort.optional(),
@@ -768,6 +797,7 @@ export const commandSchema = z.discriminatedUnion('type', [
     z.object({ ...base, type: z.literal('chat.promote'), chatId: z.string() }),
     z.object({ ...base, type: z.literal('chat.rename'), chatId: z.string(), title: z.string().min(1) }),
     z.object({ ...base, type: z.literal('chat.setMode'), chatId: z.string(), mode: chatMode }),
+    z.object({ ...base, type: z.literal('chat.setAutopilot'), chatId: z.string(), policy: autopilotPolicySchema }),
     /**
      * Changes what a chat runs on, from its next turn. `model` and `effort` change at any time (`null` clears one, leaving the agent's own
      * choice); `engine` only while the chat has no orchestrator yet, and a new `engine` without a `model` clears both.

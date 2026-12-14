@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'vitest';
 
 import { MAX_ATTACHMENTS_PER_MESSAGE, MAX_BASE_BRANCH_LENGTH, MAX_SETUP_COMMAND_LENGTH, MAX_SETUP_FILES } from './api';
+import { parseBackendWorkspaceBody } from './backendWorkspace';
 import {
     commandSchema,
     delegationProfiles,
@@ -12,7 +13,17 @@ import {
     mergeToolDeny,
     removeDelegationRole,
 } from './commands';
-import { BLOCKED_LABEL, isBlockedLabel, labelKey, MAX_TASK_REFERENCES } from './domain';
+import {
+    applyAutopilotPreset,
+    BLOCKED_LABEL,
+    chatModeForAutopilotLevel,
+    defaultAutopilotPolicy,
+    isBlockedLabel,
+    labelKey,
+    MAX_TASK_REFERENCES,
+    resolveAutopilotPolicy,
+    toggleAutopilotPolicy,
+} from './domain';
 
 const base = { requestId: 'req-00000001' };
 
@@ -834,5 +845,62 @@ describe('MCP commands', () => {
         expect(
             commandSchema.safeParse({ requestId, type: 'mcp.remove', id: 'srv_1', projectId: 'prj_1' }).success
         ).toBe(true);
+    });
+});
+
+describe('autopilot policies', () => {
+    const requestId = 'req-12345678';
+
+    test('validates chat.setAutopilot and chat.create with granular policies', () => {
+        const policy = defaultAutopilotPolicy('safe');
+        expect(commandSchema.safeParse({ requestId, type: 'chat.setAutopilot', chatId: 'c1', policy }).success).toBe(
+            true
+        );
+        expect(
+            parseBackendWorkspaceBody(
+                'workspace-command',
+                JSON.stringify({ requestId, type: 'chat.setAutopilot', chatId: 'c1', policy })
+            )
+        ).not.toBeNull();
+        expect(
+            commandSchema.safeParse({
+                requestId,
+                type: 'chat.create',
+                projectId: 'p1',
+                autopilotPolicy: defaultAutopilotPolicy('full'),
+            }).success
+        ).toBe(true);
+        expect(
+            commandSchema.safeParse({
+                requestId,
+                type: 'chat.setAutopilot',
+                chatId: 'c1',
+                policy: { ...policy, level: 'custom' },
+            }).success
+        ).toBe(false);
+    });
+
+    test('preserves customized options across Off toggle and resolves legacy modes', () => {
+        const customized = {
+            ...defaultAutopilotPolicy('safe'),
+            review: { code: true, visual: true },
+            delivery: {
+                mode: 'merge-checkout' as const,
+                triage: { enabled: false, comments: 'bots' as const, autoReply: false, mergeWhenReady: false },
+            },
+        };
+        const off = toggleAutopilotPolicy(customized);
+        expect(off).toMatchObject({ level: 'off', lastActiveLevel: 'safe', review: customized.review });
+        expect(toggleAutopilotPolicy(off)).toMatchObject({
+            level: 'safe',
+            review: { code: true, visual: true },
+            delivery: { mode: 'merge-checkout' },
+        });
+        expect(applyAutopilotPreset(off, 'full')).toEqual(defaultAutopilotPolicy('full'));
+        expect(chatModeForAutopilotLevel('off')).toBe('default');
+        expect(chatModeForAutopilotLevel('safe')).toBe('autopilot');
+        expect(chatModeForAutopilotLevel('full')).toBe('autopilot');
+        expect(resolveAutopilotPolicy(undefined, 'default').level).toBe('off');
+        expect(resolveAutopilotPolicy(undefined, 'autopilot')).toEqual(defaultAutopilotPolicy('safe'));
     });
 });

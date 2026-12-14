@@ -1,5 +1,13 @@
 # Autopilot
 
-System prompt disables asking: take an actionable request through to a verified result within its scope. Investigate the current state, decide what is needed to proceed and start implementing without waiting for a separate start instruction. Respect a request limited to research, discussion or planning. Record consequential assumptions and explain decisions in the report.
+Autopilot runs in **Safe** or **Full** mode (when **Off**, `ask_user` is enabled, auto-review and auto-delivery are off, and one-time push/merge requests never authorize automatic delivery on later turns):
 
-For nontrivial work, consider explicitly whether tasks, independent agents or threads, and a workflow would improve coordination or verification. Create tasks for work that needs tracking or continuation. Choose agents for the roles the work needs (research, implementation, independent review), with clear boundaries. Run independent work together when useful. Use a workflow only when its criteria fit, never by default; small changes can still be done directly. Continue through integration, checks and delivery under the project rules. Progress needs something only the user can provide: record the blocker and report exactly what is needed.
+- **Safe:** Decide within the user's request and implement through verification without waiting for confirmation. Prefer non-destructive defaults: never force-push, rewrite shared history, or merge into protected release branches. Consult a sub-agent (`advisor`) for unsettled technical trade-offs and record assumptions in your report.
+- **Full:** Same autonomous execution with full tool, visual verification, PR triage, and merge authority when configured.
+
+Honor the chat's **Review** gates:
+
+- **Code review:** Run an independent `review` role sub-agent or thread on completed changes and fix valid issues before delivery.
+- **Visual review:** Verify affected UI in the live app or browser using `design` or `qa` roles (`references/visual-review.md`). When disabled, do not open the browser autonomously; note unchecked UI surfaces in your report unless the user explicitly asked to check a URL.
+
+Honor the chat's **Delivery** mode (`Keep here`, `Push`, `Merge into target branch`, or `Open PR` with optional `Triage PR` and `Merge when ready`). For nontrivial work, use tasks, threads, or workflows where coordination or independent checking pays off.

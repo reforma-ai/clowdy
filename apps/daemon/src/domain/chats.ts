@@ -1,4 +1,4 @@
-import { isTerminalRunStatus, mainFolder } from '@clowdy/protocol';
+import { chatModeForAutopilotLevel, isTerminalRunStatus, mainFolder, resolveAutopilotPolicy } from '@clowdy/protocol';
 
 import {
     type ActorContext,
@@ -32,6 +32,7 @@ import {
 } from './workspaces';
 
 import type {
+    AutopilotPolicy,
     Chat,
     ChatMode,
     ChatWorkspace,
@@ -137,6 +138,7 @@ export interface NewChat extends ChatChoice {
     id?: string;
     title?: string;
     mode?: ChatMode;
+    autopilotPolicy?: AutopilotPolicy;
     /** Makes the chat a thread of that chat (an agent of it started this one), which the caller has checked. */
     parentChatId?: string;
     delegationRole?: Chat['delegationRole'];
@@ -240,6 +242,9 @@ export function createChat(store: Store, input: NewChat, workspaces?: Pick<Confi
 
         const folderId = workspace?.folderId ?? input.folderId;
         const now = Date.now();
+        const mode = input.autopilotPolicy
+            ? chatModeForAutopilotLevel(input.autopilotPolicy.level)
+            : (input.mode ?? 'autopilot');
 
         return saveChat(
             store,
@@ -248,7 +253,8 @@ export function createChat(store: Store, input: NewChat, workspaces?: Pick<Confi
                 projectId: input.projectId,
                 ...(input.sideChat && { sideChat: true }),
                 title: input.title?.trim() || DEFAULT_CHAT_TITLE,
-                mode: input.mode ?? 'autopilot',
+                mode,
+                ...(input.autopilotPolicy && { autopilotPolicy: input.autopilotPolicy }),
                 ...(input.engine && { engine: input.engine }),
                 ...(input.model && { model: input.model }),
                 ...(input.effort && { effort: input.effort }),
@@ -461,7 +467,42 @@ export function setChatMode(store: Store, chatId: string, mode: ChatMode): Chat 
             return chat;
         }
 
-        return saveChat(store, { ...chat, mode, updatedAt: Date.now() });
+        const nextPolicy = chat.autopilotPolicy ? resolveAutopilotPolicy(chat.autopilotPolicy, mode) : undefined;
+
+        return saveChat(store, {
+            ...chat,
+            mode,
+            ...(nextPolicy && { autopilotPolicy: nextPolicy }),
+            updatedAt: Date.now(),
+        });
+    });
+}
+
+/**
+ * Updates the chat's granular Autopilot policy and keeps legacy `mode` synchronized (`off -> default`, `safe|full -> autopilot`).
+ * Like `setChatMode`, the session reads the policy on the next turn.
+ */
+export function setChatAutopilot(store: Store, chatId: string, policy: AutopilotPolicy): Chat {
+    return store.tx(() => {
+        const chat = requireChat(store, chatId);
+        const mode = chatModeForAutopilotLevel(policy.level);
+        const lastActiveLevel =
+            policy.level === 'off'
+                ? (policy.lastActiveLevel ??
+                  (chat.autopilotPolicy?.level === 'full' ? 'full' : (chat.autopilotPolicy?.lastActiveLevel ?? 'safe')))
+                : policy.level;
+        const normalized: AutopilotPolicy = { ...policy, lastActiveLevel };
+
+        if (chat.mode === mode && JSON.stringify(chat.autopilotPolicy) === JSON.stringify(normalized)) {
+            return chat;
+        }
+
+        return saveChat(store, {
+            ...chat,
+            mode,
+            autopilotPolicy: normalized,
+            updatedAt: Date.now(),
+        });
     });
 }
 

@@ -159,6 +159,8 @@ export interface EngineStartOptions {
     roleContext?: RoleContextChoice;
     /** Where an agent's permission request goes when the agent's preset asks (`ResolvedAgent.permission.answer`); without it a request that must be asked is refused. */
     approve?: Approver;
+    /** Optional per-chat Autopilot permission tier (`safe` prefers `auto` and falls back to `full`, `full` selects `full`). */
+    permissionOverride?: 'safe' | 'full';
     /** Aborted when the run is cancelled or the daemon stops. The session must end promptly. */
     signal: AbortSignal;
 }

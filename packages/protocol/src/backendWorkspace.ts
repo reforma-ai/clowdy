@@ -704,6 +704,7 @@ export const BACKEND_WORKSPACE_COMMAND_TYPES = [
     'chat.create',
     'chat.rename',
     'chat.setMode',
+    'chat.setAutopilot',
     'chat.setModel',
     'chat.setArchived',
     'chat.delete',

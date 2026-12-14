@@ -779,6 +779,7 @@ export class RunDriver {
         const { runs, config } = this.deps;
         const project = runs.projectOf(run);
         const mode = runs.modeOf(run);
+        const policy = runs.policyOf(run);
         const cwd = workingFolder(project, ownChat, work.cwd);
         const workspace = promptWorkspace(project, ownChat, cwd);
 
@@ -818,7 +819,8 @@ export class RunDriver {
                     cwd,
                     chat && { ...chat, ...(workspace && { workspace }) },
                     terminalsDir,
-                    config.systemSkillsDir
+                    config.systemSkillsDir,
+                    policy
                 ),
                 !readClowdyWorkflowsEnabled(this.deps.store.db) &&
                     'Clowdy workflows are disabled. Do not start workflows or follow instructions recommending them. Existing workflows may still be inspected or cancelled. Use enabled delegation mechanisms or work directly.',
@@ -885,8 +887,10 @@ export class RunDriver {
 
         const gitDir = await this.worktreeGitDir(run);
         const ownChat = run.chatId ? getChat(store.db, run.chatId) : undefined;
+        const policy = runs.policyOf(run);
         const { sessionId } = await engine.fork({
             ...this.surroundings(run, getRunWork(store.db, runId), ownChat, {}, gitDir),
+            ...(policy.level !== 'off' && { permissionOverride: policy.level }),
             sessionId: run.sessionId,
             ref,
             signal: signal ? AbortSignal.any([signal, this.stopping.signal]) : this.stopping.signal,
@@ -1047,6 +1051,7 @@ export class RunDriver {
         // The message this turn sends is in the stream already; the record leaves it out, as the agent gets it in the prompt.
         const incoming = [prompt];
 
+        const policy = runs.policyOf(run);
         const session = engine.start({
             ...surroundings,
             ...(run.sessionId?.startsWith('clowdy-promoted:') && {
@@ -1075,7 +1080,11 @@ export class RunDriver {
             effort: run.effort,
             fast: run.fast,
             title: sessionTitle(store, run, prompt, () => this.deps.chatTitles.settled(run)),
-            approve: (request, approvalSignal) => runs.askApproval(runId, request, approvalSignal),
+            ...(policy.level !== 'off' && { permissionOverride: policy.level }),
+            approve:
+                policy.level === 'safe'
+                    ? undefined
+                    : (request, approvalSignal) => runs.askApproval(runId, request, approvalSignal),
             signal: ended,
         });
         let closing: Promise<void> | undefined;

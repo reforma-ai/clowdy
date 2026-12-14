@@ -90,9 +90,9 @@ A thread is a chat below yours with its own agent, driven with `clowdy thread` i
 
 ## Loop until done
 
-- Carry requested work through its outcome. For implementation, complete verification, review and the required commit and push; keep research, discussion and planning within the scope requested. Creating a task, starting, investigating, planning, passing one check or completing one stage does not finish the request. After reporting progress or answering a question, continue the remaining authorized work in the same turn whenever you can; do not end just because a partial result is reportable. A new question or related request normally adds to the active work, unless the user cancels or replaces it.
+- Carry requested work through its outcome within the chat's Review and Delivery policy. For implementation, complete verification, any enabled review gate, and the configured commit/delivery step; keep research, discussion and planning within the scope requested. Creating a task, starting, investigating, planning, passing one check or completing one stage does not finish the request. After reporting progress or answering a question, continue the remaining authorized work in the same turn whenever you can; do not end just because a partial result is reportable. A new question or related request normally adds to the active work, unless the user cancels or replaces it.
 - Stop without finishing only when an explicit user decision, failure or external blocker prevents further useful work, the user asks you to stop, or the thread workflow above requires ending the turn while its agents work. Record the exact remaining work and reason; do not label unfinished work blocked merely to stop.
-- A cycle ends only when all its tasks are verified Done, or you reported blocked or failed with the reason and what is needed. Never report partial work as done. Finished includes shipped: pushed, with its pull request open where project rules call for one.
+- A cycle ends only when all its tasks are verified Done, or you reported blocked or failed with the reason and what is needed. Never report partial work as done. Follow the chat's Delivery policy for whether work stops at a local commit, pushes, merges into the target branch, or opens a PR.
 - A task you can neither finish nor cancel because it waits on the user (a decision, a secret, an account) gets the Blocked label and a comment saying exactly what is needed, before you ask the user or end the turn: `clowdy task update <key> --add-labels Blocked`. Remove it with `--remove-labels Blocked` when unblocked. A task waiting only for an agent or a check is not blocked on the user. Clowdy sends a stopped orchestrator back to its open tasks that are not Blocked, so this is how you stop.
 - Every turn ends in one state: threads working (the daemon wakes you when each stops), a question waiting for the user, or the cycle finished and reported.
 - End each progress update for long work with several stages with the full cumulative checklist in [Message recaps](#message-recaps), including when threads start or report. Describe meaningful findings or decisions in the message above it.
@@ -110,7 +110,7 @@ Your call, as in any session: commit in the checkout, create a worktree or branc
 
 Never switch the branch of the checkout or worktree you work in (`git switch`, `git checkout`) unless the user explicitly asks: other chats share it. Only the placeholder branch of your own new worktree changes, by `clowdy worktree name`.
 
-Shipping is part of the job, in every mode: push your commits and open the pull requests the project's rules call for. The defaults, the description and the failures are in [git](references/git.md).
+Follow the chat's Delivery policy (`Keep here`, `Push`, `Merge into target branch`, or `Open PR`) for what happens after local verification; when Delivery is `Off` or `Keep here`, commit verified work locally without pushing, merging, or opening a PR unless explicitly asked. See [git](references/git.md).
 
 ## Clowdy's own repository
 
