@@ -102,7 +102,8 @@ export const SettingsDaemonScope = observer(function SettingsDaemonScope({ child
         entry?.status === 'failed' ||
         entry?.status === 'revoked' ||
         entry?.status === 'unavailable';
-    const failure = openError || (peer?.phase === 'error' ? peer.loadError : '') || (entryFailed ? entry?.error : '');
+    const failure =
+        openError || (peer?.phase === 'unreachable' ? peer.loadError : '') || (entryFailed ? entry?.error : '');
 
     if (failure) {
         return (

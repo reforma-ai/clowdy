@@ -434,18 +434,27 @@ describe('reading', () => {
     it('reads GitHub setup and GitHub App status from the bound remote transport', async () => {
         const localTransport = machine();
         const remoteSetup = vi.fn(async () => ({
-            git: { id: 'git' as const, name: 'Git', installed: true, version: '2.44.0' },
+            git: {
+                id: 'git' as const,
+                name: 'Git',
+                installed: true,
+                version: '2.44.0',
+                installGuide: 'https://git-scm.com/downloads',
+            },
             gh: {
                 id: 'gh' as const,
                 name: 'GitHub CLI',
                 installed: true,
                 version: '2.50.0',
                 canInstall: false,
-                canSignIn: true,
+                installGuide: 'https://github.com/cli/cli#installation',
             },
             signIn: { status: 'signed-in' as const, login: 'remote-gh-user', checkedAt: Date.now() },
         }));
-        const remoteApp = vi.fn(async () => ({ connected: false }) as const);
+        const remoteApp = vi.fn(async () => ({
+            connected: false,
+            installUrl: 'https://github.com/apps/clowdy-app/installations/new',
+        }));
         const remoteTransport = overrideTransport(machine(), {
             getGitHubSetup: remoteSetup,
             getGitHubAppStatus: remoteApp,
