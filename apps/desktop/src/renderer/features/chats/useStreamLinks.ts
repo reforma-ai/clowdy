@@ -1,4 +1,4 @@
-import { useMemo } from 'react';
+import { useCallback, useMemo } from 'react';
 
 import { usePlaceTransport } from '../../daemon/usePlaceTransport';
 import { useProjectState, useProjectUi, useRootStore } from '../../stores';
@@ -8,7 +8,7 @@ import { chatProvider } from './chatProvider';
 import { openMessage } from './messageNavigation';
 import { useSkillLookup } from './useSkillLookup';
 
-import type { Attachment, Chat } from '@clowdy/protocol';
+import type { Attachment, BrowserAnnotation, Chat } from '@clowdy/protocol';
 import type { StreamLinks } from '../../stream/StreamLinks';
 
 /** The links of a conversation: every one is there, since the page that holds them opens chats and reads files itself. */
@@ -25,28 +25,42 @@ export function useStreamLinks(chat?: Chat): ConversationLinks {
     const transport = usePlaceTransport(chat ? { projectId: project.id, chatId: chat.id } : undefined);
     const { agents } = typeof root.agentsFor === 'function' ? root.agentsFor({ transport }) : { agents: root.agents };
     const skillOfName = useSkillLookup();
+    const place = chat ? chatPlace(project.project.folders, chat) : undefined;
+    const folderId = place?.folder.id;
+    const workspaceId = place?.workspace?.id;
+    const cwd = place ? placePath(place) : undefined;
+    const attachmentBlob = useCallback(
+        (attachment: Attachment, signal?: AbortSignal) => transport.getAttachment(project.id, attachment.id, signal),
+        [transport, project.id]
+    );
+    const annotationBlob = useCallback(
+        (annotation: BrowserAnnotation, signal?: AbortSignal) =>
+            transport.getAnnotationImage(project.id, annotation.owner.draftId, annotation.screenshotId, signal),
+        [transport, project.id]
+    );
+    const imagePathBlob = useCallback(
+        async (path: string, signal?: AbortSignal) => {
+            if (!folderId) throw new Error('Image unavailable');
+            const ref = { folderId, workspaceId };
+            const resolved = await transport.resolvePath(project.id, ref, path, signal);
+            if (resolved.kind !== 'file' || resolved.relative === null) throw new Error('Image unavailable');
+            const file = await transport
+                .fileSystem(project.id, ref.folderId, ref.workspaceId)
+                .read(resolved.relative, signal);
+            return file.kind === 'binary' ? file.blob : new Blob([file.text]);
+        },
+        [transport, project.id, folderId, workspaceId]
+    );
 
     return useMemo(
         (): ConversationLinks => ({
-            cwd: chat ? placePath(chatPlace(project.project.folders, chat)) : undefined,
+            cwd,
             taskOfKey: (key: string) => project.taskOfKey(key),
             skillOfName,
             onOpenTask: (taskId: string) => ui.openTask(taskId),
-            annotationBlob: (annotation, signal) =>
-                transport.getAnnotationImage(project.id, annotation.owner.draftId, annotation.screenshotId, signal),
-            attachmentBlob: (attachment: Attachment, signal?: AbortSignal) =>
-                transport.getAttachment(project.id, attachment.id, signal),
-            imagePathBlob: async (path: string, signal?: AbortSignal) => {
-                if (!chat) throw new Error('Image unavailable');
-                const place = chatPlace(project.project.folders, chat);
-                const ref = { folderId: place.folder.id, workspaceId: place.workspace?.id };
-                const resolved = await transport.resolvePath(project.id, ref, path, signal);
-                if (resolved.kind !== 'file' || resolved.relative === null) throw new Error('Image unavailable');
-                const file = await transport
-                    .fileSystem(project.id, ref.folderId, ref.workspaceId)
-                    .read(resolved.relative, signal);
-                return file.kind === 'binary' ? file.blob : new Blob([file.text]);
-            },
+            annotationBlob,
+            attachmentBlob,
+            imagePathBlob,
             hasChat: (chatId: string) => project.chats.has(chatId),
             chatOfId: (chatId: string) => project.chats.get(chatId),
             agentNameOfChat: (chatId: string) => {
@@ -63,6 +77,6 @@ export function useStreamLinks(chat?: Chat): ConversationLinks {
             },
             onOpenRun: (runId: string) => void openRun(root, project, ui, runId),
         }),
-        [project, ui, root, transport, agents, skillOfName, chat]
+        [project, ui, root, agents, skillOfName, cwd, attachmentBlob, annotationBlob, imagePathBlob]
     );
 }

@@ -4,6 +4,7 @@ import { Gallery } from '@clowdy/icons/14';
 import { use, useCallback, useEffect, useMemo, useState } from 'react';
 
 import { usePlaceTransport } from '../daemon/usePlaceTransport';
+import { useRevokeBlobUrl } from './blobUrlRetention';
 import { requestPreview } from './previewRequests';
 import { ImageAttachmentsContext, StreamLinksContext } from './StreamLinks';
 import { firstString } from './toolView';
@@ -26,6 +27,7 @@ function PreviewLoader({
     onChange: (key: string, value?: Preview) => void;
 }) {
     const { attachmentBlob, imagePathBlob } = use(StreamLinksContext);
+    const revokeBlobUrl = useRevokeBlobUrl();
     const transport = usePlaceTransport();
     useEffect(() => {
         let disposed = false;
@@ -86,10 +88,10 @@ function PreviewLoader({
                 decoder.onload = null;
                 decoder.onerror = null;
             }
-            if (url) URL.revokeObjectURL(url);
+            if (url) revokeBlobUrl(url);
             onChange(sourceJson);
         };
-    }, [sourceJson, attachmentBlob, imagePathBlob, transport, onChange]);
+    }, [sourceJson, attachmentBlob, imagePathBlob, transport, onChange, revokeBlobUrl]);
     return null;
 }
 
