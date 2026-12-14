@@ -146,7 +146,7 @@ export function askUserTool({ runs, pauseQuestion, directQuestionDefault }: Tool
                 });
             }
 
-            const { words, files, byQuestion } = await runs.ask(run.id, payload, signal);
+            const { words, files, byQuestion, note } = await runs.ask(run.id, payload, signal);
             const answers: Record<string, string> = {};
             const allFiles = byQuestion ? normalized.flatMap(q => byQuestion[q.id]?.files ?? []) : files;
 
@@ -164,7 +164,15 @@ export function askUserTool({ runs, pauseQuestion, directQuestionDefault }: Tool
                     : normalized.map(q => `${q.prompt}: ${answers[q.prompt]}`).join('\n\n');
 
             // What the person put beside their words is read as a message's files are: after a blank line, or alone when they wrote nothing.
-            return withResultFiles({ answer, answers }, allFiles);
+            return withResultFiles(
+                {
+                    answer: note
+                        ? `${answer}\n\nAdditional comment:\n${messageWithFiles(note.text, note.files)}`
+                        : answer,
+                    answers,
+                },
+                note ? [...allFiles, ...note.files] : allFiles
+            );
         },
         { mcpMeta: { 'anthropic/alwaysLoad': true } }
     );

@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 
 import { usePlaceTransport } from '../../daemon/usePlaceTransport';
 import { useProjectState } from '../../stores';
+import { isQuestionPending } from '../../stream/questionDrafts';
 import { normalizeQuestions, type QuestionBody } from '../../stream/questionModel';
 import { chatPlace } from '../sidePanel/currentPlace';
 import { AnswerField } from './AnswerField';
@@ -27,6 +28,10 @@ export function questionAnswerKey(chatId: string, questionId: string, subQuestio
     return subQuestionId ? `question:${chatId}:${questionId}:${subQuestionId}` : `question:${chatId}:${questionId}`;
 }
 
+/** A trailing separator reserves the note's draft without using a sub-question id. */
+export const questionNoteKey = (chatId: string, questionId: string): string =>
+    `${questionAnswerKey(chatId, questionId)}:`;
+
 export interface OwnAnswerBox extends OwnAnswer {
     uploading: boolean;
     /** Adds files to the answer, as if they were picked with the attach button. */
@@ -38,18 +43,21 @@ export interface OwnAnswerBox extends OwnAnswer {
 export interface OwnQuestionsResult {
     own: OwnAnswerBox;
     forQuestion: (subQuestionId: string) => OwnAnswerBox;
+    note: OwnAnswerBox;
     uploading: boolean;
 }
 
 function useOwnAnswerSlot(
     chat: Chat,
     run: Run | undefined,
+    questionId: string | undefined,
     key: string,
     active: boolean,
     onFocusActive?: () => void
 ): OwnAnswerBox {
     const transport = usePlaceTransport();
     const field = useRef<RichInputHandle>(null);
+    const pasteVersion = useRef(0);
     const attach = useComposerFiles(key, chat.projectId);
     const { folders } = useProjectState().project;
     const place = chatPlace(folders, chat);
@@ -57,17 +65,28 @@ function useOwnAnswerSlot(
     const hasWords = useDraftHasWords(key);
 
     const words = () => messageOf(draftOf(key), run?.engine);
-    const pasteInto = (files: readonly File[]) =>
+    const addFiles = (files: readonly File[]) => {
+        if (!isQuestionPending(questionId)) return attach.add(files);
+    };
+    const pasteInto = (files: readonly File[]) => {
+        if (isQuestionPending(questionId)) return;
+
+        const version = pasteVersion.current;
         void pasteFiles(files, {
             folders,
             place,
             transport,
-            mention: chips => field.current?.insertMentions(chips),
-            attach: attach.add,
+            mention: chips => {
+                if (version === pasteVersion.current) field.current?.insertMentions(chips);
+            },
+            attach: files => {
+                if (version === pasteVersion.current) addFiles(files);
+            },
         });
-    const latest = useRef({ addFiles: attach.add, pasteFiles: pasteInto });
+    };
+    const latest = useRef({ addFiles, pasteFiles: pasteInto });
 
-    latest.current = { addFiles: attach.add, pasteFiles: pasteInto };
+    latest.current = { addFiles, pasteFiles: pasteInto };
 
     useEffect(
         () =>
@@ -86,10 +105,10 @@ function useOwnAnswerSlot(
             <AnswerField
                 draftKey={key}
                 chatId={chat.id}
-                folders={folders}
                 place={place}
                 field={field}
-                attach={attach}
+                attach={{ ...attach, add: addFiles }}
+                paste={pasteInto}
                 controls={{
                     ...controls,
                     onFocus: () => {
@@ -114,12 +133,15 @@ function useOwnAnswerSlot(
 
             return { answer, ...(ids.length > 0 && { attachmentIds: ids }) };
         },
+        invalidatePaste: () => {
+            pasteVersion.current += 1;
+        },
         // The files went with the answer and the daemon has them: they are taken off the box, not deleted.
         clear: () => {
             dropDraft(key);
             takeFiles(key);
         },
-        addFiles: attach.add,
+        addFiles,
         pasteFiles: pasteInto,
     };
 }
@@ -130,13 +152,19 @@ function useOwnAnswerSlot(
  * kept under this hook's key and nothing is registered; files dropped on the chat or pasted on the page while one waits go into the answer (`answerBoxes`).
  */
 export function useOwnAnswer(chat: Chat, run: Run | undefined, questionId: string | undefined): OwnAnswerBox {
-    return useOwnAnswerSlot(chat, run, questionAnswerKey(chat.id, questionId ?? ''), questionId !== undefined);
+    return useOwnAnswerSlot(
+        chat,
+        run,
+        questionId,
+        questionAnswerKey(chat.id, questionId ?? ''),
+        questionId !== undefined
+    );
 }
 
 /** Manages rich answer fields for each question in a pending card. */
 export function useOwnQuestions(chat: Chat, run: Run | undefined, asked: QuestionBody | undefined): OwnQuestionsResult {
     const normalized = useMemo(() => (asked ? normalizeQuestions(asked) : []), [asked]);
-    const [activeIndex, setActiveIndex] = useState(0);
+    const [activeIndex, setActiveIndex] = useState<number | 'note'>(0);
 
     useEffect(() => {
         setActiveIndex(0);
@@ -151,13 +179,15 @@ export function useOwnQuestions(chat: Chat, run: Run | undefined, asked: Questio
             : questionAnswerKey(chat.id, asked.questionId, `slot-${index}`);
     };
 
-    const clampedActive = activeIndex < normalized.length ? activeIndex : 0;
-    const slot0 = useOwnAnswerSlot(chat, run, keyFor(0), asked !== undefined && clampedActive === 0, () =>
+    const clampedActive = activeIndex === 'note' || activeIndex < normalized.length ? activeIndex : 0;
+    const questionId = asked?.questionId;
+    const slot0 = useOwnAnswerSlot(chat, run, questionId, keyFor(0), asked !== undefined && clampedActive === 0, () =>
         setActiveIndex(0)
     );
     const slot1 = useOwnAnswerSlot(
         chat,
         run,
+        questionId,
         keyFor(1),
         asked !== undefined && normalized.length > 1 && clampedActive === 1,
         () => setActiveIndex(1)
@@ -165,6 +195,7 @@ export function useOwnQuestions(chat: Chat, run: Run | undefined, asked: Questio
     const slot2 = useOwnAnswerSlot(
         chat,
         run,
+        questionId,
         keyFor(2),
         asked !== undefined && normalized.length > 2 && clampedActive === 2,
         () => setActiveIndex(2)
@@ -172,11 +203,20 @@ export function useOwnQuestions(chat: Chat, run: Run | undefined, asked: Questio
     const slot3 = useOwnAnswerSlot(
         chat,
         run,
+        questionId,
         keyFor(3),
         asked !== undefined && normalized.length > 3 && clampedActive === 3,
         () => setActiveIndex(3)
     );
     const slots = [slot0, slot1, slot2, slot3].slice(0, Math.max(1, Math.min(normalized.length, MAX_QUESTIONS)));
+    const note = useOwnAnswerSlot(
+        chat,
+        run,
+        questionId,
+        questionNoteKey(chat.id, questionId ?? ''),
+        asked !== undefined && clampedActive === 'note',
+        () => setActiveIndex('note')
+    );
 
     return {
         own: slot0,
@@ -184,6 +224,7 @@ export function useOwnQuestions(chat: Chat, run: Run | undefined, asked: Questio
             const index = normalized.findIndex(q => q.id === subId);
             return slots[index >= 0 ? index : 0] ?? slot0;
         },
+        note,
         uploading: slots.some(slot => slot.uploading),
     };
 }

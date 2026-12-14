@@ -376,6 +376,17 @@ describe('ordinary workspace command admission', () => {
         expect(classifyBackendWorkspaceRoute('POST', '/v1/commands', 'http')?.operation).toBe('workspace-command');
         expect(JSON.parse(parseBackendWorkspaceBody('workspace-command', raw)!)).toEqual(JSON.parse(raw));
     });
+    test('passes the round note and its files to the enrolled workspace daemon', () => {
+        const command = {
+            requestId: 'request-1',
+            type: 'run.answerWithNote',
+            runId: 'run_1',
+            questionId: 'question_1',
+            answer: 'Admins only',
+            note: { text: 'Roll out to staging', attachmentIds: ['att_1'] },
+        };
+        expect(JSON.parse(parseBackendWorkspaceBody('workspace-command', JSON.stringify(command))!)).toEqual(command);
+    });
     test.each([
         { type: 'settings.setWorktreeStart', value: 'new' },
         { type: 'project.add', backend: { backendId: 'b', spaceId: 's' }, name: 'Linked' },

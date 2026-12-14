@@ -45,6 +45,12 @@ function conversationItem({ id, seq, at, body, canFork }: StreamItem): Record<st
             answer: body.answer,
             ...(body.answers && { answers: body.answers }),
             ...(body.attachments?.length && { attachments: body.attachments.map(file => file.name) }),
+            ...(body.note && {
+                note: {
+                    text: body.note.text,
+                    ...(body.note.attachments?.length && { attachments: body.note.attachments.map(file => file.name) }),
+                },
+            }),
             state: body.state,
             ...(body.abandoned && { abandoned: true }),
         };

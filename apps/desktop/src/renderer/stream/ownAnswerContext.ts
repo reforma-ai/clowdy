@@ -9,6 +9,7 @@ export interface QuestionOwnAnswer {
     own: OwnAnswer;
     /** Per-sub-question own answer box for multi-question cards. */
     forQuestion?: (subQuestionId: string) => OwnAnswer;
+    note?: OwnAnswer;
     uploading?: boolean;
     cancel?: () => Promise<void>;
     cancelBlocked?: boolean;

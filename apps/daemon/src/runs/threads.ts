@@ -144,8 +144,12 @@ export function describeItem({ body }: StreamItem): string {
         }
         case 'tool':
             return `tool ${body.name} (${body.state})${body.error ? `: ${clip(oneLine(body.error), 200)}` : ''}`;
-        case 'question':
-            return `question: ${clip(oneLine([body.title, body.description].filter(Boolean).join(' ')), 200)}${body.answer === undefined ? '' : ` (answered: ${[clip(oneLine(body.answer), 100), body.attachments?.length && `[files: ${body.attachments.map(file => file.name).join(', ')}]`].filter(Boolean).join(' ')})`}`;
+        case 'question': {
+            const note = body.note
+                ? ` (additional comment: ${[clip(oneLine(body.note.text), 100), body.note.attachments?.length && `[files: ${body.note.attachments.map(file => file.name).join(', ')}]`].filter(Boolean).join(' ')})`
+                : '';
+            return `question: ${clip(oneLine([body.title, body.description].filter(Boolean).join(' ')), 200)}${body.answer === undefined ? '' : ` (answered: ${[clip(oneLine(body.answer), 100), body.attachments?.length && `[files: ${body.attachments.map(file => file.name).join(', ')}]`].filter(Boolean).join(' ')})`}${note}`;
+        }
         case 'approval':
             return `approval: ${clip(oneLine(body.title), 200)} (${body.state === 'decided' ? `decided: ${body.decision}` : body.state})`;
         default:

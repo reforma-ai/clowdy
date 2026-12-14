@@ -376,6 +376,8 @@
     "desktop_conversation_your_own_answer": "Свой ответ",
     "desktop_conversation_stop": "Остановить",
     "desktop_conversation_steer_the_current_turn": "Уточнить задачу агенту",
+    "desktop_conversation_add_a_note": "Добавить комментарий",
+    "desktop_conversation_additional_note": "Дополнительный комментарий",
     "desktop_conversation_add_to_queue": "Добавить в очередь",
     "desktop_conversation_deny": "Запретить",
     "desktop_conversation_allow_for_session": "Разрешить на время сеанса",

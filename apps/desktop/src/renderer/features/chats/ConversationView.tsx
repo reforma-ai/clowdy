@@ -21,7 +21,7 @@ import styles from './ConversationView.module.css';
 import { isRunActive, liveLine } from './chatRun';
 import { perform } from './commands';
 
-import type { ApprovalDecision, Run, StreamItem } from '@clowdy/protocol';
+import type { ApprovalDecision, QuestionNoteInput, Run, StreamItem } from '@clowdy/protocol';
 import type { ReactNode, Ref } from 'react';
 import type { RunStream } from '../../stores';
 import type { ConversationLinks } from './useStreamLinks';
@@ -162,14 +162,18 @@ export function ConversationView({
     const onAnswer = useMemo(
         () =>
             runId !== undefined && answerable
-                ? async (questionId: string, answer: string, attachmentIds?: string[]) => {
-                      await perform(root, {
-                          type: 'run.answer',
+                ? async (questionId: string, answer: string, attachmentIds?: string[], note?: QuestionNoteInput) => {
+                      const response = {
                           runId,
                           questionId,
                           answer,
                           ...(attachmentIds && { attachmentIds }),
-                      });
+                      };
+                      const result = await perform(
+                          root,
+                          note ? { type: 'run.answerWithNote', ...response, note } : { type: 'run.answer', ...response }
+                      );
+                      return result.ok;
                   }
                 : undefined,
         [root, runId, answerable]
@@ -177,13 +181,17 @@ export function ConversationView({
     const onAnswerQuestions = useMemo(
         () =>
             runId !== undefined && answerable
-                ? async (questionId: string, answers: Record<string, { answer: string; attachmentIds?: string[] }>) => {
-                      await perform(root, {
-                          type: 'run.answer',
-                          runId,
-                          questionId,
-                          answers,
-                      });
+                ? async (
+                      questionId: string,
+                      answers: Record<string, { answer: string; attachmentIds?: string[] }>,
+                      note?: QuestionNoteInput
+                  ) => {
+                      const response = { runId, questionId, answers };
+                      const result = await perform(
+                          root,
+                          note ? { type: 'run.answerWithNote', ...response, note } : { type: 'run.answer', ...response }
+                      );
+                      return result.ok;
                   }
                 : undefined,
         [root, runId, answerable]

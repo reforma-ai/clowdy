@@ -23,7 +23,7 @@ import { UserBubble } from './UserBubble';
 import { ViewedImages } from './ViewedImages';
 import { Worked } from './Worked';
 
-import type { ApprovalDecision, StreamItem } from '@clowdy/protocol';
+import type { ApprovalDecision, QuestionNoteInput, StreamItem } from '@clowdy/protocol';
 import type { ReactNode } from 'react';
 import type { MessageActionsConfig, MessageActionsShow } from './MessageActions';
 import type { StreamEditing, StreamMessageActions } from './StreamView';
@@ -35,11 +35,17 @@ import type { StreamEditing, StreamMessageActions } from './StreamView';
 export interface StreamRowContext {
     messageActions?: StreamMessageActions;
     editing?: StreamEditing;
-    onAnswer?: (questionId: string, answer: string, attachmentIds?: string[]) => void | Promise<void>;
+    onAnswer?: (
+        questionId: string,
+        answer: string,
+        attachmentIds?: string[],
+        note?: QuestionNoteInput
+    ) => boolean | void | Promise<boolean | void>;
     onAnswerQuestions?: (
         questionId: string,
-        answers: Record<string, { answer: string; attachmentIds?: string[] }>
-    ) => void | Promise<void>;
+        answers: Record<string, { answer: string; attachmentIds?: string[] }>,
+        note?: QuestionNoteInput
+    ) => boolean | void | Promise<boolean | void>;
     onDecide?: (approvalId: string, decision: ApprovalDecision) => void | Promise<void>;
     errorAction?: (item: StreamItem) => ReactNode;
     active: boolean;
@@ -153,8 +159,8 @@ export function StreamRow({
                     question={body}
                     itemId={item.id}
                     at={item.at}
-                    onAnswer={onAnswer && ((answer, attachmentIds) => onAnswer(body.questionId, answer, attachmentIds))}
-                    onAnswerQuestions={onAnswerQuestions && (answers => onAnswerQuestions(body.questionId, answers))}
+                    onAnswer={onAnswer && ((...args) => onAnswer(body.questionId, ...args))}
+                    onAnswerQuestions={onAnswerQuestions && ((...args) => onAnswerQuestions(body.questionId, ...args))}
                 />
             );
         case 'approval':

@@ -239,17 +239,26 @@ export function ChatView({
                             questionId: asked.questionId,
                             own: ownQuestions.own,
                             forQuestion: ownQuestions.forQuestion,
+                            note: ownQuestions.note,
                             uploading: ownQuestions.uploading,
                             cancel: cancelQuestion,
-                            cancelBlocked: ownQuestions.uploading,
+                            cancelBlocked: ownQuestions.uploading || ownQuestions.note.uploading,
                         }
                     }
                     cancelledAnswer={questionId => (
-                        <CancelledAnswerDraft
-                            chatId={chat.id}
-                            questionId={questionId}
-                            restore={key => void composer.current?.acceptQuestionDraft(key)}
-                        />
+                        <>
+                            <CancelledAnswerDraft
+                                chatId={chat.id}
+                                questionId={questionId}
+                                restore={key => void composer.current?.acceptQuestionDraft(key)}
+                            />
+                            <CancelledAnswerDraft
+                                chatId={chat.id}
+                                questionId={questionId}
+                                note
+                                restore={key => void composer.current?.acceptQuestionDraft(key)}
+                            />
+                        </>
                     )}
                     banners={
                         <>

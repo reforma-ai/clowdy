@@ -13,7 +13,7 @@ import { ChevronDown } from '@clowdy/icons/8';
 import { Edit } from '@clowdy/icons/12';
 import { CircleCheck, ChevronDown as StepChevronDown, ChevronUp as StepChevronUp } from '@clowdy/icons/14';
 import { SendBold } from '@clowdy/icons/16';
-import { use, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { use, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { Focusable } from 'react-aria-components';
 
 import { isPicture } from '../shared/pictures';
@@ -22,7 +22,14 @@ import { Markdown } from './Markdown';
 import { OwnAnswerContext } from './ownAnswerContext';
 import { personMarkdown } from './personMarkdown';
 import styles from './QuestionPanel.module.css';
-import { dropQuestionDraft, questionDraftOf, saveQuestionDraft } from './questionDrafts';
+import {
+    dropQuestionDraft,
+    isQuestionPending,
+    questionDraftOf,
+    saveQuestionDraft,
+    setQuestionPending,
+    subscribeQuestionPending,
+} from './questionDrafts';
 import {
     askAnswerSelection,
     askFieldPlaceholder,
@@ -39,7 +46,7 @@ import {
 import { StreamLinksContext } from './StreamLinks';
 import { useAttachmentPreviews } from './useAttachmentPreviews';
 
-import type { Attachment } from '@clowdy/protocol';
+import type { Attachment, QuestionNoteInput } from '@clowdy/protocol';
 import type { KeyboardEvent, MouseEvent, PointerEvent } from 'react';
 import type { Selection } from 'react-aria-components';
 import type { OwnAnswer } from './ownAnswer';
@@ -49,9 +56,16 @@ export interface QuestionPanelProps {
     /** Stream item id for prose selection / anchor tracking. */
     itemId?: string;
     /** Called with the chosen option or the person's own words and files (single question). Without it or `onAnswerQuestions` the panel is read-only. */
-    onAnswer?: (answer: string, attachmentIds?: string[]) => void | Promise<void>;
+    onAnswer?: (
+        answer: string,
+        attachmentIds?: string[],
+        note?: QuestionNoteInput
+    ) => boolean | void | Promise<boolean | void>;
     /** Called with per-question answers keyed by sub-question id (multi-question). */
-    onAnswerQuestions?: (answers: Record<string, { answer: string; attachmentIds?: string[] }>) => void | Promise<void>;
+    onAnswerQuestions?: (
+        answers: Record<string, { answer: string; attachmentIds?: string[] }>,
+        note?: QuestionNoteInput
+    ) => boolean | void | Promise<boolean | void>;
     /** The field of the person's own words, when the box under the chat provides a message box for it. Without it the panel has a plain text field. */
     own?: OwnAnswer;
     onCancel?: () => Promise<void>;
@@ -441,7 +455,9 @@ export function QuestionPanel({
         () => draft?.customByQuestion ?? {}
     );
     const [sendRefused, setSendRefused] = useState(false);
-    const [isPending, setIsPending] = useState(false);
+    const isPending = useSyncExternalStore(subscribeQuestionPending, () => isQuestionPending(question.questionId));
+    const [noteOpen, setNoteOpen] = useState(false);
+    const noteField = useRef<HTMLDivElement>(null);
     const [activeIndex, setActiveIndex] = useState(0);
     const [highlightedIndex, setHighlightedIndex] = useState<number | null>(null);
     const answered = useRef(false);
@@ -454,6 +470,12 @@ export function QuestionPanel({
     const selection = useMemo(() => preferredSelection(questions, selectedByQuestion), [questions, selectedByQuestion]);
     const baseline = useMemo(() => preferredSelection(questions, {}), [questions]);
     const canSubmit = questions.length > 1 ? Boolean(onAnswerQuestions) : Boolean(onAnswer);
+    const note = canSubmit && question.acceptsNote ? contextOwn?.note : undefined;
+    const showNote = note !== undefined && (noteOpen || !note.empty);
+
+    useEffect(() => {
+        if (noteOpen) scrollQuestionIntoContainer(flowRef.current, noteField.current, 'center');
+    }, [noteOpen]);
 
     useEffect(() => {
         setActiveIndex(current => Math.min(current, Math.max(0, questions.length - 1)));
@@ -586,12 +608,27 @@ export function QuestionPanel({
     const unanswered = questions.filter(q => !resolvedByQuestion[q.id]);
     const answeredCount = questions.length - unanswered.length;
     const selectedOwnAnswers = questions.filter(q => selection[q.id]?.includes(CUSTOM_ID)).map(ownFor);
-    const anyUploading = Boolean(contextOwn?.uploading) || selectedOwnAnswers.some(own => own.uploading);
-    const failedMessage = selectedOwnAnswers.find(own => own.blocked && !own.uploading)?.blocked;
+    const anyUploading =
+        Boolean(contextOwn?.uploading || note?.uploading) || selectedOwnAnswers.some(own => own.uploading);
+    const failedMessage =
+        (note?.uploading ? undefined : note?.blocked) ??
+        selectedOwnAnswers.find(own => own.blocked && !own.uploading)?.blocked;
+
+    const whilePending = async (action: (fields: OwnAnswer[]) => Promise<void>) => {
+        if (isQuestionPending(question.questionId)) return;
+        const fields = questions.map(ownFor);
+        if (note) fields.push(note);
+        setQuestionPending(question.questionId, true);
+        for (const field of fields) field.invalidatePaste?.();
+        try {
+            await action(fields);
+        } finally {
+            setQuestionPending(question.questionId, false);
+        }
+    };
 
     const submit = async () => {
-        if (!canSubmit || isPending || anyUploading) return;
-        if (failedMessage) return;
+        if (!canSubmit || isQuestionPending(question.questionId) || anyUploading || failedMessage) return;
 
         // Rich drafts only redraw the panel when their empty state changes. Read the current text at submission.
         const answers = readAnswers();
@@ -610,24 +647,32 @@ export function QuestionPanel({
             return;
         }
 
-        setIsPending(true);
-        try {
+        await whilePending(async fields => {
+            const taken = note?.take();
+            const comment = taken && {
+                text: taken.answer,
+                ...(taken.attachmentIds?.length && { attachmentIds: taken.attachmentIds }),
+            };
+            let accepted: boolean | void;
             if (questions.length === 1 && onAnswer) {
                 const only = answers[questions[0]!.id]!;
-                await (only.attachmentIds ? onAnswer(only.answer, only.attachmentIds) : onAnswer(only.answer));
+                accepted = await (comment
+                    ? onAnswer(only.answer, only.attachmentIds, comment)
+                    : only.attachmentIds
+                      ? onAnswer(only.answer, only.attachmentIds)
+                      : onAnswer(only.answer));
             } else if (onAnswerQuestions) {
                 const payload: Record<string, { answer: string; attachmentIds?: string[] }> = {};
                 for (const q of questions) {
                     payload[q.id] = answers[q.id]!;
                 }
-                await onAnswerQuestions(payload);
-            }
+                accepted = await (comment ? onAnswerQuestions(payload, comment) : onAnswerQuestions(payload));
+            } else return;
+            if (accepted === false) return;
             answered.current = true;
             dropQuestionDraft(question.questionId);
-            for (const q of questions) ownFor(q).clear();
-        } finally {
-            setIsPending(false);
-        }
+            for (const field of fields) field.clear();
+        });
     };
 
     return (
@@ -661,6 +706,7 @@ export function QuestionPanel({
                                 questionRefs.current[index] = element;
                             }}
                             className={styles.question}
+                            inert={isPending}
                             data-invalid={isOpen ? '' : undefined}
                             data-highlighted={highlightedIndex === index ? '' : undefined}
                             onFocusCapture={() => {
@@ -693,6 +739,19 @@ export function QuestionPanel({
                 }}
             </For>
 
+            {showNote && note && (
+                <div ref={noteField} className={styles.roundNote} inert={isPending}>
+                    {note.render({
+                        selected: true,
+                        label: m.desktop_conversation_additional_note(),
+                        placeholder: m.desktop_conversation_additional_note(),
+                        autoFocus: noteOpen,
+                        onFocus: noop,
+                        onSubmit: () => void submit(),
+                    })}
+                </div>
+            )}
+
             <Show when={failedMessage}>
                 {message => (
                     <Text variant="sm" color="danger" role="alert">
@@ -702,39 +761,53 @@ export function QuestionPanel({
             </Show>
 
             <div className={styles.footer}>
-                <Show when={questions.length > 1}>
+                <Show when={questions.length > 1 || (note && !showNote)}>
                     <div className={styles.footerNav}>
-                        <div className={styles.navButtons}>
+                        <Show when={questions.length > 1}>
+                            <div className={styles.navButtons}>
+                                <Button
+                                    type="button"
+                                    size="sm"
+                                    variant="filling"
+                                    iconOnly
+                                    aria-label={m.desktop_conversation_previous_question()}
+                                    tooltip={m.desktop_conversation_previous_question()}
+                                    isDisabled={activeIndex <= 0}
+                                    preventFocusOnPress
+                                    onPress={() => jumpToQuestion(activeIndex - 1)}
+                                >
+                                    <StepChevronUp />
+                                </Button>
+                                <Button
+                                    type="button"
+                                    size="sm"
+                                    variant="filling"
+                                    iconOnly
+                                    aria-label={m.desktop_conversation_next_question()}
+                                    tooltip={m.desktop_conversation_next_question()}
+                                    isDisabled={activeIndex >= questions.length - 1}
+                                    preventFocusOnPress
+                                    onPress={() => jumpToQuestion(activeIndex + 1)}
+                                >
+                                    <StepChevronDown />
+                                </Button>
+                            </div>
+                            <Text variant="xs" color="secondary" className={styles.progressCount} aria-live="polite">
+                                {`${answeredCount} of ${questions.length} answered`}
+                            </Text>
+                        </Show>
+                        {note && !showNote && (
                             <Button
                                 type="button"
-                                size="sm"
-                                variant="filling"
-                                iconOnly
-                                aria-label={m.desktop_conversation_previous_question()}
-                                tooltip={m.desktop_conversation_previous_question()}
-                                isDisabled={activeIndex <= 0}
-                                preventFocusOnPress
-                                onPress={() => jumpToQuestion(activeIndex - 1)}
+                                size="xs"
+                                variant="inline"
+                                color="primary"
+                                isDisabled={isPending}
+                                onPress={() => setNoteOpen(true)}
                             >
-                                <StepChevronUp />
+                                {m.desktop_conversation_add_a_note()}
                             </Button>
-                            <Button
-                                type="button"
-                                size="sm"
-                                variant="filling"
-                                iconOnly
-                                aria-label={m.desktop_conversation_next_question()}
-                                tooltip={m.desktop_conversation_next_question()}
-                                isDisabled={activeIndex >= questions.length - 1}
-                                preventFocusOnPress
-                                onPress={() => jumpToQuestion(activeIndex + 1)}
-                            >
-                                <StepChevronDown />
-                            </Button>
-                        </div>
-                        <Text variant="xs" color="secondary" className={styles.progressCount} aria-live="polite">
-                            {`${answeredCount} of ${questions.length} answered`}
-                        </Text>
+                        )}
                     </div>
                 </Show>
                 <div className={styles.footerActions}>
@@ -744,9 +817,7 @@ export function QuestionPanel({
                         isDisabled={!onCancel || isPending || cancelBlocked}
                         tooltip={cancelBlocked ? m.desktop_conversation_wait_until_the_files_are_uploaded() : undefined}
                         onPress={() => {
-                            if (!onCancel) return;
-                            setIsPending(true);
-                            void onCancel().finally(() => setIsPending(false));
+                            if (onCancel) void whilePending(onCancel);
                         }}
                     >
                         {m.common_cancel()}
@@ -777,6 +848,7 @@ export function QuestionPanel({
 /** Answered question cards kept inline in the stream: chosen rows stay visible while unpicked rows collapse behind a toggle. */
 export function AnsweredQuestion({ question, itemId }: { question: QuestionBody; itemId?: string }) {
     const questions = useMemo(() => normalizeQuestions(question), [question]);
+    const { taskOfKey, skillOfName } = use(StreamLinksContext);
 
     return (
         <div className={styles.flow} data-slot="question-answered">
@@ -812,6 +884,17 @@ export function AnsweredQuestion({ question, itemId }: { question: QuestionBody;
                     );
                 }}
             </For>
+            {question.note && (
+                <div className={styles.roundNote}>
+                    <Text variant="sm" color="secondary">
+                        {m.desktop_conversation_additional_note()}
+                    </Text>
+                    {question.note.text && (
+                        <Markdown text={personMarkdown(question.note.text, { taskOfKey, skillOfName })} fromPerson />
+                    )}
+                    <AnsweredFiles attachments={question.note.attachments ?? []} />
+                </div>
+            )}
         </div>
     );
 }

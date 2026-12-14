@@ -120,12 +120,9 @@ export interface StreamViewProps {
     waitingNotice?: string;
     waitingUntil?: number;
     /** The person answered a `question` item, with the files that go with the answer when it has any. */
-    onAnswer?: (questionId: string, answer: string, attachmentIds?: string[]) => void | Promise<void>;
+    onAnswer?: StreamRowContext['onAnswer'];
     /** The person answered a multi-question `question` item, keyed by sub-question id. */
-    onAnswerQuestions?: (
-        questionId: string,
-        answers: Record<string, { answer: string; attachmentIds?: string[] }>
-    ) => void | Promise<void>;
+    onAnswerQuestions?: StreamRowContext['onAnswerQuestions'];
     /** The person decided an `approval` item that is `open`. A card is read-only without it, and so is one that is not open. */
     onDecide?: (approvalId: string, decision: ApprovalDecision) => void | Promise<void>;
     /** Shown while there are no items. */
@@ -396,9 +393,10 @@ export const StreamView = observer(function StreamView({
     }, [items, revealMessage, onMessageRevealed]);
     const imageAttachments = useMemo(
         () =>
-            items.flatMap(item =>
-                item.body.kind === 'user' || item.body.kind === 'question' ? (item.body.attachments ?? []) : []
-            ),
+            items.flatMap(({ body }) => {
+                if (body.kind === 'question') return [...(body.attachments ?? []), ...(body.note?.attachments ?? [])];
+                return body.kind === 'user' ? (body.attachments ?? []) : [];
+            }),
         [items]
     );
     const lastWithActions = messageActions ? blocks.findLast(hasMessageActions)?.item.id : undefined;

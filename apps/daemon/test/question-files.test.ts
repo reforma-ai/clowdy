@@ -399,12 +399,16 @@ describe('an answer that carries files (the question outlived the agent session)
     test('words alone read as they did, with no list', async () => {
         const { h, engine, runId, question } = await durable();
 
-        expect(answer(h, runId, question, 'A').ok).toBe(true);
+        expect(
+            h.send('run.answerWithNote', { runId, questionId: question.questionId, answer: 'A', note: { text: ' ' } })
+                .ok
+        ).toBe(true);
         await waitFor(() => h.run(runId).status === 'succeeded', 'the continued turn');
 
         expect(engine.turns[1].prompt).toContain("The user's answer: A\n\nUse this answer in the current work.");
         expect(engine.turns[1].prompt).not.toContain('Attached files:');
         expect(questionsOf(h, runId)[0]).not.toHaveProperty('attachments');
+        expect(questionsOf(h, runId)[0]).not.toHaveProperty('note');
     });
 
     test('an already sent file is refused and the question stays open', async () => {
@@ -470,9 +474,17 @@ describe('the files of an answer go with the chat', () => {
     test('a fork of the chat has copies of them, so deleting the source takes none of the fork', async () => {
         const { h, project, chat } = await setup(asking(1, []), { canFork: true });
         const file = await upload(h, project.id, 'notes.txt');
+        const report = await upload(h, project.id, 'report.txt');
         const { runId } = h.ok('chat.send', { chatId: chat.id, text: 'Pick one' });
 
-        answer(h, runId, await opened(h, runId, 0), 'Admins only', [file.id]);
+        const question = await opened(h, runId, 0);
+        h.ok('run.answerWithNote', {
+            runId,
+            questionId: question.questionId,
+            answer: 'Admins only',
+            attachmentIds: [file.id],
+            note: { text: 'Rollout details', attachmentIds: [report.id] },
+        });
         await waitFor(() => h.run(runId).status === 'succeeded', 'the turn to end');
 
         const source = (await (await h.fetch(`/v1/chats/${chat.id}/items`)).json()) as StreamItem[];
@@ -480,6 +492,7 @@ describe('the files of an answer go with the chat', () => {
         const { chat: made } = (await h.okAsync('chat.fork', { chatId: chat.id, itemId: reply.id })) as { chat: Chat };
         const inherited = questionsOf(h, made.orchestratorRunId as string)[0];
         const [copy] = inherited.attachments!;
+        const [reportCopy] = inherited.note!.attachments!;
 
         expect(inherited.answer).toBe('Admins only');
         expect(copy).toMatchObject({ name: 'notes.txt', mediaType: 'text/plain', size: file.size });
@@ -490,20 +503,34 @@ describe('the files of an answer go with the chat', () => {
             project_id: project.id,
         });
         expect(rowOf(h, file.id)).toMatchObject({ chat_id: chat.id });
+        expect(inherited.note?.text).toBe('Rollout details');
+        expect(reportCopy).toMatchObject({ name: 'report.txt', mediaType: 'text/plain', size: report.size });
+        expect(reportCopy.id).not.toBe(report.id);
+        expect(rowOf(h, reportCopy.id)).toMatchObject({ chat_id: made.id, run_id: made.orchestratorRunId });
 
         h.ok('chat.delete', { chatId: chat.id });
 
         expect(existsSync(folderOf(h, file))).toBe(false);
         expect(existsSync(pathOf(h, copy))).toBe(true);
         expect(rowOf(h, copy.id)).not.toBeNull();
+        expect(existsSync(folderOf(h, report))).toBe(false);
+        expect(existsSync(pathOf(h, reportCopy))).toBe(true);
     });
 
     test('editing a message from before the question drops its files with the rest of the stream', async () => {
         const { h, project, chat } = await setup(asking(1, []), { canFork: true });
         const file = await upload(h, project.id, 'notes.txt');
+        const report = await upload(h, project.id, 'report.txt');
         const { runId } = h.ok('chat.send', { chatId: chat.id, text: 'Pick one' });
 
-        answer(h, runId, await opened(h, runId, 0), 'Admins only', [file.id]);
+        const question = await opened(h, runId, 0);
+        h.ok('run.answerWithNote', {
+            runId,
+            questionId: question.questionId,
+            answer: 'Admins only',
+            attachmentIds: [file.id],
+            note: { text: '', attachmentIds: [report.id] },
+        });
         await waitFor(() => h.run(runId).status === 'succeeded', 'the turn to end');
 
         const source = (await (await h.fetch(`/v1/chats/${chat.id}/items`)).json()) as StreamItem[];
@@ -512,6 +539,8 @@ describe('the files of an answer go with the chat', () => {
         expect(result.ok).toBe(true);
         expect(rowOf(h, file.id)).toBeNull();
         expect(existsSync(folderOf(h, file))).toBe(false);
+        expect(rowOf(h, report.id)).toBeNull();
+        expect(existsSync(folderOf(h, report))).toBe(false);
     });
 });
 
@@ -538,6 +567,9 @@ describe('what is told again of an answer with files', () => {
             'You asked the user: Which? They answered: [files: notes.txt]'
         );
         expect(record({ answer: 'Admins only' })).toBe('You asked the user: Which? They answered: Admins only');
+        expect(record({ answer: 'Admins only', note: { text: 'Rollout details', attachments: [notes] } })).toBe(
+            'You asked the user: Which? They answered: Admins only\nAdditional comment: Rollout details [files: notes.txt]'
+        );
     });
 
     test("a thread's log line names them as well", () => {
@@ -548,6 +580,9 @@ describe('what is told again of an answer with files', () => {
             'question: Which? (answered: [files: notes.txt])'
         );
         expect(describeItem(asked({ answer: 'Admins only' }))).toBe('question: Which? (answered: Admins only)');
+        expect(
+            describeItem(asked({ answer: 'Admins only', note: { text: 'Rollout details', attachments: [notes] } }))
+        ).toBe('question: Which? (answered: Admins only) (additional comment: Rollout details [files: notes.txt])');
     });
 });
 
@@ -581,10 +616,12 @@ describe('multiple questions at once', () => {
             yield { type: 'done', result: 'done' };
         });
         const file = await upload(h, project.id, 'creds.txt');
+        const report = await upload(h, project.id, 'report.txt');
         const { runId } = h.ok('chat.send', { chatId: chat.id, text: 'Configure auth' });
         const question = await opened(h, runId, 0);
 
         expect(question.questions).toHaveLength(2);
+        expect(question.acceptsNote).toBe(true);
         expect(errorOf(h.send('run.answer', { runId, questionId: question.questionId, answer: 'OAuth' }))).toBe(
             'invalid'
         );
@@ -610,13 +647,25 @@ describe('multiple questions at once', () => {
             )
         ).toBe('invalid');
 
-        const ok = h.send('run.answer', {
+        const command = {
             runId,
             questionId: question.questionId,
             answers: {
                 auth: { answer: 'OAuth, SMTP' },
                 notes: { answer: 'Use these keys', attachmentIds: [file.id] },
             },
+        };
+        expect(
+            errorOf(h.send('run.answerWithNote', { ...command, note: { text: '', attachmentIds: [file.id] } }))
+        ).toBe('invalid');
+        expect(
+            errorOf(h.send('run.answerWithNote', { ...command, note: { text: '', attachmentIds: ['att_unknown'] } }))
+        ).toBe('not_found');
+        expect(rowOf(h, file.id)?.chat_id).toBeNull();
+        expect(questionsOf(h, runId)[0].answer).toBeUndefined();
+        const ok = h.send('run.answerWithNote', {
+            ...command,
+            note: { text: '  Use staging first  ', attachmentIds: [report.id] },
         });
 
         expect(ok.ok).toBe(true);
@@ -624,7 +673,7 @@ describe('multiple questions at once', () => {
 
         expect(answers).toEqual([
             {
-                answer: `Which auth methods?: OAuth, SMTP\n\nAny extra context?: Use these keys\n\nAttached files:\n${listing(h, file)}`,
+                answer: `Which auth methods?: OAuth, SMTP\n\nAny extra context?: Use these keys\n\nAttached files:\n${listing(h, file)}\n\nAdditional comment:\nUse staging first\n\nAttached files:\n${listing(h, report)}`,
                 answers: {
                     'Which auth methods?': 'OAuth, SMTP',
                     'Any extra context?': `Use these keys\n\nAttached files:\n${listing(h, file)}`,
@@ -633,11 +682,19 @@ describe('multiple questions at once', () => {
         ]);
         expect(resultFiles(answers[0])).toEqual([
             { id: file.id, path: pathOf(h, file), mediaType: file.mediaType, size: file.size },
+            { id: report.id, path: pathOf(h, report), mediaType: report.mediaType, size: report.size },
         ]);
         expect(questionsOf(h, runId)[0].answers).toEqual({
             auth: { answer: 'OAuth, SMTP' },
             notes: { answer: 'Use these keys', attachments: [file] },
         });
+        const [stored] = questionsOf(h, runId);
+        expect(stored.attachments).toEqual([file]);
+        expect(stored.note).toEqual({ text: 'Use staging first', attachments: [report] });
+        expect((await itemsOverHttp(h, runId)).find(item => item.body.kind === 'question')?.body).toMatchObject({
+            note: { text: 'Use staging first', attachments: [report] },
+        });
+        expect(rowOf(h, report.id)).toMatchObject({ chat_id: chat.id, run_id: runId });
     });
 
     test('durable multi-question forwards every question, answer and attachment to the next turn', async () => {
@@ -665,12 +722,14 @@ describe('multiple questions at once', () => {
             { durable: true }
         );
         const file = await upload(h, project.id, 'spec.txt');
+        const report = await upload(h, project.id, 'report.txt');
         const { runId } = h.ok('chat.send', { chatId: chat.id, text: 'Ask all five' });
         const question = await opened(h, runId, 0);
         expect(question.questions?.map(entry => entry.id)).toEqual(['q1', 'q2', 'q3', 'q4', 'q5']);
+        expect(question.acceptsNote).toBe(true);
 
         expect(
-            h.send('run.answer', {
+            h.send('run.answerWithNote', {
                 runId,
                 questionId: question.questionId,
                 answers: {
@@ -680,6 +739,7 @@ describe('multiple questions at once', () => {
                     q4: { answer: 'Delta' },
                     q5: { answer: 'Epsilon' },
                 },
+                note: { text: '', attachmentIds: [report.id] },
             }).ok
         ).toBe(true);
         await waitFor(() => h.run(runId).status === 'succeeded', 'the continued turn');
@@ -691,6 +751,9 @@ describe('multiple questions at once', () => {
         );
         expect(engine.turns[1].prompt).toContain('Question: Third?\nAnswer: Gamma');
         expect(engine.turns[1].prompt).toContain('Question: Fourth?\nAnswer: Delta');
-        expect(engine.turns[1].prompt).toContain('Question: Fifth?\nAnswer: Epsilon');
+        expect(engine.turns[1].prompt).toContain(
+            `Question: Fifth?\nAnswer: Epsilon\n\nAdditional comment:\nAttached files:\n${listing(h, report)}`
+        );
+        expect(questionsOf(h, runId)[0].note).toEqual({ text: '', attachments: [report] });
     });
 });

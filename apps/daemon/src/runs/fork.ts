@@ -187,11 +187,13 @@ export async function prepareFork(services: ForkDeps, chatId: string, itemId?: s
             if (item.body.kind !== 'question') return [];
             const fromAnswers = Object.values(item.body.answers ?? {}).flatMap(entry => entry.attachments ?? []);
             const seen = new Set<string>();
-            return [...(item.body.attachments ?? []), ...fromAnswers].filter(file => {
-                if (seen.has(file.id)) return false;
-                seen.add(file.id);
-                return true;
-            });
+            return [...(item.body.attachments ?? []), ...fromAnswers, ...(item.body.note?.attachments ?? [])].filter(
+                file => {
+                    if (seen.has(file.id)) return false;
+                    seen.add(file.id);
+                    return true;
+                }
+            );
         });
         const files = attachments.copyInto(
             [
@@ -246,13 +248,16 @@ function inherited(body: StreamItemBody, copies: ReadonlyMap<string, Attachment>
                   ])
               )
             : undefined;
-        if (body.attachments?.length || mappedAnswers) {
+        if (body.attachments?.length || mappedAnswers || body.note?.attachments?.length) {
             return {
                 ...body,
                 ...(body.attachments?.length && {
                     attachments: body.attachments.map(file => copies.get(file.id) ?? file),
                 }),
                 ...(mappedAnswers && { answers: mappedAnswers }),
+                ...(body.note?.attachments?.length && {
+                    note: { ...body.note, attachments: body.note.attachments.map(file => copies.get(file.id) ?? file) },
+                }),
             };
         }
     }

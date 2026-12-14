@@ -86,10 +86,19 @@ describe('QuestionCard', () => {
     });
 
     it('keeps the question card inline with the picked option visible and toggles not accepted options', async () => {
-        await draw({ answer: 'Admins only' });
+        await draw({
+            answer: 'Admins only',
+            note: {
+                text: 'Revisit after launch',
+                attachments: [{ id: 'note-file', name: 'rollout.txt', mediaType: 'text/plain', size: 12 }],
+            },
+        });
 
         expect(container.querySelector('form')).toBeNull();
         expect(container.querySelector('h6')?.textContent).toBe('Who can export orders?');
+        expect(container.textContent).toContain('Additional note');
+        expect(container.textContent).toContain('Revisit after launch');
+        expect(container.querySelector('[data-slot="attachment"][aria-label="rollout.txt"]')).not.toBeNull();
 
         const rows = () => [...container.querySelectorAll<HTMLElement>('[role="row"]')];
         expect(rows().map(r => r.textContent)).toHaveLength(1);

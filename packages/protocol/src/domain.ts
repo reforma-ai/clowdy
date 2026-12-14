@@ -958,6 +958,10 @@ export type StreamItemBody =
           answer?: string;
           /** Per-question answers keyed by `QuestionEntry.id` when `questions` is present. */
           answers?: Record<string, QuestionEntryAnswer>;
+          /** The daemon accepts a round-level note in `run.answerWithNote` for this card. */
+          acceptsNote?: true;
+          /** An optional comment for the whole question card, with its own files. */
+          note?: QuestionNote;
           /** The files the answer carries, shown as the files of a message are. */
           attachments?: Attachment[];
           state?: 'preparing' | 'cancelled' | 'expired' | 'dismissed';
@@ -1029,6 +1033,11 @@ export interface QuestionEntry {
 
 export interface QuestionEntryAnswer {
     answer: string;
+    attachments?: Attachment[];
+}
+
+export interface QuestionNote {
+    text: string;
     attachments?: Attachment[];
 }
 

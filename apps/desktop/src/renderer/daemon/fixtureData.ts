@@ -3111,6 +3111,7 @@ export function createFixtureData(now = Date.now()): FixtureData {
             9,
             {
                 kind: 'question',
+                acceptsNote: true,
                 questionId: 'q-store',
                 title: 'Where should bookings be stored?',
                 options: [

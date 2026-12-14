@@ -13,6 +13,7 @@ import {
     followedPreset,
     isBusyRunStatus,
     isTerminalRunStatus,
+    latestBranchPullRequest,
     MAX_ATTACHMENT_BYTES,
     MAX_ATTACHMENTS_BYTES_PER_MESSAGE,
     MAX_BROWSER_COMMENT_IMAGE_BYTES,
@@ -108,6 +109,7 @@ import type {
     GitBranchMergeRequest,
     GitBranchMergeResult,
     GitBranchPullRequests,
+    GitBranchPullRequestView,
     GitChangedFile,
     GitChanges,
     GitCloneRequest,
@@ -153,6 +155,7 @@ import type {
     ProjectInfo,
     ProjectSnapshot,
     ProjectWorkspaceInfo,
+    QuestionNoteInput,
     QueuedMessage,
     QueuedMessageMode,
     ReplyReference,
@@ -1517,7 +1520,8 @@ export class FixtureTransport implements Transport {
     async getGitBranchPullRequests(
         projectId: ProjectId,
         folderId: FolderId,
-        branch: string
+        branch: string,
+        view: GitBranchPullRequestView = 'history'
     ): Promise<GitBranchPullRequests> {
         const { folder, head } = this.#gitPlace(projectId, { folderId });
         const workspace = branch === head?.branch ? undefined : { branch };
@@ -1561,7 +1565,14 @@ export class FixtureTransport implements Transport {
                       .sort((a, b) => b.number - a.number)
                 : [];
 
-        return structuredClone({ branch, ...(provider && { provider }), access, repo, pullRequests });
+        const latest = view === 'badge' ? latestBranchPullRequest(pullRequests) : undefined;
+        return structuredClone({
+            branch,
+            ...(provider && { provider }),
+            access,
+            repo,
+            pullRequests: view === 'badge' ? (latest ? [latest] : []) : pullRequests,
+        });
     }
 
     async setGitPullRequestArchived(
@@ -3797,10 +3808,12 @@ export class FixtureTransport implements Transport {
             case 'run.stopBackground':
                 return this.#stopBackground(command.runId, command.itemId);
             case 'run.answer':
+            case 'run.answerWithNote':
                 return this.#answerQuestion(command.runId, command.questionId, {
                     answer: command.answer,
                     attachmentIds: command.attachmentIds ?? [],
                     answers: command.answers,
+                    ...(command.type === 'run.answerWithNote' && { note: command.note }),
                 });
 
             case 'run.decide':
@@ -4386,6 +4399,20 @@ export class FixtureTransport implements Transport {
             startedAt: now,
             finishedAt: now,
         };
+        const copiedFiles = new Map<string, Attachment>();
+        const copyFile = (file: Attachment): Attachment => {
+            const existing = copiedFiles.get(file.id);
+            if (existing) return existing;
+
+            const stored = this.#files.get(file.id);
+            if (!stored) return file;
+
+            const own: Attachment = { ...file, id: this.#id('a') };
+            this.#files.set(own.id, { ...stored, attachment: own, sent: true });
+            copiedFiles.set(file.id, own);
+
+            return own;
+        };
         const copied = (data.items[source.id] ?? [])
             .filter(item => item.seq <= answer.seq)
             .map((item): StreamItem => {
@@ -4393,17 +4420,13 @@ export class FixtureTransport implements Transport {
                 const body = copy.body;
 
                 if (body.kind === 'user' && body.attachments) {
-                    body.attachments = body.attachments.map(file => {
-                        const stored = this.#files.get(file.id);
-
-                        if (!stored) return file;
-
-                        const own: Attachment = { ...file, id: this.#id('a') };
-
-                        this.#files.set(own.id, { ...stored, attachment: own, sent: true });
-
-                        return own;
-                    });
+                    body.attachments = body.attachments.map(copyFile);
+                } else if (body.kind === 'question') {
+                    if (body.attachments) body.attachments = body.attachments.map(copyFile);
+                    for (const answer of Object.values(body.answers ?? {})) {
+                        if (answer.attachments) answer.attachments = answer.attachments.map(copyFile);
+                    }
+                    if (body.note?.attachments) body.note.attachments = body.note.attachments.map(copyFile);
                 } else if (body.kind === 'tool' && body.state === 'running') {
                     Object.assign(body, { state: 'error', error: STOPPED_TOOL });
                 }
@@ -4472,9 +4495,12 @@ export class FixtureTransport implements Transport {
 
         const dropped = items.filter(item => item.seq >= edited.seq);
         const droppedFiles = new Set(
-            dropped.flatMap(item =>
-                (item.body.kind === 'user' ? (item.body.attachments ?? []) : []).map(file => file.id)
-            )
+            dropped.flatMap(({ body }) => {
+                if (body.kind === 'user') return (body.attachments ?? []).map(file => file.id);
+                if (body.kind === 'question')
+                    return [...(body.attachments ?? []), ...(body.note?.attachments ?? [])].map(file => file.id);
+                return [];
+            })
         );
 
         // What the message carries is checked as a send checks it, except that the files of the dropped messages may go on in it.
@@ -5021,6 +5047,7 @@ export class FixtureTransport implements Transport {
             answer?: string;
             attachmentIds: string[];
             answers?: Record<string, { answer: string; attachmentIds?: string[] }>;
+            note?: QuestionNoteInput;
         }
     ): Outcome {
         const run = this.#data.runs.find(candidate => candidate.id === runId);
@@ -5029,16 +5056,21 @@ export class FixtureTransport implements Transport {
         );
 
         if (!run || !item || item.body.kind !== 'question') return fail('not_found', 'No such question');
+        if (run.status !== 'waiting_user' || item.body.state !== undefined || item.body.answer !== undefined)
+            return fail('conflict', 'This question is no longer open');
 
+        const claimedFiles = new Set<StoredFile>();
         const claimFiles = (ids: readonly string[]): Attachment[] | Outcome => {
             const files: StoredFile[] = [];
             for (const id of new Set(ids)) {
                 const stored = this.#files.get(id);
                 if (stored?.projectId !== run.projectId) return fail('not_found', `No such attachment: ${id}`);
                 if (stored.sent) return fail('conflict', `${stored.attachment.name} was sent already`);
+                if (claimedFiles.has(stored))
+                    return fail('invalid', 'A file cannot be attached to both an answer and the note');
                 files.push(stored);
             }
-            for (const stored of files) stored.sent = true;
+            for (const stored of files) claimedFiles.add(stored);
             return files.map(stored => structuredClone(stored.attachment));
         };
 
@@ -5098,6 +5130,15 @@ export class FixtureTransport implements Transport {
             }
         }
 
+        const noteText = input.note?.text.trim() ?? '';
+        const noteFiles = claimFiles(input.note?.attachmentIds ?? []);
+        if (!Array.isArray(noteFiles)) return noteFiles;
+        const note =
+            noteText || noteFiles.length
+                ? { text: noteText, ...(noteFiles.length > 0 && { attachments: noteFiles }) }
+                : undefined;
+
+        for (const file of claimedFiles) file.sent = true;
         this.#saveItem(run, {
             ...item,
             body: {
@@ -5105,6 +5146,7 @@ export class FixtureTransport implements Transport {
                 answer,
                 ...(storedAnswers && { answers: storedAnswers }),
                 ...(attachments.length > 0 && { attachments }),
+                ...(note && { note }),
             },
         });
 

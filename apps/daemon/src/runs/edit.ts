@@ -49,11 +49,11 @@ const restsForEdit = (run: Run): boolean =>
 
 /** The ids of the files the messages among `items` carry, and the answers to questions: both are files the person sent. */
 const filesOf = (items: readonly StreamItem[]): string[] =>
-    items.flatMap(item =>
-        item.body.kind === 'user' || item.body.kind === 'question'
-            ? (item.body.attachments ?? []).map(file => file.id)
-            : []
-    );
+    items.flatMap(({ body }) => {
+        if (body.kind === 'question')
+            return [...(body.attachments ?? []), ...(body.note?.attachments ?? [])].map(file => file.id);
+        return body.kind === 'user' ? (body.attachments ?? []).map(file => file.id) : [];
+    });
 
 /**
  * Everything that can be refused without asking the agent, in the order a person meets it: the chat has a conversation, the item is a message of its

@@ -5,15 +5,12 @@ import * as m from '@clowdy/i18n/messages';
 import { Clip } from '@clowdy/icons/14';
 import { type RefObject, useEffect, useRef, useState } from 'react';
 
-import { usePlaceTransport } from '../../daemon/usePlaceTransport';
 import styles from './AnswerField.module.css';
 import { draftOf, saveDraft } from './composerDrafts';
 import { serializeMention } from './composerMentions';
 import { MentionChip } from './MentionChip';
-import { pasteFiles } from './pastedFiles';
 import { useMentionTriggers } from './useMentionTriggers';
 
-import type { ProjectFolder } from '@clowdy/protocol';
 import type { OwnAnswerControls } from '../../stream/ownAnswer';
 import type { Place } from '../sidePanel/currentPlace';
 import type { useComposerFiles } from './useComposerFiles';
@@ -25,10 +22,10 @@ export interface AnswerFieldProps {
     /** The key the words and the files of the answer are kept under, so that leaving the chat and coming back loses neither. */
     draftKey: string;
     chatId: string;
-    folders: readonly ProjectFolder[];
     place: Place;
     field: RefObject<RichInputHandle | null>;
     attach: ReturnType<typeof useComposerFiles>;
+    paste: (files: readonly File[]) => void;
     controls: OwnAnswerControls;
 }
 
@@ -37,8 +34,7 @@ export interface AnswerFieldProps {
  * attach button or by pasting. It has the mentions, the draft and the files of the message box of the chat, and sends nothing itself: the panel of the
  * question asks for what is in it (`useOwnAnswer`).
  */
-export function AnswerField({ draftKey, chatId, folders, place, field, attach, controls }: AnswerFieldProps) {
-    const transport = usePlaceTransport();
+export function AnswerField({ draftKey, chatId, place, field, attach, paste, controls }: AnswerFieldProps) {
     const box = useRef<HTMLDivElement>(null);
     const picker = useRef<HTMLInputElement>(null);
     const triggers = useMentionTriggers(box, place, chatId);
@@ -89,20 +85,13 @@ export function AnswerField({ draftKey, chatId, folders, place, field, attach, c
                 serializeMention={serializeMention}
                 className={styles.input}
                 minHeight={MIN_HEIGHT}
-                aria-label={m.desktop_conversation_your_own_answer()}
+                aria-label={controls.label ?? m.desktop_conversation_your_own_answer()}
                 placeholder={controls.placeholder ?? m.desktop_conversation_write_it_here()}
+                autoFocus={controls.autoFocus}
                 submitOnEnter
                 onSubmit={() => controls.onSubmit()}
                 // Files before text, as the message box does: a file copied in Finder also puts its name on the clipboard as text.
-                onPasteFiles={files =>
-                    void pasteFiles(files, {
-                        folders,
-                        place,
-                        transport,
-                        mention: chips => field.current?.insertMentions(chips),
-                        attach: attach.add,
-                    })
-                }
+                onPasteFiles={paste}
             />
 
             {controls.selected && (

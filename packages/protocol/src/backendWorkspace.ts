@@ -727,6 +727,7 @@ export const BACKEND_WORKSPACE_COMMAND_TYPES = [
     'run.stopAgents',
     'run.stopBackground',
     'run.answer',
+    'run.answerWithNote',
     'run.decide',
     'agent.add',
     'agent.update',

@@ -58,6 +58,11 @@ export function downloadTranscript(chat: Chat, items: readonly StreamItem[]): st
                 if (body.attachments?.length)
                     sections.push(`Answer attachments (bytes not included):\n\n${block(value(body.attachments))}\n`);
             }
+            if (body.note) {
+                sections.push(`## Additional note\n\n${block(body.note.text)}\n`);
+                if (body.note.attachments?.length)
+                    sections.push(`Note attachments (bytes not included):\n\n${block(value(body.note.attachments))}\n`);
+            }
         } else if (body.kind === 'approval' && body.decision !== undefined) {
             sections.push(`## Decision\n\n${block(value(body))}\n`);
         } else if (body.kind === 'user' || body.kind === 'assistant') {

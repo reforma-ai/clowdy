@@ -50,6 +50,7 @@ import type {
     EngineId,
     Project,
     QuestionEntryAnswer,
+    QuestionNoteInput,
     Run,
     RunContext,
     RunStatus,
@@ -75,12 +76,14 @@ export interface QuestionAnswer {
     words: string;
     files: AgentFile[];
     byQuestion?: Record<string, { words: string; files: AgentFile[] }>;
+    note?: { text: string; files: AgentFile[] };
 }
 
 export interface QuestionAnswerInput {
     answer?: string;
     attachmentIds?: readonly string[];
     answers?: Record<string, { answer: string; attachmentIds?: readonly string[] }>;
+    note?: QuestionNoteInput;
 }
 
 /** A run the driver drives: a chat's orchestrator. A native sub-agent is made by `createNative`. */
@@ -565,6 +568,7 @@ export class RunService {
                 kind: 'question',
                 questionId,
                 ...question,
+                acceptsNote: true,
                 durable: true,
                 state: 'preparing',
             });
@@ -640,7 +644,7 @@ export class RunService {
             this.waitForPerson(
                 runId,
                 'Waiting for your answer',
-                () => appendItem(this.store, runId, { kind: 'question', questionId, ...question }),
+                () => appendItem(this.store, runId, { kind: 'question', questionId, ...question, acceptsNote: true }),
                 true
             );
             counted = true;
@@ -781,7 +785,8 @@ export class RunService {
      * Records the user's answer on the question item and wakes the run. The answer is words, files or both, as a message is: the files are uploaded to the
      * run's project and not sent yet, and are claimed as a message's are (`AttachmentsService.claim`), so an unknown, foreign or already sent file is refused
      * and the question stays open. The item keeps the words in `answer` and the files in `attachments`; the agent reads the words and then the list of
-     * where the files are (`messageWithFiles`), on the live path (`ask`) and on the durable one (the prompt of the turn the answer starts).
+     * where the files are (`messageWithFiles`), on the live path (`ask`) and on the durable one (the prompt of the turn the answer starts). A note has
+     * its own text and files, claimable only in the same transaction as the answer.
      */
     answerQuestion(runId: string, questionId: string, input: QuestionAnswerInput): void {
         if (input.answers === undefined) {
@@ -897,10 +902,17 @@ export class RunService {
                 }
             }
 
+            const noteText = input.note?.text.trim() ?? '';
+            const noteIds = input.note?.attachmentIds ?? [];
+            const noteIdsSet = new Set(noteIds);
+            if (allFiles.some(file => noteIdsSet.has(file.id))) throw invalid('A file is listed more than once');
+            const noteFiles = noteIds.length ? this.claimAnswerFiles(run, noteIds) : [];
+
             updateItem(this.store, runId, item.seq, {
                 ...item.body,
                 answer: words,
                 ...(storedAnswers && { answers: storedAnswers }),
+                ...((noteText || noteFiles.length > 0) && { note: { text: noteText, ...attached(noteFiles) } }),
                 ...attached(allFiles),
             });
 
@@ -916,6 +928,9 @@ export class RunService {
                     words,
                     files: allFiles.map(file => this.attachments.agentFile(file)),
                     ...(byQuestion && { byQuestion }),
+                    ...((noteText || noteFiles.length > 0) && {
+                        note: { text: noteText, files: noteFiles.map(file => this.attachments.agentFile(file)) },
+                    }),
                 })
             );
         });

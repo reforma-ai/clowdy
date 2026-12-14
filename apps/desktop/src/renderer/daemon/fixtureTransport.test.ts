@@ -233,6 +233,59 @@ describe('FixtureTransport', () => {
         expect(items.at(-1)?.body).toMatchObject({ kind: 'assistant', done: true });
     });
 
+    it('submits a note with a question answer and gives its file an independent copy in a fork', async () => {
+        const runId = 'r-orch-3';
+        const questionId = 'q-store';
+        const chatId = 'c-3';
+        const data = createFixtureData();
+        const first = data.items[runId][0];
+        first.canEdit = true;
+        const forkPoint = {
+            id: `${runId}-4`,
+            runId,
+            seq: 4,
+            at: Date.now(),
+            canFork: true,
+            body: { kind: 'assistant', text: 'I will use SQLite.', done: true } as const,
+        };
+        data.items[runId].push(forkPoint);
+        const { transport } = await connected({ data });
+        const attachment = await transport.uploadAttachment(
+            FIXTURE_PROJECT_ID,
+            new File(['Sample data'], 'sample.txt', { type: 'text/plain' })
+        );
+
+        const answered = await transport.command({
+            type: 'run.answerWithNote',
+            runId,
+            questionId,
+            answer: 'SQLite',
+            note: { text: 'Please use this sample', attachmentIds: [attachment.id] },
+        });
+        expect(answered.ok, answered.ok ? undefined : answered.error.message).toBe(true);
+        await vi.advanceTimersByTimeAsync(1500);
+
+        const source = await transport.getItems({ chatId });
+        expect(source.find(item => item.body.kind === 'question')?.body).toMatchObject({
+            answer: 'SQLite',
+            note: { text: 'Please use this sample', attachments: [attachment] },
+        });
+        const fork = await transport.command({ type: 'chat.fork', chatId, itemId: forkPoint.id });
+        expect(fork.ok, fork.ok ? undefined : fork.error.message).toBe(true);
+        const forkId = (fork as { data: { chat: { id: string } } }).data.chat.id;
+        const copied = (await transport.getItems({ chatId: forkId })).find(item => item.body.kind === 'question')?.body;
+        if (copied?.kind !== 'question') throw new Error('Expected the fork to contain the answered question');
+        const copy = copied.note?.attachments?.[0];
+        expect(copy).toMatchObject({ name: attachment.name });
+        expect(copy?.id).not.toBe(attachment.id);
+
+        await transport.command({ type: 'run.cancel', runId });
+        const edited = await transport.command({ type: 'chat.edit', chatId, itemId: first.id, text: 'Use JSON files' });
+        expect(edited.ok, edited.ok ? undefined : edited.error.message).toBe(true);
+        await expect(transport.getAttachment(FIXTURE_PROJECT_ID, attachment.id)).rejects.toThrow();
+        expect(await (await transport.getAttachment(FIXTURE_PROJECT_ID, copy!.id)).text()).toBe('Sample data');
+    });
+
     it('decides an approval: the item keeps the decision, a second decision is refused, and the run goes on when no card is left', async () => {
         const data = createFixtureData();
         const body: Omit<Extract<StreamItemBody, { kind: 'approval' }>, 'approvalId' | 'state'> = {

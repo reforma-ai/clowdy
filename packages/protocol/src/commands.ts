@@ -33,6 +33,34 @@ export const aiMemberSchema = z.strictObject({
 
 const base = { requestId: z.string().min(8).max(100) };
 
+const questionNoteSchema = z.object({
+    text: z.string(),
+    attachmentIds: z.array(z.string()).max(MAX_ATTACHMENTS_PER_MESSAGE).optional(),
+});
+
+export type QuestionNoteInput = z.infer<typeof questionNoteSchema>;
+
+const questionAnswerFields = {
+    ...base,
+    runId: z.string(),
+    questionId: z.string(),
+    answer: z.string().optional(),
+    attachmentIds: z.array(z.string()).max(MAX_ATTACHMENTS_PER_MESSAGE).optional(),
+    answers: z
+        .record(
+            z.string(),
+            z.object({
+                answer: z.string(),
+                attachmentIds: z.array(z.string()).max(MAX_ATTACHMENTS_PER_MESSAGE).optional(),
+            })
+        )
+        .optional(),
+};
+
+const hasQuestionAnswer = ({ answer, answers }: { answer?: string; answers?: unknown }) =>
+    answer !== undefined || answers !== undefined;
+const missingQuestionAnswer = { message: 'Either answer or answers is required' };
+
 const chatMode = z.enum(['autopilot', 'default']);
 const engine = z.string().min(1).max(64);
 const model = z.string().min(1).max(200);
@@ -1021,26 +1049,12 @@ export const commandSchema = z.discriminatedUnion('type', [
      * multi-question callers pass `answers` keyed by `QuestionEntry.id` (with `answer` and optional `attachmentIds` per question).
      */
     z
-        .object({
-            ...base,
-            type: z.literal('run.answer'),
-            runId: z.string(),
-            questionId: z.string(),
-            answer: z.string().optional(),
-            attachmentIds: z.array(z.string()).max(MAX_ATTACHMENTS_PER_MESSAGE).optional(),
-            answers: z
-                .record(
-                    z.string(),
-                    z.object({
-                        answer: z.string(),
-                        attachmentIds: z.array(z.string()).max(MAX_ATTACHMENTS_PER_MESSAGE).optional(),
-                    })
-                )
-                .optional(),
-        })
-        .refine(command => command.answer !== undefined || command.answers !== undefined, {
-            message: 'Either answer or answers is required',
-        }),
+        .object({ ...questionAnswerFields, type: z.literal('run.answer') })
+        .refine(hasQuestionAnswer, missingQuestionAnswer),
+    /** Answers a question and adds a comment for the whole card. A separate command lets older daemons reject the request atomically. */
+    z
+        .object({ ...questionAnswerFields, type: z.literal('run.answerWithNote'), note: questionNoteSchema })
+        .refine(hasQuestionAnswer, missingQuestionAnswer),
     /** Decides an `approval` stream item that is `open`: the run goes on when none is left. `allow_always` makes Clowdy answer the same request for the rest of the run without asking; the agent itself is told to allow it once. */
     z.object({
         ...base,

@@ -71,6 +71,15 @@ describe('run.answer', () => {
             }).success
         ).toBe(false);
     });
+
+    test('requires an answer and a note in the dedicated note command', () => {
+        const withNote = { ...answer, type: 'run.answerWithNote' };
+        const note = { text: '', attachmentIds: ['a1'] };
+        expect(commandSchema.safeParse({ ...withNote, answer: 'Admins only' }).success).toBe(false);
+        expect(commandSchema.safeParse({ ...withNote, note }).success).toBe(false);
+        const command = { ...withNote, answers: { q1: { answer: 'Admins only' } }, note };
+        expect(commandSchema.parse(command)).toEqual(command);
+    });
 });
 
 describe('chat.edit', () => {
