@@ -31,6 +31,7 @@ import { registerSpeechIpc, type SpeechIpcService } from './speech/ipc';
 import type { IpcMain, IpcMainInvokeEvent } from 'electron';
 import type { BackendsBridge } from '../shared/backends';
 import type { MicrophoneAccess } from '../shared/speech';
+import type { McpOAuthBroker } from './mcpOAuth';
 import type { RemoteActions } from './remote';
 
 type Sender = Pick<IpcMainInvokeEvent, 'sender' | 'senderFrame'>;
@@ -139,6 +140,8 @@ export interface IpcActions {
     speech?: { service: SpeechIpcService; requestMicrophone: () => Promise<MicrophoneAccess> };
     /** Optional override for local hardware/OS specs (used in tests). */
     readComputerInfo?: () => Promise<import('../shared/bridge').ComputerInfo>;
+    /** Optional loopback OAuth broker for MCP servers. */
+    mcpOAuth?: McpOAuthBroker;
 }
 
 export function registerIpc(
@@ -161,6 +164,7 @@ export function registerIpc(
         backends,
         speech,
         readComputerInfo = defaultReadComputerInfo,
+        mcpOAuth,
     }: IpcActions
 ): void {
     ipcMain.handle(IPC_CHANNELS.getLocale, event => {
@@ -506,6 +510,38 @@ export function registerIpc(
 
         return readComputerInfo();
     });
+
+    if (mcpOAuth) {
+        ipcMain.handle(IPC_CHANNELS.mcpOAuthBegin, event => {
+            assertTrustedSender(event, trustedOrigin);
+            return mcpOAuth.begin();
+        });
+
+        ipcMain.handle(IPC_CHANNELS.mcpOAuthComplete, (event, input: unknown) => {
+            assertTrustedSender(event, trustedOrigin);
+            if (
+                typeof input !== 'object' ||
+                input === null ||
+                typeof (input as { sessionId?: unknown }).sessionId !== 'string' ||
+                typeof (input as { authorizeUrl?: unknown }).authorizeUrl !== 'string' ||
+                typeof (input as { state?: unknown }).state !== 'string'
+            ) {
+                throw new Error('Invalid MCP OAuth completion input');
+            }
+            const { sessionId, authorizeUrl, state } = input as {
+                sessionId: string;
+                authorizeUrl: string;
+                state: string;
+            };
+            return mcpOAuth.complete({ sessionId, authorizeUrl, state });
+        });
+
+        ipcMain.handle(IPC_CHANNELS.mcpOAuthCancel, (event, sessionId: unknown) => {
+            assertTrustedSender(event, trustedOrigin);
+            if (typeof sessionId !== 'string') return;
+            return mcpOAuth.cancel(sessionId);
+        });
+    }
 
     if (remote) registerRemoteIpc(ipcMain, trustedOrigin, remote);
 

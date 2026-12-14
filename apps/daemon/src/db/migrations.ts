@@ -1157,4 +1157,29 @@ export const MIGRATIONS: Migration[] = [
             db.run('ALTER TABLE chats ADD COLUMN autopilot_policy TEXT');
         },
     },
+    {
+        version: 69,
+        up(db) {
+            db.run(`
+                CREATE TABLE chat_pull_requests (
+                    id TEXT PRIMARY KEY,
+                    project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+                    chat_id TEXT NOT NULL REFERENCES chats(id) ON DELETE CASCADE,
+                    repo TEXT,
+                    number INTEGER NOT NULL,
+                    url TEXT NOT NULL,
+                    branch TEXT,
+                    folder_id TEXT,
+                    source_chat_id TEXT,
+                    provider TEXT,
+                    created_at INTEGER NOT NULL,
+                    triage_cycles INTEGER NOT NULL DEFAULT 0,
+                    triage_fingerprint TEXT,
+                    triage_paused_reason TEXT,
+                    UNIQUE(chat_id, url)
+                );
+                CREATE INDEX chat_pull_requests_chat ON chat_pull_requests(chat_id, created_at);
+            `);
+        },
+    },
 ];

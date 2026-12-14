@@ -1053,4 +1053,18 @@ describe('ProjectState', () => {
         state.applyEvent(event(1001, { type: 'task.upserted', task: data.tasks[0] }));
         expect(state.tasks.size).toBe(0);
     });
+
+    it('increments chatPullRequestsRevision on chat.pullRequests.changed and clears on chat.deleted', async () => {
+        const { state, transport } = await loadedProject();
+        const baseline = state.chatPullRequestsRevision('c-9');
+
+        state.applyEvent(event(1001, { type: 'chat.pullRequests.changed', chatId: 'c-9' }));
+        expect(state.chatPullRequestsRevision('c-9')).toBe(baseline + 1);
+
+        state.applyEvent(event(1002, { type: 'chat.deleted', chatId: 'c-9', runIds: [] }));
+        expect(state.chatPullRequestsRevision('c-9')).toBe(baseline);
+
+        state.applySnapshot(await transport.getProjectSnapshot(state.id));
+        expect(state.chatPullRequestsRevision('c-9')).toBe(baseline + 1);
+    });
 });

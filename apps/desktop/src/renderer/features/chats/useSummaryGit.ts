@@ -4,6 +4,7 @@ import { useProjectState } from '../../stores';
 import { chatFolder } from '../agents/agentTree';
 import { pullRequestRows } from '../changes/BranchPullRequestList';
 import { useBranchPullRequests } from '../changes/branchPullRequests';
+import { mergeChatPullRequestRows, useChatPullRequests } from '../changes/chatPullRequests';
 import { useGitFacts } from '../changes/useGitFacts';
 import { chatPlace, isPlaceReady, type Place } from '../sidePanel/currentPlace';
 
@@ -68,7 +69,13 @@ export function useSummaryGit(chat: Chat): SummaryGit {
         if (history && before.history === history && before.generation !== generation) void history.refresh(true);
     }, [history, generation]);
 
-    const rows = pullRequestRows(history?.pullRequests ?? [], history?.stale ?? false, current, currentStale);
+    const branchRows = pullRequestRows(history?.pullRequests ?? [], history?.stale ?? false, current, currentStale);
+    const { items: linkedPullRequests } = useChatPullRequests({
+        projectId: project.id,
+        chatId: chat.id,
+        refreshKey: facts?.generation,
+    });
+    const rows = mergeChatPullRequestRows(branchRows, linkedPullRequests);
 
     return {
         place,

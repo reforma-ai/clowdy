@@ -24,10 +24,18 @@ import {
 } from './branchPullRequestHistory';
 import { isGitHubComRemote, parseRemote, remoteAccess } from './githubRemote';
 import { asObject, asString, assemblePullRequest, choosePullRequest, readPullRequest } from './pullRequestRollup';
+import {
+    GITHUB_MERGE_PR_MUTATION,
+    GITHUB_TRIAGE_QUERY,
+    type PullRequestTriageDetails,
+    parseGitHubPullRequestTriageNode,
+    resolveTriageRepo,
+} from './pullRequestTriage';
 import { workingTreeRoot } from './state';
 import { commitAt } from './status';
 
 import type {
+    ChatPullRequestLink,
     GitBranchPullRequests,
     GitBranchPullRequestView,
     GitHubAccess,
@@ -585,5 +593,50 @@ export class PullRequests {
         if (!chosen || (chosen.state !== 'OPEN' && (await movedPast(cwd, chosen.headCommit)))) return undefined;
 
         return assemblePullRequest(chosen);
+    }
+
+    async readTriageDetails(
+        place: Place | undefined,
+        link: ChatPullRequestLink
+    ): Promise<PullRequestTriageDetails | undefined> {
+        const repo = await resolveTriageRepo(place, link);
+        const forceNative = link.provider === 'gitlab' || (repo !== undefined && hostAccess(repo) !== undefined);
+        if (this.options.native && (forceNative || !place || !(await this.options.useApp!(place)))) {
+            return this.options.native.readTriageDetails(place, link);
+        }
+
+        if (!repo || hostAccess(repo)) return undefined;
+
+        return this.#api.repository(repo.owner, repo.name, async call => {
+            const { data, errors } = await graphql(call, GITHUB_TRIAGE_QUERY, {
+                owner: repo.owner,
+                name: repo.name,
+                number: link.number,
+            });
+            const repository = asObject(data?.repository);
+            if (!repository) throw noRepository(errors);
+            const viewerLogin = asString(asObject(data?.viewer)?.login);
+            return parseGitHubPullRequestTriageNode(asObject(repository.pullRequest), viewerLogin);
+        });
+    }
+
+    async mergePullRequest(place: Place | undefined, link: ChatPullRequestLink, nodeId?: string): Promise<void> {
+        const repo = await resolveTriageRepo(place, link);
+        const forceNative = link.provider === 'gitlab' || (repo !== undefined && hostAccess(repo) !== undefined);
+        if (this.options.native && (forceNative || !place || !(await this.options.useApp!(place)))) {
+            return this.options.native.mergePullRequest(place, link);
+        }
+
+        if (!repo || hostAccess(repo)) throw unavailable("Couldn't identify the PR repository");
+
+        const pullRequestId = nodeId ?? (await this.readTriageDetails(place, link))?.nodeId;
+        if (!pullRequestId) throw unavailable("Couldn't resolve the PR node id for merge");
+
+        await this.#api.repository(repo.owner, repo.name, async call => {
+            const { data, errors } = await graphql(call, GITHUB_MERGE_PR_MUTATION, { pullRequestId });
+            if (errors.length > 0) throw noRepository(errors);
+            const merged = Boolean(asObject(asObject(asObject(data?.mergePullRequest)?.pullRequest))?.merged);
+            if (!merged) throw unavailable("Couldn't merge the PR");
+        });
     }
 }

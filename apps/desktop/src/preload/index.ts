@@ -371,6 +371,11 @@ const desktop: DesktopBridge = {
     writeClipboardFiles: paths => ipcRenderer.invoke(IPC_CHANNELS.copyFiles, paths),
     pasteClipboardFiles: (folder, items) => ipcRenderer.invoke(IPC_CHANNELS.pasteFiles, folder, items),
     computerInfo: () => ipcRenderer.invoke(IPC_CHANNELS.computerInfo),
+    mcpOAuth: {
+        begin: () => invokePlain(IPC_CHANNELS.mcpOAuthBegin),
+        complete: input => invokePlain(IPC_CHANNELS.mcpOAuthComplete, input),
+        cancel: sessionId => invokePlain(IPC_CHANNELS.mcpOAuthCancel, sessionId),
+    },
     ...(daemon && { daemon }),
 };
 

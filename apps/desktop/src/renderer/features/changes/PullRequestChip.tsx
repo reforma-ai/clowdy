@@ -1,5 +1,7 @@
-import { GridListItem } from '@clowdy/components/List';
+import { GridListItem, RowActionButton, RowControls } from '@clowdy/components/List';
 import { Text } from '@clowdy/components/Text';
+import * as m from '@clowdy/i18n/messages';
+import { Close } from '@clowdy/icons/12';
 import { CircleCheck, CircleWarning, MergeCancel, MergeInto } from '@clowdy/icons/14';
 import { Github, Gitlab } from '@clowdy/icons/logo';
 
@@ -58,21 +60,29 @@ export function PullRequestChip({
     pr,
     stale,
     provider,
+    sourceLabel,
+    triagePausedReason,
     onOpen,
+    onUnlink,
 }: {
     pr: ChipPullRequest;
     stale: boolean;
     /** `gitlab` for a merge request. */
     provider?: 'gitlab';
+    sourceLabel?: string;
+    triagePausedReason?: string;
     onOpen?: () => void;
+    onUnlink?: () => void;
 }) {
     const StatusIcon = pr.state === 'closed' ? MergeCancel : MergeInto;
+    const words = forgeWords(provider);
     const number = pullRequestNumber(pr.number, provider);
+    const hasEndAffix = hasChecks(pr) || onUnlink !== undefined;
 
     return (
         <GridListItem
             id={pr.url}
-            textValue={`${pr.title} ${number}`}
+            textValue={`${pr.title} ${number}${sourceLabel ? ` ${sourceLabel}` : ''}`}
             className={styles.row}
             data-stale={stale || undefined}
             aria-label={pullRequestLabel(pr, provider)}
@@ -88,9 +98,22 @@ export function PullRequestChip({
                 onOpen?.();
             }}
             endAffix={
-                hasChecks(pr) ? (
-                    <span className={styles.indicators}>
-                        <PullRequestChecks pr={pr} />
+                hasEndAffix ? (
+                    <span className={styles.end}>
+                        {hasChecks(pr) && (
+                            <span className={styles.indicators}>
+                                <PullRequestChecks pr={pr} />
+                            </span>
+                        )}
+                        {onUnlink && (
+                            <RowControls className={styles.controls}>
+                                <RowActionButton
+                                    icon={<Close size={12} aria-hidden="true" />}
+                                    label={m.desktop_git_unlink_pr({ short: words.short })}
+                                    onPress={onUnlink}
+                                />
+                            </RowControls>
+                        )}
                     </span>
                 ) : undefined
             }
@@ -105,6 +128,17 @@ export function PullRequestChip({
                         <StatusIcon size={10} data-state={pr.state} aria-hidden="true" />
                         {PULL_REQUEST_STATE_LABEL[pr.state]}
                     </span>
+                    {sourceLabel && (
+                        <span className={styles.source} title={sourceLabel}>
+                            {sourceLabel}
+                        </span>
+                    )}
+                    {triagePausedReason && (pr.state === 'open' || pr.state === 'draft') && (
+                        <span className={styles.triagePaused} title={triagePausedReason}>
+                            <CircleWarning size={10} className={styles.triagePausedIcon} aria-hidden="true" />
+                            <span className={styles.triagePausedText}>{triagePausedReason}</span>
+                        </span>
+                    )}
                 </Text>
             </Text>
         </GridListItem>

@@ -20,6 +20,7 @@ import {
     MAX_BROWSER_COMMENT_IMAGE_BYTES,
     mainFolder,
     PROTOCOL_VERSION,
+    parsePullRequestUrl,
     resolveAutopilotPolicy,
     STOPPED_TOOL,
     turnScopeTrees,
@@ -92,6 +93,8 @@ import type {
     BrowserSiteAccess,
     Chat,
     ChatId,
+    ChatPullRequestItem,
+    ChatPullRequestLink,
     ChatWorkspace,
     ChatWorkspaceRemoval,
     ClowdyEvent,
@@ -389,6 +392,7 @@ export class FixtureTransport implements Transport {
     readonly #branchMerges = new Map<string, { sourceCommit: string; commit: string }>();
     readonly #mergeConflicts = new Map<string, Extract<GitBranchMergeResult, { state: 'conflicts' }>>();
     readonly #archivedPullRequests = new Map<string, boolean>();
+    readonly #chatPullRequests = new Map<ChatId, ChatPullRequestLink[]>();
 
     constructor({
         data = createFixtureData(),
@@ -1599,6 +1603,82 @@ export class FixtureTransport implements Transport {
         return `${repo.host}/${repo.owner}/${repo.name}#${number}`.toLowerCase();
     }
 
+    #rootChatId(projectId: ProjectId, chatId: ChatId): ChatId {
+        let current = this.#data.chats.find(candidate => candidate.id === chatId && candidate.projectId === projectId);
+        if (!current) throw new TransportError('Chat not found', 404);
+        const seen = new Set<ChatId>();
+        while (current.parentChatId && !seen.has(current.id)) {
+            seen.add(current.id);
+            const parent = this.#data.chats.find(
+                candidate => candidate.id === current!.parentChatId && candidate.projectId === projectId
+            );
+            if (!parent) break;
+            current = parent;
+        }
+        return current.id;
+    }
+
+    async getChatPullRequests(projectId: ProjectId, chatId: ChatId): Promise<{ items: ChatPullRequestItem[] }> {
+        const rootId = this.#rootChatId(projectId, chatId);
+        const links = this.#chatPullRequests.get(rootId) ?? [];
+        const items: ChatPullRequestItem[] = links.map(link => ({
+            link,
+            pr: {
+                number: link.number,
+                title: link.branch ? `${link.branch} (#${link.number})` : `#${link.number}`,
+                url: link.url,
+                state: 'open',
+                base: '',
+                head: link.branch ?? '',
+                updatedAt: link.createdAt,
+            },
+        }));
+        return { items: structuredClone(items) };
+    }
+
+    async linkChatPullRequest(
+        projectId: ProjectId,
+        chatId: ChatId,
+        url: string,
+        branch?: string
+    ): Promise<{ link: ChatPullRequestLink }> {
+        const chat = this.#data.chats.find(candidate => candidate.id === chatId && candidate.projectId === projectId);
+        if (!chat) throw new TransportError('Chat not found', 404);
+        const parsed = parsePullRequestUrl(url);
+        if (!parsed) throw new TransportError('Enter a valid GitHub PR or GitLab MR HTTPS URL', 400);
+        const rootId = this.#rootChatId(projectId, chatId);
+        const current = this.#chatPullRequests.get(rootId) ?? [];
+        const existing = current.find(entry => entry.url === parsed.url);
+        const link: ChatPullRequestLink = existing
+            ? { ...existing, ...(branch && { branch }) }
+            : {
+                  id: `cpr_${current.length + 1}`,
+                  projectId,
+                  chatId: rootId,
+                  repo: parsed.repo,
+                  number: parsed.number,
+                  url: parsed.url,
+                  ...(branch && { branch }),
+                  ...(chat.id !== rootId && { sourceChatId: chat.id, sourceTitle: chat.title }),
+                  provider: parsed.provider,
+                  createdAt: Date.now(),
+              };
+        this.#chatPullRequests.set(rootId, [link, ...current.filter(entry => entry.url !== parsed.url)]);
+        this.#emit(projectId, { type: 'chat.pullRequests.changed', chatId: rootId });
+        return { link: structuredClone(link) };
+    }
+
+    async unlinkChatPullRequest(projectId: ProjectId, chatId: ChatId, url: string): Promise<{ removed: boolean }> {
+        const rootId = this.#rootChatId(projectId, chatId);
+        const normalized = parsePullRequestUrl(url)?.url ?? url.trim();
+        const current = this.#chatPullRequests.get(rootId) ?? [];
+        const next = current.filter(entry => entry.url !== normalized && entry.id !== normalized);
+        this.#chatPullRequests.set(rootId, next);
+        const removed = next.length !== current.length;
+        if (removed) this.#emit(projectId, { type: 'chat.pullRequests.changed', chatId: rootId });
+        return { removed };
+    }
+
     /** The folder a git read names and what the fixture's git says of it, and the worktree when the read names one (judged as the daemon judges a place). */
     #gitPlace(projectId: ProjectId, { folderId, workspaceId }: PlaceRef) {
         const project = this.#project(projectId);
@@ -2450,6 +2530,50 @@ export class FixtureTransport implements Transport {
         if (!match) throw new TransportError(`Provider config ${input.providerId} not found`, 404);
         match.exists = true;
         return { path: match.path };
+    }
+
+    async probeMcp(input: import('@clowdy/protocol').McpProbeInput): Promise<import('@clowdy/protocol').McpAuthResult> {
+        const entry = this.#data.mcpServers.find(server => server.id === input.id);
+        const auth: import('@clowdy/protocol').McpServerAuthState =
+            entry?.auth ??
+            (entry?.transport === 'http' && entry.url?.includes('oauth')
+                ? { status: 'unauthorized', detail: 'Sign in required', checkedAt: Date.now() }
+                : { status: 'none', checkedAt: Date.now() });
+        if (entry) entry.auth = auth;
+        return { auth };
+    }
+
+    async startMcpOAuth(
+        input: import('@clowdy/protocol').McpOAuthStartInput
+    ): Promise<import('@clowdy/protocol').McpOAuthStartResult> {
+        const state = `fixture-state-${input.id}`;
+        return {
+            authorizeUrl: `https://auth.example.com/authorize?state=${encodeURIComponent(state)}&redirect_uri=${encodeURIComponent(input.redirectUri)}`,
+            state,
+        };
+    }
+
+    async finishMcpOAuth(
+        input: import('@clowdy/protocol').McpOAuthFinishInput
+    ): Promise<import('@clowdy/protocol').McpAuthResult> {
+        const id = input.state.replace(/^fixture-state-/, '');
+        const entry = this.#data.mcpServers.find(server => server.id === id);
+        const auth: import('@clowdy/protocol').McpServerAuthState = { status: 'authorized', checkedAt: Date.now() };
+        if (entry) entry.auth = auth;
+        return { auth };
+    }
+
+    async signOutMcp(
+        input: import('@clowdy/protocol').McpOAuthSignOutInput
+    ): Promise<import('@clowdy/protocol').McpAuthResult> {
+        const entry = this.#data.mcpServers.find(server => server.id === input.id);
+        const auth: import('@clowdy/protocol').McpServerAuthState = {
+            status: 'unauthorized',
+            detail: 'Sign in required',
+            checkedAt: Date.now(),
+        };
+        if (entry) entry.auth = auth;
+        return { auth };
     }
 
     #briefbackInstalled = false;

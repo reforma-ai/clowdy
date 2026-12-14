@@ -3936,5 +3936,21 @@
     "desktop_autopilot_triage_comments_bots": "Только боты",
     "desktop_autopilot_triage_comments_all": "Все комменты",
     "desktop_autopilot_auto_reply": "Автоответ",
-    "desktop_autopilot_merge_when_ready": "Мержить когда готово"
+    "desktop_autopilot_merge_when_ready": "Мержить когда готово",
+    "desktop_git_link_pr": "Привязать PR",
+    "desktop_git_unlink_pr": "Отвязать {short}",
+    "desktop_git_link_pr_placeholder": "Вставьте ссылку на PR",
+    "desktop_git_link_pr_invalid": "Введите корректную HTTPS-ссылку на PR GitHub или MR GitLab",
+    "desktop_settings_mcp_target": "Команда или URL",
+    "desktop_settings_mcp_target_placeholder": "https://mcp.example.com/mcp или npx -y ...",
+    "desktop_settings_mcp_requires_auth": "Требуется авторизация",
+    "desktop_settings_mcp_signed_in": "Авторизован",
+    "desktop_settings_mcp_auth_error": "Ошибка авторизации",
+    "desktop_settings_mcp_sign_in": "Войти",
+    "desktop_settings_mcp_sign_out": "Выйти",
+    "desktop_settings_mcp_check_auth": "Проверить",
+    "desktop_settings_mcp_sign_in_name": "Войти в {name}",
+    "desktop_settings_mcp_sign_out_name": "Выйти из {name}",
+    "desktop_settings_mcp_oauth_unavailable": "Авторизация через браузер доступна только в приложении Clowdy",
+    "desktop_settings_mcp_oauth_failed": "Не удалось авторизовать {name}"
 }

@@ -115,6 +115,14 @@ export function parseBrowserCommand(value: unknown, width: number, height: numbe
                 (input.previewFillWidth !== true || input.preview !== true || input.bounds === null)
             )
                 break;
+            if (
+                input.previewTabId !== undefined &&
+                (input.preview !== true ||
+                    input.bounds === null ||
+                    typeof input.previewTabId !== 'string' ||
+                    !/^[\w-]{1,128}$/.test(input.previewTabId))
+            )
+                break;
             if (input.bounds === null) return { type: 'bounds', bounds: null };
             if (!input.bounds || typeof input.bounds !== 'object') break;
             const bounds = input.bounds as Record<string, unknown>;
@@ -133,6 +141,7 @@ export function parseBrowserCommand(value: unknown, width: number, height: numbe
                     bounds: { x: x as number, y: y as number, width: w as number, height: h as number },
                     ...(input.preview === true && { preview: true as const }),
                     ...(input.previewFillWidth === true && { previewFillWidth: true as const }),
+                    ...(typeof input.previewTabId === 'string' && { previewTabId: input.previewTabId }),
                 };
             break;
         }

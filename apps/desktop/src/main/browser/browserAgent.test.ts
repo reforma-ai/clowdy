@@ -1363,7 +1363,7 @@ it.each([
         outcome: 'acknowledges',
         cancel: (pending: Promise<void>) => pending,
         settle: (resolve: () => void, _reject: (error: Error) => void) => resolve(),
-        error: BROWSER_ERROR.paused,
+        error: BROWSER_ERROR.userIntervened,
         remainsAttached: true,
     },
     {
@@ -1637,7 +1637,7 @@ it.each(['secure', 'unsupported', 'ambiguous', 'interrupted'] as const)(
             await waitForActionEvent(started, pending);
             view.onAgentInput?.(contents as unknown as WebContents);
             finishSelection();
-            await expect(pending).rejects.toThrow(BROWSER_ERROR.paused);
+            await expect(pending).rejects.toThrow(BROWSER_ERROR.userIntervened);
             expect(focus).toHaveBeenCalledOnce();
             expect(selections).toBe(2);
         } else {
@@ -1735,10 +1735,11 @@ it.each([
     await waitForActionEvent(focusStarted, pending);
     view.onAgentInput?.(contents as unknown as WebContents);
     finishFocus();
-    await expect(pending).rejects.toThrow(BROWSER_ERROR.paused);
+    await expect(pending).rejects.toThrow(BROWSER_ERROR.userIntervened);
     expect(input).toEqual([]);
     expect(objectGroups.size).toBe(0);
     expect(attached).toBe(true);
+    expect(view.agentState?.('tab')).toEqual({ phase: 'active' });
     agent.end('l');
 });
 

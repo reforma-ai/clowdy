@@ -196,7 +196,7 @@ Clowdy contains design-system code, icon packs, a file manager, an animation and
 
 ## npm packages
 
-428 packages from the production dependencies of the desktop app, the daemon and the backend's web pages, with the license each declares in its `package.json`. The copyright column is the notice from the package's own license file, line by line.
+514 packages from the production dependencies of the desktop app, the daemon and the backend's web pages, with the license each declares in its `package.json`. The copyright column is the notice from the package's own license file, line by line.
 
 | Package | Version | License | Copyright | Source |
 | --- | --- | --- | --- | --- |
@@ -234,6 +234,7 @@ Clowdy contains design-system code, icon packs, a file manager, an animation and
 | `@floating-ui/core` | 1.8.0 | MIT | Copyright (c) 2021-present Floating UI contributors | https://github.com/floating-ui/floating-ui |
 | `@floating-ui/dom` | 1.8.0 | MIT | Copyright (c) 2021-present Floating UI contributors | https://github.com/floating-ui/floating-ui |
 | `@floating-ui/utils` | 0.2.12 | MIT | Copyright (c) 2021-present Floating UI contributors | https://github.com/floating-ui/floating-ui |
+| `@hono/node-server` | 2.1.8 | MIT | Copyright (c) 2022 - present, Yusuke Wada and Hono contributors | https://github.com/honojs/node-server |
 | `@iconify/types` | 2.0.0 | MIT | Copyright (c) 2021 - 2022 Vjacheslav Trushkin / Iconify OÜ | https://github.com/iconify/iconify |
 | `@iconify/utils` | 3.1.7 | MIT | Copyright (c) 2021-PRESENT Vjacheslav Trushkin | https://github.com/iconify/iconify |
 | `@internationalized/date` | 3.12.4 | Apache-2.0 | Copyright 2019 Adobe | https://github.com/adobe/react-spectrum/tree/main/packages/@internationalized/date |
@@ -252,6 +253,7 @@ Clowdy contains design-system code, icon packs, a file manager, an animation and
 | `@lezer/markdown` | 1.8.1 | MIT | Copyright (C) 2020 by Marijn Haverbeke \<marijn@haverbeke.berlin\> and others | https://code.haverbeke.berlin/lezer/markdown |
 | `@marijn/find-cluster-break` | 1.0.4 | MIT | Copyright (C) 2024 by Marijn Haverbeke \<marijn@haverbeke.berlin\> | https://code.haverbeke.berlin/marijn/find-cluster-break |
 | `@mermaid-js/parser` | 2.0.1 | MIT | Copyright (c) 2023 Yokozuna59 | https://github.com/mermaid-js/mermaid |
+| `@modelcontextprotocol/sdk` | 1.32.2 | MIT | Copyright (c) 2024 Anthropic, PBC | https://github.com/modelcontextprotocol/typescript-sdk |
 | `@preact/signals-core` | 1.14.5 | MIT | Copyright (c) 2022-present Preact Team | https://github.com/preactjs/signals |
 | `@react-dnd/asap` | 4.0.1 | MIT | Copyright 2009–2014 Contributors. All rights reserved. | https://github.com/react-dnd/react-dnd |
 | `@react-dnd/invariant` | 2.0.0 | MIT | Copyright (c) 2013-present, Facebook, Inc. | https://github.com/react-dnd/invariant |
@@ -354,12 +356,19 @@ Clowdy contains design-system code, icon packs, a file manager, an animation and
 | `@xterm/addon-webgl` | 0.19.0 | MIT | Copyright (c) 2018, The xterm.js authors (https://github.com/xtermjs/xterm.js) | https://github.com/xtermjs/xterm.js/tree/master/addons/addon-webgl |
 | `@xterm/headless` | 6.0.0 | MIT | Copyright (c) the @xterm/headless authors † | https://github.com/xtermjs/xterm.js |
 | `@xterm/xterm` | 6.0.0 | MIT | Copyright (c) 2017-2019, The xterm.js authors (https://github.com/xtermjs/xterm.js)<br>Copyright (c) 2014-2016, SourceLair Private Company (https://www.sourcelair.com)<br>Copyright (c) 2012-2013, Christopher Jeffrey (https://github.com/chjj/) | https://github.com/xtermjs/xterm.js |
+| `accepts` | 2.0.0 | MIT | Copyright (c) 2014 Jonathan Ong \<me@jongleberry.com\><br>Copyright (c) 2015 Douglas Christopher Wilson \<doug@somethingdoug.com\> | https://github.com/jshttp/accepts |
+| `ajv` | 8.20.0 | MIT | Copyright (c) 2015-2021 Evgeny Poberezkin | https://github.com/ajv-validator/ajv |
+| `ajv-formats` | 3.0.1 | MIT | Copyright (c) 2020 Evgeny Poberezkin | https://github.com/ajv-validator/ajv-formats |
 | `argparse` | 2.0.1 | Python-2.0 | Copyright (c) 1991 - 1995, Stichting Mathematisch Centrum Amsterdam,<br>The Netherlands.  All rights reserved. | https://github.com/nodeca/argparse |
 | `aria-hidden` | 1.2.6 | MIT | Copyright (c) 2017 Anton Korzunov | https://github.com/theKashey/aria-hidden |
 | `bail` | 2.0.2 | MIT | Copyright (c) 2015 Titus Wormer \<tituswormer@gmail.com\> | https://github.com/wooorm/bail |
 | `balanced-match` | 4.0.4 | MIT | Original code Copyright Julian Gruber \<julian@juliangruber.com\><br>Port to TypeScript Copyright Isaac Z. Schlueter \<i@izs.me\> | https://github.com/juliangruber/balanced-match |
+| `body-parser` | 2.4.0 | MIT | Copyright (c) 2014 Jonathan Ong \<me@jongleberry.com\><br>Copyright (c) 2014-2015 Douglas Christopher Wilson \<doug@somethingdoug.com\> | https://github.com/expressjs/body-parser |
 | `brace-expansion` | 5.0.13 | MIT | Copyright Julian Gruber \<julian@juliangruber.com\><br>TypeScript port Copyright Isaac Z. Schlueter \<i@izs.me\> | https://github.com/juliangruber/brace-expansion |
 | `builder-util-runtime` | 9.7.0 | MIT | Copyright (c) 2015 Loopline Systems | https://github.com/electron-userland/electron-builder |
+| `bytes` | 3.1.2 | MIT | Copyright (c) 2012-2014 TJ Holowaychuk \<tj@vision-media.ca\><br>Copyright (c) 2015 Jed Watson \<jed.watson@me.com\> | https://github.com/visionmedia/bytes.js |
+| `call-bind-apply-helpers` | 1.0.2 | MIT | Copyright (c) 2024 Jordan Harband | https://github.com/ljharb/call-bind-apply-helpers |
+| `call-bound` | 1.0.4 | MIT | Copyright (c) 2024 Jordan Harband | https://github.com/ljharb/call-bound |
 | `ccount` | 2.0.1 | MIT | Copyright (c) 2015 Titus Wormer \<tituswormer@gmail.com\> | https://github.com/wooorm/ccount |
 | `character-entities` | 2.0.2 | MIT | Copyright (c) 2015 Titus Wormer \<tituswormer@gmail.com\> | https://github.com/wooorm/character-entities |
 | `character-entities-html4` | 2.1.0 | MIT | Copyright (c) 2015 Titus Wormer \<tituswormer@gmail.com\> | https://github.com/wooorm/character-entities-html4 |
@@ -372,10 +381,17 @@ Clowdy contains design-system code, icon packs, a file manager, an animation and
 | `comma-separated-tokens` | 2.0.3 | MIT | Copyright (c) 2016 Titus Wormer \<tituswormer@gmail.com\> | https://github.com/wooorm/comma-separated-tokens |
 | `commander` | 7.2.0 | MIT | Copyright (c) 2011 TJ Holowaychuk \<tj@vision-media.ca\> | https://github.com/tj/commander.js |
 | `commander` | 15.1.0 | MIT | Copyright (c) 2011 TJ Holowaychuk \<tj@vision-media.ca\> | https://github.com/tj/commander.js |
+| `content-disposition` | 2.0.1 | MIT | Copyright (c) 2014-2017 Douglas Christopher Wilson | https://github.com/jshttp/content-disposition |
+| `content-type` | 1.0.5 | MIT | Copyright (c) 2015 Douglas Christopher Wilson | https://github.com/jshttp/content-type |
+| `content-type` | 2.1.0 | MIT | Copyright (c) 2015 Douglas Christopher Wilson | https://github.com/jshttp/content-type |
+| `cookie` | 0.7.2 | MIT | Copyright (c) 2012-2014 Roman Shtylman \<shtylman@gmail.com\><br>Copyright (c) 2015 Douglas Christopher Wilson \<doug@somethingdoug.com\> | https://github.com/jshttp/cookie |
 | `cookie` | 1.1.1 | MIT | Copyright (c) 2012-2014 Roman Shtylman \<shtylman@gmail.com\><br>Copyright (c) 2015 Douglas Christopher Wilson \<doug@somethingdoug.com\> | https://github.com/jshttp/cookie |
+| `cookie-signature` | 1.2.2 | MIT | Copyright (c) 2012–2024 LearnBoost \<tj@learnboost.com\> and other contributors; | https://github.com/visionmedia/node-cookie-signature |
+| `cors` | 2.8.6 | MIT | Copyright (c) 2013 Troy Goode \<troygoode@gmail.com\> | https://github.com/expressjs/cors |
 | `cose-base` | 1.0.3 | MIT | Copyright (c) 2019 - present, iVis@Bilkent. | https://github.com/iVis-at-Bilkent/cose-base |
 | `cose-base` | 2.2.0 | MIT | Copyright (c) 2019 - present, iVis@Bilkent. | https://github.com/iVis-at-Bilkent/cose-base |
 | `crelt` | 1.0.7 | MIT | Copyright (C) 2020 by Marijn Haverbeke \<marijn@haverbeke.berlin\> | https://code.haverbeke.berlin/marijn/crelt |
+| `cross-spawn` | 7.0.6 | MIT | Copyright (c) 2018 Made With MOXY Lda \<hello@moxy.studio\> | https://github.com/moxystudio/node-cross-spawn |
 | `cytoscape` | 3.35.0 | MIT | Copyright (c) 2016-2026, The Cytoscape Consortium. | https://github.com/cytoscape/cytoscape.js |
 | `cytoscape-cose-bilkent` | 4.1.0 | MIT | Copyright (c) 2016-2018, The Cytoscape Consortium. | https://github.com/cytoscape/cytoscape.js-cose-bilkent |
 | `cytoscape-fcose` | 2.2.0 | MIT | Copyright (c) 2018 - present, iVis-at-Bilkent. | https://github.com/iVis-at-Bilkent/cytoscape.js-fcose |
@@ -419,24 +435,47 @@ Clowdy contains design-system code, icon packs, a file manager, an animation and
 | `debug` | 4.4.3 | MIT | Copyright (c) 2014-2017 TJ Holowaychuk \<tj@vision-media.ca\><br>Copyright (c) 2018-2021 Josh Junon | https://github.com/debug-js/debug |
 | `decode-named-character-reference` | 1.3.0 | MIT | Copyright (c) Titus Wormer \<tituswormer@gmail.com\> | https://github.com/wooorm/decode-named-character-reference |
 | `delaunator` | 5.1.0 | ISC | Copyright (c) 2026, Mapbox | https://github.com/mapbox/delaunator |
+| `depd` | 2.0.0 | MIT | Copyright (c) 2014-2018 Douglas Christopher Wilson | https://github.com/dougwilson/nodejs-depd |
 | `dequal` | 2.0.3 | MIT | Copyright (c) Luke Edwards \<luke.edwards05@gmail.com\> (lukeed.com) | https://github.com/lukeed/dequal |
 | `devlop` | 1.1.0 | MIT | Copyright (c) 2023 Titus Wormer \<tituswormer@gmail.com\> | https://github.com/wooorm/devlop |
 | `dnd-core` | 14.0.1 | MIT | Copyright (c) 2015 Dan Abramov | https://github.com/react-dnd/react-dnd |
 | `dompurify` | 3.5.1 | (MPL-2.0 OR Apache-2.0) | Copyright (c) Dr.-Ing. Mario Heiderich, Cure53 † | https://github.com/cure53/DOMPurify |
+| `dunder-proto` | 1.0.1 | MIT | Copyright (c) 2024 ECMAScript Shims | https://github.com/es-shims/dunder-proto |
+| `ee-first` | 1.1.1 | MIT | Copyright (c) 2014 Jonathan Ong me@jongleberry.com | https://github.com/jonathanong/ee-first |
 | `electron-updater` | 6.8.11 | MIT | Copyright (c) 2015 Loopline Systems | https://github.com/electron-userland/electron-builder |
 | `elkjs` | 0.12.2 | EPL-2.0 OR GPL-3.0-or-later | Copyright (c) Ulf Rüegg † | https://github.com/kieler/elkjs |
+| `encodeurl` | 2.0.3 | MIT | Copyright (c) 2016 Douglas Christopher Wilson | https://github.com/pillarjs/encodeurl |
 | `entities` | 9.0.0 | BSD-2-Clause | Copyright (c) Felix Böhm<br>All rights reserved. | https://github.com/fb55/entities |
+| `es-define-property` | 1.0.1 | MIT | Copyright (c) 2024 Jordan Harband | https://github.com/ljharb/es-define-property |
+| `es-errors` | 1.3.0 | MIT | Copyright (c) 2024 Jordan Harband | https://github.com/ljharb/es-errors |
+| `es-object-atoms` | 1.1.2 | MIT | Copyright (c) 2024 Jordan Harband | https://github.com/ljharb/es-object-atoms |
 | `es-toolkit` | 1.53.2 | MIT | Copyright (c) 2024 Viva Republica, Inc. | https://github.com/toss/es-toolkit |
+| `escape-html` | 1.0.3 | MIT | Copyright (c) 2012-2013 TJ Holowaychuk<br>Copyright (c) 2015 Andreas Lubbe<br>Copyright (c) 2015 Tiancheng "Timothy" Gu | https://github.com/component/escape-html |
 | `escape-string-regexp` | 5.0.0 | MIT | Copyright (c) Sindre Sorhus \<sindresorhus@gmail.com\> (https://sindresorhus.com) | https://github.com/sindresorhus/escape-string-regexp |
 | `estree-util-is-identifier-name` | 3.0.0 | MIT | Copyright (c) 2020 Titus Wormer \<tituswormer@gmail.com\> | https://github.com/syntax-tree/estree-util-is-identifier-name |
+| `etag` | 1.8.1 | MIT | Copyright (c) 2014-2016 Douglas Christopher Wilson | https://github.com/jshttp/etag |
+| `eventsource` | 3.0.7 | MIT | Copyright (c) EventSource GitHub organisation | https://github.com/EventSource/eventsource |
+| `eventsource-parser` | 3.1.1 | MIT | Copyright (c) 2026 Espen Hovlandsdal \<espen@hovlandsdal.com\> | https://github.com/rexxars/eventsource-parser |
+| `express` | 5.3.0 | MIT | Copyright (c) 2009-2014 TJ Holowaychuk \<tj@vision-media.ca\><br>Copyright (c) 2013-2014 Roman Shtylman \<shtylman+expressjs@gmail.com\><br>Copyright (c) 2014-2015 Douglas Christopher Wilson \<doug@somethingdoug.com\> | https://github.com/expressjs/express |
+| `express-rate-limit` | 8.7.4 | MIT | Copyright 2023 Nathan Friedly, Vedant K | https://github.com/express-rate-limit/express-rate-limit |
 | `extend` | 3.0.2 | MIT | Copyright (c) 2014 Stefan Thomas | https://github.com/justmoon/node-extend |
 | `fast-deep-equal` | 3.1.3 | MIT | Copyright (c) 2017 Evgeny Poberezkin | https://github.com/epoberezkin/fast-deep-equal |
 | `fast-equals` | 5.4.5 | MIT | Copyright (c) 2025 Tony Quetano | https://github.com/planttheidea/fast-equals |
+| `fast-uri` | 3.1.9 | BSD-3-Clause | Copyright (c) 2011-2021, Gary Court until https://github.com/garycourt/uri-js/commit/a1acf730b4bba3f1097c9f52e7d9d3aba8cdcaae<br>Copyright (c) 2021-present The Fastify team \<https://github.com/fastify/fastify#team\><br>All rights reserved. | https://github.com/fastify/fast-uri |
+| `finalhandler` | 2.1.1 | MIT | Copyright (c) 2014-2022 Douglas Christopher Wilson \<doug@somethingdoug.com\> | https://github.com/pillarjs/finalhandler |
+| `forwarded` | 0.2.0 | MIT | Copyright (c) 2014-2017 Douglas Christopher Wilson | https://github.com/jshttp/forwarded |
 | `framer-motion` | 13.5.1 | MIT | Copyright (c) 2018 Framer B.V. | https://github.com/motiondivision/motion/ |
+| `fresh` | 2.0.0 | MIT | Copyright (c) 2012 TJ Holowaychuk \<tj@vision-media.ca\><br>Copyright (c) 2016-2017 Douglas Christopher Wilson \<doug@somethingdoug.com\> | https://github.com/jshttp/fresh |
 | `fs-extra` | 10.1.0 | MIT | Copyright (c) 2011-2017 JP Richardson | https://github.com/jprichardson/node-fs-extra |
+| `function-bind` | 1.1.2 | MIT | Copyright (c) 2013 Raynos. | https://github.com/Raynos/function-bind |
+| `get-intrinsic` | 1.3.0 | MIT | Copyright (c) 2020 Jordan Harband | https://github.com/ljharb/get-intrinsic |
+| `get-proto` | 1.0.1 | MIT | Copyright (c) 2025 Jordan Harband | https://github.com/ljharb/get-proto |
+| `gopd` | 1.2.0 | MIT | Copyright (c) 2022 Jordan Harband | https://github.com/ljharb/gopd |
 | `graceful-fs` | 4.2.12 | BlueOak-1.0.0 | Copyright (c) the graceful-fs authors † | https://github.com/isaacs/node-graceful-fs |
 | `hachure-fill` | 0.5.2 | MIT | Copyright (c) 2023 Preet Shihn | https://github.com/pshihn/hachure-fill |
 | `has-flag` | 4.0.0 | MIT | Copyright (c) Sindre Sorhus \<sindresorhus@gmail.com\> (sindresorhus.com) | https://github.com/sindresorhus/has-flag |
+| `has-symbols` | 1.1.0 | MIT | Copyright (c) 2016 Jordan Harband | https://github.com/inspect-js/has-symbols |
+| `hasown` | 2.0.4 | MIT | Copyright (c) Jordan Harband and contributors | https://github.com/inspect-js/hasOwn |
 | `hast-util-from-parse5` | 8.0.4 | MIT | Copyright (c) Titus Wormer \<tituswormer@gmail.com\> | https://github.com/syntax-tree/hast-util-from-parse5 |
 | `hast-util-parse-selector` | 4.0.0 | MIT | Copyright (c) 2016 Titus Wormer \<tituswormer@gmail.com\> | https://github.com/syntax-tree/hast-util-parse-selector |
 | `hast-util-raw` | 9.2.0 | MIT | Copyright (c) Titus Wormer \<tituswormer@gmail.com\> | https://github.com/syntax-tree/hast-util-raw |
@@ -447,19 +486,29 @@ Clowdy contains design-system code, icon packs, a file manager, an animation and
 | `hast-util-whitespace` | 3.0.0 | MIT | Copyright (c) 2016 Titus Wormer \<tituswormer@gmail.com\> | https://github.com/syntax-tree/hast-util-whitespace |
 | `hastscript` | 9.0.3 | MIT | Copyright (c) Titus Wormer \<tituswormer@gmail.com\> | https://github.com/syntax-tree/hastscript |
 | `hoist-non-react-statics` | 3.3.2 | BSD-3-Clause | Copyright (c) 2015, Yahoo! Inc. All rights reserved. | https://github.com/mridgway/hoist-non-react-statics |
+| `hono` | 4.13.18 | MIT | Copyright (c) 2021 - present, Yusuke Wada and Hono contributors | https://github.com/honojs/hono |
 | `html-url-attributes` | 3.0.1 | MIT | Copyright (c) Titus Wormer | https://github.com/rehypejs/rehype-minify/tree/main/packages/html-url-attributes |
 | `html-void-elements` | 3.0.0 | MIT | Copyright (c) 2016 Titus Wormer \<tituswormer@gmail.com\> | https://github.com/wooorm/html-void-elements |
+| `http-errors` | 2.0.1 | MIT | Copyright (c) 2014 Jonathan Ong me@jongleberry.com<br>Copyright (c) 2016 Douglas Christopher Wilson doug@somethingdoug.com | https://github.com/jshttp/http-errors |
 | `iconv-lite` | 0.6.3 | MIT | Copyright (c) 2011 Alexander Shtuchkin | https://github.com/ashtuchkin/iconv-lite |
+| `iconv-lite` | 0.7.3 | MIT | Copyright (c) 2011 Alexander Shtuchkin | https://github.com/pillarjs/iconv-lite |
 | `import-meta-resolve` | 4.2.0 | MIT | Copyright (c) Titus Wormer \<mailto:tituswormer@gmail.com\> | https://github.com/wooorm/import-meta-resolve |
+| `inherits` | 2.0.4 | ISC | Copyright (c) Isaac Z. Schlueter | https://github.com/isaacs/inherits |
 | `inline-style-parser` | 0.2.9 | MIT | Copyright (c) 2012 TJ Holowaychuk \<tj@vision-media.ca\> | https://github.com/remarkablemark/inline-style-parser |
 | `internmap` | 1.0.1 | ISC | Copyright 2021 Mike Bostock | https://github.com/mbostock/internmap |
+| `ip-address` | 10.7.6 | MIT | Copyright (C) 2011 by Beau Gunderson | https://github.com/beaugunderson/ip-address |
+| `ipaddr.js` | 1.9.1 | MIT | Copyright (C) 2011-2017 whitequark \<whitequark@whitequark.org\> | https://github.com/whitequark/ipaddr.js |
 | `is-alphabetical` | 2.0.1 | MIT | Copyright (c) 2016 Titus Wormer \<tituswormer@gmail.com\> | https://github.com/wooorm/is-alphabetical |
 | `is-alphanumerical` | 2.0.1 | MIT | Copyright (c) 2016 Titus Wormer \<tituswormer@gmail.com\> | https://github.com/wooorm/is-alphanumerical |
 | `is-decimal` | 2.0.1 | MIT | Copyright (c) 2016 Titus Wormer \<tituswormer@gmail.com\> | https://github.com/wooorm/is-decimal |
 | `is-hexadecimal` | 2.0.1 | MIT | Copyright (c) 2016 Titus Wormer \<tituswormer@gmail.com\> | https://github.com/wooorm/is-hexadecimal |
 | `is-plain-obj` | 4.1.0 | MIT | Copyright (c) Sindre Sorhus \<sindresorhus@gmail.com\> (https://sindresorhus.com) | https://github.com/sindresorhus/is-plain-obj |
+| `is-promise` | 4.0.0 | MIT | Copyright (c) 2014 Forbes Lindesay | https://github.com/then/is-promise |
+| `isexe` | 2.0.0 | ISC | Copyright (c) Isaac Z. Schlueter and Contributors | https://github.com/isaacs/isexe |
 | `jose` | 6.2.17 | MIT | Copyright (c) 2018 Filip Skokan | https://github.com/panva/jose |
 | `js-yaml` | 4.3.2 | MIT | Copyright (C) 2011-2015 by Vitaly Puzrin | https://github.com/nodeca/js-yaml |
+| `json-schema-traverse` | 1.0.0 | MIT | Copyright (c) 2017 Evgeny Poberezkin | https://github.com/epoberezkin/json-schema-traverse |
+| `json-schema-typed` | 8.0.2 | BSD-2-Clause | Copyright (c) Remy Rylan † | https://github.com/RemyRylan/json-schema-typed |
 | `jsonfile` | 6.2.1 | MIT | Copyright (c) 2012-2015, JP Richardson \<jprichardson@gmail.com\> | https://github.com/jprichardson/node-jsonfile |
 | `katex` | 0.18.10 | MIT | Copyright (c) 2013-2020 Khan Academy and other contributors | https://github.com/KaTeX/KaTeX |
 | `khroma` | 2.1.0 | UNKNOWN | Copyright (c) 2019-present Fabio Spampinato, Andrew Maney | https://github.com/fabiospampinato/khroma |
@@ -479,6 +528,7 @@ Clowdy contains design-system code, icon packs, a file manager, an animation and
 | `marked` | 17.0.6 | MIT | Copyright (c) 2018+, MarkedJS (https://github.com/markedjs/)<br>Copyright (c) 2011-2018, Christopher Jeffrey (https://github.com/chjj/) | https://github.com/markedjs/marked |
 | `marked` | 18.2.0 | MIT | Copyright (c) 2018+, MarkedJS (https://github.com/markedjs/)<br>Copyright (c) 2011-2018, Christopher Jeffrey (https://github.com/chjj/) | https://github.com/markedjs/marked |
 | `material-icon-theme` | 5.40.0 | MIT | Copyright (c) 2025 Material Extensions | https://github.com/material-extensions/vscode-material-icon-theme |
+| `math-intrinsics` | 1.1.0 | MIT | Copyright (c) 2024 ECMAScript Shims | https://github.com/es-shims/math-intrinsics |
 | `mdast-util-find-and-replace` | 3.0.4 | MIT | Copyright (c) Titus Wormer \<tituswormer@gmail.com\> | https://github.com/syntax-tree/mdast-util-find-and-replace |
 | `mdast-util-from-markdown` | 2.1.0 | MIT | Copyright (c) Titus Wormer \<tituswormer@gmail.com\> | https://github.com/syntax-tree/mdast-util-from-markdown |
 | `mdast-util-gfm` | 3.1.0 | MIT | Copyright (c) Titus Wormer \<tituswormer@gmail.com\> | https://github.com/syntax-tree/mdast-util-gfm |
@@ -494,7 +544,9 @@ Clowdy contains design-system code, icon packs, a file manager, an animation and
 | `mdast-util-to-hast` | 13.2.2 | MIT | Copyright (c) Titus Wormer \<tituswormer@gmail.com\> | https://github.com/syntax-tree/mdast-util-to-hast |
 | `mdast-util-to-markdown` | 2.2.3 | MIT | Copyright (c) Titus Wormer \<tituswormer@gmail.com\> | https://github.com/syntax-tree/mdast-util-to-markdown |
 | `mdast-util-to-string` | 4.0.0 | MIT | Copyright (c) 2015 Titus Wormer \<tituswormer@gmail.com\> | https://github.com/syntax-tree/mdast-util-to-string |
+| `media-typer` | 1.1.1 | MIT | Copyright (c) 2014-2017 Douglas Christopher Wilson | https://github.com/jshttp/media-typer |
 | `memoize-one` | 5.2.1 | MIT | Copyright (c) 2019 Alexander Reardon | https://github.com/alexreardon/memoize-one |
+| `merge-descriptors` | 2.0.0 | MIT | Copyright (c) Jonathan Ong \<me@jongleberry.com\><br>Copyright (c) Douglas Christopher Wilson \<doug@somethingdoug.com\><br>Copyright (c) Sindre Sorhus \<sindresorhus@gmail.com\> (https://sindresorhus.com) | https://github.com/sindresorhus/merge-descriptors |
 | `mermaid` | 12.4.1 | MIT | Copyright (c) 2014 - 2022 Knut Sveidqvist | https://github.com/mermaid-js/mermaid |
 | `micromark` | 4.0.3 | MIT | Copyright (c) Titus Wormer \<tituswormer@gmail.com\> | https://github.com/micromark/micromark/tree/main/packages/micromark |
 | `micromark-core-commonmark` | 2.0.4 | MIT | Copyright (c) Titus Wormer \<tituswormer@gmail.com\> | https://github.com/micromark/micromark/tree/main/packages/micromark-core-commonmark |
@@ -525,6 +577,8 @@ Clowdy contains design-system code, icon packs, a file manager, an animation and
 | `micromark-util-subtokenize` | 2.1.0 | MIT | Copyright (c) Titus Wormer \<tituswormer@gmail.com\> | https://github.com/micromark/micromark/tree/main/packages/micromark-util-subtokenize |
 | `micromark-util-symbol` | 2.0.1 | MIT | Copyright (c) Titus Wormer \<tituswormer@gmail.com\> | https://github.com/micromark/micromark/tree/main/packages/micromark-util-symbol |
 | `micromark-util-types` | 2.0.3 | MIT | Copyright (c) Titus Wormer \<tituswormer@gmail.com\> | https://github.com/micromark/micromark/tree/main/packages/micromark-util-types |
+| `mime-db` | 1.54.0 | MIT | Copyright (c) 2014 Jonathan Ong \<me@jongleberry.com\><br>Copyright (c) 2015-2022 Douglas Christopher Wilson \<doug@somethingdoug.com\> | https://github.com/jshttp/mime-db |
+| `mime-types` | 3.0.2 | MIT | Copyright (c) 2014 Jonathan Ong \<me@jongleberry.com\><br>Copyright (c) 2015 Douglas Christopher Wilson \<doug@somethingdoug.com\> | https://github.com/jshttp/mime-types |
 | `minimatch` | 10.2.6 | BlueOak-1.0.0 | Copyright (c) Isaac Z. Schlueter † | https://github.com/isaacs/minimatch |
 | `mobx` | 7.1.7 | MIT | Copyright (c) 2015 Michel Weststrate | https://github.com/mobxjs/mobx |
 | `mobx-react-lite` | 5.1.3 | MIT | Copyright (c) 2015 Michel Weststrate | https://github.com/mobxjs/mobx |
@@ -532,14 +586,23 @@ Clowdy contains design-system code, icon packs, a file manager, an animation and
 | `motion-dom` | 13.5.1 | MIT | Copyright (c) 2024 \[Motion\](https://motion.dev) B.V. | https://github.com/motiondivision/motion |
 | `motion-utils` | 13.5.0 | MIT | Copyright (c) 2024 \[Motion\](https://motion.dev) B.V. | https://github.com/motiondivision/motion |
 | `ms` | 2.1.3 | MIT | Copyright (c) 2020 Vercel, Inc. | https://github.com/vercel/ms |
+| `negotiator` | 1.1.0 | MIT | Copyright (c) 2012-2014 Federico Romero<br>Copyright (c) 2012-2014 Isaac Z. Schlueter<br>Copyright (c) 2014-2015 Douglas Christopher Wilson | https://github.com/jshttp/negotiator |
 | `nodemailer` | 10.6.4 | MIT-0 | Copyright (c) 2011-2023 Andris Reinman | https://github.com/nodemailer/nodemailer |
+| `object-assign` | 4.1.1 | MIT | Copyright (c) Sindre Sorhus \<sindresorhus@gmail.com\> (sindresorhus.com) | https://github.com/sindresorhus/object-assign |
+| `object-inspect` | 1.13.4 | MIT | Copyright (c) 2013 James Halliday | https://github.com/inspect-js/object-inspect |
+| `on-finished` | 2.4.2 | MIT | Copyright (c) 2013 Jonathan Ong \<me@jongleberry.com\><br>Copyright (c) 2014 Douglas Christopher Wilson \<doug@somethingdoug.com\> | https://github.com/jshttp/on-finished |
+| `once` | 1.4.0 | ISC | Copyright (c) Isaac Z. Schlueter and Contributors | https://github.com/isaacs/once |
 | `oniguruma-parser` | 0.12.2 | MIT | Copyright (c) 2025-2026 Steven Levithan | https://github.com/slevithan/oniguruma-parser |
 | `oniguruma-to-es` | 4.3.6 | MIT | Copyright (c) 2024-2026 Steven Levithan | https://github.com/slevithan/oniguruma-to-es |
 | `orderedmap` | 2.1.1 | MIT | Copyright (C) 2016 by Marijn Haverbeke \<marijn@haverbeke.berlin\> and others | https://github.com/marijnh/orderedmap |
 | `package-manager-detector` | 1.9.0 | MIT | Copyright (c) 2020-PRESENT Anthony Fu \<https://github.com/antfu\> | https://github.com/antfu-collective/package-manager-detector |
 | `parse-entities` | 4.0.2 | MIT | Copyright (c) Titus Wormer \<mailto:tituswormer@gmail.com\> | https://github.com/wooorm/parse-entities |
 | `parse5` | 8.1.1 | MIT | Copyright (c) 2013-2019 Ivan Nikulin (ifaaan@gmail.com, https://github.com/inikulin) | https://github.com/inikulin/parse5 |
+| `parseurl` | 1.3.3 | MIT | Copyright (c) 2014 Jonathan Ong \<me@jongleberry.com\><br>Copyright (c) 2014-2017 Douglas Christopher Wilson \<doug@somethingdoug.com\> | https://github.com/pillarjs/parseurl |
 | `path-data-parser` | 0.1.0 | MIT | Copyright (c) 2020 Preet Shihn | https://github.com/pshihn/path-data-parser |
+| `path-key` | 3.1.1 | MIT | Copyright (c) Sindre Sorhus \<sindresorhus@gmail.com\> (sindresorhus.com) | https://github.com/sindresorhus/path-key |
+| `path-to-regexp` | 8.4.2 | MIT | Copyright (c) 2014 Blake Embrey (hello@blakeembrey.com) | https://github.com/pillarjs/path-to-regexp |
+| `pkce-challenge` | 5.0.1 | MIT | Copyright (c) 2019 | https://github.com/crouchcd/pkce-challenge |
 | `points-on-curve` | 0.2.0 | MIT | Copyright (c) 2020 Preet Shihn | https://github.com/pshihn/bezier-points |
 | `points-on-path` | 0.2.1 | MIT | Copyright (c) 2020 Preet | https://github.com/pshihn/points-on-path |
 | `property-information` | 7.2.0 | MIT | Copyright (c) Titus Wormer \<mailto:tituswormer@gmail.com\> | https://github.com/wooorm/property-information |
@@ -557,7 +620,11 @@ Clowdy contains design-system code, icon packs, a file manager, an animation and
 | `prosemirror-tables` | 1.8.5 | MIT | Copyright (C) 2015-2016 by Marijn Haverbeke \<marijnh@gmail.com\> and others | https://github.com/ProseMirror/prosemirror-tables |
 | `prosemirror-transform` | 1.12.5 | MIT | Copyright (C) 2015-2017 by Marijn Haverbeke \<marijn@haverbeke.berlin\> and others | https://code.haverbeke.berlin/prosemirror/prosemirror-transform |
 | `prosemirror-view` | 1.42.9 | MIT | Copyright (C) 2015-2017 by Marijn Haverbeke \<marijn@haverbeke.berlin\> and others | https://code.haverbeke.berlin/prosemirror/prosemirror-view |
+| `proxy-addr` | 2.0.8 | MIT | Copyright (c) 2014-2016 Douglas Christopher Wilson | https://github.com/jshttp/proxy-addr |
+| `qs` | 6.17.1 | BSD-3-Clause | Copyright (c) 2014, Nathan LaFreniere and other \[contributors\](https://github.com/ljharb/qs/graphs/contributors)<br>All rights reserved. | https://github.com/ljharb/qs |
 | `quickjs-emscripten-core` | 0.32.0 | MIT | Copyright (c) Jake Teton-Landis † | https://github.com/justjake/quickjs-emscripten |
+| `range-parser` | 1.3.0 | MIT | Copyright (c) 2012-2014 TJ Holowaychuk \<tj@vision-media.ca\><br>Copyright (c) 2015-2016 Douglas Christopher Wilson \<doug@somethingdoug.com | https://github.com/jshttp/range-parser |
+| `raw-body` | 3.0.2 | MIT | Copyright (c) 2013-2014 Jonathan Ong \<me@jongleberry.com\><br>Copyright (c) 2014-2022 Douglas Christopher Wilson \<doug@somethingdoug.com\> | https://github.com/stream-utils/raw-body |
 | `react` | 19.3.1 | MIT | Copyright (c) Meta Platforms, Inc. and affiliates. | https://github.com/react/react |
 | `react-arborist` | 3.16.0 | MIT | Copyright (c) the react-arborist authors † | https://github.com/jameskerr/react-arborist |
 | `react-aria` | 3.53.1 | Apache-2.0 | Copyright 2019 Adobe | https://github.com/adobe/react-spectrum |
@@ -585,18 +652,30 @@ Clowdy contains design-system code, icon packs, a file manager, an animation and
 | `remark-rehype` | 11.1.2 | MIT | Copyright (c) Titus Wormer \<tituswormer@gmail.com\> | https://github.com/remarkjs/remark-rehype |
 | `remark-stringify` | 11.0.0 | MIT | Copyright (c) 2014 Titus Wormer \<tituswormer@gmail.com\> | https://github.com/remarkjs/remark/tree/main/packages/remark-stringify |
 | `remend` | 1.4.0 | Apache-2.0 | Copyright 2023 Vercel, Inc. | https://github.com/vercel/streamdown |
+| `require-from-string` | 2.0.2 | MIT | Copyright (c) Vsevolod Strukchinsky \<floatdrop@gmail.com\> (github.com/floatdrop) | https://github.com/floatdrop/require-from-string |
 | `robust-predicates` | 3.0.3 | Unlicense | Copyright (c) Vladimir Agafonkin † | https://github.com/mourner/robust-predicates |
 | `rope-sequence` | 1.3.4 | MIT | Copyright (C) 2016 by Marijn Haverbeke \<marijn@haverbeke.berlin\> | https://github.com/marijnh/rope-sequence |
 | `roughjs` | 4.6.6 | MIT | Copyright (c) 2019 Preet Shihn | https://github.com/pshihn/rough |
+| `router` | 2.2.0 | MIT | Copyright (c) 2013 Roman Shtylman<br>Copyright (c) 2014-2022 Douglas Christopher Wilson | https://github.com/pillarjs/router |
 | `rw` | 1.3.3 | BSD-3-Clause | Copyright (c) 2014-2016, Michael Bostock<br>All rights reserved. | http://github.com/mbostock/rw |
 | `safer-buffer` | 2.1.2 | MIT | Copyright (c) 2018 Nikita Skovoroda \<chalkerx@gmail.com\> | https://github.com/ChALkeR/safer-buffer |
 | `sax` | 1.6.1 | BlueOak-1.0.0 | Copyright (c) Isaac Z. Schlueter † | https://github.com/isaacs/sax-js |
 | `scheduler` | 0.28.0 | MIT | Copyright (c) Meta Platforms, Inc. and affiliates. | https://github.com/react/react |
 | `semver` | 7.7.4 | ISC | Copyright (c) Isaac Z. Schlueter and Contributors | https://github.com/npm/node-semver |
+| `send` | 1.2.1 | MIT | Copyright (c) 2012 TJ Holowaychuk<br>Copyright (c) 2014-2022 Douglas Christopher Wilson | https://github.com/pillarjs/send |
+| `serve-static` | 2.2.1 | MIT | Copyright (c) 2010 Sencha Inc.<br>Copyright (c) 2011 LearnBoost<br>Copyright (c) 2011 TJ Holowaychuk<br>Copyright (c) 2014-2016 Douglas Christopher Wilson | https://github.com/expressjs/serve-static |
 | `set-cookie-parser` | 2.7.3 | MIT | Copyright (c) 2015 Nathan Friedly \<nathan@nfriedly.com\> (http://nfriedly.com/) | https://github.com/nfriedly/set-cookie-parser |
+| `setprototypeof` | 1.2.0 | ISC | Copyright (c) 2015, Wes Todd | https://github.com/wesleytodd/setprototypeof |
+| `shebang-command` | 2.0.0 | MIT | Copyright (c) Kevin Mårtensson \<kevinmartensson@gmail.com\> (github.com/kevva) | https://github.com/kevva/shebang-command |
+| `shebang-regex` | 3.0.0 | MIT | Copyright (c) Sindre Sorhus \<sindresorhus@gmail.com\> (sindresorhus.com) | https://github.com/sindresorhus/shebang-regex |
 | `shiki` | 4.6.0 | MIT | Copyright (c) 2021 Pine Wu<br>Copyright (c) 2023 Anthony Fu \<https://github.com/antfu\> | https://github.com/shikijs/shiki |
+| `side-channel` | 1.1.1 | MIT | Copyright (c) 2019 Jordan Harband | https://github.com/ljharb/side-channel |
+| `side-channel-list` | 1.0.1 | MIT | Copyright (c) 2024 Jordan Harband | https://github.com/ljharb/side-channel-list |
+| `side-channel-map` | 1.0.1 | MIT | Copyright (c) 2024 Jordan Harband | https://github.com/ljharb/side-channel-map |
+| `side-channel-weakmap` | 1.0.2 | MIT | Copyright (c) 2019 Jordan Harband | https://github.com/ljharb/side-channel-weakmap |
 | `snappyjs` | 0.7.0 | MIT | Copyright (c) 2016 Zhipeng Jia | https://github.com/zhipeng-jia/snappyjs |
 | `space-separated-tokens` | 2.0.2 | MIT | Copyright (c) 2016 Titus Wormer \<tituswormer@gmail.com\> | https://github.com/wooorm/space-separated-tokens |
+| `statuses` | 2.0.2 | MIT | Copyright (c) 2014 Jonathan Ong \<me@jongleberry.com\><br>Copyright (c) 2016 Douglas Christopher Wilson \<doug@somethingdoug.com\> | https://github.com/jshttp/statuses |
 | `streamdown` | 2.7.1 | Apache-2.0 | Copyright 2023 Vercel, Inc. | https://github.com/vercel/streamdown |
 | `stringify-entities` | 4.0.4 | MIT | Copyright (c) 2015 Titus Wormer \<mailto:tituswormer@gmail.com\> | https://github.com/wooorm/stringify-entities |
 | `style-mod` | 4.1.4 | MIT | Copyright (C) 2018 by Marijn Haverbeke \<marijn@haverbeke.berlin\> and others | https://code.haverbeke.berlin/marijn/style-mod |
@@ -607,10 +686,12 @@ Clowdy contains design-system code, icon packs, a file manager, an animation and
 | `tiny-typed-emitter` | 2.1.0 | MIT | Copyright (c) 2020 Zurab Benashvili (binier) \<zura.bena@gmail.com\> | https://github.com/binier/tiny-typed-emitter |
 | `tinyexec` | 1.3.1 | MIT | Copyright (c) 2024 Tinylibs | https://github.com/tinylibs/tinyexec |
 | `tinykeys` | 4.0.1 | MIT | Copyright (c) 2020 Jamie Kyle | https://github.com/jamiebuilds/tinykeys |
+| `toidentifier` | 1.0.1 | MIT | Copyright (c) 2016 Douglas Christopher Wilson \<doug@somethingdoug.com\> | https://github.com/component/toidentifier |
 | `trim-lines` | 3.0.1 | MIT | Copyright (c) 2015 Titus Wormer \<mailto:tituswormer@gmail.com\> | https://github.com/wooorm/trim-lines |
 | `trough` | 2.2.0 | MIT | Copyright (c) 2016 Titus Wormer \<tituswormer@gmail.com\> | https://github.com/wooorm/trough |
 | `ts-dedent` | 2.3.0 | MIT | Copyright (c) 2018 Tamino Martinius | https://github.com/tamino-martinius/node-ts-dedent |
 | `tslib` | 2.9.1 | 0BSD | Copyright (c) Microsoft Corporation. | https://github.com/Microsoft/tslib |
+| `type-is` | 2.1.0 | MIT | Copyright (c) 2014 Jonathan Ong \<me@jongleberry.com\><br>Copyright (c) 2014-2015 Douglas Christopher Wilson \<doug@somethingdoug.com\> | https://github.com/jshttp/type-is |
 | `unified` | 11.0.5 | MIT | Copyright (c) 2015 Titus Wormer \<tituswormer@gmail.com\> | https://github.com/unifiedjs/unified |
 | `unist-util-is` | 6.0.1 | MIT | Copyright (c) 2015 Titus Wormer \<tituswormer@gmail.com\> | https://github.com/syntax-tree/unist-util-is |
 | `unist-util-position` | 5.0.0 | MIT | Copyright (c) 2015 Titus Wormer \<tituswormer@gmail.com\> | https://github.com/syntax-tree/unist-util-position |
@@ -618,15 +699,20 @@ Clowdy contains design-system code, icon packs, a file manager, an animation and
 | `unist-util-visit` | 5.2.0 | MIT | Copyright (c) Titus Wormer \<tituswormer@gmail.com\> | https://github.com/syntax-tree/unist-util-visit |
 | `unist-util-visit-parents` | 6.1.0 | MIT | Copyright (c) Titus Wormer \<tituswormer@gmail.com\> | https://github.com/syntax-tree/unist-util-visit-parents |
 | `universalify` | 2.0.1 | MIT | Copyright (c) 2017, Ryan Zimmerman \<opensrc@ryanzim.com\> | https://github.com/RyanZim/universalify |
+| `unpipe` | 1.0.0 | MIT | Copyright (c) 2015 Douglas Christopher Wilson \<doug@somethingdoug.com\> | https://github.com/stream-utils/unpipe |
 | `use-resize-observer` | 9.1.0 | MIT | Copyright 2018 Viktor Hubert \<rpgmorpheus@gmail.com\> | https://github.com/ZeeCoder/use-resize-observer |
 | `use-sync-external-store` | 1.7.0 | MIT | Copyright (c) Meta Platforms, Inc. and affiliates. | https://github.com/react/react |
+| `vary` | 1.1.2 | MIT | Copyright (c) 2014-2017 Douglas Christopher Wilson | https://github.com/jshttp/vary |
 | `vfile` | 6.0.3 | MIT | Copyright (c) 2015 Titus Wormer \<tituswormer@gmail.com\> | https://github.com/vfile/vfile |
 | `vfile-location` | 5.0.4 | MIT | Copyright (c) Titus Wormer \<tituswormer@gmail.com\> | https://github.com/vfile/vfile-location |
 | `vfile-message` | 4.0.4 | MIT | Copyright (c) Titus Wormer \<tituswormer@gmail.com\> | https://github.com/vfile/vfile-message |
 | `w3c-keyname` | 2.2.8 | MIT | Copyright (C) 2016 by Marijn Haverbeke \<marijn@haverbeke.berlin\> and others | https://github.com/marijnh/w3c-keyname |
 | `web-namespaces` | 2.0.1 | MIT | Copyright (c) 2016 Titus Wormer \<tituswormer@gmail.com\> | https://github.com/wooorm/web-namespaces |
+| `which` | 2.0.2 | ISC | Copyright (c) Isaac Z. Schlueter and Contributors | https://github.com/isaacs/node-which |
+| `wrappy` | 1.0.2 | ISC | Copyright (c) Isaac Z. Schlueter and Contributors | https://github.com/npm/wrappy |
 | `ws` | 8.23.0 | MIT | Copyright (c) 2011 Einar Otto Stangvik \<einaros@gmail.com\><br>Copyright (c) 2013 Arnout Kazemier and contributors<br>Copyright (c) 2016 Luigi Pinca and contributors | https://github.com/websockets/ws |
 | `zod` | 4.6.7 | MIT | Copyright (c) 2025 Colin McDonnell | https://github.com/colinhacks/zod |
+| `zod-to-json-schema` | 3.25.2 | ISC | Copyright (c) 2020, Stefan Terdell | https://github.com/StefanTerdell/zod-to-json-schema |
 | `zwitch` | 2.0.4 | MIT | Copyright (c) 2016 Titus Wormer \<tituswormer@gmail.com\> | https://github.com/wooorm/zwitch |
 
 † The license file of the package has no copyright line, or the package ships no license file. The holder named here is its `author` in `package.json`, or its authors when it names none. Without a license file, the text is the standard text of the license the package declares.
@@ -1716,6 +1802,68 @@ Apache License
 ### BSD-2-Clause
 
 ```text
+BSD 2-Clause License
+
+Original source code is copyright (c) 2019-2025 Remy Rylan
+<https://github.com/RemyRylan>
+
+All JSON Schema documentation and descriptions are copyright (c):
+
+2009 [draft-0] IETF Trust <https://www.ietf.org/>, Kris Zyp <kris@sitepen.com>,
+and SitePen (USA) <https://www.sitepen.com/>.
+
+2009 [draft-1] IETF Trust <https://www.ietf.org/>, Kris Zyp <kris@sitepen.com>,
+and SitePen (USA) <https://www.sitepen.com/>.
+
+2010 [draft-2] IETF Trust <https://www.ietf.org/>, Kris Zyp <kris@sitepen.com>,
+and SitePen (USA) <https://www.sitepen.com/>.
+
+2010 [draft-3] IETF Trust <https://www.ietf.org/>, Kris Zyp <kris@sitepen.com>,
+Gary Court <gary.court@gmail.com>, and SitePen (USA) <https://www.sitepen.com/>.
+
+2013 [draft-4] IETF Trust <https://www.ietf.org/>), Francis Galiegue
+<fgaliegue@gmail.com>, Kris Zyp <kris@sitepen.com>, Gary Court
+<gary.court@gmail.com>, and SitePen (USA) <https://www.sitepen.com/>.
+
+2018 [draft-7] IETF Trust <https://www.ietf.org/>, Austin Wright <aaa@bzfx.net>,
+Henry Andrews <henry@cloudflare.com>, Geraint Luff <luffgd@gmail.com>, and
+Cloudflare, Inc. <https://www.cloudflare.com/>.
+
+2019 [draft-2019-09] IETF Trust <https://www.ietf.org/>, Austin Wright
+<aaa@bzfx.net>, Henry Andrews <andrews_henry@yahoo.com>, Ben Hutton
+<bh7@sanger.ac.uk>, and Greg Dennis <gregsdennis@yahoo.com>.
+
+2020 [draft-2020-12] IETF Trust <https://www.ietf.org/>, Austin Wright
+<aaa@bzfx.net>, Henry Andrews <andrews_henry@yahoo.com>, Ben Hutton
+<ben@jsonschema.dev>, and Greg Dennis <gregsdennis@yahoo.com>.
+
+All rights reserved.
+
+Redistribution and use in source and binary forms, with or without modification,
+are permitted provided that the following conditions are met:
+
+1. Redistributions of source code must retain the above copyright notice, this
+   list of conditions and the following disclaimer.
+
+2. Redistributions in binary form must reproduce the above copyright notice,
+   this list of conditions and the following disclaimer in the documentation
+   and/or other materials provided with the distribution.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND
+ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED
+WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
+DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE FOR
+ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES
+(INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES;
+LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON
+ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+(INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
+SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+```
+
+### BSD-2-Clause (entities)
+
+```text
 [The copyright notice of each package is in the table above]
 
 Redistribution and use in source and binary forms, with or without modification, are permitted
@@ -1798,6 +1946,72 @@ DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY
 OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING
 NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE,
 EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+```
+
+### BSD-3-Clause (fast-uri)
+
+```text
+[The copyright notice of each package is in the table above]
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are met:
+    * Redistributions of source code must retain the above copyright
+      notice, this list of conditions and the following disclaimer.
+    * Redistributions in binary form must reproduce the above copyright
+      notice, this list of conditions and the following disclaimer in the
+      documentation and/or other materials provided with the distribution.
+    * The names of any contributors may not be used to endorse or promote
+      products derived from this software without specific prior written
+      permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND
+ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED
+WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
+DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDERS AND CONTRIBUTORS BE LIABLE FOR ANY
+DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES
+(INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES;
+LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND
+ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+(INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
+SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+                                  *   *   *
+
+The complete list of contributors can be found at:
+- https://github.com/garycourt/uri-js/graphs/contributors
+```
+
+### BSD-3-Clause (qs)
+
+```text
+BSD 3-Clause License
+
+[The copyright notice of each package is in the table above]
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are met:
+
+1. Redistributions of source code must retain the above copyright notice, this
+   list of conditions and the following disclaimer.
+
+2. Redistributions in binary form must reproduce the above copyright notice,
+   this list of conditions and the following disclaimer in the documentation
+   and/or other materials provided with the distribution.
+
+3. Neither the name of the copyright holder nor the names of its
+   contributors may be used to endorse or promote products derived from
+   this software without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
+DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE
+FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
+DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR
+SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
+CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
+OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
 ### BSD-3-Clause (hoist-non-react-statics)

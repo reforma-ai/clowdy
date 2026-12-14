@@ -124,11 +124,13 @@ async function start({
     gitWrites,
     branches,
     key = WORKTREE,
+    chatId,
 }: {
     tweak?: (data: FixtureData) => void;
     gitWrites?: FixtureGitWritesOptions;
     branches?: FixtureTransportOptions['branches'];
     key?: GitPlaceKey;
+    chatId?: string;
 } = {}) {
     const data = withFixtureWorkspace(createFixtureData());
 
@@ -146,17 +148,19 @@ async function start({
     stop = facts.observe(key);
     model = placeChangesOf(transport, facts.of(key));
     await settle();
-    await draw(place);
+    await draw(place, chatId);
 }
 
 let currentPlace: Place;
+let currentChatId: string | undefined;
 
-async function draw(place = currentPlace) {
+async function draw(place = currentPlace, chatId = currentChatId) {
     currentPlace = place;
+    currentChatId = chatId;
     act(() =>
         root.render(
             <RootStoreProvider value={store}>
-                <Sidebar model={model} place={place} projectId={FIXTURE_PROJECT_ID} toggle={null} />
+                <Sidebar model={model} place={place} projectId={FIXTURE_PROJECT_ID} chatId={chatId} toggle={null} />
             </RootStoreProvider>
         )
     );
@@ -3649,5 +3653,93 @@ describe('publishing a repository to GitLab', () => {
         await settle();
 
         expect(input('Account').value).toBe('@dev - GitLab.com');
+    });
+});
+
+describe('chat linked pull requests', () => {
+    it('shows linked child thread PRs with source badge, links a PR manually, and unlinks it', async () => {
+        await start({ tweak: noPullRequest, chatId: 'c-9' });
+
+        await act(async () => {
+            await transport.linkChatPullRequest(
+                FIXTURE_PROJECT_ID,
+                'c-9',
+                'https://github.com/acme/car-rental/pull/201',
+                'feat/worker-201'
+            );
+        });
+        await settle();
+        await settle();
+
+        expect(container.textContent).toContain('PR #201');
+        expect(container.textContent).toContain('feat/worker-201');
+
+        await press(buttonOf('Link PR')!);
+        await settle();
+
+        const urlInput = container.querySelector<HTMLInputElement>('input[aria-label="Link PR"]')!;
+        expect(urlInput).toBeTruthy();
+
+        const setNativeValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
+        await act(async () => {
+            setNativeValue.call(urlInput, 'https://github.com/acme/car-rental/pull/202');
+            urlInput.dispatchEvent(new Event('input', { bubbles: true }));
+        });
+        await settle();
+
+        const form = urlInput.closest('form')!;
+        await act(async () => {
+            form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+        });
+        await settle();
+        await settle();
+
+        expect(container.textContent).toContain('PR #202');
+
+        const unlinkButtons = [...container.querySelectorAll<HTMLButtonElement>('button[aria-label="Unlink PR"]')];
+        expect(unlinkButtons.length).toBeGreaterThanOrEqual(2);
+        await press(unlinkButtons[1]!);
+        await settle();
+        await settle();
+
+        expect(container.textContent).not.toContain('PR #201');
+        expect(container.textContent).toContain('PR #202');
+    });
+
+    it('shows triagePausedReason indicator on linked pull requests when paused', async () => {
+        const spy = vi.spyOn(FixtureTransport.prototype, 'getChatPullRequests').mockResolvedValue({
+            items: [
+                {
+                    link: {
+                        id: 'cpr_paused',
+                        projectId: FIXTURE_PROJECT_ID,
+                        chatId: 'c-9',
+                        number: 303,
+                        url: 'https://github.com/acme/car-rental/pull/303',
+                        branch: 'feat/paused',
+                        provider: 'github',
+                        createdAt: Date.now(),
+                        triagePausedReason: 'Paused PR triage after 5 cycles on PR #303',
+                    },
+                    pr: {
+                        number: 303,
+                        title: 'Paused triage PR',
+                        url: 'https://github.com/acme/car-rental/pull/303',
+                        state: 'open',
+                        head: 'feat/paused',
+                        base: 'main',
+                        updatedAt: Date.now(),
+                    },
+                },
+            ],
+        });
+        try {
+            await start({ tweak: noPullRequest, chatId: 'c-9' });
+            await settle();
+
+            expect(container.textContent).toContain('Paused PR triage after 5 cycles on PR #303');
+        } finally {
+            spy.mockRestore();
+        }
     });
 });

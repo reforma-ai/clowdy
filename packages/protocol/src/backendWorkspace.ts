@@ -121,7 +121,11 @@ export type BackendWorkspaceOperation =
     | 'skills-briefback-update-get'
     | 'skills-briefback-install'
     | 'mcp-list'
-    | 'mcp-provider-config';
+    | 'mcp-provider-config'
+    | 'mcp-probe'
+    | 'mcp-oauth-start'
+    | 'mcp-oauth-finish'
+    | 'mcp-oauth-sign-out';
 
 export type BackendWorkspaceTransport = 'http' | 'sse' | 'websocket';
 export type BackendWorkspaceMethod = 'GET' | 'PUT' | 'POST' | 'DELETE';
@@ -253,6 +257,10 @@ export const BACKEND_WORKSPACE_LIVE_OPERATIONS = [
     'skills-briefback-install',
     'mcp-list',
     'mcp-provider-config',
+    'mcp-probe',
+    'mcp-oauth-start',
+    'mcp-oauth-finish',
+    'mcp-oauth-sign-out',
 ] as const satisfies readonly BackendWorkspaceOperation[];
 
 export type BackendWorkspaceLiveOperation = (typeof BACKEND_WORKSPACE_LIVE_OPERATIONS)[number];
@@ -655,6 +663,10 @@ const SHAPES: Shape[] = [
     shape('skills-briefback-install', 'POST', '/v1/skills/briefback', {}, [], 'http', true),
     shape('mcp-list', 'GET', '/v1/mcp', { projectId: id }, [], 'http', true),
     shape('mcp-provider-config', 'POST', '/v1/mcp/provider-config', {}, [], 'http', true),
+    shape('mcp-probe', 'POST', '/v1/mcp/probe', {}, [], 'http', true),
+    shape('mcp-oauth-start', 'POST', '/v1/mcp/oauth/start', {}, [], 'http', true),
+    shape('mcp-oauth-finish', 'POST', '/v1/mcp/oauth/finish', {}, [], 'http', true),
+    shape('mcp-oauth-sign-out', 'POST', '/v1/mcp/oauth/sign-out', {}, [], 'http', true),
 ];
 
 /**

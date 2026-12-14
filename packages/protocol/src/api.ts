@@ -209,6 +209,10 @@ export interface RunPromptSuggestion {
  * GET  /v1/skills/briefback/update?fingerprint= -> BriefbackUpdateStatus
  * GET  /v1/mcp?projectId=                 -> McpCatalog (global Clowdy MCP servers and provider config paths; with `projectId`, that Space's servers and folder configs)
  * POST /v1/mcp/provider-config            -> { path: string } (ensures a provider's MCP config file exists so it can be opened; body: { providerId, projectId?, folderId? })
+ * POST /v1/mcp/probe                      -> McpAuthResult (probes an HTTP MCP server to detect whether authorization is required; body: { id, projectId? })
+ * POST /v1/mcp/oauth/start                -> McpOAuthStartResult (starts PKCE + DCR for an HTTP MCP server; body: { id, projectId?, redirectUri })
+ * POST /v1/mcp/oauth/finish               -> McpAuthResult (completes OAuth code exchange and stores tokens in SecretBox; body: { state, code?, error?, errorDescription? })
+ * POST /v1/mcp/oauth/sign-out             -> McpAuthResult (removes stored OAuth tokens/registration for an MCP server; body: { id, projectId? })
  * GET  /v1/agents/:id/models              -> AgentModels (cached for ten minutes; custom agents are probed only with `?probe=1`, which opens an ACP session without a prompt)
  * GET  /v1/agents                         -> AgentInfo[] (every agent the daemon knows, with whether it can start one on this machine, who is
  *                                            signed in, its subscription usage and its settings; answers at once with what is cached and
@@ -262,6 +266,8 @@ export const ROUTES = {
     projectGitPullRequests: (projectId: string) => `/v1/projects/${encodeURIComponent(projectId)}/git/pull-requests`,
     projectGitPullRequestArchive: (projectId: string) =>
         `/v1/projects/${encodeURIComponent(projectId)}/git/pull-requests/archive`,
+    projectChatPullRequests: (projectId: string, chatId: string) =>
+        `/v1/projects/${encodeURIComponent(projectId)}/chats/${encodeURIComponent(chatId)}/pull-requests`,
     projectGitCommit: (projectId: string) => `/v1/projects/${encodeURIComponent(projectId)}/git/commit`,
     projectGitInit: (projectId: string) => `/v1/projects/${encodeURIComponent(projectId)}/git/init`,
     projectGitPublish: (projectId: string) => `/v1/projects/${encodeURIComponent(projectId)}/git/publish`,
@@ -322,6 +328,10 @@ export const ROUTES = {
     briefbackUpdate: '/v1/skills/briefback/update',
     mcp: '/v1/mcp',
     mcpProviderConfig: '/v1/mcp/provider-config',
+    mcpProbe: '/v1/mcp/probe',
+    mcpOauthStart: '/v1/mcp/oauth/start',
+    mcpOauthFinish: '/v1/mcp/oauth/finish',
+    mcpOauthSignOut: '/v1/mcp/oauth/sign-out',
     agents: '/v1/agents',
     agentModels: (agentId: string) => `/v1/agents/${encodeURIComponent(agentId)}/models`,
     /** `POST` opens a terminal with the agent's sign-in command typed and run (`AgentInfo.canSignInInTerminal`); see `terminals.ts`. */

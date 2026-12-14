@@ -5,6 +5,7 @@ import { getChatOwner, getRunOwner, LOCAL_OWNER_ACTOR, memberActor, sameChatOwne
 import { getChat, searchChats } from '../db/chats';
 import { getItem, itemSeqOf, listMessagesBefore } from '../db/items';
 import { getRun } from '../db/runs';
+import { linkChatPullRequest, unlinkChatPullRequest } from '../domain/chatPullRequests';
 import { resolveTask } from '../domain/tasks';
 import { conflict, invalid, notFound } from '../errors';
 import { threadState } from './threads';
@@ -400,6 +401,41 @@ export function chatContactTools({ store, threads }: ToolDeps, run: Run): ToolDe
             }),
             input => threads.tellChat(run, input),
             { cli: { positional: ['chat', 'message'], stdin: 'message' } }
+        ),
+    ];
+}
+
+export function chatPullRequestTools({ store }: ToolDeps, run: Run): ToolDefinition[] {
+    return [
+        defineTool(
+            'chat_pr_link',
+            'Link a GitHub PR or GitLab MR URL to this chat (propagates to the root parent chat when called from a thread).',
+            z.object({
+                url: z.string().min(1).describe('HTTPS URL of the pull request or merge request'),
+                branch: z.string().min(1).max(300).optional().describe('Optional head branch name'),
+            }),
+            ({ url, branch }) => {
+                if (!run.chatId) throw invalid('This run is not associated with a chat');
+                const link = linkChatPullRequest(store, {
+                    chatId: run.chatId,
+                    url,
+                    ...(branch && { branch }),
+                });
+                return { link };
+            },
+            { cli: { positional: ['url'] } }
+        ),
+        defineTool(
+            'chat_pr_unlink',
+            'Unlink a pull request URL from this chat.',
+            z.object({
+                url: z.string().min(1).describe('PR URL or link ID to remove'),
+            }),
+            ({ url }) => {
+                if (!run.chatId) throw invalid('This run is not associated with a chat');
+                return { removed: unlinkChatPullRequest(store, run.chatId, url) };
+            },
+            { cli: { positional: ['url'] } }
         ),
     ];
 }

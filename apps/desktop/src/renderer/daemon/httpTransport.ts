@@ -38,6 +38,8 @@ import type {
     BrowserSettings,
     BrowserSiteAccess,
     ChatId,
+    ChatPullRequestItem,
+    ChatPullRequestLink,
     ChatWorkspaceRemoval,
     ClowdyEvent,
     CommandResult,
@@ -1041,6 +1043,29 @@ export class HttpTransport implements Transport {
         return this.#write(ROUTES.projectGitPullRequestArchive(projectId), request);
     }
 
+    getChatPullRequests(projectId: ProjectId, chatId: ChatId): Promise<{ items: ChatPullRequestItem[] }> {
+        return this.#read(ROUTES.projectChatPullRequests(projectId, chatId));
+    }
+
+    linkChatPullRequest(
+        projectId: ProjectId,
+        chatId: ChatId,
+        url: string,
+        branch?: string
+    ): Promise<{ link: ChatPullRequestLink }> {
+        return this.#write(ROUTES.projectChatPullRequests(projectId, chatId), {
+            url,
+            ...(branch && { branch }),
+        });
+    }
+
+    async unlinkChatPullRequest(projectId: ProjectId, chatId: ChatId, url: string): Promise<{ removed: boolean }> {
+        const route = `${ROUTES.projectChatPullRequests(projectId, chatId)}?url=${encodeURIComponent(url)}`;
+        const response = await this.#fetch(this.#base + route, { method: 'DELETE', headers: this.#headers });
+        if (!response.ok) throw await refusal(this.#body(response), route);
+        return (await this.#body(response).json()) as { removed: boolean };
+    }
+
     getChatWorkspaceRemoval(chatId: ChatId): Promise<ChatWorkspaceRemoval> {
         return this.#get(ROUTES.chatWorkspace(chatId));
     }
@@ -1322,6 +1347,28 @@ export class HttpTransport implements Transport {
         folderId?: string;
     }): Promise<{ path: string }> {
         return this.#write(ROUTES.mcpProviderConfig, input);
+    }
+
+    probeMcp(input: import('@clowdy/protocol').McpProbeInput): Promise<import('@clowdy/protocol').McpAuthResult> {
+        return this.#write(ROUTES.mcpProbe, input);
+    }
+
+    startMcpOAuth(
+        input: import('@clowdy/protocol').McpOAuthStartInput
+    ): Promise<import('@clowdy/protocol').McpOAuthStartResult> {
+        return this.#write(ROUTES.mcpOauthStart, input);
+    }
+
+    finishMcpOAuth(
+        input: import('@clowdy/protocol').McpOAuthFinishInput
+    ): Promise<import('@clowdy/protocol').McpAuthResult> {
+        return this.#write(ROUTES.mcpOauthFinish, input);
+    }
+
+    signOutMcp(
+        input: import('@clowdy/protocol').McpOAuthSignOutInput
+    ): Promise<import('@clowdy/protocol').McpAuthResult> {
+        return this.#write(ROUTES.mcpOauthSignOut, input);
     }
 
     getBriefbackStatus(): Promise<import('@clowdy/protocol').BriefbackStatus> {

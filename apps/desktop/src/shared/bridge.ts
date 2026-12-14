@@ -87,6 +87,9 @@ export const IPC_CHANNELS = {
     pasteFiles: 'desktop:paste-files',
     /** Renderer to main: local computer hardware and OS specs. */
     computerInfo: 'desktop:computer-info',
+    mcpOAuthBegin: 'desktop:mcp-oauth-begin',
+    mcpOAuthComplete: 'desktop:mcp-oauth-complete',
+    mcpOAuthCancel: 'desktop:mcp-oauth-cancel',
 } as const;
 
 /** Local hardware and OS specs shown in Settings > Connections. */
@@ -377,6 +380,16 @@ export interface DesktopBridge {
     speech?: SpeechBridge;
     /** Local hardware and OS specs (model, chip, memory, OS version). */
     computerInfo?: () => Promise<ComputerInfo>;
+    /** Loopback OAuth callback helper for HTTP MCP servers (opens system browser and awaits `127.0.0.1` callback). */
+    mcpOAuth?: {
+        begin: () => Promise<{ sessionId: string; redirectUri: string }>;
+        complete: (input: {
+            sessionId: string;
+            authorizeUrl: string;
+            state: string;
+        }) => Promise<{ state: string; code?: string; error?: string; errorDescription?: string }>;
+        cancel: (sessionId: string) => Promise<void>;
+    };
     /** Asks the person for one or more folders with the system dialog. Resolves an empty list when they cancel. */
     chooseDirectories: () => Promise<string[]>;
     saveMarkdown?: (filename: string, content: string) => Promise<boolean>;

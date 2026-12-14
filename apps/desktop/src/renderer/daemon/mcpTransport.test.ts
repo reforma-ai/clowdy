@@ -31,6 +31,10 @@ describe('HttpTransport MCP', () => {
         await transport.getMcp();
         await transport.getMcp('prj 1');
         await transport.createMcpProviderConfig({ providerId: 'claude', projectId: 'prj 1', folderId: 'fld_1' });
+        await transport.probeMcp({ id: 'mcp_1', projectId: 'prj 1' });
+        await transport.startMcpOAuth({ id: 'mcp_1', redirectUri: 'http://127.0.0.1:41234/callback' });
+        await transport.finishMcpOAuth({ state: 'st_1', code: 'code_1' });
+        await transport.signOutMcp({ id: 'mcp_1', projectId: 'prj 1' });
 
         expect(calls).toEqual([
             { url: 'http://127.0.0.1:4310/v1/mcp', method: 'GET', body: null },
@@ -39,6 +43,26 @@ describe('HttpTransport MCP', () => {
                 url: 'http://127.0.0.1:4310/v1/mcp/provider-config',
                 method: 'POST',
                 body: { providerId: 'claude', projectId: 'prj 1', folderId: 'fld_1' },
+            },
+            {
+                url: 'http://127.0.0.1:4310/v1/mcp/probe',
+                method: 'POST',
+                body: { id: 'mcp_1', projectId: 'prj 1' },
+            },
+            {
+                url: 'http://127.0.0.1:4310/v1/mcp/oauth/start',
+                method: 'POST',
+                body: { id: 'mcp_1', redirectUri: 'http://127.0.0.1:41234/callback' },
+            },
+            {
+                url: 'http://127.0.0.1:4310/v1/mcp/oauth/finish',
+                method: 'POST',
+                body: { state: 'st_1', code: 'code_1' },
+            },
+            {
+                url: 'http://127.0.0.1:4310/v1/mcp/oauth/sign-out',
+                method: 'POST',
+                body: { id: 'mcp_1', projectId: 'prj 1' },
             },
         ]);
     });

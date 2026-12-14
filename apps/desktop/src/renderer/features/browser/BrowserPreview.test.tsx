@@ -167,6 +167,7 @@ describe('the compact browser preview', () => {
             type: 'bounds',
             bounds: { x: 900, y: 60, width: 144, height: 90 },
             preview: true,
+            previewTabId: 'agent-tab',
         });
         // A page that must be hidden (a menu over it, a minimized or hidden window) is hidden, with no preview flag.
         await report(null);
@@ -244,6 +245,24 @@ describe('the compact browser preview', () => {
         await settle();
         expect(ui().sidePanelTab).toBe('browser');
         expect(card()).toBeNull();
+    });
+
+    it('brings the agent page back to the preview after browsing another tab in the panel', async () => {
+        act(() => ui().openSidePanelTab('browser'));
+        await settle();
+        state = { selectedId: 'user-tab', tabs: [page(undefined, 'user-tab'), page({ phase: 'active' })] };
+
+        act(() => ui().closeSidePanel());
+        await settle();
+        const bounds = { x: 900, y: 60, width: 144, height: 90 };
+        await report(bounds);
+        expect(card()).not.toBeNull();
+        expect(sent().at(-1)).toEqual({ type: 'bounds', bounds, preview: true, previewTabId: 'agent-tab' });
+        expect(sent().some(value => value.type === 'select')).toBe(false);
+
+        act(() => button('Show in the browser panel')!.click());
+        expect(sent()).toContainEqual({ type: 'select', id: 'agent-tab' });
+        expect(ui().sidePanelTab).toBe('browser');
     });
 
     it('minimizes without pause IPC and stays hidden through agent state updates', async () => {
@@ -389,6 +408,7 @@ describe('the compact browser preview', () => {
             type: 'bounds',
             bounds: { x: 600, y: 500, width: 372, height: 220 },
             preview: true,
+            previewTabId: 'agent-tab',
             previewFillWidth: true,
         });
 

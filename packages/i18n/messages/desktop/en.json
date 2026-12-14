@@ -3813,5 +3813,21 @@
     "desktop_autopilot_triage_comments_bots": "Bots only",
     "desktop_autopilot_triage_comments_all": "All comments",
     "desktop_autopilot_auto_reply": "Auto-reply",
-    "desktop_autopilot_merge_when_ready": "Merge when ready"
+    "desktop_autopilot_merge_when_ready": "Merge when ready",
+    "desktop_git_link_pr": "Link PR",
+    "desktop_git_unlink_pr": "Unlink {short}",
+    "desktop_git_link_pr_placeholder": "Paste PR URL",
+    "desktop_git_link_pr_invalid": "Enter a valid GitHub PR or GitLab MR HTTPS URL",
+    "desktop_settings_mcp_target": "Command or URL",
+    "desktop_settings_mcp_target_placeholder": "https://mcp.example.com/mcp or npx -y ...",
+    "desktop_settings_mcp_requires_auth": "Requires authorization",
+    "desktop_settings_mcp_signed_in": "Signed in",
+    "desktop_settings_mcp_auth_error": "Auth error",
+    "desktop_settings_mcp_sign_in": "Sign in",
+    "desktop_settings_mcp_sign_out": "Sign out",
+    "desktop_settings_mcp_check_auth": "Check",
+    "desktop_settings_mcp_sign_in_name": "Sign in to {name}",
+    "desktop_settings_mcp_sign_out_name": "Sign out of {name}",
+    "desktop_settings_mcp_oauth_unavailable": "Browser sign-in is only available in the Clowdy desktop app",
+    "desktop_settings_mcp_oauth_failed": "Could not authorize {name}"
 }

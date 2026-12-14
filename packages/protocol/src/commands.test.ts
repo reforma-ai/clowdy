@@ -834,7 +834,8 @@ describe('MCP commands', () => {
             { name: 'bad name', transport: 'stdio', command: 'echo' },
             { name: 'docs', transport: 'stdio' },
             { name: 'docs', transport: 'http', url: 'ftp://example.com' },
-            { name: 'docs', transport: 'sse', url: 'not-a-url' },
+            { name: 'docs', transport: 'http', url: 'not-a-url' },
+            { name: 'docs', transport: 'sse', url: 'https://example.com/sse' },
         ]) {
             expect(commandSchema.safeParse({ requestId, type: 'mcp.upsert', server }).success).toBe(false);
         }

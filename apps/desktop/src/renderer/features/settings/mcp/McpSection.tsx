@@ -34,7 +34,19 @@ export const McpSection = observer(function McpSection() {
     const projects = daemonProjects(root, transport);
     const [selected, setSelected] = useState('global');
     const [openingKey, setOpeningKey] = useState<string>();
-    const { scope, pending, reload, upsert, toggle, remove, ensureProviderConfig } = useMcp(projects);
+    const {
+        scope,
+        pending,
+        authPending,
+        reload,
+        upsert,
+        toggle,
+        remove,
+        probe,
+        signIn,
+        signOut,
+        ensureProviderConfig,
+    } = useMcp(projects);
     const openApps = useOpenApps();
     const chosen = chosenPrograms(openApps);
     const canOpen = canOpenPaths() && Boolean(chosen.editor ?? chosen.fileManager);
@@ -208,10 +220,14 @@ export const McpSection = observer(function McpSection() {
                                     key={server.id}
                                     server={server}
                                     isPending={pending.has(server.id)}
+                                    isAuthPending={authPending.has(server.id)}
                                     canOpen={canOpen}
                                     onToggle={enabled => void toggle(server.id, project?.id, enabled)}
                                     onEdit={() => openServerDialog(server)}
                                     onRemove={() => confirmRemove(server)}
+                                    onSignIn={() => void signIn(server, project?.id)}
+                                    onSignOut={() => void signOut(server, project?.id)}
+                                    onProbe={() => void probe(server, project?.id)}
                                     onOpenSource={server.sourceFile ? () => openPath(server.sourceFile!) : undefined}
                                 />
                             ))}

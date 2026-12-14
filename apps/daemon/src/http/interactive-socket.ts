@@ -69,6 +69,9 @@ export const INTERACTIVE_ROUTES: readonly Admitted[] = [
     read('/v1/pull-request-attribution'),
     write('POST', '/v1/pull-request-attribution'),
     read(`/v1/projects/${ID}/git`),
+    read(`/v1/projects/${ID}/chats/${ID}/pull-requests`),
+    write('POST', `/v1/projects/${ID}/chats/${ID}/pull-requests`),
+    write('DELETE', `/v1/projects/${ID}/chats/${ID}/pull-requests`),
     read(
         `/v1/projects/${ID}/git/(?:head|status|changes|branches|file|viewed|pull-request|pull-requests|github-access)`
     ),

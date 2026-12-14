@@ -7,7 +7,7 @@ import { getDelegationSnapshot, readBrowserEnabled, readPullRequestAttribution }
 import { getChat } from '../db/chats';
 import { backendTaskTools } from './backend-task-tools';
 import { browserTools, computerCleanupTool } from './browser-tools';
-import { chatContactTools, chatReadTool } from './chat-tools';
+import { chatContactTools, chatPullRequestTools, chatReadTool } from './chat-tools';
 import { coordinationTools } from './coordination-tools';
 import { computerSkillAvailable } from './prompts';
 import { askUserTool } from './run-tools';
@@ -102,6 +102,7 @@ function allTools(deps: ToolDeps, run: Run, mode: ChatMode, taskChannel: TaskCha
                   ...workflowTools(deps, run),
                   chatReadTool(deps, run),
                   ...chatContactTools(deps, run),
+                  ...chatPullRequestTools(deps, run),
                   ...worktreeTools(deps, run),
                   ...workerTools(deps, run),
               ]

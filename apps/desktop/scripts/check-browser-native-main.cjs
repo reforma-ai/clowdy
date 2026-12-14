@@ -784,7 +784,10 @@ async function checkViewportAgent(base, otherBase, BrowserViews, BrowserAgent) {
     contents.setBackgroundThrottling(false);
     await waitFor(() => !contents.isLoading(), 'the agent’s page did not load');
     const tab = () => views.state().tabs.find(item => item.id === tabId);
+    assert.equal(tab().control?.phase, 'active');
+    views.execute({ type: 'close', id: tabId });
     const responsive = JSON.parse((await ask({ type: 'viewport' })).text);
+    assert.equal(contents.isDestroyed(), false, 'the person closed the tab while the agent was working');
     assert.equal(responsive.width, 700);
     assert.equal(responsive.height, 500);
     assert.equal(responsive.mobile, false);
@@ -1012,11 +1015,22 @@ async function checkPreview(base, BrowserViews, BrowserAgent) {
     assert.deepEqual(view.getBounds(), { x: 0, y: 12, width: 700, height: 500 });
     assert.equal(views.agentInputScale(tabId), 1);
     await settle(contents, { width: 700, height: 500 }, 'the page lost its size when the panel came back');
-    // 4. Collapse: the preview again, including full-width docked bounds that crop excess vertical height.
+    // 4. Visit another tab in the panel, then collapse while a browser action is starting.
+    const other = views.execute({ type: 'new' }).selectedId;
+    assert.notEqual(other, tabId);
     views.execute({ type: 'bounds', bounds: null });
-    views.execute({ type: 'bounds', bounds: corner, preview: true });
+    const inspected = ask({ type: 'viewport' }).catch(error => error);
+    await pause(75);
+    views.execute({ type: 'bounds', bounds: corner, preview: true, previewTabId: tabId });
+    const inspection = await inspected;
+    if (inspection instanceof Error) throw inspection;
+    assert.equal(JSON.parse(inspection.text).width, 700);
     assert.equal(container.getBounds().width, width);
-    assert.equal(views.state().selectedId, tabId);
+    assert.equal(views.state().selectedId, other, 'the preview displaced the panel selection');
+    assert.equal(views.agentVisible(tabId, 'p'), true);
+    assert.equal(views.agentVisible(other, 'p'), false);
+    views.execute({ type: 'close', id: other });
+    await waitFor(() => views.state().selectedId === tabId, 'the other tab did not close');
     assert.equal(loads, 0, 'expanding or collapsing loaded the page again');
     assert.equal(views.agentTab('p', tabId).contents, contents);
     const docked = { x: 600, y: 400, width: 350, height: 150 };

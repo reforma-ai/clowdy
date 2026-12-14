@@ -1593,6 +1593,8 @@ describe("clowdy in an agent's shell, against a daemon", () => {
             'board_post',
             'chat_field',
             'chat_find',
+            'chat_pr_link',
+            'chat_pr_unlink',
             'chat_read',
             'chat_search',
             'chat_tell',

@@ -362,15 +362,17 @@ describe('browser leases', () => {
         expect((await retry).leaseId).toBe(first.leaseId);
     });
 
-    it('retries a hidden opening on the same lease after the user shows it', async () => {
+    it('reopens a previously controlled tab on the same lease after the user shows it', async () => {
         const { broker, client } = connected();
+        const { leaseId, actionId } = await opened(broker, client);
+        expect(broker.publishApproved(owner, leaseId, actionId)).toBe(true);
         const opening = broker.open(owner, 'https://example.test/', signal());
         const first = client.messages.at(-1) as BrowserActionRequest;
         broker.reply(client.connection, first.leaseId, first.actionId, undefined, BROWSER_ERROR.tabHidden);
         await expect(opening).rejects.toThrow(BROWSER_ERROR.tabHidden);
         const retry = broker.open(owner, 'https://example.test/', signal());
         const second = client.messages.at(-1) as BrowserActionRequest;
-        expect(second.leaseId).toBe(first.leaseId);
+        expect(second.leaseId).toBe(leaseId);
         broker.reply(client.connection, second.leaseId, second.actionId, page());
         await retry;
     });
@@ -746,6 +748,8 @@ it.each([BROWSER_ERROR.paused, BROWSER_ERROR.tabHidden])(
     'clears a retained opening title after a direct %s error while holding the operation slot',
     async error => {
         const { broker, client } = connected();
+        const { leaseId, actionId } = await opened(broker, client);
+        expect(broker.publishApproved(owner, leaseId, actionId)).toBe(true);
         const send = client.connection.send;
         let concurrent: Promise<string> | undefined;
         client.connection.send = message => {

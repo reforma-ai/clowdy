@@ -91,7 +91,7 @@
         height: 14px;
     }
 
-    .tab:is(:hover, :has(:focus-visible)) .icon {
+    .tab[data-closable]:is(:hover, :has(:focus-visible)) .icon {
         visibility: hidden;
     }
 

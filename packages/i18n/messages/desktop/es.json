@@ -3821,5 +3821,21 @@
     "desktop_autopilot_triage_comments_bots": "Solo bots",
     "desktop_autopilot_triage_comments_all": "Todos los comentarios",
     "desktop_autopilot_auto_reply": "Respuesta automática",
-    "desktop_autopilot_merge_when_ready": "Fusionar cuando esté listo"
+    "desktop_autopilot_merge_when_ready": "Fusionar cuando esté listo",
+    "desktop_git_link_pr": "Vincular PR",
+    "desktop_git_unlink_pr": "Desvincular {short}",
+    "desktop_git_link_pr_placeholder": "Pega la URL del PR",
+    "desktop_git_link_pr_invalid": "Introduce una URL HTTPS válida de PR de GitHub o MR de GitLab",
+    "desktop_settings_mcp_target": "Comando o URL",
+    "desktop_settings_mcp_target_placeholder": "https://mcp.example.com/mcp o npx -y ...",
+    "desktop_settings_mcp_requires_auth": "Requiere autorización",
+    "desktop_settings_mcp_signed_in": "Conectado",
+    "desktop_settings_mcp_auth_error": "Error de autenticación",
+    "desktop_settings_mcp_sign_in": "Iniciar sesión",
+    "desktop_settings_mcp_sign_out": "Cerrar sesión",
+    "desktop_settings_mcp_check_auth": "Comprobar",
+    "desktop_settings_mcp_sign_in_name": "Iniciar sesión en {name}",
+    "desktop_settings_mcp_sign_out_name": "Cerrar sesión en {name}",
+    "desktop_settings_mcp_oauth_unavailable": "El inicio de sesión en navegador solo está disponible en la app de escritorio Clowdy",
+    "desktop_settings_mcp_oauth_failed": "No se pudo autorizar {name}"
 }

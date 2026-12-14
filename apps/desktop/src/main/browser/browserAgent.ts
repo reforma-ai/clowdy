@@ -460,6 +460,16 @@ export class BrowserAgent {
         if (lease.ended || lease.epoch !== epoch || lease.phase !== 'active') throw new Error(BROWSER_ERROR.paused);
         if (!lease.view.agentVisible(lease.tab, lease.space)) throw new Error(BROWSER_ERROR.tabHidden);
     }
+
+    /** Give the panel and compact preview time to hand over the same native page. */
+    #waitForVisibility(lease: Lease, epoch: number, timeoutMs: number): Promise<boolean> | undefined {
+        return lease.view.waitForAgentVisible?.(
+            lease.tab,
+            lease.space,
+            timeoutMs,
+            () => !lease.ended && lease.epoch === epoch && lease.phase === 'active'
+        );
+    }
     async #moveCursor(lease: Lease, epoch: number, point: Point, serial: number): Promise<void> {
         if (!lease.cursor) {
             const cursor = new BrowserCursor(lease.contents.debugger);
@@ -485,10 +495,10 @@ export class BrowserAgent {
         await lease.cursorState;
         if (lease.cursorFault) throw new Error('Browser cursor is unavailable');
         this.#check(lease, epoch);
-        if (serial !== lease.userSerial) throw new Error(BROWSER_ERROR.paused);
+        if (serial !== lease.userSerial) throw new Error(BROWSER_ERROR.userIntervened);
         await lease.cursor.move(point);
         this.#check(lease, epoch);
-        if (serial !== lease.userSerial) throw new Error(BROWSER_ERROR.paused);
+        if (serial !== lease.userSerial) throw new Error(BROWSER_ERROR.userIntervened);
     }
     async #point(lease: Lease, epoch: number, target: Target): Promise<Point> {
         return 'ref' in target
@@ -558,6 +568,11 @@ export class BrowserAgent {
             )
                 throw new Error('Browser lease is unavailable');
             this.setCallTitle(lease.id, request.callTitle);
+            if (request.action.type !== 'open' && !view.agentVisible(lease.tab, lease.space)) {
+                const epoch = lease.epoch;
+                await this.#waitForVisibility(lease, epoch, 1000);
+                this.#check(lease, epoch);
+            }
         }
         if (request.action.type === 'context') {
             if (!lease) throw new Error('Browser lease is unavailable');
@@ -979,15 +994,9 @@ export class BrowserAgent {
             }
         }
         const epoch = lease.epoch;
-        if (request.action.type === 'open' && !lease.view.agentVisible(lease.tab, lease.space)) {
-            await lease.view.waitForAgentVisible?.(
-                lease.tab,
-                lease.space,
-                3000,
-                () => !lease.ended && lease.epoch === epoch && lease.phase === 'active'
-            );
-        }
         try {
+            if (request.action.type === 'open' && !lease.view.agentVisible(lease.tab, lease.space))
+                await this.#waitForVisibility(lease, epoch, 3000);
             this.#check(lease, epoch);
         } catch (error) {
             if (createdLease) this.end(lease.id);
@@ -1027,9 +1036,19 @@ export class BrowserAgent {
             const contents = lease.contents;
             switch (action.type) {
                 case 'open':
-                case 'navigate':
-                    await navigateBrowser(lease, action, completedHandoff);
+                case 'navigate': {
+                    const serial = lease.userSerial;
+                    try {
+                        await navigateBrowser(lease, action, completedHandoff);
+                    } catch (error) {
+                        if (serial !== lease.userSerial) {
+                            this.#check(lease, epoch);
+                            throw new Error(BROWSER_ERROR.userIntervened);
+                        }
+                        throw error;
+                    }
                     break;
+                }
                 case 'observe': {
                     const text = await lease.snapshot.observe(
                         (method, params, session) => contents.debugger.sendCommand(method, params, session),
@@ -1077,7 +1096,7 @@ export class BrowserAgent {
                     );
                     this.#check(lease, epoch);
                     this.#checkTarget(lease, action.target);
-                    if (serial !== lease.userSerial) throw new Error(BROWSER_ERROR.paused);
+                    if (serial !== lease.userSerial) throw new Error(BROWSER_ERROR.userIntervened);
                     await this.#send(lease, 'Input.dispatchMouseEvent', { type: 'mouseMoved', x, y, modifiers });
                     if ('ref' in action.target) {
                         const afterHover = await resolveBrowserElement(lease, action.target.ref, () =>
@@ -1096,11 +1115,11 @@ export class BrowserAgent {
                         }
                         this.#check(lease, epoch);
                         this.#checkTarget(lease, action.target);
-                        if (serial !== lease.userSerial) throw new Error(BROWSER_ERROR.paused);
+                        if (serial !== lease.userSerial) throw new Error(BROWSER_ERROR.userIntervened);
                         await lease.cursor?.click();
                         this.#check(lease, epoch);
                         this.#checkTarget(lease, action.target);
-                        if (serial !== lease.userSerial) throw new Error(BROWSER_ERROR.paused);
+                        if (serial !== lease.userSerial) throw new Error(BROWSER_ERROR.userIntervened);
                         const params = { x, y, button: action.button ?? 'left', clickCount, modifiers };
                         await this.#pair(
                             lease,
@@ -1124,7 +1143,7 @@ export class BrowserAgent {
                     }
                     this.#check(lease, epoch);
                     this.#checkTarget(lease, action.target);
-                    if (serial !== lease.userSerial) throw new Error(BROWSER_ERROR.paused);
+                    if (serial !== lease.userSerial) throw new Error(BROWSER_ERROR.userIntervened);
                     await this.#send(lease, 'Input.dispatchMouseEvent', { type: 'mouseMoved', ...point });
                     break;
                 }
@@ -1146,7 +1165,7 @@ export class BrowserAgent {
                     }
                     const check = () => {
                         this.#check(lease, epoch);
-                        if (lease.userSerial !== serial) throw new Error(BROWSER_ERROR.paused);
+                        if (lease.userSerial !== serial) throw new Error(BROWSER_ERROR.userIntervened);
                         if (lease.snapshot.generation !== generation) {
                             const ref = 'ref' in action.from ? action.from.ref : 'ref' in action.to ? action.to.ref : 0;
                             throw new Error(ref ? BROWSER_ERROR.staleRef(ref) : 'Page changed during drag');
@@ -1162,9 +1181,10 @@ export class BrowserAgent {
                     let pressed = false;
                     let position = from;
                     let dropped = false;
-                    let interrupt!: () => void;
+                    let interrupt!: (cause: InterruptCause) => void;
                     const interrupted = new Promise<never>((_, reject) => {
-                        interrupt = () => reject(new Error(BROWSER_ERROR.paused));
+                        interrupt = cause =>
+                            reject(new Error(cause === 'user' ? BROWSER_ERROR.userIntervened : BROWSER_ERROR.paused));
                     });
                     void interrupted.catch(() => undefined);
                     lease.interrupts.add(interrupt);
@@ -1358,12 +1378,12 @@ export class BrowserAgent {
                         this.#check(lease, epoch);
                         this.#checkTarget(lease, { ref: action.ref });
                     }
-                    if (serial !== lease.userSerial) throw new Error(BROWSER_ERROR.paused);
+                    if (serial !== lease.userSerial) throw new Error(BROWSER_ERROR.userIntervened);
                     if (action.format === 'html')
                         await clipboard.write([new ClipboardItem({ 'text/html': action.text })]);
                     else await clipboard.writeText(action.text);
                     this.#check(lease, epoch);
-                    if (serial !== lease.userSerial) throw new Error(BROWSER_ERROR.paused);
+                    if (serial !== lease.userSerial) throw new Error(BROWSER_ERROR.userIntervened);
                     contents.paste();
                     break;
                 }
@@ -1385,7 +1405,7 @@ export class BrowserAgent {
                         );
                         this.#check(lease, epoch);
                         this.#checkTarget(lease, { ref: action.ref });
-                        if (serial !== lease.userSerial) throw new Error(BROWSER_ERROR.paused);
+                        if (serial !== lease.userSerial) throw new Error(BROWSER_ERROR.userIntervened);
                     }
                     await this.#send(lease, 'Input.insertText', { text: action.text });
                     break;
@@ -1402,7 +1422,7 @@ export class BrowserAgent {
                         );
                         this.#check(lease, epoch);
                         this.#checkTarget(lease, { ref: action.ref });
-                        if (serial !== lease.userSerial) throw new Error(BROWSER_ERROR.paused);
+                        if (serial !== lease.userSerial) throw new Error(BROWSER_ERROR.userIntervened);
                     }
                     const { text, ...key } = keyEvent(action.key);
                     await this.#pair(
@@ -1421,7 +1441,7 @@ export class BrowserAgent {
                     const guard = () => {
                         this.#check(lease, epoch);
                         this.#checkTarget(lease, { ref: action.ref });
-                        if (serial !== lease.userSerial) throw new Error(BROWSER_ERROR.paused);
+                        if (serial !== lease.userSerial) throw new Error(BROWSER_ERROR.userIntervened);
                     };
                     const select = async (preview: boolean) => {
                         const result = await contents.debugger.sendCommand(
@@ -1462,7 +1482,7 @@ export class BrowserAgent {
                     const element = await resolveBrowserElement(lease, action.ref, () => this.#check(lease, epoch));
                     this.#check(lease, epoch);
                     this.#checkTarget(lease, { ref: action.ref });
-                    if (serial !== lease.userSerial) throw new Error(BROWSER_ERROR.paused);
+                    if (serial !== lease.userSerial) throw new Error(BROWSER_ERROR.userIntervened);
                     if (action.type === 'setValue') {
                         await contents.debugger.sendCommand(
                             'DOM.focus',
@@ -1471,7 +1491,7 @@ export class BrowserAgent {
                         );
                         this.#check(lease, epoch);
                         this.#checkTarget(lease, { ref: action.ref });
-                        if (serial !== lease.userSerial) throw new Error(BROWSER_ERROR.paused);
+                        if (serial !== lease.userSerial) throw new Error(BROWSER_ERROR.userIntervened);
                         const selected = await contents.debugger.sendCommand(
                             'Runtime.callFunctionOn',
                             {
@@ -1484,7 +1504,7 @@ export class BrowserAgent {
                         if (selected.exceptionDetails) throw new Error('Element does not support text selection');
                         this.#check(lease, epoch);
                         this.#checkTarget(lease, { ref: action.ref });
-                        if (serial !== lease.userSerial) throw new Error(BROWSER_ERROR.paused);
+                        if (serial !== lease.userSerial) throw new Error(BROWSER_ERROR.userIntervened);
                         if (action.value) await this.#send(lease, 'Input.insertText', { text: action.value });
                         else {
                             const key = keyEvent('Backspace');
@@ -1532,7 +1552,7 @@ export class BrowserAgent {
                     const amount = Math.round((action.pages ?? 1) * 500);
                     this.#check(lease, epoch);
                     this.#checkTarget(lease, action.target);
-                    if (serial !== lease.userSerial) throw new Error(BROWSER_ERROR.paused);
+                    if (serial !== lease.userSerial) throw new Error(BROWSER_ERROR.userIntervened);
                     await this.#send(lease, 'Input.dispatchMouseEvent', {
                         type: 'mouseWheel',
                         ...point,
