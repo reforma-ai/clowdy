@@ -178,7 +178,7 @@
     height: var(--spacing-12);
     flex-shrink: 0;
     color: var(--color-secondary-muted-text);
-    transform: translateY(-1px);
+    transform: translateY(-4.75px);
 }
 
 .workingAgentIcon,
