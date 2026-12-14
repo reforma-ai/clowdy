@@ -123,7 +123,7 @@ export interface RunPromptSuggestion {
  * GET  /v1/projects/:id/git/file?folderId=&workspaceId=&scope=&path=&oldPath=&from= -> GitFileSides (the text of one changed file before and after; `from` is the list's own start)
  * GET  /v1/projects/:id/git/pull-request?folderId=&workspaceId= -> GitPullRequestInfo (whether the GitHub App can be asked about the place's `origin`, and the pull
  *                                            request of its branch with its checks, or none). The four are described in `git.ts`
- * GET  /v1/projects/:id/git/pull-requests?folderId=&branch= -> GitBranchPullRequests (all pull requests from a repository's source branch, independent of its current tip or checkout).
+ * GET  /v1/projects/:id/git/pull-requests?folderId=&branch= -> GitBranchPullRequests (open and draft pull requests and recent history from a source branch, independent of its current tip or checkout).
  *                                            The last complete answer is kept on disk and marked stale when GitHub cannot be read.
  * POST /v1/projects/:id/git/pull-requests/archive -> GitBranchPullRequests (body GitPullRequestArchiveRequest: locally archive a merged or closed pull request, or restore it).
  *                                            Shared by every chat on the branch; changes no GitHub state.

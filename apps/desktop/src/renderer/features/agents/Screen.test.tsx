@@ -170,6 +170,8 @@ const openProjectSubmenu = async (name: 'Layout' | 'Display') => {
 };
 
 beforeEach(async () => {
+    // Happy DOM has no layout. The visibility test below supplies its own viewport.
+    vi.stubGlobal('IntersectionObserver', undefined);
     undoStack.clear();
     chatListPreferences.setShowUnusedWorktrees(false);
     chatListPreferences.setShowFinishedThreads(true);
@@ -185,6 +187,7 @@ beforeEach(async () => {
 
 afterEach(() => {
     act(() => reactRoot.unmount());
+    vi.unstubAllGlobals();
     for (const id of [FIXTURE_PROJECT_ID, FIXTURE_EMPTY_PROJECT_ID, FIXTURE_PERSONAL_PROJECT_ID]) {
         dropDraft(newChatDraftKey(id));
     }
@@ -2597,6 +2600,51 @@ describe('a chat that works in a worktree', () => {
             uninstall();
             dispose();
         }
+    });
+
+    it('observes sidebar pull requests only while a branch row is in view', async () => {
+        const data = withFixtureWorkspace(createFixtureData());
+        const chat = data.chats.find(item => item.id === FIXTURE_WORKSPACE_CHAT_ID)!;
+        const { folderId, branch } = chat.workspace!;
+        const transport = new FixtureTransport({ data });
+        const reads = vi.spyOn(transport, 'getGitBranchPullRequests');
+        const observers = new Map<Element, (visible: boolean) => void>();
+        vi.stubGlobal(
+            'IntersectionObserver',
+            class {
+                target?: Element;
+                constructor(private readonly callback: IntersectionObserverCallback) {}
+                observe(target: Element) {
+                    this.target = target;
+                    observers.set(target, isIntersecting => {
+                        this.callback(
+                            [
+                                { target, isIntersecting, boundingClientRect: { height: 30 } },
+                            ] as IntersectionObserverEntry[],
+                            this as unknown as IntersectionObserver
+                        );
+                    });
+                }
+                disconnect() {
+                    if (this.target) observers.delete(this.target);
+                }
+            }
+        );
+        act(() => reactRoot.unmount());
+        store.dispose();
+        reactRoot = createRoot(container);
+        store = new RootStore(transport, { storage: memoryStorage() });
+        await store.load();
+        await draw(() => ui().setChatListLayout('folder'));
+
+        const branchReads = () => reads.mock.calls.filter(([, , name]) => name === branch);
+        expect(branchReads()).toHaveLength(0);
+        const reveal = observers.get(rowOf(chat.id))!;
+        await act(async () => reveal(true));
+        await vi.waitFor(() => expect(branchReads()).toHaveLength(1));
+        await act(async () => reveal(false));
+        await act(async () => branchPullRequestsOf(transport).refreshFolder(FIXTURE_PROJECT_ID, folderId));
+        expect(branchReads()).toHaveLength(1);
     });
 
     it('shares the automatically selected pull request badge across chats on the actual checked-out branch', async () => {

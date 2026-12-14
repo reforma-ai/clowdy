@@ -14,6 +14,12 @@ import { CommandError, conflict, invalid, unavailable } from '../errors';
 import { accessProblemOf, GitHubApi, graphql, NO_ANSWER, NOT_VISIBLE, RATE_LIMIT, UNREADABLE } from '../github/api';
 import { TtlCache } from '../lib/cache';
 import { Slots } from '../lib/slots';
+import {
+    githubHistoryPage,
+    githubHistoryQuery,
+    readRecentBranchPullRequests,
+    recentBranchPullRequests,
+} from './branchPullRequestHistory';
 import { isGitHubComRemote, parseRemote, remoteAccess } from './githubRemote';
 import { asObject, asString, assemblePullRequest, choosePullRequest, readPullRequest } from './pullRequestRollup';
 import { workingTreeRoot } from './state';
@@ -53,12 +59,6 @@ const HISTORY_READ_CONCURRENCY = 4;
 /** The pull request of a branch with its checks is read for every place a window shows: a few at a time, so a window with many places does not start a crowd of requests. */
 const FIND_CONCURRENCY = 4;
 const HISTORY_TTL_MS = 30_000;
-const HISTORY_QUERY = [
-    'query($owner: String!, $name: String!, $head: String!, $cursor: String) { repository(owner: $owner, name: $name) {',
-    'pullRequests(headRefName: $head, first: 100, after: $cursor, orderBy: { field: CREATED_AT, direction: DESC }) {',
-    'nodes { number title state url isDraft baseRefName headRefName headRefOid updatedAt isCrossRepository headRepositoryOwner { login } }',
-    'pageInfo { hasNextPage endCursor } } } }',
-].join(' ');
 
 /** The read of a branch's pull requests with their checks and the repository's default branch. The `$`-names are variables, so no value is part of the text. */
 const QUERY = [
@@ -139,31 +139,6 @@ async function checkHistoryBranch(branch: string): Promise<void> {
 
 /** A full commit hash: 40 hexadecimal digits, or 64 in a repository that uses SHA-256. */
 const COMMIT_HASH = /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/i;
-
-/** The summary does not carry any of the current tip's expensive CI or mergeability detail. */
-function summaryOf(node: unknown, repo: GitHubRepo, branch: string): GitPullRequestSummary | undefined {
-    const raw = readPullRequest(node, repo.owner);
-
-    if (!raw || !Number.isSafeInteger(raw.number) || raw.number <= 0) throw unavailable(UNREADABLE);
-    if (raw.fork || raw.head !== branch) return undefined;
-
-    // GitHub supplies a public web link to the PR, never an embedded credential.
-    const link = URL.parse(raw.url);
-    if (!link || link.username || link.password) throw unavailable(UNREADABLE);
-
-    const { number, title, url, state, base, head, updatedAt } = assemblePullRequest(raw);
-
-    return {
-        number,
-        title,
-        url,
-        state,
-        base,
-        head,
-        updatedAt,
-        ...(COMMIT_HASH.test(raw.headCommit) && { headCommit: raw.headCommit }),
-    };
-}
 
 /** Whether the repository has `ref` as a commit (`commitAt`); nothing when git did not answer, which the judgements below take for "the pull request stays". */
 async function hasCommit(cwd: string, ref: string): Promise<boolean | undefined> {
@@ -303,7 +278,7 @@ export class PullRequests {
         return address === undefined ? undefined : parseRemote(address);
     }
 
-    /** One complete history per repository and branch, with the archives shared by every checkout and chat. */
+    /** One recent history per repository and branch, with the archives shared by every checkout and chat. */
     async readHistory(store: Store, place: Place, branch: string): Promise<GitBranchPullRequests> {
         if (this.options.native && !(await this.options.useApp!(place)))
             return this.options.native.readHistory(store, place, branch);
@@ -314,7 +289,7 @@ export class PullRequests {
         const repository = repositoryKey(repo);
         if (remoteState) {
             const saved = readPullRequestHistory(store.db, repository, branch);
-            const pullRequests = withPullRequestArchives(store.db, repository, saved ?? []);
+            const pullRequests = withPullRequestArchives(store.db, repository, recentBranchPullRequests(saved ?? []));
             return {
                 branch,
                 repo,
@@ -355,7 +330,11 @@ export class PullRequests {
 
         if (this.#stopper.signal.aborted) throw unavailable('The daemon is stopping');
 
-        const pullRequests = withPullRequestArchives(store.db, repository, history.pullRequests);
+        const pullRequests = withPullRequestArchives(
+            store.db,
+            repository,
+            recentBranchPullRequests(history.pullRequests)
+        );
 
         return { ...history, pullRequests: await this.#withMovedPast(place.path, branch, pullRequests) };
     }
@@ -380,7 +359,7 @@ export class PullRequests {
         return pullRequests.map(pr => (pr === latest ? { ...pr, movedPast: true as const } : pr));
     }
 
-    /** A local, reversible archive. The last complete history judges membership and whether the PR has ended. */
+    /** A local, reversible archive. The last stored history judges membership and whether the PR has ended. */
     async archiveHistory(
         store: Store,
         place: Place,
@@ -422,7 +401,7 @@ export class PullRequests {
         return { ...answer, pullRequests: await this.#withMovedPast(place.path, branch, answer.pullRequests) };
     }
 
-    /** Keep the number of simultaneous complete history reads bounded, including their page reads. */
+    /** Keep the number of simultaneous branch history reads bounded, including their page reads. */
     #withHistorySlot<T>(read: () => Promise<T>): Promise<T> {
         return this.#historySlots.run(async () => {
             if (this.#stopper.signal.aborted) throw unavailable('The daemon is stopping');
@@ -567,41 +546,21 @@ export class PullRequests {
         });
     }
 
-    /** Fetch every page, retaining only PRs from this repository's source branch. A partial read never replaces the stored history. */
     #findHistory(repo: GitHubRepo, branch: string): Promise<GitPullRequestSummary[]> {
         return this.#api.repository(repo.owner, repo.name, async call => {
-            const entries = new Map<number, GitPullRequestSummary>();
-            const seen = new Set<string>();
-            let cursor: string | undefined;
-
-            do {
-                const { data, errors } = await graphql(call, HISTORY_QUERY, {
+            const rows = await readRecentBranchPullRequests(async (state, cursor) => {
+                const { data, errors } = await graphql(call, githubHistoryQuery(state), {
                     owner: repo.owner,
                     name: repo.name,
                     head: branch,
                     ...(cursor !== undefined && { cursor }),
                 });
                 const repository = asObject(data?.repository);
-
                 if (errors.length > 0 || !repository) throw noRepository(errors);
-
-                const connection = asObject(repository.pullRequests);
-                const nodes = connection?.nodes;
-                const page = asObject(connection?.pageInfo);
-
-                if (!Array.isArray(nodes) || typeof page?.hasNextPage !== 'boolean') throw unavailable(UNREADABLE);
-
-                for (const node of nodes) {
-                    const summary = summaryOf(node, repo, branch);
-                    if (summary) entries.set(summary.number, summary);
-                }
-
-                cursor = page.hasNextPage ? asString(page.endCursor) : undefined;
-                if (page.hasNextPage && (!cursor || seen.has(cursor))) throw unavailable(UNREADABLE);
-                if (cursor) seen.add(cursor);
-            } while (cursor !== undefined);
-
-            return [...entries.values()].sort((a, b) => b.number - a.number);
+                return githubHistoryPage(repository, repo, branch);
+            });
+            if (!rows) throw unavailable(UNREADABLE);
+            return rows;
         });
     }
 

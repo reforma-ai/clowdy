@@ -23,7 +23,7 @@ export interface SummaryGit {
     facts: PlaceFacts | undefined;
     /** The branch the place has checked out, when it is on one. */
     branch: string | undefined;
-    /** The branch's full pull request history, including archived rows. */
+    /** The branch's active and recent pull requests, including archived rows. */
     pullRequests: SummaryPullRequest[];
     /** The branch's pull request history has not answered yet and has no kept answer. */
     pullRequestsReading: boolean;

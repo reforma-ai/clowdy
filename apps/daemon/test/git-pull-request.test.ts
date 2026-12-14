@@ -205,14 +205,18 @@ class StandIn extends FakeGitHub {
         super();
         this.on(request => {
             if (request.path !== '/graphql') return undefined;
-            const variables = (request.body as { variables: { head: string; cursor?: string } }).variables;
-            return this.#replies.get(`${variables.head}:${variables.cursor ?? ''}`) ?? { body: {} };
+            const { query, variables } = request.body as {
+                query: string;
+                variables: { head: string; cursor?: string };
+            };
+            const state = /states: \[(OPEN|MERGED)\]/.exec(query)?.[1] ?? '';
+            return this.#replies.get(`${variables.head}:${variables.cursor ?? ''}:${state}`) ?? { body: {} };
         });
     }
 
     /** What the API answers when asked for `branch`. */
-    reply(branch: string, reply: FakeReply, cursor = ''): void {
-        this.#replies.set(`${branch}:${cursor}`, reply);
+    reply(branch: string, reply: FakeReply, cursor = '', state = ''): void {
+        this.#replies.set(`${branch}:${cursor}:${state}`, reply);
     }
 
     signOut(): void {
@@ -1518,6 +1522,63 @@ withStandIn('Branch pull request history', () => {
         expect(gh.reads()).toEqual(['feature', 'feature']);
         expect(gh.graphqlVariables().at(1)).toMatchObject({ cursor: 'next-page' });
         expect(gh.text()).not.toContain('statusCheckRollup');
+    });
+
+    test('stops reading older archive pages and keeps an open PR beyond the recent history', async () => {
+        const { place } = repoOn();
+        gh.reply('feature', {
+            body: historyPage(
+                Array.from({ length: 100 }, (_, index) => historyNode(800 - index, 'CLOSED')),
+                'older-archive'
+            ),
+        });
+        gh.reply('feature', { body: historyPage([historyNode(5, 'OPEN', { isDraft: true })]) }, '', 'OPEN');
+
+        const answer = await read(place);
+        expect({
+            rows: answer.pullRequests.map(pr => [pr.number, pr.state]),
+            cursors: gh.graphqlVariables().map(variables => variables.cursor),
+        }).toEqual({
+            rows: [
+                [800, 'closed'],
+                [799, 'closed'],
+                [798, 'closed'],
+                [797, 'closed'],
+                [796, 'closed'],
+                [795, 'closed'],
+                [794, 'closed'],
+                [793, 'closed'],
+                [792, 'closed'],
+                [791, 'closed'],
+                [5, 'draft'],
+            ],
+            cursors: [undefined, undefined],
+        });
+    });
+
+    test('keeps ten archived PRs when the newest merge is still the branch’s badge', async () => {
+        const { place } = repoOn();
+        gh.reply('feature', {
+            body: historyPage([
+                historyNode(20, 'MERGED'),
+                ...Array.from({ length: 12 }, (_, index) => historyNode(19 - index, 'CLOSED')),
+            ]),
+        });
+
+        const answer = await read(place);
+        expect(answer.pullRequests.map(pr => [pr.number, pr.state])).toEqual([
+            [20, 'merged'],
+            [19, 'closed'],
+            [18, 'closed'],
+            [17, 'closed'],
+            [16, 'closed'],
+            [15, 'closed'],
+            [14, 'closed'],
+            [13, 'closed'],
+            [12, 'closed'],
+            [11, 'closed'],
+            [10, 'closed'],
+        ]);
     });
 
     test('deduplicates simultaneous reads across worktrees and equivalent origin addresses, then invalidates on git changes', async () => {

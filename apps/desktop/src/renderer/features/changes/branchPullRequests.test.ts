@@ -87,6 +87,17 @@ it('shows no merged PR once the branch has moved past the newest one, and does n
     });
 });
 
+it('shows up to ten newest archived requests alongside the active branch status', () => {
+    const closed = Array.from({ length: 15 }, (_, index) => ({ number: index + 2, state: 'closed' as const }));
+    const merged = { number: 1, state: 'merged' as const };
+
+    const { visible, archived } = partitionPullRequests([...closed, merged]);
+    expect({ visible, archived: archived.map(pr => pr.number) }).toEqual({
+        visible: [merged],
+        archived: [16, 15, 14, 13, 12, 11, 10, 9, 8, 7],
+    });
+});
+
 it('remembers the most recent worktree branch across store instances without reviving a detached head', () => {
     const transport = { getGitBranchPullRequests: vi.fn() };
     const values = new Map<string, string>();

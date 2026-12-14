@@ -29,7 +29,7 @@ function observerRoot(element: HTMLElement): Element | null {
  * height when it goes far again (a person who scrolls through hundreds of cards asks for the ones where they stop, not for every one they passed). Where there is no
  * `IntersectionObserver` (a test) everything is near.
  */
-export function useNearViewport(element: HTMLElement | null): NearState {
+export function useNearViewport(element: HTMLElement | null, rootMargin = NEAR_MARGIN): NearState {
     const [state, setState] = useState<NearState>({ near: false, known: false, height: undefined });
     const observable = typeof IntersectionObserver !== 'undefined';
 
@@ -54,13 +54,13 @@ export function useNearViewport(element: HTMLElement | null): NearState {
                         : { near: false, known: true, height };
                 });
             },
-            { root: observerRoot(element), rootMargin: NEAR_MARGIN }
+            { root: observerRoot(element), rootMargin }
         );
 
         observer.observe(element);
 
         return () => observer.disconnect();
-    }, [observable, element]);
+    }, [observable, element, rootMargin]);
 
     return observable ? state : { near: true, known: true, height: undefined };
 }

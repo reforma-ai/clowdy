@@ -517,7 +517,9 @@ export type GitPullRequestSummary = Pick<
     'number' | 'title' | 'url' | 'state' | 'base' | 'head' | 'updatedAt'
 > & { archived?: true; headCommit?: string; movedPast?: true };
 
-/** All pull requests from a repository's branch, newest first. A stale answer is kept when GitHub cannot be reached. */
+export const BRANCH_PR_ARCHIVE_LIMIT = 10;
+
+/** Open and draft pull requests and recent ended ones from a repository's branch, newest first. The last known answer is kept when the provider cannot be reached. */
 export interface GitBranchPullRequests {
     branch: string;
     /** `gitlab` for merge requests of a GitLab host. Absent: GitHub. */

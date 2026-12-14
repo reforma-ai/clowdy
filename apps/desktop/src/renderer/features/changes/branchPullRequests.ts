@@ -1,4 +1,5 @@
 import { errorMessage } from '@clowdy/lib';
+import { BRANCH_PR_ARCHIVE_LIMIT } from '@clowdy/protocol';
 import { makeAutoObservable, observableRef, runInAction } from 'mobx';
 import { useEffect } from 'react';
 
@@ -41,7 +42,7 @@ export function partitionPullRequests<T extends Pick<GitPullRequestSummary, 'num
         if (latest && !latest.movedPast) visible.push(latest);
     }
     const active = new Set(visible);
-    return { visible, archived: sorted.filter(pr => !active.has(pr)) };
+    return { visible, archived: sorted.filter(pr => !active.has(pr)).slice(0, BRANCH_PR_ARCHIVE_LIMIT) };
 }
 
 /** A branch has one history, regardless of which chat is observing it. */
