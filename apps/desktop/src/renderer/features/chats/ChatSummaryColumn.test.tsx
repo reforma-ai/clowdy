@@ -191,6 +191,29 @@ describe('the composer context reading', () => {
         }
     );
 
+    it('keeps the context section visible while a resent edit waits for a fresh reading', async () => {
+        const run = store.selectedProject!.runs.get('r-orch-1')!;
+        const finished = { ...run, status: 'succeeded' as const, finishedAt: 100, context: { used: 350, size: 1000 } };
+        const publish = (next: typeof run) =>
+            changeUi(() => runInAction(() => store.selectedProject!.runs.set(run.id, next)));
+        await publish(finished);
+        await chatPage(CHAT_ID);
+        const usage = column()!.querySelector('[aria-label="Context usage"]')!;
+        expect(usage.querySelector('[role="meter"]')?.getAttribute('aria-valuenow')).toBe('35');
+
+        const rewound = { ...finished, sessionId: 'edited-session', context: undefined };
+        await publish(rewound);
+        expect(column()!.querySelector('[aria-label="Context usage"]')).toBe(usage);
+        expect(usage.querySelector('[role="meter"]')).toBeNull();
+        expect(usage.querySelector('[role="progressbar"][aria-label="Updating"]')).not.toBeNull();
+
+        await publish({ ...rewound, status: 'running', finishedAt: undefined });
+        expect(column()!.querySelector('[aria-label="Context usage"]')).toBe(usage);
+        await publish({ ...rewound, status: 'running', finishedAt: undefined, context: { used: 360, size: 500 } });
+        expect(usage.querySelector('[role="meter"]')?.getAttribute('aria-valuenow')).toBe('72');
+        expect(usage.querySelector('[role="progressbar"]')).toBeNull();
+    });
+
     it('keeps the ring when the column cannot calculate context', async () => {
         await changeUi(() =>
             runInAction(() => {
