@@ -974,12 +974,8 @@ function start(): void {
                 void daemonUp(true).catch((error: unknown) => console.warn('After the daemon was replaced:', error)),
             onFailed: () => void daemonDown(),
         });
-        const backendStarted = backends.start();
         // Without a runtime the app still joins a daemon that is running; when it cannot, the runtime's failure is the reason shown.
         const { error: daemonError, ours } = await connectDaemon(context, keeper);
-
-        // In the background: the window does not wait for the local backend, and a failure only shows in its connection.
-        void backendStarted;
 
         if (daemonError) {
             // Relaunching on the previous bundle.
@@ -987,6 +983,9 @@ function start(): void {
         } else {
             void daemonUp(ours).catch((error: unknown) => console.warn('After the daemon came up:', error));
         }
+
+        // Pair the local backend after the initial daemon startup or replacement, without delaying the window.
+        void backends.start();
 
         const window = openWindow();
 
