@@ -4,7 +4,7 @@ import { FormField } from '@clowdy/components/FormField';
 import { Input } from '@clowdy/components/Input';
 import { openConfirmModal } from '@clowdy/components/modals';
 import { SettingsLayout } from '@clowdy/components/SettingsLayout';
-import { inlineLink, Text } from '@clowdy/components/Text';
+import { Text } from '@clowdy/components/Text';
 import { toast } from '@clowdy/components/Toast';
 import { ToggleButtonGroup, ToggleButtonGroupItem } from '@clowdy/components/ToggleButtonGroup';
 import * as m from '@clowdy/i18n/messages';
@@ -19,12 +19,7 @@ import {
     CLOUD_BACKEND_NAME,
 } from '../../../shared/backends';
 import { reasonOf } from '../remote/remoteActions';
-import {
-    backendFieldProblems,
-    normalizeBackendUrl,
-    openAddBackendDialog,
-    openRenameBackendDialog,
-} from './BackendDialog';
+import { backendFieldProblems, normalizeBackendUrl, openRenameBackendDialog } from './BackendDialog';
 import styles from './Backends.module.css';
 import { backends } from './backendsStore';
 import { connectionName, connectionStatus, needsCredential } from './backendsView';
@@ -228,28 +223,28 @@ function SelfHostedSignInCard({ bridge, existing }: { bridge: BackendsBridge; ex
                         void signIn();
                     }}
                 >
-                    <FormField
-                        layout="vertical"
-                        isInvalid={Boolean(problems.url)}
-                        className={styles.selfHostedUrlField}
-                    >
-                        <Input
-                            type="text"
-                            aria-label={m.desktop_connections_server_url()}
-                            placeholder="https://server.example:8443"
-                            value={url}
-                            autoCapitalize="off"
-                            autoCorrect="off"
-                            spellCheck={false}
-                            isDisabled={waiting}
-                            onChange={next => {
-                                setUrl(next);
-                                setFailure('');
-                            }}
-                        />
-                        <FormField.Error>{problems.url}</FormField.Error>
-                    </FormField>
-                    <div className={styles.cloudActions}>
+                    <div className={styles.selfHostedInputRow}>
+                        <FormField
+                            layout="vertical"
+                            isInvalid={Boolean(problems.url)}
+                            className={styles.selfHostedUrlField}
+                        >
+                            <Input
+                                type="text"
+                                aria-label={m.desktop_connections_server_url()}
+                                placeholder="https://server.example:8443"
+                                value={url}
+                                autoCapitalize="off"
+                                autoCorrect="off"
+                                spellCheck={false}
+                                isDisabled={waiting}
+                                onChange={next => {
+                                    setUrl(next);
+                                    setFailure('');
+                                }}
+                            />
+                            <FormField.Error>{problems.url}</FormField.Error>
+                        </FormField>
                         <SignInButton
                             type="submit"
                             signingIn={waiting}
@@ -259,7 +254,6 @@ function SelfHostedSignInCard({ bridge, existing }: { bridge: BackendsBridge; ex
                             variant="filled"
                             color="contrast"
                             size="md"
-                            rounded
                             className={styles.cloudSignIn}
                             onCancelSignIn={cancelSignIn}
                         />
@@ -272,16 +266,6 @@ function SelfHostedSignInCard({ bridge, existing }: { bridge: BackendsBridge; ex
                     {waiting && isPending && !pending?.loopback && pending?.verificationCode && (
                         <SignInWaiting code={pending.verificationCode} />
                     )}
-                    <Text variant="sm">
-                        <Button
-                            variant="inline"
-                            color="secondary"
-                            className={inlineLink}
-                            onPress={() => openAddBackendDialog(bridge)}
-                        >
-                            {m.desktop_connections_credential_or_ssh()}
-                        </Button>
-                    </Text>
                 </form>
             </div>
         </SettingsLayout.Card>

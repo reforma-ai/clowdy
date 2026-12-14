@@ -308,146 +308,46 @@ describe('Edit SSH backend', () => {
     });
 });
 
-describe('Add server', () => {
-    const open = async (bridge = mockBackends([LOCAL]), mode: 'browser' | 'credential' = 'credential') => {
+describe('Self-hosted inline sign-in', () => {
+    it('validates the URL inline and does not render Member credential or SSH', async () => {
+        const bridge = mockBackends([LOCAL]);
         await draw(bridge);
-        await press(buttonNamed(container, 'Member credential or SSH'));
-        await settle();
 
-        if (mode === 'credential') {
-            await press(buttonNamed(document.body, 'Use a member credential instead'));
-            await settle();
-        }
+        expect(buttonNamed(container, 'Member credential or SSH')).toBeUndefined();
 
-        return bridge;
-    };
-    const submit = () => press(document.body.querySelector('[role="dialog"] button[type="submit"]'));
-
-    it('adds SSH through the credential flow while preserving the remote address and explicit trust input', async () => {
-        const bridge = await open(undefined, 'browser');
-        await press(buttonNamed(document.body, 'SSH'));
-        await settle();
-        expect(field('Certificate authority')).toBeNull();
-        await type(field('SSH host'), 'backend-alias');
-        await type(field('Verified host fingerprint'), 'SHA256:verified');
-        await type(field('Server address on the SSH host'), 'http://127.0.0.1:9876');
-        await type(field('Member credential'), 'secret');
-        await submit();
-        expect(bridge.addRemote).toHaveBeenCalledWith({
-            name: 'backend-alias',
-            url: 'http://127.0.0.1:9876',
-            token: 'secret',
-            ssh: { host: 'backend-alias' },
-            fingerprint: 'SHA256:verified',
-        });
+        await press(buttonNamed(row('Self-hosted'), 'Sign in'));
+        expect(text(row('Self-hosted'))).toContain('Enter the server address');
         expect(bridge.signIn).not.toHaveBeenCalled();
-    });
 
-    it('masks the credential and asks for the address and the credential before it sends anything', async () => {
-        const bridge = await open();
-
-        expect(field('Member credential').getAttribute('type')).toBe('password');
-
-        await submit();
-
-        expect(text(document.body)).toContain('Enter the server address');
-        expect(text(document.body)).toContain('Enter the member credential');
-        expect(bridge.addRemote).not.toHaveBeenCalled();
-    });
-
-    it('sends the trimmed address, the credential and the certificate authority', async () => {
-        const bridge = await open();
-
-        await type(field('Name'), 'Team');
-        await type(field('URL'), ' https://backend.example:8443/ ');
-        await type(field('Member credential'), 'secret');
-        await act(async () => {
-            const area = field('Certificate authority') as unknown as HTMLTextAreaElement;
-
-            Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(area, '-----PEM-----');
-            area.dispatchEvent(new Event('input', { bubbles: true }));
-        });
-        await submit();
-
-        expect(bridge.addRemote).toHaveBeenCalledWith({
-            name: 'Team',
-            url: 'https://backend.example:8443',
-            token: 'secret',
-            ca: '-----PEM-----',
-        });
-    });
-
-    it('names the connection after its host when no name is given, and sends no authority', async () => {
-        const bridge = await open();
-
-        await type(field('URL'), 'https://backend.example:8443');
-        await type(field('Member credential'), 'secret');
-        await submit();
-
-        expect(bridge.addRemote).toHaveBeenCalledWith({
-            name: 'backend.example:8443',
-            url: 'https://backend.example:8443',
-            token: 'secret',
-        });
-    });
-
-    it('shows the reason the main process refused with, inline, and keeps the form open', async () => {
-        const bridge = await open();
-
-        bridge.addRemote.mockRejectedValueOnce(
-            new Error("Error invoking remote method 'desktop:backends-add-remote': Error: Credential refused")
-        );
-        await type(field('URL'), 'https://backend.example');
-        await type(field('Member credential'), 'secret');
-        await submit();
-
-        const alerts = [...document.body.querySelectorAll('[role="alert"]')].map(node => node.textContent);
-
-        expect(alerts).toContain('Credential refused');
-        expect(Modal.opened).toHaveLength(1);
-    });
-
-    it('signs in with the browser by default, with no credential field, and closes once it is approved', async () => {
-        const bridge = await open(mockBackends([LOCAL]), 'browser');
-
-        expect(field('Member credential')).toBeNull();
-
-        await type(field('URL'), ' https://backend.example:8443/ ');
-        await submit();
-        await settle();
+        await type(field('Server address'), ' https://backend.example:8443/ ');
+        await press(buttonNamed(row('Self-hosted'), 'Sign in'));
 
         expect(bridge.signIn).toHaveBeenCalledWith({
             name: 'backend.example:8443',
             url: 'https://backend.example:8443',
         });
-        expect(bridge.addRemote).not.toHaveBeenCalled();
-        expect(Modal.opened).toHaveLength(0);
     });
 
-    it('says it waits for the browser, and Cancel sign-in ends it without an error', async () => {
+    it('shows verification progress and lets Cancel sign-in abort', async () => {
         const bridge = mockBackends([LOCAL]);
         let reject: (error: Error) => void = () => undefined;
 
         bridge.signIn.mockImplementationOnce(() => new Promise((_resolve, fail) => (reject = fail)));
         bridge.cancelSignIn.mockImplementationOnce(async () => {
+            act(() => bridge.sendSignIn(null));
             reject(
                 new Error("Error invoking remote method 'desktop:backends-sign-in': Error: The sign-in was cancelled")
             );
-
             return true;
         });
-        await open(bridge, 'browser');
-        await type(field('URL'), 'https://backend.example');
-        await submit();
+
+        await draw(bridge);
+        await type(field('Server address'), 'https://backend.example');
+        await press(buttonNamed(row('Self-hosted'), 'Sign in'));
         await settle();
 
-        expect(text(document.body)).toContain('Opening your browser');
+        expect(text(row('Self-hosted'))).toContain('Opening your browser');
 
-        // Main has the code: the dialog shows it, and ignores one for another connection's sign-in.
-        act(() =>
-            bridge.sendSignIn({ connectionId: 'team', url: 'https://x', verificationCode: 'ZZZZ-9999', expiresAt: 1 })
-        );
-        expect(text(document.body)).not.toContain('ZZZZ-9999');
         act(() =>
             bridge.sendSignIn({
                 connectionId: null,
@@ -456,29 +356,14 @@ describe('Add server', () => {
                 expiresAt: 1,
             })
         );
-        expect(text(document.body)).toContain('Type this code in your browser: ABCD-2345');
+        expect(text(row('Self-hosted'))).toContain('Type this code in your browser: ABCD-2345');
 
-        await press(buttonNamed(document.body, 'Cancel sign-in'));
+        await press(buttonNamed(row('Self-hosted'), 'Cancel sign-in'));
         await settle();
 
         expect(bridge.cancelSignIn).toHaveBeenCalledOnce();
-        expect(document.body.querySelector('[role="alert"]')).toBeNull();
-        expect(text(document.body)).not.toContain('ABCD-2345');
-        expect(Modal.opened).toHaveLength(1);
-    });
-
-    it('cancels a waiting sign-in when the dialog closes', async () => {
-        const bridge = mockBackends([LOCAL]);
-
-        bridge.signIn.mockImplementationOnce(() => new Promise(() => undefined));
-        await open(bridge, 'browser');
-        await type(field('URL'), 'https://backend.example');
-        await submit();
-        await settle();
-        await act(async () => Modal.opened.at(-1)!.close(false));
-        await settle();
-
-        expect(bridge.cancelSignIn).toHaveBeenCalledOnce();
+        expect(row('Self-hosted').querySelector('[role="alert"]')).toBeNull();
+        expect(text(row('Self-hosted'))).not.toContain('ABCD-2345');
     });
 });
 

@@ -115,11 +115,19 @@
     align-items: center;
     gap: var(--spacing-md);
     width: 100%;
-    max-width: 22rem;
+    max-width: 26rem;
+}
+
+.selfHostedInputRow {
+    display: flex;
+    align-items: flex-start;
+    gap: var(--spacing-sm);
+    width: 100%;
 }
 
 .selfHostedUrlField {
-    width: 100%;
+    flex: 1;
+    min-width: 0;
     text-align: left;
 }
 
