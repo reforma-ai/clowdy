@@ -129,6 +129,8 @@ export interface EngineStartOptions {
     systemPrompt?: string;
     /** A session id the engine reported earlier; continue that conversation. */
     resumeSessionId?: string;
+    /** Deliver the current system prompt when resuming a session inherited from another chat. */
+    refreshSystemPrompt?: boolean;
     /**
      * What the conversation said so far, as text. An engine asks for it only when it was given `resumeSessionId` and could not continue that session
      * (the agent lost it, or cannot resume at all), and puts it before the prompt of the session it starts instead, so the agent is not left without

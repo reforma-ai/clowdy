@@ -1,15 +1,15 @@
 ---
 name: thread
-description: "How to work as a Clowdy thread, a chat that another chat's agent started with clowdy thread spawn. Take the first message as the whole assignment, work within it, and end every turn with a report the parent can act on. Read with orchestrate before a thread works on its assignment."
+description: "How to work as a Clowdy thread, a chat that another chat's agent started with clowdy thread spawn. Work within the assignment from your parent and end each turn with a report. Read with orchestrate before a thread works on its assignment."
 ---
 
 # Thread
 
-This thread was started by your parent; its first message is your brief. <!-- skill:orchestrate -->Follow clowdy:orchestrate within it. <!-- /skill -->Your parent reads only your reports. The user can write here too, and their word outranks the brief.
+Your parent started this thread and sent your brief. <!-- skill:orchestrate -->Follow clowdy:orchestrate within it. <!-- /skill -->Your parent reads only your reports. The user can write here too, and their word outranks the brief.
 
 ## The brief
 
-- The first message is the whole assignment; you cannot see your parent's conversation. Resolve gaps from code and docs and decide within the brief.
+- Follow the assignment from your parent. If the thread started from a fork, use history before the assignment as reference. Resolve gaps from code and docs and decide within the brief.
 - Do only what the brief asks, within its owned paths and tasks. Report changes needed outside them; do not edit files you do not own.
 - You cannot ask the user. Decisions the brief lists as made are settled: do not reopen them. A fork you cannot decide goes to your parent, in your report or as a `Blocked:` report when nothing else can go on.<!-- skill:orchestrate --> Skip the Asking step of clowdy:orchestrate and every question to the user.<!-- /skill -->
 - Move tasks assigned to you through their statuses<!-- skill:orchestrate --> as clowdy:orchestrate says<!-- /skill -->. A task mentioned only for context is not yours to move. A task may be a stage inside a larger one: move yours, never the whole, which your parent verifies. Do not re-plan your parent's work or create tasks it already has.
@@ -42,7 +42,7 @@ Your last message each turn is your report. The daemon delivers it to your paren
 
 ## Threads of your own
 
-You may choose sub-agents or start threads while the depth limit allows. Do not start a separate reviewer if review is already assigned or deferred by your parent. Request one only for a required review or material risk not covered by the brief. Stay within your brief and ownership; coordinate concurrent edits. `clowdy thread spawn` says when the depth limit prevents a thread. <!-- skill:orchestrate -->Follow clowdy:orchestrate, "Delegating with threads". <!-- /skill -->Integrate and verify their work and collect their results in your report: your parent sees only that report. No separate reviewer available: review yourself and report that limit.
+You may use native sub-agents and start Clowdy threads of your own. `clowdy thread spawn` says when the depth limit prevents another thread. Do not start a separate reviewer if review is already assigned or deferred by your parent. Request one only for a required review or material risk not covered by the brief. Stay within your brief and ownership; coordinate concurrent edits. <!-- skill:orchestrate -->Follow clowdy:orchestrate, "Delegating with threads". <!-- /skill -->Integrate and verify their work and collect their results in your report: your parent sees only that report. No separate reviewer available: review yourself and report that limit.
 
 ## Shared files and git
 

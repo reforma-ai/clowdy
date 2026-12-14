@@ -1342,6 +1342,15 @@ eachProtocol('a session that cannot be continued', () => {
         expect(history).not.toHaveBeenCalled();
     });
 
+    test('a resumed session without a system prompt channel gets updated thread instructions with the assignment', async () => {
+        const { prompt } = await promptOf(
+            { FAKE_ACP_SYSTEM_PROMPT: '0' },
+            { systemPrompt: 'Report your findings to your parent', refreshSystemPrompt: true }
+        );
+
+        expect(prompt).toBe(`${system('Report your findings to your parent')}prompt`);
+    });
+
     test('a reconstructed session receives the record without attempting resume', async () => {
         const { session } = use({ agentEnv: { FAKE_ACP_SYSTEM_PROMPT: '0' } }).start('prompt', {
             reconstruct: true,

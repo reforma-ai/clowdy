@@ -135,14 +135,20 @@ export function listItemPage(db: Database, runId: string, before: number, flagge
 }
 
 /** Conversation messages and decision cards only, newest first. The caller requests one extra row to tell whether there is an older page. */
-export function listMessagesBefore(db: Database, runId: string, before: number, limit: number): StreamItem[] {
+export function listMessagesBefore(
+    db: Database,
+    runId: string,
+    before: number,
+    limit: number,
+    forkable = false
+): StreamItem[] {
     return (
         db
             .query(
-                "SELECT * FROM stream_items WHERE run_id = ? AND seq < ? AND json_extract(body, '$.kind') IN ('user', 'assistant', 'question') ORDER BY seq DESC LIMIT ?"
+                "SELECT *, provider_ref IS NOT NULL AS point FROM stream_items WHERE run_id = ? AND seq < ? AND json_extract(body, '$.kind') IN ('user', 'assistant', 'question') ORDER BY seq DESC LIMIT ?"
             )
             .all(runId, before, limit) as ItemRow[]
-    ).map(row => toItem(row, false));
+    ).map(row => toItem(row, forkable));
 }
 
 export function getItem(db: Database, runId: string, seq: number, flagged = false): StreamItem | undefined {
@@ -265,6 +271,14 @@ export function itemSeqOf(db: Database, runId: string, itemId: string): number |
     } | null;
 
     return row?.seq;
+}
+
+export function latestForkItemId(db: Database, runId: string): string | undefined {
+    return db
+        .query<{ id: string }, [string]>(
+            "SELECT id FROM stream_items WHERE run_id = ? AND provider_ref IS NOT NULL AND json_extract(body, '$.kind') = 'assistant' ORDER BY seq DESC LIMIT 1"
+        )
+        .get(runId)?.id;
 }
 
 /** The items of a run's stream from the first through `seq`, as they are stored, each with its rewind point when it holds one. */

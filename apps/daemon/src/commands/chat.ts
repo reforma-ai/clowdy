@@ -404,7 +404,7 @@ export const chatAsyncHandlers: Pick<AsyncHandlers, 'chat.create' | 'chat.fork' 
         return () => ({ chat: makeChat(services, command), ...(warning !== undefined && { warning }) });
     },
 
-    'chat.fork': (services, command) => prepareFork(services, command.chatId, command.itemId),
+    'chat.fork': async (services, command) => (await prepareFork(services, command.chatId, command.itemId)).apply,
 
     'chat.edit': (services, command) =>
         prepareEdit(services, command.chatId, command.itemId, {

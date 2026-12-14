@@ -30,14 +30,15 @@ import { lastUserSeq, listItems, nextSeq } from '../db/items';
 import { getProject } from '../db/projects';
 import { getRun, getRunWork, setRunWork } from '../db/runs';
 import { getWorkspace } from '../db/workspaces';
-import { chatDepth, chatFolder, createChat, inSameTree, isBelow, requireChat } from '../domain/chats';
-import { linkChatTask, requireNotArchived, requireStartableTask, resolveTask } from '../domain/tasks';
+import { chatDepth, chatFolder, createChat, firstWords, inSameTree, isBelow, requireChat } from '../domain/chats';
+import { linkChatTask, linkRunTask, requireNotArchived, requireStartableTask, resolveTask } from '../domain/tasks';
 import { branchNameFor, readRepository } from '../domain/workspaces';
 import { CommandError, conflict, invalid, notFound, unavailable } from '../errors';
 import { newId } from '../ids';
 import { isFolder } from './driver';
+import { prepareFork } from './fork';
 import { sendMessage } from './messages';
-import { PULL_REQUEST_ATTRIBUTION_TURN, taskMessage } from './prompts';
+import { FORKED_THREAD_ASSIGNMENT, PULL_REQUEST_ATTRIBUTION_TURN, taskMessage } from './prompts';
 import { clip } from './tool-kit';
 import { STOPPED_TO_SEND_REASON } from './transitions';
 
@@ -171,6 +172,8 @@ export const MAX_WAIT_SECONDS = 600;
 
 export interface SpawnInput {
     prompt: string;
+    /** Fork the caller's own conversation at an assistant item ID, or at its latest available point. */
+    forkFrom?: string;
     role?: string;
     title?: string;
     engine?: string;
@@ -309,7 +312,7 @@ export class ThreadService {
      * refused: the row and the chat are written in one transaction, and the disk is touched by the first turn only. What `worktree` is checked against is read
      * from git before that transaction (`readStart`), which runs none.
      */
-    async startTask(caller: Run, input: Omit<SpawnInput, 'role' | 'tasks'> & { task: string }) {
+    async startTask(caller: Run, input: Omit<SpawnInput, 'role' | 'tasks' | 'forkFrom'> & { task: string }) {
         const result = await this.spawnChat(caller, input, input.task);
         return {
             chatId: result.threadId,
@@ -322,15 +325,30 @@ export class ThreadService {
         };
     }
 
-    async spawn(caller: Run, input: SpawnInput): Promise<Spawned> {
-        return this.spawnChat(caller, input);
+    async spawn(caller: Run, input: SpawnInput, signal?: AbortSignal): Promise<Spawned> {
+        return this.spawnChat(caller, input, undefined, signal);
     }
 
-    private async spawnChat(caller: Run, input: SpawnInput, rootTask?: string): Promise<Spawned> {
+    private async spawnChat(caller: Run, input: SpawnInput, rootTask?: string, signal?: AbortSignal): Promise<Spawned> {
         const { store, config, runs } = this.deps;
+        const forkFrom = input.forkFrom;
+        if (
+            forkFrom !== undefined &&
+            (input.engine !== undefined ||
+                input.model !== undefined ||
+                input.effort !== undefined ||
+                input.cwd !== undefined ||
+                input.worktree)
+        ) {
+            throw invalid(
+                'A fork keeps the parent’s agent, model, effort and working folder. Omit engine, model, effort, cwd and worktree'
+            );
+        }
+
         const start = input.worktree === true ? await this.readStartOf(caller.chatId) : undefined;
 
-        return store.tx(() => {
+        const plan = () => {
+            signal?.throwIfAborted();
             const current = this.requireLive(caller);
             const parent = this.callerChat(caller);
             const project = runs.projectOf(current);
@@ -369,7 +387,12 @@ export class ThreadService {
                     throw invalid('Independent task starts are not supported for backend-linked spaces');
                 }
             }
-            const selection = this.resolveSelection(current, project, input, rootTask !== undefined);
+            const selection = this.resolveSelection(
+                current,
+                project,
+                input,
+                rootTask !== undefined || forkFrom !== undefined
+            );
             if (rootTask && input.model) {
                 const known = this.deps.modelsOf?.(selection.engine);
                 if (
@@ -414,26 +437,51 @@ export class ThreadService {
                       }),
                   ]
                 : this.freeTasks(current, input.tasks ?? []);
-            const chat = this.createThreadChat(parent, project, input.worktree === true && { base, branch, start }, {
-                projectId: project.id,
-                title: input.title,
-                mode: rootTask ? 'default' : 'autopilot',
-                engine: selection.engine,
-                model: selection.model,
-                effort: selection.effort,
-                ...(!rootTask && { parentChatId: parent.id, delegationRole: selection.delegationRole }),
-                // The thread works where its parent does, unless the call names a folder of its own (`cwd`, which the run keeps): in its folder, and in
-                // its worktree (the same row, not a copy), or a worktree of its own (`worktree`, in the parent's folder).
-                folderId: parent.folderId,
-            });
+            return { parent, project, selection, base, branch, tasks };
+        };
 
+        // Validate before copying a provider session and again before committing. While the provider copies, the caller or
+        // its tasks can stop and another thread can take the last slot.
+        const fork =
+            forkFrom === undefined
+                ? undefined
+                : await prepareFork(this.deps, plan().parent.id, forkFrom === 'latest' ? undefined : forkFrom, signal);
+
+        const write = () => {
+            const { parent, project, selection, base, branch, tasks } = plan();
             const snapshot = rootTask
                 ? getDelegationSnapshot(store.db, parent.id)
                 : delegatedSnapshot(store.db, parent.id, input.role, selection.profile);
-            if (snapshot) setDelegationSnapshot(store.db, chat.id, snapshot);
+            const chat = fork
+                ? fork.apply({
+                      title: input.title?.trim() || firstWords({ text: input.prompt }),
+                      role: selection.delegationRole,
+                      snapshot,
+                  }).chat
+                : this.createThreadChat(parent, project, input.worktree === true && { base, branch, start }, {
+                      projectId: project.id,
+                      title: input.title,
+                      mode: rootTask ? 'default' : 'autopilot',
+                      engine: selection.engine,
+                      model: selection.model,
+                      effort: selection.effort,
+                      ...(!rootTask && { parentChatId: parent.id, delegationRole: selection.delegationRole }),
+                      // The thread works where its parent does, unless the call names a folder of its own (`cwd`, which the run keeps): in its folder, and in
+                      // its worktree (the same row, not a copy), or a worktree of its own (`worktree`, in the parent's folder).
+                      folderId: parent.folderId,
+                  });
+
+            if (snapshot && !fork) setDelegationSnapshot(store.db, chat.id, snapshot);
 
             for (const task of tasks) {
                 linkChatTask(store, project.id, { chatId: chat.id, taskId: task.id });
+                if (chat.orchestratorRunId) {
+                    linkRunTask(store, project.id, {
+                        runId: chat.orchestratorRunId,
+                        taskId: task.id,
+                        relation: 'assigned',
+                    });
+                }
             }
 
             const { runId } = sendMessage(this.deps, chat.id, {
@@ -443,6 +491,9 @@ export class ThreadService {
                       )
                     : input.prompt,
                 ...(!rootTask && { from: fromChat(parent) }),
+                ...(fork && {
+                    content: `${FORKED_THREAD_ASSIGNMENT}\n\n${input.prompt}`,
+                }),
                 start: { cwd: input.cwd, assigned: tasks },
             });
 
@@ -466,7 +517,13 @@ export class ThreadService {
                         },
                     }),
             };
-        });
+        };
+
+        try {
+            return store.tx(write);
+        } finally {
+            fork?.release();
+        }
     }
 
     /**

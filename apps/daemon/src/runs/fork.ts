@@ -4,7 +4,7 @@ import { getChatOwner } from '../actor';
 import { toAttachment } from '../attachments/service';
 import { getDelegationSnapshot, setDelegationSnapshot } from '../db/appSettings';
 import { upsertChat } from '../db/chats';
-import { itemRef, listItemsWithRefs } from '../db/items';
+import { itemRef, latestForkItemId, listItemsWithRefs } from '../db/items';
 import { countRunsWithRole, getRunWork, setRunWork, upsertRun } from '../db/runs';
 import { choiceOf, DEFAULT_CHAT_TITLE, requireChat } from '../domain/chats';
 import { copyItems, streamItem } from '../domain/items';
@@ -15,6 +15,15 @@ import { requireEnabled } from './messages';
 
 import type { Attachment, Chat, Run, StreamItem, StreamItemBody } from '@clowdy/protocol';
 import type { Services } from '../commands/context';
+import type { DelegationSnapshot } from '../db/appSettings';
+
+type ForkDeps = Pick<Services, 'store' | 'runs' | 'agents' | 'driver' | 'attachments'>;
+
+interface ForkThread {
+    title: string;
+    role: NonNullable<Chat['delegationRole']>;
+    snapshot: DelegationSnapshot | undefined;
+}
 
 /** `(1) foo` for `foo`, `(2) foo` for `(1) foo`: the number counts the forks the title has been through. A chat with no title of its own keeps none. */
 export function forkTitle(title: string): string {
@@ -41,7 +50,7 @@ interface ForkPlan {
  * Everything that can be refused without asking the agent: the chat has a conversation, the item is a final answer the app may fork (`canFork`: it holds a
  * rewind point, its run is a chat's orchestrator, and the agent can fork), and the agent is switched on.
  */
-function planFork({ store, runs, agents }: Services, chatId: string, itemId: string): ForkPlan {
+function planFork({ store, runs, agents }: ForkDeps, chatId: string, itemId?: string): ForkPlan {
     const chat = requireChat(store, chatId);
     assertChatAvailable(store, chatId);
 
@@ -50,11 +59,11 @@ function planFork({ store, runs, agents }: Services, chatId: string, itemId: str
     }
 
     const run = runs.require(chat.orchestratorRunId);
-    const answer = streamItem(store, run, itemId);
+    const point = itemId ?? latestForkItemId(store.db, run.id);
 
-    if (!answer) {
-        throw notFound('Message', itemId);
-    }
+    if (!point) throw invalid('This chat has no forkable answer yet');
+    const answer = streamItem(store, run, point);
+    if (!answer) throw notFound('Message', point);
 
     const ref = answer.canFork ? itemRef(store.db, run.id, answer.seq) : undefined;
 
@@ -75,13 +84,13 @@ function planFork({ store, runs, agents }: Services, chatId: string, itemId: str
 export const reasonOf = (error: EngineFailure) => error.message.trim().replace(/\.+$/, '');
 
 /**
- * `chat.fork`: a new chat from a final answer of another, with the conversation through that answer. The agent forks its session first (a short job of its
+ * A new chat from a final answer of another, with the conversation through that answer. The agent forks its session first (a short job of its
  * own that takes no slot and does not touch the source session, so the source chat may be working), then, in one transaction, the chat, its at-rest
  * orchestrator run holding the copy's session, and the history are made. When the agent cannot fork nothing is created. Returns the part that changes
  * Clowdy, to run in the transaction that also stores the command's result (see `executeCommandAsync`).
  *
- * The new chat has the same project, folder, agent, model, level and mode, is no thread, has an empty queue and no usage, is titled `forkTitle(source)`, and says where it
- * comes from in `Chat.forkedFrom`. Its run is `succeeded` like any run whose turn ended, with the copy's session id, the folder the source works in, and the
+ * Both kinds of fork keep the project's working folder, agent, model and level, and record their origin in `Chat.forkedFrom`. A root fork keeps the
+ * source's mode and uses `forkTitle(source)`; a thread uses its own title, role and brief. Its run is `succeeded` like any run whose turn ended, with the copy's session id and the
  * answer as its result, so the next message resumes the copy through the normal path (`sendMessage`: no first-message prefix, the history already has it).
  *
  * The stream is a copy of the source's items through the answer: new ids, the same `seq`, time and rewind points (the copied session holds the same
@@ -90,14 +99,14 @@ export const reasonOf = (error: EngineFailure) => error.message.trim().replace(/
  * copied messages are copied too, as files of the new chat (`AttachmentsService.copyInto`). Nothing but the new chat and its run is announced: the copied
  * items are read when the chat is opened.
  */
-export async function prepareFork(services: Services, chatId: string, itemId: string): Promise<() => { chat: Chat }> {
+export async function prepareFork(services: ForkDeps, chatId: string, itemId?: string, signal?: AbortSignal) {
     const { store, driver, attachments } = services;
     const plan = planFork(services, chatId, itemId);
     const release = beginChatChange(store, chatId);
     let sessionId: string;
 
     try {
-        sessionId = await driver.forkSession(plan.run.id, plan.ref);
+        sessionId = await driver.forkSession(plan.run.id, plan.ref, signal);
     } catch (error) {
         release();
         if (error instanceof EngineFailure) {
@@ -107,7 +116,7 @@ export async function prepareFork(services: Services, chatId: string, itemId: st
         throw error;
     }
 
-    return () => {
+    const apply = (thread?: ForkThread): { chat: Chat } => {
         release();
         // The source may have been deleted, or its stream cut, while the agent copied the session: the copy is then left in the agent's own list, unused.
         const source = requireChat(store, plan.chat.id);
@@ -123,7 +132,7 @@ export async function prepareFork(services: Services, chatId: string, itemId: st
         const now = Date.now();
         const chatId = newId('cht');
         const runId = newId('run');
-        const title = forkTitle(source.title);
+        const title = thread?.title ?? forkTitle(source.title);
         const run: Run = {
             id: runId,
             projectId: source.projectId,
@@ -147,9 +156,10 @@ export async function prepareFork(services: Services, chatId: string, itemId: st
             id: chatId,
             projectId: source.projectId,
             title,
-            mode: source.mode,
+            mode: thread ? 'autopilot' : source.mode,
             ...choiceOf(run),
             orchestratorRunId: runId,
+            ...(thread && { parentChatId: source.id, delegationRole: thread.role }),
             // The copy's session lives in the folder the source works in, and a later turn resumes it there.
             ...(source.folderId && { folderId: source.folderId }),
             // Its session was opened in the source's worktree: the same row, so the chats that share the worktree are all known.
@@ -161,7 +171,7 @@ export async function prepareFork(services: Services, chatId: string, itemId: st
 
         // The chat's row comes first, since the run and the files point at it; it is announced last, when everything it names is there.
         upsertChat(store.db, chat, getChatOwner(store.db, source.id));
-        const snapshot = getDelegationSnapshot(store.db, source.id);
+        const snapshot = thread ? thread.snapshot : getDelegationSnapshot(store.db, source.id);
         if (snapshot) setDelegationSnapshot(store.db, chatId, snapshot);
         upsertRun(store.db, run);
         setRunWork(store.db, runId, { cwd: getRunWork(store.db, plan.run.id).cwd });
@@ -205,6 +215,8 @@ export async function prepareFork(services: Services, chatId: string, itemId: st
             throw error;
         }
     };
+
+    return { apply, release };
 }
 
 /** What a copied item says in the fork: its files are the fork's own copies, and a call that was still running has no process here to finish it. */
