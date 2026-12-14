@@ -435,7 +435,7 @@
     "desktop_conversation_use_tool": "Использовать {tool}",
     "desktop_conversation_hide_not_accepted_options": "Скрыть непринятые варианты",
     "desktop_conversation_show_not_accepted_options": "Показать непринятые варианты",
-    "desktop_conversation_write_it_here": "Напишите здесь",
+    "desktop_conversation_write_it_here": "Свой вариант? Напишите здесь",
     "desktop_conversation_wait_until_the_files_are_uploaded": "Дождитесь загрузки файлов",
     "desktop_conversation_stopping_the_agent": "Останавливаем агента…",
     "desktop_conversation_question_expired": "Время для ответа истекло",

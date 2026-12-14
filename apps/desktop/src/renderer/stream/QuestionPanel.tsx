@@ -386,19 +386,15 @@ function QuestionOptionsCard({
                                     )}
                                 </div>
                             ) : (
-                                <>
-                                    <span className={styles.fieldLabel}>{m.desktop_conversation_other()}</span>
-                                    {own?.render({
-                                        selected: customSelected,
-                                        placeholder,
-                                        onFocus: selectCustom,
-                                        onSubmit: () => {
-                                            // Trigger form submit handled by parent form
-                                            const form = document.activeElement?.closest('form');
-                                            form?.requestSubmit();
-                                        },
-                                    })}
-                                </>
+                                own?.render({
+                                    selected: customSelected,
+                                    placeholder,
+                                    onFocus: selectCustom,
+                                    onSubmit: () => {
+                                        const form = document.activeElement?.closest('form');
+                                        form?.requestSubmit();
+                                    },
+                                })
                             )}
                         </div>
                     </div>
@@ -539,7 +535,7 @@ export function QuestionPanel({
                     variant="inline"
                     size="md"
                     autoResize
-                    rows={1}
+                    rows={2}
                     className={styles.plain}
                     textareaClassName={styles.field}
                     aria-label={m.desktop_conversation_your_own_answer()}
@@ -548,7 +544,10 @@ export function QuestionPanel({
                         fieldRefs.current[q.id] = element;
                     }}
                     value={value}
-                    onChange={text => setCustomByQuestion(prev => ({ ...prev, [q.id]: text }))}
+                    onChange={text => {
+                        setCustomByQuestion(prev => ({ ...prev, [q.id]: text }));
+                        controls.onFocus();
+                    }}
                     onFocus={controls.onFocus}
                     // Enter sends, Shift+Enter starts a new line.
                     onKeyDown={event => {

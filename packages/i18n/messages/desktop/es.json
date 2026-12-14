@@ -432,7 +432,7 @@
     "desktop_conversation_use_tool": "Usar {tool}",
     "desktop_conversation_hide_not_accepted_options": "Ocultar opciones descartadas",
     "desktop_conversation_show_not_accepted_options": "Mostrar opciones descartadas",
-    "desktop_conversation_write_it_here": "Escribe aquí",
+    "desktop_conversation_write_it_here": "¿Otra opción? Escríbela aquí",
     "desktop_conversation_wait_until_the_files_are_uploaded": "Espera a que se suban los archivos",
     "desktop_conversation_stopping_the_agent": "Deteniendo el agente…",
     "desktop_conversation_question_expired": "La pregunta caducó",

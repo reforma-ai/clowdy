@@ -432,7 +432,7 @@
     "desktop_conversation_use_tool": "Use {tool}",
     "desktop_conversation_hide_not_accepted_options": "Hide not accepted options",
     "desktop_conversation_show_not_accepted_options": "Show not accepted options",
-    "desktop_conversation_write_it_here": "Write it here",
+    "desktop_conversation_write_it_here": "Something else? Write it here",
     "desktop_conversation_wait_until_the_files_are_uploaded": "Wait until the files are uploaded",
     "desktop_conversation_stopping_the_agent": "Stopping the agent…",
     "desktop_conversation_question_expired": "Question expired",

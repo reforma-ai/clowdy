@@ -1,6 +1,6 @@
 @reference '@clowdy/styles/rulesets';
 
-/* The field of a question's own answer: the files of the answer above the words, the attach button at the end of the first line (so the block is no taller for it). */
+/* Files sit above the words, with the attach button in the bottom corner. */
 .field {
     @ruleset typography-text-md;
     position: relative;
@@ -27,11 +27,10 @@
 
 .attach {
     position: absolute;
-    top: calc((var(--leading-xl) - var(--leading-md)) / 2 * -1);
-    right: 0;
+    inset-block-end: calc((var(--leading-md) - var(--leading-xl)) / 2);
+    inset-inline-end: 0;
 }
 
 .field[data-note] .attach {
-    top: auto;
-    bottom: 0;
+    inset-block-end: 0;
 }

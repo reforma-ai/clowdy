@@ -1,3 +1,5 @@
+import * as m from '@clowdy/i18n/messages';
+
 import type { Attachment, StreamItemBody } from '@clowdy/protocol';
 
 export type QuestionBody = Extract<StreamItemBody, { kind: 'question' }>;
@@ -51,7 +53,7 @@ export function askQuestionCopy(prompt: string, multiSelect = false): { title: s
 
 /** Grey text in the Other field: the model's example, else the field's default. */
 export function askFieldPlaceholder(question: Pick<NormalizedQuestion, 'otherHint'>): string {
-    return question.otherHint ? `e.g. ${question.otherHint}` : 'Write it here';
+    return question.otherHint ? `e.g. ${question.otherHint}` : m.desktop_conversation_write_it_here();
 }
 
 /** Badge shown above a question: the model's explicit `label`, else `Q1`, `Q2`, ... when a card has several questions. */

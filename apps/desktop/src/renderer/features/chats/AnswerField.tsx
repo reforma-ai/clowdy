@@ -6,7 +6,7 @@ import { Clip } from '@clowdy/icons/14';
 import { type RefObject, useEffect, useRef } from 'react';
 
 import styles from './AnswerField.module.css';
-import { saveDraft, useDraftDoc } from './composerDrafts';
+import { draftOf, messageOf, saveDraft, useDraftDoc } from './composerDrafts';
 import { serializeMention } from './composerMentions';
 import { MentionChip } from './MentionChip';
 import { useMentionTriggers } from './useMentionTriggers';
@@ -15,8 +15,8 @@ import type { OwnAnswerControls } from '../../stream/ownAnswer';
 import type { Place } from '../sidePanel/currentPlace';
 import type { useComposerFiles } from './useComposerFiles';
 
-/** One line of text (`--leading-md`), growing as the person types. */
-const MIN_HEIGHT = 18;
+/** Height of one line of text (`--leading-md`). */
+const LINE_HEIGHT = 18;
 
 export interface AnswerFieldProps {
     /** The key the words and the files of the answer are kept under, so that leaving the chat and coming back loses neither. */
@@ -75,12 +75,17 @@ export function AnswerField({ draftKey, chatId, place, field, attach, paste, con
             <RichInput
                 ref={field}
                 value={doc}
-                onChange={next => saveDraft(draftKey, next)}
+                onChange={next => {
+                    const text = controls.selected ? '' : messageOf(next);
+                    const picksAnswer = text && text !== messageOf(draftOf(draftKey));
+                    saveDraft(draftKey, next);
+                    if (picksAnswer) controls.onFocus();
+                }}
                 triggers={triggers}
                 renderMention={MentionChip}
                 serializeMention={serializeMention}
                 className={styles.input}
-                minHeight={isNote ? 3 * MIN_HEIGHT : MIN_HEIGHT}
+                minHeight={(isNote ? 3 : 2) * LINE_HEIGHT}
                 aria-label={controls.label ?? m.desktop_conversation_your_own_answer()}
                 placeholder={controls.placeholder ?? m.desktop_conversation_write_it_here()}
                 autoFocus={controls.autoFocus}

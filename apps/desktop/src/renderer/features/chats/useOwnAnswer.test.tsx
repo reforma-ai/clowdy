@@ -161,7 +161,6 @@ describe('useOwnAnswer: the own answer of the question a chat waits on', () => {
 
     it('sends the whole custom answer on Enter after typing in successive edits', async () => {
         await draw();
-        await pickOwn();
         await write('П');
         await write('олный ответ');
 
