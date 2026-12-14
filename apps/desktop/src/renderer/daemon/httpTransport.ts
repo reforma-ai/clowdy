@@ -1349,6 +1349,28 @@ export class HttpTransport implements Transport {
         return this.#write(ROUTES.mcpProviderConfig, input);
     }
 
+    probeMcp(input: import('@clowdy/protocol').McpProbeInput): Promise<import('@clowdy/protocol').McpAuthResult> {
+        return this.#write(ROUTES.mcpProbe, input);
+    }
+
+    startMcpOAuth(
+        input: import('@clowdy/protocol').McpOAuthStartInput
+    ): Promise<import('@clowdy/protocol').McpOAuthStartResult> {
+        return this.#write(ROUTES.mcpOauthStart, input);
+    }
+
+    finishMcpOAuth(
+        input: import('@clowdy/protocol').McpOAuthFinishInput
+    ): Promise<import('@clowdy/protocol').McpAuthResult> {
+        return this.#write(ROUTES.mcpOauthFinish, input);
+    }
+
+    signOutMcp(
+        input: import('@clowdy/protocol').McpOAuthSignOutInput
+    ): Promise<import('@clowdy/protocol').McpAuthResult> {
+        return this.#write(ROUTES.mcpOauthSignOut, input);
+    }
+
     getBriefbackStatus(): Promise<import('@clowdy/protocol').BriefbackStatus> {
         return this.#read(ROUTES.briefback);
     }

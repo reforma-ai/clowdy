@@ -2532,6 +2532,50 @@ export class FixtureTransport implements Transport {
         return { path: match.path };
     }
 
+    async probeMcp(input: import('@clowdy/protocol').McpProbeInput): Promise<import('@clowdy/protocol').McpAuthResult> {
+        const entry = this.#data.mcpServers.find(server => server.id === input.id);
+        const auth: import('@clowdy/protocol').McpServerAuthState =
+            entry?.auth ??
+            (entry?.transport === 'http' && entry.url?.includes('oauth')
+                ? { status: 'unauthorized', detail: 'Sign in required', checkedAt: Date.now() }
+                : { status: 'none', checkedAt: Date.now() });
+        if (entry) entry.auth = auth;
+        return { auth };
+    }
+
+    async startMcpOAuth(
+        input: import('@clowdy/protocol').McpOAuthStartInput
+    ): Promise<import('@clowdy/protocol').McpOAuthStartResult> {
+        const state = `fixture-state-${input.id}`;
+        return {
+            authorizeUrl: `https://auth.example.com/authorize?state=${encodeURIComponent(state)}&redirect_uri=${encodeURIComponent(input.redirectUri)}`,
+            state,
+        };
+    }
+
+    async finishMcpOAuth(
+        input: import('@clowdy/protocol').McpOAuthFinishInput
+    ): Promise<import('@clowdy/protocol').McpAuthResult> {
+        const id = input.state.replace(/^fixture-state-/, '');
+        const entry = this.#data.mcpServers.find(server => server.id === id);
+        const auth: import('@clowdy/protocol').McpServerAuthState = { status: 'authorized', checkedAt: Date.now() };
+        if (entry) entry.auth = auth;
+        return { auth };
+    }
+
+    async signOutMcp(
+        input: import('@clowdy/protocol').McpOAuthSignOutInput
+    ): Promise<import('@clowdy/protocol').McpAuthResult> {
+        const entry = this.#data.mcpServers.find(server => server.id === input.id);
+        const auth: import('@clowdy/protocol').McpServerAuthState = {
+            status: 'unauthorized',
+            detail: 'Sign in required',
+            checkedAt: Date.now(),
+        };
+        if (entry) entry.auth = auth;
+        return { auth };
+    }
+
     #briefbackInstalled = false;
 
     async getBriefbackStatus(): Promise<import('@clowdy/protocol').BriefbackStatus> {

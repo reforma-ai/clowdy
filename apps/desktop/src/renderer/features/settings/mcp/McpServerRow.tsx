@@ -1,5 +1,5 @@
 import { Button } from '@clowdy/components/Button';
-import { Chip } from '@clowdy/components/Chip';
+import { Chip, type ChipTone } from '@clowdy/components/Chip';
 import { SettingsLayout } from '@clowdy/components/SettingsLayout';
 import { Switch } from '@clowdy/components/Switch';
 import { inlineLink, Text } from '@clowdy/components/Text';
@@ -10,15 +10,19 @@ import { formatCommandLine } from '../providers/commandLine';
 import { bearerAuthorization } from './bearerAuthorization';
 import styles from './McpServerRow.module.css';
 
-import type { McpServerEntry } from '@clowdy/protocol';
+import type { McpServerAuthState, McpServerEntry } from '@clowdy/protocol';
 
 export interface McpServerRowProps {
     server: McpServerEntry;
     isPending: boolean;
+    isAuthPending?: boolean;
     canOpen?: boolean;
     onToggle: (enabled: boolean) => void;
     onEdit: () => void;
     onRemove: () => void;
+    onSignIn?: () => void;
+    onSignOut?: () => void;
+    onProbe?: () => void;
     onOpenSource?: () => void;
 }
 
@@ -29,19 +33,38 @@ function serverSummary(server: McpServerEntry): string {
     return server.url ?? '';
 }
 
-/** One Clowdy-managed MCP server row with edit, remove, and enable switch (or Open for `.clowdy/.mcp.json`). */
+function authBadge(auth: McpServerAuthState | undefined): { label: string; tone: ChipTone } | undefined {
+    if (!auth || auth.status === 'none') return undefined;
+    switch (auth.status) {
+        case 'checking':
+            return { label: m.desktop_settings_checking(), tone: 'neutral' };
+        case 'unauthorized':
+            return { label: m.desktop_settings_mcp_requires_auth(), tone: 'warning' };
+        case 'authorized':
+            return { label: m.desktop_settings_mcp_signed_in(), tone: 'success' };
+        case 'error':
+            return { label: m.desktop_settings_mcp_auth_error(), tone: 'danger' };
+    }
+}
+
+/** One Clowdy-managed MCP server row with OAuth status/actions, edit, remove, and enable switch (or Open for `.clowdy/.mcp.json`). */
 export function McpServerRow({
     server,
     isPending,
+    isAuthPending = false,
     canOpen = true,
     onToggle,
     onEdit,
     onRemove,
+    onSignIn,
+    onSignOut,
+    onProbe,
     onOpenSource,
 }: McpServerRowProps) {
     const isLocal = server.transport === 'stdio';
     const envCount = isLocal ? Object.keys(server.env ?? {}).length : 0;
     const hasBearerToken = !isLocal && Boolean(bearerAuthorization(server.headers));
+    const badge = hasBearerToken ? undefined : authBadge(server.auth);
     const sourceLabel = server.sourceFile
         ? server.folderName
             ? `${server.folderName}/.clowdy/.mcp.json`
@@ -58,6 +81,11 @@ export function McpServerRow({
                     <Chip size="xs" tone="neutral">
                         {hasBearerToken ? `${server.transport} + auth` : server.transport}
                     </Chip>
+                    {badge && (
+                        <Chip size="xs" tone={badge.tone}>
+                            {badge.label}
+                        </Chip>
+                    )}
                     {envCount > 0 && (
                         <Text variant="xs" color="secondary" whitespace="nowrap">
                             {m.desktop_settings_mcp_env_count({ count: envCount })}
@@ -80,33 +108,80 @@ export function McpServerRow({
                 <Text variant="sm" color="secondary" className={styles.summary}>
                     {serverSummary(server)}
                 </Text>
+                {server.auth?.status === 'error' && server.auth.detail && (
+                    <Text variant="xs" color="danger" className={styles.summary}>
+                        {server.auth.detail}
+                    </Text>
+                )}
             </div>
 
-            {!server.sourceFile && (
-                <div className={styles.side}>
+            <div className={styles.side}>
+                {!hasBearerToken && server.auth?.status === 'unauthorized' && onSignIn && (
+                    <Button
+                        variant="filling"
+                        color="contrast"
+                        size="sm"
+                        isPending={isAuthPending}
+                        isDisabled={isPending}
+                        onPress={onSignIn}
+                        aria-label={m.desktop_settings_mcp_sign_in_name({ name: server.name })}
+                    >
+                        {m.desktop_settings_mcp_sign_in()}
+                    </Button>
+                )}
+                {!hasBearerToken && server.auth?.status === 'error' && onProbe && (
+                    <Button
+                        variant="ghost"
+                        size="sm"
+                        isPending={isAuthPending}
+                        isDisabled={isPending}
+                        onPress={onProbe}
+                    >
+                        {m.desktop_settings_mcp_check_auth()}
+                    </Button>
+                )}
+                {(!server.sourceFile || (!hasBearerToken && server.auth?.status === 'authorized' && onSignOut)) && (
                     <SettingsLayout.RowActions>
-                        <Button
-                            variant="ghost"
-                            size="sm"
-                            isDisabled={isPending}
-                            onPress={onEdit}
-                            aria-label={m.desktop_edit_name({ name: server.name })}
-                        >
-                            {m.desktop_settings_copy_edit()}
-                        </Button>
-                        <Button
-                            variant="filling"
-                            color="danger"
-                            size="sm"
-                            iconOnly
-                            tooltip={m.common_remove()}
-                            isDisabled={isPending}
-                            onPress={onRemove}
-                            aria-label={m.desktop_remove_named_action({ name: server.name })}
-                        >
-                            <Trash aria-hidden="true" />
-                        </Button>
+                        {!hasBearerToken && server.auth?.status === 'authorized' && onSignOut && (
+                            <Button
+                                variant="ghost"
+                                size="sm"
+                                isPending={isAuthPending}
+                                isDisabled={isPending}
+                                onPress={onSignOut}
+                                aria-label={m.desktop_settings_mcp_sign_out_name({ name: server.name })}
+                            >
+                                {m.desktop_settings_mcp_sign_out()}
+                            </Button>
+                        )}
+                        {!server.sourceFile && (
+                            <>
+                                <Button
+                                    variant="ghost"
+                                    size="sm"
+                                    isDisabled={isPending}
+                                    onPress={onEdit}
+                                    aria-label={m.desktop_edit_name({ name: server.name })}
+                                >
+                                    {m.desktop_settings_copy_edit()}
+                                </Button>
+                                <Button
+                                    variant="filling"
+                                    color="danger"
+                                    size="sm"
+                                    iconOnly
+                                    tooltip={m.common_remove()}
+                                    isDisabled={isPending}
+                                    onPress={onRemove}
+                                    aria-label={m.desktop_remove_named_action({ name: server.name })}
+                                >
+                                    <Trash aria-hidden="true" />
+                                </Button>
+                            </>
+                        )}
                     </SettingsLayout.RowActions>
+                )}
+                {!server.sourceFile && (
                     <Switch
                         size="sm"
                         isSelected={server.enabled}
@@ -114,8 +189,8 @@ export function McpServerRow({
                         aria-label={m.desktop_use_computer({ name: server.name })}
                         onChange={onToggle}
                     />
-                </div>
-            )}
+                )}
+            </div>
         </SettingsLayout.Block>
     );
 }

@@ -144,5 +144,7 @@
     "main_popup_forward": "Forward",
     "main_popup_address": "Address or search",
     "main_popup_address_placeholder": "Search or enter address",
-    "main_popup_invalid_address": "Enter a valid address"
+    "main_popup_invalid_address": "Enter a valid address",
+    "main_mcp_oauth_complete": "Authorization complete",
+    "main_mcp_oauth_return_to_clowdy": "You can close this tab and return to Clowdy"
 }

@@ -144,5 +144,7 @@
     "main_popup_forward": "Adelante",
     "main_popup_address": "Dirección o búsqueda",
     "main_popup_address_placeholder": "Busca o introduce una dirección",
-    "main_popup_invalid_address": "Introduce una dirección válida"
+    "main_popup_invalid_address": "Introduce una dirección válida",
+    "main_mcp_oauth_complete": "Autorización completada",
+    "main_mcp_oauth_return_to_clowdy": "Puedes cerrar esta pestaña y volver a Clowdy"
 }

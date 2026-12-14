@@ -2,35 +2,27 @@ import { Button } from '@clowdy/components/Button';
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@clowdy/components/Collapsible';
 import { FormField } from '@clowdy/components/FormField';
 import { Input, PasswordInput } from '@clowdy/components/Input';
-import { ListBoxItem } from '@clowdy/components/List';
 import { useModalContext } from '@clowdy/components/Modal';
 import { DialogLayout } from '@clowdy/components/modals';
-import { Select } from '@clowdy/components/Select';
 import { Text } from '@clowdy/components/Text';
 import { Textarea } from '@clowdy/components/Textarea';
 import * as m from '@clowdy/i18n/messages';
 import { ChevronDown } from '@clowdy/icons/8';
-import { type McpServerEntry, type McpServerInput, type McpTransport, mcpServerInputSchema } from '@clowdy/protocol';
+import { type McpServerEntry, type McpServerInput, mcpServerInputSchema } from '@clowdy/protocol';
 import { useState } from 'react';
 
 import { formatCommandLine, parseCommandLine } from '../providers/commandLine';
 import { bearerAuthorization, isAuthorizationHeader } from './bearerAuthorization';
 import styles from './McpServerDialog.module.css';
 
-const TRANSPORTS: readonly { id: McpTransport; label: string }[] = [
-    {
-        id: 'stdio',
-        get label() {
-            return m.desktop_settings_mcp_stdio();
-        },
-    },
-    { id: 'http', label: 'Streamable HTTP' },
-    { id: 'sse', label: 'SSE' },
-];
+function initialTarget(server: McpServerEntry | undefined): string {
+    if (!server) return '';
+    if (server.transport === 'http') return server.url ?? '';
+    return formatCommandLine(server.command ?? '', server.args ?? []);
+}
 
-function formatArgs(args: readonly string[] | undefined): string {
-    if (!args?.length) return '';
-    return formatCommandLine('', args).trimStart();
+function isHttpTarget(raw: string): boolean {
+    return /^https?:\/\//i.test(raw.trim());
 }
 
 function formatMap(record: Record<string, string> | undefined, separator: '=' | ': '): string {
@@ -85,14 +77,14 @@ export interface McpServerFormProps {
 export function McpServerForm({ server, projectName, onSave }: McpServerFormProps) {
     const { modal } = useModalContext();
     const [name, setName] = useState(server?.name ?? '');
-    const [transport, setTransport] = useState<McpTransport>(server?.transport ?? 'stdio');
-    const [command, setCommand] = useState(server?.command ?? '');
-    const [argsText, setArgsText] = useState(() => formatArgs(server?.args));
+    const [target, setTarget] = useState(() => initialTarget(server));
     const [envText, setEnvText] = useState(() => formatMap(server?.env, '='));
-    const [url, setUrl] = useState(server?.url ?? '');
     const [httpFields, setHttpFields] = useState(() => readHttpFields(server?.headers));
     const [pending, setPending] = useState(false);
     const [submitError, setSubmitError] = useState('');
+
+    const trimmedTarget = target.trim();
+    const isHttp = isHttpTarget(trimmedTarget);
 
     const token = httpFields.bearerToken.trim();
     const tokenError = /\s/.test(token) ? m.desktop_settings_mcp_token_spaces() : undefined;
@@ -106,11 +98,15 @@ export function McpServerForm({ server, projectName, onSave }: McpServerFormProp
     const authorizationError = tokenError ?? headersError;
     const hasSavedHeaders = Object.keys(server?.headers ?? {}).length > 0;
 
-    const buildCandidate = (): { input?: McpServerInput; error?: string } => {
-        if (transport === 'stdio') {
-            const parsedArgs = argsText.trim() ? parseCommandLine(argsText) : [];
-            if (parsedArgs === undefined) return { error: m.desktop_settings_mcp_close_quotes() };
-            const parsedEnv = parseKeyValueLines(envText, 'env');
+    const parsedCommand = !isHttp && trimmedTarget ? parseCommandLine(trimmedTarget) : [];
+    const parsedEnv = !isHttp ? parseKeyValueLines(envText, 'env') : {};
+
+    const buildCandidate = (): { input?: McpServerInput; targetError?: string; error?: string } => {
+        if (!isHttp) {
+            if (parsedCommand === undefined) {
+                return { targetError: m.desktop_settings_mcp_close_quotes() };
+            }
+            const [command = '', ...args] = parsedCommand;
             if (parsedEnv.error) return { error: parsedEnv.error };
             const input: McpServerInput = {
                 ...(server && { id: server.id }),
@@ -118,12 +114,16 @@ export function McpServerForm({ server, projectName, onSave }: McpServerFormProp
                 transport: 'stdio',
                 enabled: server?.enabled ?? true,
                 command,
-                ...(parsedArgs.length > 0 && { args: parsedArgs }),
+                ...(args.length > 0 && { args }),
                 ...(parsedEnv.values && { env: parsedEnv.values }),
             };
             const validated = mcpServerInputSchema.safeParse(input);
             if (!validated.success) {
-                return { error: validated.error.issues[0]?.message ?? m.desktop_settings_mcp_invalid() };
+                const issue = validated.error.issues[0];
+                return {
+                    ...(trimmedTarget && issue?.path[0] === 'command' && { targetError: issue.message }),
+                    error: issue?.message ?? m.desktop_settings_mcp_invalid(),
+                };
             }
             return { input: validated.data };
         }
@@ -132,14 +132,18 @@ export function McpServerForm({ server, projectName, onSave }: McpServerFormProp
         const input: McpServerInput = {
             ...(server && { id: server.id }),
             name,
-            transport,
+            transport: 'http',
             enabled: server?.enabled ?? true,
-            url,
+            url: trimmedTarget,
             headers: token ? { ...headers, Authorization: `Bearer ${token}` } : parsedHeaders.values,
         };
         const validated = mcpServerInputSchema.safeParse(input);
         if (!validated.success) {
-            return { error: validated.error.issues[0]?.message ?? m.desktop_settings_mcp_invalid() };
+            const issue = validated.error.issues[0];
+            return {
+                ...(issue?.path[0] === 'url' && { targetError: issue.message }),
+                error: issue?.message ?? m.desktop_settings_mcp_invalid(),
+            };
         }
         return { input: validated.data };
     };
@@ -148,6 +152,9 @@ export function McpServerForm({ server, projectName, onSave }: McpServerFormProp
     const trimmedName = name.trim();
     const nameCheck = trimmedName ? mcpServerInputSchema.shape.name.safeParse(trimmedName) : undefined;
     const nameError = nameCheck && !nameCheck.success ? nameCheck.error.issues[0]?.message : undefined;
+    const targetError = candidate.targetError;
+    const envError = !isHttp ? parsedEnv.error : undefined;
+
     const description = server
         ? projectName
             ? m.desktop_settings_mcp_edit_project_desc({ name: projectName })
@@ -187,138 +194,99 @@ export function McpServerForm({ server, projectName, onSave }: McpServerFormProp
                     type="text"
                     value={name}
                     onChange={setName}
-                    placeholder="filesystem"
+                    placeholder="context7"
                     maxLength={64}
                     autoFocus
                 />
                 <FormField.Error>{nameError}</FormField.Error>
             </FormField>
 
-            <FormField layout="vertical">
-                <FormField.Label>{m.desktop_settings_copy_transport()}</FormField.Label>
-                <Select
-                    aria-label={m.desktop_settings_copy_transport()}
-                    items={TRANSPORTS}
-                    selectedKey={transport}
-                    onSelectionChange={(key: unknown) => typeof key === 'string' && setTransport(key as McpTransport)}
-                >
-                    {item => <ListBoxItem id={item.id} text={item.label} />}
-                </Select>
+            <FormField layout="vertical" isInvalid={Boolean(targetError)}>
+                <FormField.Label>{m.desktop_settings_mcp_target()}</FormField.Label>
+                <Input
+                    aria-label={m.desktop_settings_mcp_target()}
+                    type="text"
+                    value={target}
+                    onChange={setTarget}
+                    placeholder={m.desktop_settings_mcp_target_placeholder()}
+                    maxLength={4000}
+                />
+                <FormField.Error>{targetError}</FormField.Error>
             </FormField>
 
-            {transport === 'stdio' ? (
-                <>
-                    <FormField layout="vertical">
-                        <FormField.Label>{m.desktop_settings_copy_command()}</FormField.Label>
-                        <Input
-                            aria-label={m.desktop_settings_copy_command()}
-                            type="text"
-                            value={command}
-                            onChange={setCommand}
-                            placeholder="npx"
-                            maxLength={2000}
-                        />
-                    </FormField>
-                    <FormField layout="vertical">
-                        <FormField.Label>{m.desktop_settings_copy_arguments()}</FormField.Label>
-                        <Input
-                            aria-label={m.desktop_settings_copy_arguments()}
-                            type="text"
-                            value={argsText}
-                            onChange={setArgsText}
-                            placeholder="-y @modelcontextprotocol/server-filesystem /path"
-                        />
-                    </FormField>
-                    <FormField layout="vertical">
-                        <FormField.Label>{m.desktop_settings_copy_environment_variables()}</FormField.Label>
-                        <Textarea
-                            aria-label={m.desktop_settings_copy_environment_variables()}
-                            value={envText}
-                            onChange={setEnvText}
-                            rows={3}
-                            placeholder={'API_KEY=your-token\nLOG_LEVEL=info'}
-                        />
-                    </FormField>
-                </>
-            ) : (
-                <>
-                    <FormField layout="vertical">
-                        <FormField.Label>URL</FormField.Label>
-                        <Input
-                            aria-label="URL"
-                            type="text"
-                            value={url}
-                            onChange={setUrl}
-                            placeholder="https://mcp.example.com/mcp"
-                            maxLength={4000}
-                        />
-                    </FormField>
-                    <Collapsible defaultOpen={hasSavedHeaders}>
-                        {({ state }) => (
-                            <>
-                                <CollapsibleTrigger asChild>
-                                    <Button
-                                        type="button"
-                                        variant="inline"
-                                        color="secondary"
-                                        size="sm"
-                                        className={styles.authorizationTrigger}
-                                    >
-                                        <ChevronDown
-                                            className="chevron next"
-                                            aria-expanded={state.isExpanded}
-                                            aria-hidden
+            {isHttp ? (
+                <Collapsible defaultOpen={hasSavedHeaders}>
+                    {({ state }) => (
+                        <>
+                            <CollapsibleTrigger asChild>
+                                <Button
+                                    type="button"
+                                    variant="inline"
+                                    color="secondary"
+                                    size="sm"
+                                    className={styles.authorizationTrigger}
+                                >
+                                    <ChevronDown
+                                        className="chevron next"
+                                        aria-expanded={state.isExpanded}
+                                        aria-hidden
+                                    />
+                                    {hasSavedHeaders
+                                        ? m.desktop_settings_mcp_edit_auth()
+                                        : m.desktop_settings_mcp_add_auth()}
+                                </Button>
+                            </CollapsibleTrigger>
+                            {state.isExpanded ? (
+                                <CollapsibleContent className={styles.authorizationFields}>
+                                    <FormField layout="vertical" isInvalid={Boolean(tokenError)}>
+                                        <FormField.Label>{m.desktop_settings_copy_bearer_token()}</FormField.Label>
+                                        <PasswordInput
+                                            aria-label={m.desktop_settings_copy_bearer_token()}
+                                            autoComplete="off"
+                                            value={httpFields.bearerToken}
+                                            onChange={bearerToken =>
+                                                setHttpFields(fields => ({ ...fields, bearerToken }))
+                                            }
                                         />
-                                        {hasSavedHeaders
-                                            ? m.desktop_settings_mcp_edit_auth()
-                                            : m.desktop_settings_mcp_add_auth()}
-                                    </Button>
-                                </CollapsibleTrigger>
-                                {state.isExpanded ? (
-                                    <CollapsibleContent className={styles.authorizationFields}>
-                                        <FormField layout="vertical" isInvalid={Boolean(tokenError)}>
-                                            <FormField.Label>{m.desktop_settings_copy_bearer_token()}</FormField.Label>
-                                            <PasswordInput
-                                                aria-label={m.desktop_settings_copy_bearer_token()}
-                                                autoComplete="off"
-                                                value={httpFields.bearerToken}
-                                                onChange={bearerToken =>
-                                                    setHttpFields(fields => ({ ...fields, bearerToken }))
-                                                }
-                                            />
-                                            <FormField.Error>{tokenError}</FormField.Error>
-                                        </FormField>
-                                        <FormField layout="vertical" isInvalid={Boolean(headersError)}>
-                                            <FormField.Label>{m.desktop_settings_copy_headers()}</FormField.Label>
-                                            <Textarea
-                                                aria-label={m.desktop_settings_copy_headers()}
-                                                value={httpFields.headersText}
-                                                onChange={headersText =>
-                                                    setHttpFields(fields => ({ ...fields, headersText }))
-                                                }
-                                                rows={3}
-                                                placeholder="X-Client-Name: my-app"
-                                                spellCheck={false}
-                                            />
-                                            <FormField.Error>{headersError}</FormField.Error>
-                                        </FormField>
-                                    </CollapsibleContent>
-                                ) : (
-                                    authorizationError && (
-                                        <Text
-                                            as="div"
-                                            variant="sm"
-                                            color="danger"
-                                            className={styles.authorizationError}
-                                        >
-                                            {authorizationError}
-                                        </Text>
-                                    )
-                                )}
-                            </>
-                        )}
-                    </Collapsible>
-                </>
+                                        <FormField.Error>{tokenError}</FormField.Error>
+                                    </FormField>
+                                    <FormField layout="vertical" isInvalid={Boolean(headersError)}>
+                                        <FormField.Label>{m.desktop_settings_copy_headers()}</FormField.Label>
+                                        <Textarea
+                                            aria-label={m.desktop_settings_copy_headers()}
+                                            value={httpFields.headersText}
+                                            onChange={headersText =>
+                                                setHttpFields(fields => ({ ...fields, headersText }))
+                                            }
+                                            rows={3}
+                                            placeholder="X-Client-Name: my-app"
+                                            spellCheck={false}
+                                        />
+                                        <FormField.Error>{headersError}</FormField.Error>
+                                    </FormField>
+                                </CollapsibleContent>
+                            ) : (
+                                authorizationError && (
+                                    <Text as="div" variant="sm" color="danger" className={styles.authorizationError}>
+                                        {authorizationError}
+                                    </Text>
+                                )
+                            )}
+                        </>
+                    )}
+                </Collapsible>
+            ) : (
+                <FormField layout="vertical" isInvalid={Boolean(envError)}>
+                    <FormField.Label>{m.desktop_settings_copy_environment_variables()}</FormField.Label>
+                    <Textarea
+                        aria-label={m.desktop_settings_copy_environment_variables()}
+                        value={envText}
+                        onChange={setEnvText}
+                        rows={3}
+                        placeholder={'API_KEY=your-token\nLOG_LEVEL=info'}
+                    />
+                    <FormField.Error>{envError}</FormField.Error>
+                </FormField>
             )}
 
             {submitError && (

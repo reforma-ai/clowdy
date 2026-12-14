@@ -616,6 +616,20 @@ export interface Transport {
         projectId?: ProjectId;
         folderId?: string;
     }) => Promise<{ path: string }>;
+    /** Probes an HTTP MCP server to check if OAuth authorization is required. */
+    probeMcp: (input: import('@clowdy/protocol').McpProbeInput) => Promise<import('@clowdy/protocol').McpAuthResult>;
+    /** Starts an OAuth 2.1 DCR + PKCE flow for an HTTP MCP server on the target daemon. */
+    startMcpOAuth: (
+        input: import('@clowdy/protocol').McpOAuthStartInput
+    ) => Promise<import('@clowdy/protocol').McpOAuthStartResult>;
+    /** Completes an OAuth 2.1 code exchange on the target daemon and stores tokens in SecretBox. */
+    finishMcpOAuth: (
+        input: import('@clowdy/protocol').McpOAuthFinishInput
+    ) => Promise<import('@clowdy/protocol').McpAuthResult>;
+    /** Clears stored OAuth tokens for an MCP server on the target daemon. */
+    signOutMcp: (
+        input: import('@clowdy/protocol').McpOAuthSignOutInput
+    ) => Promise<import('@clowdy/protocol').McpAuthResult>;
     getBriefbackStatus: () => Promise<import('@clowdy/protocol').BriefbackStatus>;
     checkBriefbackUpdate: (fingerprint: string) => Promise<import('@clowdy/protocol').BriefbackUpdateStatus>;
     installBriefback: (fingerprint: string) => Promise<import('@clowdy/protocol').BriefbackStatus>;

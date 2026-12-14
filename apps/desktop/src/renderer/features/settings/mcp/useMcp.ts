@@ -1,11 +1,12 @@
 import { toast } from '@clowdy/components/Toast';
+import * as m from '@clowdy/i18n/messages';
 import { useCallback, useEffect, useState } from 'react';
 
 import { displayError } from '../../../shared/i18nDaemon';
 import { useRootStore } from '../../../stores';
 import { daemonAgentsState, daemonCommand, useTargetTransport } from '../../../stores/daemonScope';
 
-import type { McpCatalog, McpProviderConfig, McpServerInput, Project } from '@clowdy/protocol';
+import type { McpCatalog, McpProviderConfig, McpServerEntry, McpServerInput, Project } from '@clowdy/protocol';
 import type { Transport } from '../../../daemon/transport';
 
 export type McpState =
@@ -24,6 +25,7 @@ export function useMcp(projects: readonly Project[]) {
         scopes: {},
     });
     const [pending, setPending] = useState<ReadonlySet<string>>(new Set());
+    const [authPending, setAuthPending] = useState<ReadonlySet<string>>(new Set());
     const [attempt, setAttempt] = useState(0);
     // Folder changes and provider enable/install changes affect the catalog even when IDs stay the same.
     const projectKey = JSON.stringify(projects.map(project => [project.id, project.folders]));
@@ -121,6 +123,87 @@ export function useMcp(projects: readonly Project[]) {
         [root, transport, reload]
     );
 
+    const withAuthPending = useCallback(
+        async (id: string, task: () => Promise<void>) => {
+            setAuthPending(ids => new Set(ids).add(id));
+            try {
+                await task();
+            } finally {
+                setAuthPending(ids => {
+                    const rest = new Set(ids);
+                    rest.delete(id);
+                    return rest;
+                });
+                reload();
+            }
+        },
+        [reload]
+    );
+
+    const probe = useCallback(
+        (server: McpServerEntry, projectId: string | undefined) =>
+            withAuthPending(server.id, async () => {
+                try {
+                    await transport.probeMcp({ id: server.id, projectId });
+                } catch (error) {
+                    toast.error({ message: error instanceof Error ? error.message : String(error) });
+                }
+            }),
+        [transport, withAuthPending]
+    );
+
+    const signIn = useCallback(
+        (server: McpServerEntry, projectId: string | undefined) =>
+            withAuthPending(server.id, async () => {
+                const oauthBridge = window.desktop?.mcpOAuth;
+                if (!oauthBridge) {
+                    toast.error({ message: m.desktop_settings_mcp_oauth_unavailable() });
+                    return;
+                }
+                let sessionId: string | undefined;
+                let completed = false;
+                try {
+                    const begun = await oauthBridge.begin();
+                    sessionId = begun.sessionId;
+                    const started = await transport.startMcpOAuth({
+                        id: server.id,
+                        projectId,
+                        redirectUri: begun.redirectUri,
+                    });
+                    const callback = await oauthBridge.complete({
+                        sessionId,
+                        authorizeUrl: started.authorizeUrl,
+                        state: started.state,
+                    });
+                    completed = true;
+                    await transport.finishMcpOAuth(callback);
+                } catch (error) {
+                    if (sessionId && !completed) {
+                        void oauthBridge.cancel(sessionId).catch(() => undefined);
+                    }
+                    toast.error({
+                        message:
+                            error instanceof Error
+                                ? error.message
+                                : m.desktop_settings_mcp_oauth_failed({ name: server.name }),
+                    });
+                }
+            }),
+        [transport, withAuthPending]
+    );
+
+    const signOut = useCallback(
+        (server: McpServerEntry, projectId: string | undefined) =>
+            withAuthPending(server.id, async () => {
+                try {
+                    await transport.signOutMcp({ id: server.id, projectId });
+                } catch (error) {
+                    toast.error({ message: error instanceof Error ? error.message : String(error) });
+                }
+            }),
+        [transport, withAuthPending]
+    );
+
     const ensureProviderConfig = useCallback(
         async (config: McpProviderConfig, projectId: string | undefined) => {
             if (config.exists) return config.path;
@@ -139,10 +222,14 @@ export function useMcp(projects: readonly Project[]) {
     return {
         scope: (id: string) => scopes[id] ?? loading,
         pending,
+        authPending,
         reload,
         upsert,
         toggle,
         remove,
+        probe,
+        signIn,
+        signOut,
         ensureProviderConfig,
     };
 }

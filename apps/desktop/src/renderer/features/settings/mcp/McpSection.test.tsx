@@ -172,7 +172,7 @@ describe('McpSection', () => {
         });
     });
 
-    it('adds a new MCP server through the modal dialog and refreshes the catalog', async () => {
+    it('adds a new MCP server through the unified Command or URL dialog and refreshes the catalog', async () => {
         await open();
         await flush();
 
@@ -185,19 +185,32 @@ describe('McpSection', () => {
         await flush();
 
         const nameInput = document.body.querySelector<HTMLInputElement>('input[aria-label="Name"]')!;
-        const commandInput = document.body.querySelector<HTMLInputElement>('input[aria-label="Command"]')!;
-        const argsInput = document.body.querySelector<HTMLInputElement>('input[aria-label="Arguments"]')!;
-        const envArea = document.body.querySelector<HTMLTextAreaElement>(
-            'textarea[aria-label="Environment variables"]'
-        )!;
+        const targetInput = document.body.querySelector<HTMLInputElement>('input[aria-label="Command or URL"]')!;
         const submit = document.body.querySelector<HTMLButtonElement>('button[type="submit"]')!;
 
         expect(submit.disabled).toBe(true);
+        expect(document.body.querySelector('select[aria-label="Transport"]')).toBeNull();
 
+        // Typing an https:// URL switches from Environment variables to Headers/Authorization.
+        await act(async () => {
+            setInput(targetInput, 'https://mcp.context7.com/mcp/oauth');
+        });
+        expect(document.body.querySelector('textarea[aria-label="Environment variables"]')).toBeNull();
+        expect(
+            [...document.body.querySelectorAll('button')].some(
+                btn => btn.textContent === 'Add headers or authorization'
+            )
+        ).toBe(true);
+
+        // Typing a shell command switches back to Environment variables and parses command + args.
         await act(async () => {
             setInput(nameInput, 'github');
-            setInput(commandInput, 'npx');
-            setInput(argsInput, '-y @modelcontextprotocol/server-github');
+            setInput(targetInput, 'npx -y @modelcontextprotocol/server-github');
+        });
+        const envArea = document.body.querySelector<HTMLTextAreaElement>(
+            'textarea[aria-label="Environment variables"]'
+        )!;
+        await act(async () => {
             setInput(envArea, 'GITHUB_TOKEN=secret');
         });
 
@@ -526,5 +539,57 @@ describe('McpSection', () => {
             enabled: false,
         });
         expect(localCommand).not.toHaveBeenCalled();
+    });
+
+    it('runs OAuth sign-in and sign-out for an unauthorized HTTP MCP server', async () => {
+        const data = createFixtureData();
+        data.mcpServers = [
+            {
+                id: 'mcp_global_context7',
+                name: 'Context7',
+                scope: 'global',
+                transport: 'http',
+                enabled: true,
+                url: 'https://mcp.context7.com/mcp/oauth',
+                auth: { status: 'unauthorized', detail: 'Sign in required' },
+            },
+        ];
+        const base = new FixtureTransport({ data });
+        const begin = vi.fn(async () => ({
+            sessionId: 'sess_1',
+            redirectUri: 'http://127.0.0.1:43210/callback',
+        }));
+        const complete = vi.fn(async ({ state }: { state: string }) => ({
+            state,
+            code: 'oauth-code-1',
+        }));
+        const cancel = vi.fn(async () => undefined);
+        Object.assign(window, { desktop: { mcpOAuth: { begin, complete, cancel } } });
+
+        await open({}, base);
+        await flush();
+
+        expect(container.textContent).toContain('Requires authorization');
+        const signInButton = container.querySelector<HTMLButtonElement>('button[aria-label="Sign in to Context7"]')!;
+        await act(async () => {
+            signInButton.click();
+        });
+        await flush();
+
+        expect(begin).toHaveBeenCalledTimes(1);
+        expect(complete).toHaveBeenCalledWith({
+            sessionId: 'sess_1',
+            authorizeUrl: expect.stringContaining('https://auth.example.com/authorize'),
+            state: 'fixture-state-mcp_global_context7',
+        });
+        expect(container.textContent).toContain('Signed in');
+
+        const signOutButton = container.querySelector<HTMLButtonElement>('button[aria-label="Sign out of Context7"]')!;
+        await act(async () => {
+            signOutButton.click();
+        });
+        await flush();
+
+        expect(container.textContent).toContain('Requires authorization');
     });
 });

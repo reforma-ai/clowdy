@@ -78,6 +78,7 @@ import { type DaemonKeeper, daemonBundle } from './daemonKeeper';
 import { connectDaemon, daemonRuntime, startKeeper } from './daemonLifecycle';
 import { registerIpc } from './ipc';
 import { initLocale } from './locale';
+import { createMcpOAuthBroker } from './mcpOAuth';
 import { type AppMenuOptions, createAppMenu, createUpdateMenuState } from './menu';
 import { NativeActivity } from './nativeActivity';
 import { attachNativeScroll } from './nativeScroll';
@@ -834,13 +835,6 @@ function start(): void {
                 if (!window) throw new Error(BROWSER_ERROR.tabHidden);
                 const browser = browsers.get(window.id);
                 if (!browser) throw new Error(BROWSER_ERROR.tabHidden);
-                // Allow a brief panel <-> PiP transition before failing visibility checks inside BrowserAgent.
-                if (!browser.controlVisible && window.isVisible() && !window.isMinimized()) {
-                    const deadline = Date.now() + 500;
-                    while (!browser.controlVisible && Date.now() < deadline && valid() && !window.isDestroyed()) {
-                        await new Promise(resolve => setTimeout(resolve, 25));
-                    }
-                }
                 if (!valid() || window.isDestroyed()) throw new Error('Browser lease is unavailable');
                 if (browserSessionGate?.busy || closingBrowserWindows.has(window.id))
                     throw new Error('Browser is unavailable');
@@ -894,7 +888,11 @@ function start(): void {
         let keeper: DaemonKeeper | undefined;
 
         const speech = createSpeechService();
-        app.on('will-quit', () => speech.dispose());
+        const mcpOAuth = createMcpOAuthBroker(url => shell.openExternal(url));
+        app.on('will-quit', () => {
+            speech.dispose();
+            mcpOAuth.dispose();
+        });
         registerIpc(ipcMain, trustedOrigin, {
             localeChanged: snapshot => {
                 refreshAppMenu();
@@ -929,6 +927,7 @@ function start(): void {
             remote,
             backends,
             speech: { service: speech, requestMicrophone: () => microphoneAccess() },
+            mcpOAuth,
         });
 
         /**

@@ -144,5 +144,7 @@
     "main_popup_forward": "Вперёд",
     "main_popup_address": "Адрес или запрос",
     "main_popup_address_placeholder": "Поиск или ввод адреса",
-    "main_popup_invalid_address": "Введите корректный адрес"
+    "main_popup_invalid_address": "Введите корректный адрес",
+    "main_mcp_oauth_complete": "Авторизация завершена",
+    "main_mcp_oauth_return_to_clowdy": "Можете закрыть эту вкладку и вернуться в Clowdy"
 }
