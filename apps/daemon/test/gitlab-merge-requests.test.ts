@@ -142,8 +142,8 @@ function mr(iid: number, fields: Record<string, unknown> = {}): Record<string, u
 
 const LIST = (project: string, branch = 'feature') =>
     `projects/${project}/merge_requests?source_branch=${branch}&state=all&order_by=created_at&sort=desc&per_page=20`;
-const PAGE = (project: string, page: number, state = 'all') =>
-    `projects/${project}/merge_requests?source_branch=feature&state=${state}&order_by=created_at&sort=desc&per_page=100&page=${page}`;
+const PAGE = (project: string, page: number, state = 'all', size = 100) =>
+    `projects/${project}/merge_requests?source_branch=feature&state=${state}&order_by=created_at&sort=desc&per_page=${size}&page=${page}`;
 const NESTED = 'acme%2Fplatform%2Fapp';
 
 withStandIns('GitLab merge request of a branch', () => {
@@ -283,6 +283,11 @@ withStandIns('GitLab merge request history of a branch', () => {
 
         stops.push(() => store.db.close());
         gitlab.signIn('gitlab.com');
+        gitlab.reply('gitlab.com', PAGE(NESTED, 1, 'opened', 1), []);
+        gitlab.reply('gitlab.com', PAGE(NESTED, 1, 'merged', 1), [mr(100, { state: 'merged' })]);
+        const badge = await gitlab.pullRequests.readHistory(store, place, 'feature', 'badge');
+        expect([badge.stale, badge.pullRequests.map(pr => pr.number)]).toEqual([undefined, [100]]);
+
         gitlab.reply(
             'gitlab.com',
             PAGE(NESTED, 1),

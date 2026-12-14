@@ -519,6 +519,19 @@ export type GitPullRequestSummary = Pick<
 
 export const BRANCH_PR_ARCHIVE_LIMIT = 10;
 
+export type GitBranchPullRequestView = 'badge' | 'history';
+
+/** The newest open or draft PR, falling back to the newest merge before checking the local branch. */
+export function latestBranchPullRequest(requests: readonly GitPullRequestSummary[]): GitPullRequestSummary | undefined {
+    let active: GitPullRequestSummary | undefined;
+    let merged: GitPullRequestSummary | undefined;
+    for (const pr of requests) {
+        if ((pr.state === 'open' || pr.state === 'draft') && (!active || pr.number > active.number)) active = pr;
+        if (pr.state === 'merged' && (!merged || pr.number > merged.number)) merged = pr;
+    }
+    return active ?? merged;
+}
+
 /** Open and draft pull requests and recent ended ones from a repository's branch, newest first. The last known answer is kept when the provider cannot be reached. */
 export interface GitBranchPullRequests {
     branch: string;

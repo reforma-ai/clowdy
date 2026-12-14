@@ -28,6 +28,7 @@ import type {
     GitBranchMergeRequest,
     GitBranchMergeResult,
     GitBranchPullRequests,
+    GitBranchPullRequestView,
     GitChanges,
     GitCloneEvent,
     GitCloneRequest,
@@ -491,7 +492,8 @@ export interface Transport {
     getGitBranchPullRequests: (
         projectId: ProjectId,
         folderId: FolderId,
-        branch: string
+        branch: string,
+        view?: GitBranchPullRequestView
     ) => Promise<GitBranchPullRequests>;
     /** Archives or restores a terminal pull request locally in Clowdy, returning the branch history. */
     setGitPullRequestArchived: (

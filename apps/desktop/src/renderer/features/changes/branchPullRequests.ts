@@ -1,5 +1,5 @@
 import { errorMessage } from '@clowdy/lib';
-import { BRANCH_PR_ARCHIVE_LIMIT } from '@clowdy/protocol';
+import { BRANCH_PR_ARCHIVE_LIMIT, MAX_INTERACTIVE_BACKGROUND } from '@clowdy/protocol';
 import { makeAutoObservable, observableRef, runInAction } from 'mobx';
 import { useEffect } from 'react';
 
@@ -8,7 +8,12 @@ import { browserStorage, type KeyValueStorage, readStored, writeStored } from '.
 import { onFolderGitRefresh } from '../openWith/useFolderGit';
 import { keepEqual } from './keepEqual';
 
-import type { GitBranchPullRequests, GitHubRepo, GitPullRequestSummary } from '@clowdy/protocol';
+import type {
+    GitBranchPullRequests,
+    GitBranchPullRequestView,
+    GitHubRepo,
+    GitPullRequestSummary,
+} from '@clowdy/protocol';
 import type { Transport } from '../../daemon/transport';
 import type { WorkspaceHead, WorkspaceRef } from '../openWith/workspaceHead';
 
@@ -21,10 +26,10 @@ export interface BranchPullRequestKey {
 type HistoryTransport = Pick<Transport, 'getGitBranchPullRequests'>;
 const REFRESH_MS = 60_000;
 const COALESCE_MS = 1000;
-const MAX_PENDING = 4;
+const MAX_PENDING = MAX_INTERACTIVE_BACKGROUND;
 const MAX_IDLE = 32;
-const keyText = ({ projectId, folderId, branch }: BranchPullRequestKey) =>
-    JSON.stringify([projectId, folderId, branch]);
+const keyText = ({ projectId, folderId, branch }: BranchPullRequestKey, view: GitBranchPullRequestView) =>
+    JSON.stringify([projectId, folderId, branch, view]);
 const repoKey = ({ host, owner, name }: GitHubRepo) => `${host}/${owner}/${name}`.toLowerCase();
 const hidden = () => typeof document !== 'undefined' && document.hidden;
 
@@ -168,8 +173,9 @@ interface Slot {
 export class BranchPullRequests {
     readonly #slots = new Map<string, Slot>();
     readonly #workspaceBranches = new Map<string, string | null | undefined>();
-    readonly #queue: Array<() => Promise<void>> = [];
+    readonly #queue: Record<GitBranchPullRequestView, Array<() => Promise<void>>> = { badge: [], history: [] };
     #active = 0;
+    #activeHistory = 0;
     #timer: ReturnType<typeof setInterval> | undefined;
     #stopFolder: (() => void) | undefined;
     #lastWindowRead = Number.NEGATIVE_INFINITY;
@@ -210,12 +216,12 @@ export class BranchPullRequests {
         return this.#workspaceBranches.get(key);
     }
 
-    of(key: BranchPullRequestKey): BranchPullRequestFact {
-        return this.#slot(key).fact;
+    of(key: BranchPullRequestKey, view: GitBranchPullRequestView = 'history'): BranchPullRequestFact {
+        return this.#slot(key, view).fact;
     }
 
-    observe(key: BranchPullRequestKey): () => void {
-        const slot = this.#slot(key);
+    observe(key: BranchPullRequestKey, view: GitBranchPullRequestView = 'history'): () => void {
+        const slot = this.#slot(key, view);
         slot.observers++;
         this.#listen();
         if (slot.observers === 1 && Date.now() - slot.startedAt >= COALESCE_MS && !hidden()) void slot.fact.refresh();
@@ -227,7 +233,7 @@ export class BranchPullRequests {
             if (--slot.observers > 0) return;
 
             // Retain a short cache of the branches the person recently left.
-            const text = keyText(key);
+            const text = keyText(key, view);
             this.#slots.delete(text);
             this.#slots.set(text, slot);
             const idle = [...this.#slots].filter(([, candidate]) => candidate.observers === 0);
@@ -242,17 +248,30 @@ export class BranchPullRequests {
                 void fact.refresh(true);
     }
 
-    #slot(key: BranchPullRequestKey): Slot {
-        const text = keyText(key);
+    #slot(key: BranchPullRequestKey, view: GitBranchPullRequestView): Slot {
+        const text = keyText(key, view);
         let slot = this.#slots.get(text);
         if (!slot) {
             const { projectId, folderId, branch } = key;
             const fact = new BranchPullRequestFact({ ...key }, fact =>
-                this.#enqueue(async () => {
+                this.#enqueue(view, async () => {
                     const current = this.#slots.get(text);
                     if (!current?.observers || current.fact !== fact || hidden()) return;
                     current.startedAt = Date.now();
-                    await fact.read(() => this.transport.getGitBranchPullRequests(projectId, folderId, branch));
+                    await fact.read(async () => {
+                        const value = await this.transport.getGitBranchPullRequests(projectId, folderId, branch, view);
+                        if (
+                            view === 'badge' &&
+                            value.stale &&
+                            !value.pullRequests.length &&
+                            value.repo &&
+                            fact.value?.repo &&
+                            repoKey(value.repo) === repoKey(fact.value.repo)
+                        ) {
+                            return { ...value, pullRequests: fact.value.pullRequests };
+                        }
+                        return value;
+                    });
                 })
             );
             slot = { fact, observers: 0, startedAt: Number.NEGATIVE_INFINITY };
@@ -261,9 +280,9 @@ export class BranchPullRequests {
         return slot;
     }
 
-    #enqueue(run: () => Promise<void>): Promise<void> {
+    #enqueue(view: GitBranchPullRequestView, run: () => Promise<void>): Promise<void> {
         return new Promise(resolve => {
-            this.#queue.push(async () => {
+            this.#queue[view].push(async () => {
                 try {
                     await run();
                 } finally {
@@ -275,11 +294,17 @@ export class BranchPullRequests {
     }
 
     #pump(): void {
-        while (this.#active < MAX_PENDING && this.#queue.length > 0) {
-            const next = this.#queue.shift()!;
+        while (this.#active < MAX_PENDING) {
+            const view = this.#queue.badge.length > 0 ? 'badge' : 'history';
+            // Leave one provider read permit free for the next visible badge when history is slow.
+            if (view === 'history' && this.#activeHistory >= MAX_PENDING - 1) return;
+            const next = this.#queue[view].shift();
+            if (!next) return;
             this.#active++;
+            if (view === 'history') this.#activeHistory++;
             void next().finally(() => {
                 this.#active--;
+                if (view === 'history') this.#activeHistory--;
                 this.#pump();
             });
         }
@@ -320,9 +345,12 @@ export function branchPullRequestsOf(transport: HistoryTransport): BranchPullReq
     return store;
 }
 
-export function useBranchPullRequests(key: BranchPullRequestKey | undefined): BranchPullRequestFact | undefined {
+export function useBranchPullRequests(
+    key: BranchPullRequestKey | undefined,
+    view: GitBranchPullRequestView = 'history'
+): BranchPullRequestFact | undefined {
     const store = branchPullRequestsOf(usePlaceTransport());
-    const fact = key && store.of(key);
-    useEffect(() => (fact ? store.observe(fact.key) : undefined), [store, fact]);
+    const fact = key && store.of(key, view);
+    useEffect(() => (fact ? store.observe(fact.key, view) : undefined), [store, fact, view]);
     return fact;
 }

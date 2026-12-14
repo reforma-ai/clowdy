@@ -980,9 +980,10 @@ export function createRoutes(context: RouteContext): Route[] {
                     actorOf(request)
                 );
                 const branch = url.searchParams.get('branch') ?? '';
+                const view = url.searchParams.get('view') === 'badge' ? 'badge' : 'history';
 
                 context.keepOpen(request);
-                return json(await services.pullRequests.readHistory(store, place, branch));
+                return json(await services.pullRequests.readHistory(store, place, branch, view));
             },
         },
         {

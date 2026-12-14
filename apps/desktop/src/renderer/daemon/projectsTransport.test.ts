@@ -232,7 +232,7 @@ describe('HttpTransport git reads', () => {
         ]);
     });
 
-    it('reads and archives branch history without requiring a local checkout', async () => {
+    it('reads a badge or history and archives a PR without requiring a local checkout', async () => {
         const answer = { branch: 'feature/name', access: 'ready', pullRequests: [] };
         const requests: Array<{ url: string; method?: string; body?: string }> = [];
         const transport = new TestHttpTransport({
@@ -256,11 +256,17 @@ describe('HttpTransport git reads', () => {
         };
 
         expect(await transport.getGitBranchPullRequests('prj a', request.folderId, request.branch)).toEqual(answer);
+        expect(await transport.getGitBranchPullRequests('prj a', request.folderId, request.branch, 'badge')).toEqual(
+            answer
+        );
         expect(await transport.setGitPullRequestArchived('prj a', request)).toEqual(answer);
         expect(requests[0]?.url).toBe(
             'http://127.0.0.1:4310/v1/projects/prj%20a/git/pull-requests?folderId=fld%2Fb&branch=feature%2Fname'
         );
-        expect(requests[1]).toEqual({
+        expect(requests[1]?.url).toBe(
+            'http://127.0.0.1:4310/v1/projects/prj%20a/git/pull-requests?folderId=fld%2Fb&branch=feature%2Fname&view=badge'
+        );
+        expect(requests[2]).toEqual({
             url: 'http://127.0.0.1:4310/v1/projects/prj%20a/git/pull-requests/archive',
             method: 'POST',
             body: JSON.stringify(request),

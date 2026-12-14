@@ -1519,6 +1519,8 @@ withStandIn('Branch pull request history', () => {
                 },
             ],
         });
+        const badge = await pullRequests.readHistory(store, place, 'feature', 'badge');
+        expect(badge.pullRequests.map(pr => pr.number)).toEqual([17]);
         expect(gh.reads()).toEqual(['feature', 'feature']);
         expect(gh.graphqlVariables().at(1)).toMatchObject({ cursor: 'next-page' });
         expect(gh.text()).not.toContain('statusCheckRollup');
@@ -2015,9 +2017,15 @@ withStandIn('GET /v1/projects/:id/git/pull-request', () => {
         const base = `/v1/projects/${project.id}/git/pull-requests`;
         const request = `${base}?folderId=${folderId}&branch=feature`;
 
+        gh.reply('feature', { body: historyPage([historyNode(7)], 'older-open') }, '', 'OPEN');
+        const badge = await json<GitBranchPullRequests>(await h.fetch(`${request}&view=badge`));
+        expect(badge.pullRequests.map(pr => pr.number)).toEqual([7]);
+        expect(gh.text()).toContain('states: [OPEN], first: 1,');
+
         gh.reply('feature', { body: historyPage([historyNode(5, 'MERGED'), historyNode(2)]) });
         const history = await json<GitBranchPullRequests>(await h.fetch(request));
         expect(history.pullRequests.map(pr => pr.number)).toEqual([5, 2]);
+        expect(gh.graphqlVariables().map(variables => variables.cursor)).toEqual([undefined, undefined]);
 
         const mark = (number: number, archived: boolean) =>
             h.fetch(`${base}/archive`, {

@@ -2692,7 +2692,9 @@ describe('a chat that works in a worktree', () => {
         expect(badge(second.id)?.textContent).toBe('');
         expect(badge(second.id)?.getAttribute('data-pr-state')).toBe('open');
         expect(badge(second.id)?.querySelector('svg')?.getAttribute('width')).toBe('12');
-        expect(reads.mock.calls.filter(([, , name]) => name === branch)).toHaveLength(1);
+        expect(reads.mock.calls.filter(([, , name]) => name === branch)).toEqual([
+            [FIXTURE_PROJECT_ID, folderId, branch, 'badge'],
+        ]);
 
         await draw(() => ui().setGroupByWorktree(true));
         const cardKey = chatWorktreeKey(first)!;
@@ -2737,19 +2739,12 @@ describe('a chat that works in a worktree', () => {
         expect(badge(first.id)?.getAttribute('data-pr-state')).toBe('open');
         expect(badge(second.id)?.getAttribute('data-pr-state')).toBe('open');
 
-        const fact = branchPullRequestsOf(transport).of({ projectId: FIXTURE_PROJECT_ID, folderId, branch });
+        const fact = branchPullRequestsOf(transport).of({ projectId: FIXTURE_PROJECT_ID, folderId, branch }, 'badge');
         await act(async () => {
             fact.accept({
                 ...fact.value!,
                 pullRequests: [pr(8, 'merged'), pr(11, 'open'), pr(12, 'open'), pr(14, 'draft')],
             });
-        });
-        expect(badge(first.id)?.getAttribute('aria-label')).toBe('2 open, 1 draft, open PR #12');
-        expect(badge(first.id)?.getAttribute('data-pr-state')).toBe('open');
-        await press(badge(first.id)!);
-        expect(openUrl).toHaveBeenLastCalledWith('https://github.com/acme/car-rental/pull/12', '_blank', 'noopener');
-        await act(async () => {
-            fact.accept({ ...fact.value!, pullRequests: [pr(8, 'merged'), pr(14, 'draft')] });
         });
         expect(badge(first.id)?.getAttribute('aria-label')).toBe('Draft PR #14');
         expect(badge(first.id)?.getAttribute('data-pr-state')).toBe('draft');
@@ -2814,12 +2809,11 @@ describe('a chat that works in a worktree', () => {
                 }))
         );
         await act(async () => refreshFolderGit(FIXTURE_PROJECT_ID, folderId));
-        const switched = branchPullRequestsOf(transport).of({
-            projectId: FIXTURE_PROJECT_ID,
-            folderId,
-            branch: 'feature/current',
-        });
-        await vi.waitFor(() => expect(switched.value?.pullRequests[0]?.state).toBe('closed'));
+        const switched = branchPullRequestsOf(transport).of(
+            { projectId: FIXTURE_PROJECT_ID, folderId, branch: 'feature/current' },
+            'badge'
+        );
+        await vi.waitFor(() => expect(switched.value?.pullRequests).toEqual([]));
         expect(badge(cardKey)).toBeNull();
         expect(badge(first.id)).toBeNull();
         expect(badge(second.id)).toBeNull();

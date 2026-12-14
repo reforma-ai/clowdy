@@ -13,6 +13,7 @@ import {
     followedPreset,
     isBusyRunStatus,
     isTerminalRunStatus,
+    latestBranchPullRequest,
     MAX_ATTACHMENT_BYTES,
     MAX_ATTACHMENTS_BYTES_PER_MESSAGE,
     MAX_BROWSER_COMMENT_IMAGE_BYTES,
@@ -108,6 +109,7 @@ import type {
     GitBranchMergeRequest,
     GitBranchMergeResult,
     GitBranchPullRequests,
+    GitBranchPullRequestView,
     GitChangedFile,
     GitChanges,
     GitCloneRequest,
@@ -1517,7 +1519,8 @@ export class FixtureTransport implements Transport {
     async getGitBranchPullRequests(
         projectId: ProjectId,
         folderId: FolderId,
-        branch: string
+        branch: string,
+        view: GitBranchPullRequestView = 'history'
     ): Promise<GitBranchPullRequests> {
         const { folder, head } = this.#gitPlace(projectId, { folderId });
         const workspace = branch === head?.branch ? undefined : { branch };
@@ -1561,7 +1564,14 @@ export class FixtureTransport implements Transport {
                       .sort((a, b) => b.number - a.number)
                 : [];
 
-        return structuredClone({ branch, ...(provider && { provider }), access, repo, pullRequests });
+        const latest = view === 'badge' ? latestBranchPullRequest(pullRequests) : undefined;
+        return structuredClone({
+            branch,
+            ...(provider && { provider }),
+            access,
+            repo,
+            pullRequests: view === 'badge' ? (latest ? [latest] : []) : pullRequests,
+        });
     }
 
     async setGitPullRequestArchived(

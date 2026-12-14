@@ -15,10 +15,12 @@ import { accessProblemOf, GitHubApi, graphql, NO_ANSWER, NOT_VISIBLE, RATE_LIMIT
 import { TtlCache } from '../lib/cache';
 import { Slots } from '../lib/slots';
 import {
+    branchPullRequestKey,
+    branchPullRequestsForView,
+    cachedBranchPullRequests,
     githubHistoryPage,
     githubHistoryQuery,
     readRecentBranchPullRequests,
-    recentBranchPullRequests,
 } from './branchPullRequestHistory';
 import { isGitHubComRemote, parseRemote, remoteAccess } from './githubRemote';
 import { asObject, asString, assemblePullRequest, choosePullRequest, readPullRequest } from './pullRequestRollup';
@@ -27,6 +29,7 @@ import { commitAt } from './status';
 
 import type {
     GitBranchPullRequests,
+    GitBranchPullRequestView,
     GitHubAccess,
     GitHubRepo,
     GitPullRequest,
@@ -113,8 +116,6 @@ export interface PullRequestsOptions {
 /** What an answer about a branch is kept by: the repository, the branch and the commit the place is at (a new commit asks again). */
 const answerKey = (repo: GitHubRepo, branch: string, commit: string): string =>
     `${repo.host}/${repo.owner}/${repo.name}#${branch}@${commit}`;
-
-const historyKey = (repo: GitHubRepo, branch: string): string => JSON.stringify([repositoryKey(repo), branch]);
 
 /** A branch history does not need its ref or checkout to still exist. Only the name must be a valid local branch name. */
 async function checkHistoryBranch(branch: string): Promise<void> {
@@ -205,6 +206,7 @@ export class PullRequests {
     readonly #answers: TtlCache<GitPullRequestInfo>;
     readonly #historyAnswers: TtlCache<GitBranchPullRequests>;
     readonly #historySlots = new Slots(HISTORY_READ_CONCURRENCY);
+    readonly #badgeSlots = new Slots(HISTORY_READ_CONCURRENCY);
     readonly #findSlots = new Slots(FIND_CONCURRENCY);
     /** The base of the pull request last found for a place, and the branch it was found for. */
     readonly #hints: TtlCache<{ branch: string; base: string }>;
@@ -264,7 +266,8 @@ export class PullRequests {
 
         if (repo && branch !== undefined) {
             if (commit !== undefined) this.#answers.delete(answerKey(repo, branch, commit));
-            this.#historyAnswers.delete(historyKey(repo, branch));
+            this.#historyAnswers.delete(branchPullRequestKey(repo, branch));
+            this.#historyAnswers.delete(branchPullRequestKey(repo, branch, 'badge'));
         }
     }
 
@@ -279,9 +282,14 @@ export class PullRequests {
     }
 
     /** One recent history per repository and branch, with the archives shared by every checkout and chat. */
-    async readHistory(store: Store, place: Place, branch: string): Promise<GitBranchPullRequests> {
+    async readHistory(
+        store: Store,
+        place: Place,
+        branch: string,
+        view: GitBranchPullRequestView = 'history'
+    ): Promise<GitBranchPullRequests> {
         if (this.options.native && !(await this.options.useApp!(place)))
-            return this.options.native.readHistory(store, place, branch);
+            return this.options.native.readHistory(store, place, branch, view);
         const repo = await this.#historyRepository(place, branch);
 
         if (!repo) return { branch, access: 'no_remote', pullRequests: [] };
@@ -289,7 +297,7 @@ export class PullRequests {
         const repository = repositoryKey(repo);
         if (remoteState) {
             const saved = readPullRequestHistory(store.db, repository, branch);
-            const pullRequests = withPullRequestArchives(store.db, repository, recentBranchPullRequests(saved ?? []));
+            const pullRequests = branchPullRequestsForView(store.db, repository, saved ?? [], view);
             return {
                 branch,
                 repo,
@@ -298,8 +306,8 @@ export class PullRequests {
                 pullRequests: await this.#withMovedPast(place.path, branch, pullRequests),
             };
         }
-        const history = await this.#historyAnswers.get(historyKey(repo, branch), () =>
-            this.#withHistorySlot(async () => {
+        const history = await cachedBranchPullRequests(this.#historyAnswers, repo, branch, view, () =>
+            this.#withHistorySlot(view, async () => {
                 const stale = (access: GitHubAccess) => {
                     if (this.#stopper.signal.aborted) throw unavailable('The daemon is stopping');
 
@@ -315,10 +323,11 @@ export class PullRequests {
                     };
                 };
                 try {
-                    const pullRequests = await this.#findHistory(repo, branch);
+                    const pullRequests = await this.#findHistory(repo, branch, view);
 
                     if (this.#stopper.signal.aborted) throw unavailable('The daemon is stopping');
-                    store.tx(() => writePullRequestHistory(store.db, repository, branch, pullRequests));
+                    if (view === 'history')
+                        store.tx(() => writePullRequestHistory(store.db, repository, branch, pullRequests));
 
                     return { value: { branch, repo, access: 'ready' as const, pullRequests }, keepMs: HISTORY_TTL_MS };
                 } catch (error) {
@@ -330,11 +339,7 @@ export class PullRequests {
 
         if (this.#stopper.signal.aborted) throw unavailable('The daemon is stopping');
 
-        const pullRequests = withPullRequestArchives(
-            store.db,
-            repository,
-            recentBranchPullRequests(history.pullRequests)
-        );
+        const pullRequests = branchPullRequestsForView(store.db, repository, history.pullRequests, view);
 
         return { ...history, pullRequests: await this.#withMovedPast(place.path, branch, pullRequests) };
     }
@@ -378,7 +383,7 @@ export class PullRequests {
 
         const repository = repositoryKey(repo);
         if (repository !== repositoryKey(expectedRepo)) throw conflict("The folder's origin has changed");
-        const cached = this.#historyAnswers.peek(historyKey(repo, branch));
+        const cached = this.#historyAnswers.peek(branchPullRequestKey(repo, branch));
 
         const answer = store.tx(() => {
             const pullRequests = readPullRequestHistory(store.db, repository, branch) ?? [];
@@ -402,8 +407,8 @@ export class PullRequests {
     }
 
     /** Keep the number of simultaneous branch history reads bounded, including their page reads. */
-    #withHistorySlot<T>(read: () => Promise<T>): Promise<T> {
-        return this.#historySlots.run(async () => {
+    #withHistorySlot<T>(view: GitBranchPullRequestView, read: () => Promise<T>): Promise<T> {
+        return (view === 'badge' ? this.#badgeSlots : this.#historySlots).run(async () => {
             if (this.#stopper.signal.aborted) throw unavailable('The daemon is stopping');
             return await read();
         });
@@ -546,10 +551,10 @@ export class PullRequests {
         });
     }
 
-    #findHistory(repo: GitHubRepo, branch: string): Promise<GitPullRequestSummary[]> {
+    #findHistory(repo: GitHubRepo, branch: string, view: GitBranchPullRequestView): Promise<GitPullRequestSummary[]> {
         return this.#api.repository(repo.owner, repo.name, async call => {
-            const rows = await readRecentBranchPullRequests(async (state, cursor) => {
-                const { data, errors } = await graphql(call, githubHistoryQuery(state), {
+            const rows = await readRecentBranchPullRequests(view, async (state, cursor) => {
+                const { data, errors } = await graphql(call, githubHistoryQuery(state, view), {
                     owner: repo.owner,
                     name: repo.name,
                     head: branch,

@@ -6,7 +6,7 @@ import { asObject, asString, choosePullRequest, readPullRequest } from '../git/p
 import { failureWords, GITLAB_WORDS } from './glab';
 import { hostnameOf } from './hosts';
 
-import type { GitHubAccess, GitHubRepo, GitPullRequestSummary } from '@clowdy/protocol';
+import type { GitBranchPullRequestView, GitHubAccess, GitHubRepo, GitPullRequestSummary } from '@clowdy/protocol';
 import type { Json } from '../git/pullRequestRollup';
 import type { ApiAnswer, Glab } from './glab';
 import type { GitLabHosts } from './hosts';
@@ -209,16 +209,21 @@ export class GitLabMergeRequests {
     }
 
     /** Recent ended and all open merge requests of the branch; nothing when the login is no good. */
-    history(repo: GitHubRepo, branch: string): Promise<GitPullRequestSummary[] | undefined> {
+    history(
+        repo: GitHubRepo,
+        branch: string,
+        view: GitBranchPullRequestView
+    ): Promise<GitPullRequestSummary[] | undefined> {
         const id = projectId(repo);
+        const pageSize = view === 'badge' ? 1 : HISTORY_PAGE;
 
-        return readRecentBranchPullRequests(async (state, cursor) => {
+        return readRecentBranchPullRequests(view, async (state, cursor) => {
             const page = cursor === undefined ? 1 : Number(cursor);
             if (page > MAX_HISTORY_PAGES) throw unavailable(GITLAB_WORDS.unreadable);
 
             const gitlabState = state === 'open' ? 'opened' : state;
             const answer = await this.#api(repo, [
-                `projects/${id}/merge_requests?source_branch=${encodeURIComponent(branch)}&state=${gitlabState}&order_by=created_at&sort=desc&per_page=${HISTORY_PAGE}&page=${page}`,
+                `projects/${id}/merge_requests?source_branch=${encodeURIComponent(branch)}&state=${gitlabState}&order_by=created_at&sort=desc&per_page=${pageSize}&page=${page}`,
             ]);
 
             if (answer === undefined) return undefined;
@@ -233,7 +238,7 @@ export class GitLabMergeRequests {
 
             return {
                 rows: summarizeHistory(nodes, repo, branch),
-                next: answer.length < HISTORY_PAGE ? undefined : String(page + 1),
+                next: answer.length < pageSize ? undefined : String(page + 1),
             };
         });
     }

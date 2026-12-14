@@ -30,11 +30,11 @@ export function BranchPullRequestBadge({
         setRow(anchor?.closest<HTMLElement>('[role="row"]') ?? anchor?.parentElement ?? null);
     }, []);
     const { near } = useNearViewport(row, '0px');
-    const fact = useBranchPullRequests(visible && near ? branchKey : undefined);
-    const pullRequests = fact?.visiblePullRequests ?? [];
+    const fact = useBranchPullRequests(visible && near ? branchKey : undefined, 'badge');
+    const target = fact?.visiblePullRequests[0];
     if (!visible) return null;
     const marker = branchKey && <span ref={setAnchor} hidden />;
-    if (pullRequests.length === 0)
+    if (!target)
         return (
             <>
                 {marker}
@@ -53,28 +53,12 @@ export function BranchPullRequestBadge({
             </>
         );
 
-    const state = pullRequests.some(pr => pr.state === 'open')
-        ? 'open'
-        : pullRequests.some(pr => pr.state === 'draft')
-          ? 'draft'
-          : 'merged';
-    const detail = (['open', 'draft', 'merged'] as const)
-        .flatMap(state => {
-            const count = pullRequests.filter(pr => pr.state === state).length;
-            return count ? [`${count} ${state}`] : [];
-        })
-        .join(', ');
-    const first = pullRequests[0]!;
-    const summary =
-        pullRequests.length === 1
-            ? `${first.state === 'open' ? 'Open' : first.state === 'draft' ? 'Draft' : 'Merged'} PR #${first.number}`
-            : detail;
+    const state = target.state;
+    const summary = `${state === 'open' ? 'Open' : state === 'draft' ? 'Draft' : 'Merged'} PR #${target.number}`;
     const prLabel = `${summary}${fact?.stale ? ' (last known)' : ''}`;
-    const target = pullRequests.find(pr => pr.state === 'open') ?? first;
     const label = crossWorktree
         ? `${m.desktop_conversation_thread_works_in_a_different_worktree()}\n${prLabel}`
         : prLabel;
-    const accessibleLabel = pullRequests.length > 1 ? `${label}, open PR #${target.number}` : label;
     const tooltip = crossWorktree ? (
         <>
             {m.desktop_conversation_thread_works_in_a_different_worktree()}
@@ -98,7 +82,7 @@ export function BranchPullRequestBadge({
                 data-hover-only={hoverOnly || undefined}
                 data-pr-state={state}
                 data-stale={fact?.stale || undefined}
-                aria-label={accessibleLabel}
+                aria-label={label}
                 tooltip={tooltip}
                 onPress={() => openEffects.openUrl(target.url)}
             >

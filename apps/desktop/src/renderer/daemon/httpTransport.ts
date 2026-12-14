@@ -54,6 +54,7 @@ import type {
     GitBranchMergeRequest,
     GitBranchMergeResult,
     GitBranchPullRequests,
+    GitBranchPullRequestView,
     GitChanges,
     GitCloneEvent,
     GitCloneRequest,
@@ -1023,8 +1024,14 @@ export class HttpTransport implements Transport {
         return this.#read(`${ROUTES.projectGitPullRequest(projectId)}?${placeQuery(place)}`);
     }
 
-    getGitBranchPullRequests(projectId: ProjectId, folderId: FolderId, branch: string): Promise<GitBranchPullRequests> {
-        return this.#read(`${ROUTES.projectGitPullRequests(projectId)}?${placeQuery({ folderId }, { branch })}`);
+    getGitBranchPullRequests(
+        projectId: ProjectId,
+        folderId: FolderId,
+        branch: string,
+        view?: GitBranchPullRequestView
+    ): Promise<GitBranchPullRequests> {
+        const query = placeQuery({ folderId }, { branch, ...(view === 'badge' && { view }) });
+        return this.#read(`${ROUTES.projectGitPullRequests(projectId)}?${query}`);
     }
 
     setGitPullRequestArchived(
