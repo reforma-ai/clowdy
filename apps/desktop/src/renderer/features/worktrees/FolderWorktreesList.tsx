@@ -4,7 +4,7 @@ import { For } from '@clowdy/components/For';
 import { ModalContext } from '@clowdy/components/Modal';
 import { PanelEmptyState } from '@clowdy/components/Panel';
 import * as m from '@clowdy/i18n/messages';
-import { AttentionCircle, Broom } from '@clowdy/icons/14';
+import { ArrowLeft, AttentionCircle, Broom } from '@clowdy/icons/14';
 import { mainFolder } from '@clowdy/protocol';
 import { reaction, runInAction } from 'mobx';
 import { use, useEffect, useMemo, useState } from 'react';
@@ -251,7 +251,7 @@ export function FolderWorktreesList({
                             }
                         }}
                     >
-                        <Broom aria-hidden="true" />
+                        {tidy ? <ArrowLeft aria-hidden="true" /> : <Broom aria-hidden="true" />}
                         {tidy ? m.desktop_workspace_exit_tidy_up() : m.desktop_workspace_tidy_up()}
                     </Button>,
                     headerTarget
