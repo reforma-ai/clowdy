@@ -149,7 +149,7 @@
     text-overflow: clip;
     line-height: var(--leading-md);
     padding-block: var(--ask-option-inset);
-    cursor: text;
+    cursor: pointer;
 }
 
 /* Answered typed row reads as plain text. */
@@ -164,6 +164,7 @@
 }
 
 .optionItem[data-answered] .optionLabel,
+.cancelledOption .optionLabel,
 .own[data-answered] .ownLabel {
     cursor: text;
 }
