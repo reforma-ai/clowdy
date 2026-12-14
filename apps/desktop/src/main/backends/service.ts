@@ -46,6 +46,8 @@ import type { BackendCall } from './client';
 export const BACKEND_METHODS: readonly BackendMethod[] = ['GET', 'POST', 'PATCH', 'PUT', 'DELETE'];
 const MAX_PATH = 2048;
 const MAX_BODY_BYTES = 2 * 1024 * 1024;
+const MAX_IMPORT_BODY_BYTES = 32 * 1024 * 1024;
+const IMPORT_TIMEOUT_MS = 60_000;
 const MAX_CA = 64 * 1024;
 const LOCAL_NAME = 'This computer';
 const REVOCATION_PENDING_DETAIL = 'This computer is disconnected here but still enrolled on the backend';
@@ -1290,7 +1292,9 @@ export class BackendService implements BackendsBridge {
             }
         }
 
-        if (body !== undefined && JSON.stringify(body)?.length > MAX_BODY_BYTES) {
+        const isImport = method === 'POST' && /^\/v1\/spaces\/[^/]+\/import(?:\?|$)/.test(path);
+        const bodyLimit = isImport ? MAX_IMPORT_BODY_BYTES : MAX_BODY_BYTES;
+        if (body !== undefined && JSON.stringify(body)?.length > bodyLimit) {
             throw new BackendInputError('The request body is too large');
         }
 
@@ -1304,6 +1308,7 @@ export class BackendService implements BackendsBridge {
             method,
             path,
             body,
+            ...(isImport && { timeoutMs: IMPORT_TIMEOUT_MS }),
             ...(binary !== undefined && { binary }),
         });
 

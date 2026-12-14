@@ -54,6 +54,9 @@ const STATUS = {
 
 type Body = Record<string, unknown>;
 const MAX_JSON_BODY = 256 * 1024;
+const MAX_IMPORT_JSON_BODY = 32 * 1024 * 1024;
+const isSpaceImportRoute = (method: string, pathname: string) =>
+    method === 'POST' && /^\/v1\/spaces\/[^/]+\/import$/.test(pathname);
 
 /** The body as raw bytes, refused at the limit while it streams in rather than after it is all in memory. */
 async function readBytes(request: Request, limit: number): Promise<Uint8Array> {
@@ -773,8 +776,8 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
         ],
     ];
 
-    const readBody = async (request: Request): Promise<Body> => {
-        const text = await readText(request, MAX_JSON_BODY);
+    const readBody = async (request: Request, limit = MAX_JSON_BODY): Promise<Body> => {
+        const text = await readText(request, limit);
         if (!text) return {};
         let body: unknown;
         try {
@@ -838,7 +841,9 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
         for (const [method, pattern, route] of routes) {
             const match = pattern.exec(url.pathname);
             if (!match || method !== request.method) continue;
-            const body = method === 'POST' || method === 'PATCH' || method === 'PUT' ? await readBody(request) : {};
+            const limit = isSpaceImportRoute(request.method, url.pathname) ? MAX_IMPORT_JSON_BODY : MAX_JSON_BODY;
+            const body =
+                method === 'POST' || method === 'PATCH' || method === 'PUT' ? await readBody(request, limit) : {};
             let params: string[];
             try {
                 params = match.slice(1).map(decodeURIComponent);
@@ -883,7 +888,12 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
             port,
             ...(tls && { tls }),
             maxRequestBodySize:
-                Math.max(MAX_BACKEND_WORKSPACE_WRITE_BYTES, MAX_BACKEND_TUNNEL_UPLOAD_BYTES, MAX_ATTACHMENT_BYTES) +
+                Math.max(
+                    MAX_BACKEND_WORKSPACE_WRITE_BYTES,
+                    MAX_BACKEND_TUNNEL_UPLOAD_BYTES,
+                    MAX_ATTACHMENT_BYTES,
+                    MAX_IMPORT_JSON_BODY
+                ) +
                 64 * 1024,
             websocket: {
                 maxPayloadLength: 4 * 1024 * 1024 + 32 * 1024,
@@ -931,7 +941,10 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
                     const largeBodyRoute =
                         /^\/v1\/machines\/[^/]+\/daemon\/v1\//.test(ratePath) ||
                         (request.method === 'POST' && /^\/v1\/machines\/[^/]+\/spaces\/[^/]+\/ensure$/.test(ratePath));
-                    if (!largeBodyRoute && Number(request.headers.get('content-length') ?? 0) > MAX_JSON_BODY)
+                    const routeLimit = isSpaceImportRoute(request.method, ratePath)
+                        ? MAX_IMPORT_JSON_BODY
+                        : MAX_JSON_BODY;
+                    if (!largeBodyRoute && Number(request.headers.get('content-length') ?? 0) > routeLimit)
                         throw new BackendError('too_large');
                     const credentialRoute =
                         (request.method === 'POST' &&

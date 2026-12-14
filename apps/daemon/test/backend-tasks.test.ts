@@ -923,6 +923,45 @@ test('importSpace preserves prefix, numbering, custom statuses, comments, archiv
     expect(board.prefix).toBe('IMP');
     expect(board.statuses.map(s => s.id)).toEqual(['sts_custom_1', 'sts_custom_2']);
     expect(board.tasks.map(t => t.key)).toEqual(['IMP-41']);
+
+    const largeSpace = (
+        await call(alice.token, 'POST', 'spaces', {
+            teamId: (await call(alice.token, 'GET', 'teams')).body[0].id,
+            name: 'Large Imported',
+        })
+    ).body;
+    const bulkBody = 'x'.repeat(2000);
+    const largeComments = Array.from({ length: 180 }, (_, index) => ({
+        id: `tcm_big_${index}`,
+        taskId: 'tsk_big_1',
+        body: bulkBody,
+        createdAt: 100 + index,
+    }));
+    const largeImport = await call(alice.token, 'POST', `spaces/${largeSpace.id}/import`, {
+        prefix: 'BIG',
+        nextNumber: 2,
+        statuses: [{ id: 'sts_big_1', name: 'Todo', category: 'todo', position: 0 }],
+        labels: [],
+        aiMembers: [],
+        tasks: [
+            {
+                id: 'tsk_big_1',
+                number: 1,
+                title: 'Heavy task',
+                description: 'Over 256 KB payload',
+                statusId: 'sts_big_1',
+                createdAt: 100,
+                updatedAt: 100,
+                labelIds: [],
+                dependsOn: [],
+            },
+        ],
+        comments: largeComments,
+        locations: [],
+        localChats: [],
+    });
+    expect(largeImport.status).toBe(200);
+    expect(largeImport.body).toEqual({ imported: 1, skipped: false });
     const next = (await call(alice.token, 'POST', `spaces/${freshSpace.id}/tasks`, { title: 'After' }))
         .body as BackendTask;
     expect(next.key).toBe('IMP-42');
