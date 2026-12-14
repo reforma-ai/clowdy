@@ -86,8 +86,8 @@ function Recap({ text, streaming }: { text: string; streaming: boolean }) {
     if (steps?.length === 0) return null;
 
     return (
-        <Card variant="filled" paddingX="lg" paddingY="md" gap="xs" className={styles.recap} data-message-recap="">
-            <Text variant="xs" color="secondary" weight="medium">
+        <Card variant="filled" paddingX="lg" paddingY="md" gap="md" className={styles.recap} data-message-recap="">
+            <Text variant="xs" color="secondary">
                 {m.desktop_conversation_recap()}
             </Text>
             {steps ? (
