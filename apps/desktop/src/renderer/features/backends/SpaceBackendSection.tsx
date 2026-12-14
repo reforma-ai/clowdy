@@ -40,27 +40,37 @@ function useSpaceName(connectionId: string | undefined, spaceId: string | undefi
 export function SpaceBackendSection({ projectId, projectName }: { projectId: string; projectName: string }) {
     const link = backends.linkOf(projectId);
     const connection = link && backends.connectionOfBackend(link.backendId);
-    const spaceName = useSpaceName(connection?.id, link?.spaceId);
+    const spaceName = useSpaceName(
+        connection?.kind !== 'local' ? connection?.id : undefined,
+        connection?.kind !== 'local' ? link?.spaceId : undefined
+    );
 
     if (!backends.available) return null;
 
+    const otherConnected = backends.connected.filter(
+        candidate => candidate.backendId && candidate.backendId !== link?.backendId
+    );
     const description =
         link && connection
-            ? `${connectionName(connection)}, ${spaceName ?? m.desktop_connections_shared_space()}`
+            ? connection.kind === 'local'
+                ? connectionName(connection)
+                : `${connectionName(connection)}, ${spaceName ?? m.desktop_connections_shared_space()}`
             : m.desktop_connections_backend_unavailable();
 
     return (
         <SettingsLayout.Section title={m.desktop_connections_backend()}>
             <SettingsLayout.Card>
                 <SettingsLayout.Row title={m.desktop_connections_selected_backend()} description={description}>
-                    <Button
-                        variant="filled"
-                        color="secondary"
-                        size="sm"
-                        onPress={() => openSpaceBackendDialog({ store: backends, projectId, projectName })}
-                    >
-                        {m.desktop_connections_change()}
-                    </Button>
+                    {otherConnected.length > 0 && (
+                        <Button
+                            variant="filled"
+                            color="secondary"
+                            size="sm"
+                            onPress={() => openSpaceBackendDialog({ store: backends, projectId, projectName })}
+                        >
+                            {m.desktop_connections_change()}
+                        </Button>
+                    )}
                 </SettingsLayout.Row>
             </SettingsLayout.Card>
         </SettingsLayout.Section>

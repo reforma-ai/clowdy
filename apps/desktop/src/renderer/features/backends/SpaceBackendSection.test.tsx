@@ -112,14 +112,35 @@ describe('Space backend section', () => {
         expect(document.body.querySelector('[aria-label="Backend"]')).not.toBeNull();
     });
 
-    it('defaults to Move to new Space when switching a local Space to a remote backend', async () => {
+    it('defaults to Move to new Space when switching a local Space to a remote backend, excluding current backend', async () => {
         await draw([{ projectId: 'p1', backendId: 'backend_local', spaceId: 's1' }]);
         await press(buttonNamed(container, 'Change'));
         await settle();
 
         expect(Modal.opened).toHaveLength(1);
-        expect(document.body.textContent).toContain('Move to new Space');
-        expect(document.body.textContent).toContain('Link existing Space');
+        const dialog = document.body.querySelector('[role="dialog"]')!;
+        expect(dialog.textContent).toContain('Move to new Space');
+        expect(dialog.textContent).toContain('Link existing Space');
+        expect(dialog.textContent).not.toContain('This computer');
         expect(buttonNamed(document.body, 'Move to Design team')).not.toBeUndefined();
+    });
+
+    it('hides Change when no other connected backend exists', async () => {
+        bridge = mockBackends([LOCAL], {
+            'GET /v1/spaces/s1': ok({ id: 's1', teamId: 't1', name: 'Local' }),
+        });
+        daemon = mockDaemon({
+            memberships: [{ backendId: LOCAL.backendId!, url: LOCAL.url, machineId: 'm_mac', pinnedCa: false }],
+            links: [{ projectId: 'p1', backendId: 'backend_local', spaceId: 's1' }],
+        });
+        const started = store().start(bridge, daemon.transport);
+        stop = started.stop;
+        await started.loaded;
+        await store().refreshWorker();
+        act(() => root.render(<Section />));
+        await settle();
+
+        expect(text()).toContain('This computer');
+        expect(buttonNamed(container, 'Change')).toBeUndefined();
     });
 });

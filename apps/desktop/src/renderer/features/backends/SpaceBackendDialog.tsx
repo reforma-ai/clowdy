@@ -77,11 +77,10 @@ function useChoices(store: Backends, connection: BackendConnection | undefined) 
 function SpaceBackendForm({ store, projectId, projectName }: SpaceBackendDialogProps) {
     const { modal } = useModalContext();
     const currentLink = store.linkOf(projectId);
-    const connections = store.connected;
-    const defaultConnection =
-        (currentLink
-            ? connections.find(candidate => candidate.backendId && candidate.backendId !== currentLink.backendId)
-            : undefined) ?? connections[0];
+    const connections = store.connected.filter(
+        candidate => candidate.backendId && (!currentLink || candidate.backendId !== currentLink.backendId)
+    );
+    const defaultConnection = connections[0];
     const [connectionId, setConnectionId] = useState<string | undefined>(defaultConnection?.id);
     const connection = connections.find(candidate => candidate.id === connectionId);
     const { spaces, teams, error, loading } = useChoices(store, connection);
@@ -98,10 +97,17 @@ function SpaceBackendForm({ store, projectId, projectName }: SpaceBackendDialogP
             connection.backendId &&
             connection.backendId !== currentLink.backendId
     );
-    const effectiveMode = canMove ? mode : 'existing';
+    const linkedSpaceIds = new Set(
+        store.worker.links
+            .filter(link => link.projectId !== projectId && link.backendId === connection?.backendId)
+            .map(link => link.spaceId)
+    );
+    const spaceItems = spaces
+        .filter(space => !linkedSpaceIds.has(space.id))
+        .map(space => ({ id: space.id, label: space.name }));
+    const effectiveMode = canMove ? (spaceItems.length > 0 ? mode : 'move') : 'existing';
     const adminTeams = teams.filter(team => team.role !== 'member');
     const selectedTeamId = adminTeams.some(team => team.id === teamId) ? teamId : adminTeams[0]?.id;
-    const spaceItems = spaces.map(space => ({ id: space.id, label: space.name }));
     const teamItems = adminTeams.map(team => ({ id: team.id, label: team.name }));
 
     const submit = async () => {
@@ -189,7 +195,7 @@ function SpaceBackendForm({ store, projectId, projectName }: SpaceBackendDialogP
                             {choice => <ListBoxItem id={choice.id} text={choice.label} />}
                         </Select>
                     </FormField>
-                    {canMove && (
+                    {canMove && spaceItems.length > 0 && (
                         <RadioGroup
                             size="sm"
                             aria-label={m.desktop_connections_change_backend()}
