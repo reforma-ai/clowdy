@@ -14,7 +14,7 @@ import {
 import { FixtureTransport } from '../../daemon/fixtureTransport';
 import { RootStore, RootStoreProvider } from '../../stores';
 import { backends } from '../backends/backendsStore';
-import { ME, machine, mockBackends, TEAM_BACKEND } from '../backends/testing';
+import { LOCAL, ME, machine, mockBackends, TEAM_BACKEND } from '../backends/testing';
 import { SummaryPullRequests } from '../chats/SummaryBlocks';
 import { useSummaryGit } from '../chats/useSummaryGit';
 import { useChangesSummary } from '../sidePanel/useChangesSummary';
@@ -140,6 +140,8 @@ interface Setup {
     workerStatus?: 'loading' | 'ready' | 'failed';
     /** Whether the project is linked to the Space. */
     linked?: boolean;
+    /** Which backend hosts the Space link. */
+    connection?: 'team' | 'local';
     /** The chat the Changes tab shows. */
     chatId?: string;
     /** Who the backend says owns the machine when an action asks again; `error` fails that read. */
@@ -177,8 +179,11 @@ async function start({
     localGitUrl = gitUrl,
     spaceFolders,
     linked = true,
+    connection = 'team',
     chatId = CHAT,
 }: Setup = {}) {
+    const activeConnection = connection === 'local' ? LOCAL : TEAM_BACKEND;
+    const activeBackendId = activeConnection.backendId!;
     executed = [];
     const data = withFixtureLastRun(withFixtureWorkspace(createFixtureData()));
     fixture = new FixtureTransport({ data, gitWrites });
@@ -197,7 +202,7 @@ async function start({
     await store.load();
     store.selectProject(FIXTURE_PROJECT_ID);
 
-    const bridge = mockBackends([TEAM_BACKEND], {
+    const bridge = mockBackends([activeConnection], {
         'GET /v1/machines': {
             ok: true,
             status: 200,
@@ -211,9 +216,9 @@ async function start({
             ok: true,
             status: 200,
             body: {
-                backendId: 'backend_team',
+                backendId: activeBackendId,
                 protocol: 1,
-                principal: { backendId: 'backend_team', kind: 'client', userId: ME.id },
+                principal: { backendId: activeBackendId, kind: 'client', userId: ME.id },
             },
         },
         'GET /v1/teams': { ok: true, status: 200, body: [] },
@@ -229,8 +234,8 @@ async function start({
         },
     });
     worker = {
-        memberships: [{ backendId: 'backend_team', url: TEAM_BACKEND.url, machineId: MACHINE, pinnedCa: false }],
-        links: linked ? [{ projectId: FIXTURE_PROJECT_ID, backendId: 'backend_team', spaceId: SPACE }] : [],
+        memberships: [{ backendId: activeBackendId, url: activeConnection.url, machineId: MACHINE, pinnedCa: false }],
+        links: linked ? [{ projectId: FIXTURE_PROJECT_ID, backendId: activeBackendId, spaceId: SPACE }] : [],
     };
     const read = vi.spyOn(fixture, 'getBackendWorker');
     if (workerStatus === 'ready') read.mockImplementation(async () => structuredClone(worker));
@@ -817,5 +822,20 @@ describe('summaries of a place', () => {
         for (let i = 0; i < 3; i++) await settle();
 
         expect(history).not.toHaveBeenCalled();
+    });
+
+    it('uses this computer’s account automatically and hides the identity picker for a local backend Space', async () => {
+        await start({ connection: 'local', grants: [] });
+        const fetch = vi.spyOn(fixture, 'fetchGit');
+
+        expect(picker()).toBeUndefined();
+        expect(note()).toBeUndefined();
+        await openMenu(dropdown());
+        expect(isOff('Fetch origin')).toBe(false);
+        expect(item('GitHub access')).toBeDefined();
+        await press(item('Fetch origin'));
+        await settle();
+
+        expect(fetch).toHaveBeenCalledTimes(1);
     });
 });

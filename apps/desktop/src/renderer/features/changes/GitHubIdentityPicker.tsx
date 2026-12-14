@@ -34,8 +34,11 @@ export function GitHubIdentityPicker({ identity }: { identity: GitHubIdentity })
         </Text>
     );
 
-    // Until the chat's folder is known to be a GitHub repository there is nothing to pick, only why the moves to GitHub wait.
-    if (identity.applies !== true) return reason || null;
+    // Until the chat's folder is known to be a GitHub repository (or on the local backend, which has no team GitHub App),
+    // there is no team-vs-personal choice to pick — only show a blocking reason if something failed.
+    if (identity.applies !== true || (identity.connection?.kind === 'local' && !identity.picked)) {
+        return reason || null;
+    }
 
     return (
         <>

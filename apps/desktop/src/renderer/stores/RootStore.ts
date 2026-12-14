@@ -218,6 +218,7 @@ export class RootStore {
         const extraEnrolled: Project[] = [];
         for (const peer of this.enrolled.values()) {
             for (const project of peer.projects) {
+                if (project.personal) continue;
                 const link = peer.spaceLinks.find(candidate => candidate.projectId === project.id);
                 const represented =
                     this.projects.some(candidate => candidate.id === project.id) ||

@@ -742,4 +742,39 @@ describe('Enrolled machines in one Space', () => {
         host.remove();
         root.dispose();
     });
+
+    it('never exposes a remote machine’s Personal project in extraEnrolledProjects or navigationProjects', async () => {
+        const { root, backends, bridge, remoteWrapped } = createMultiMachineSetup();
+        const remotePersonal: Project = {
+            id: 'prj_remote_personal',
+            name: 'Personal',
+            personal: true,
+            folders: [{ id: 'fld_remote_personal', path: '/home/build/Clowdy/Personal' }],
+            taskPrefix: 'PER',
+            settings: {},
+            createdAt: 1,
+            position: 0,
+        };
+        const baseSnapshot = await remoteWrapped.getRootSnapshot();
+        vi.spyOn(remoteWrapped, 'getRootSnapshot').mockResolvedValue({
+            ...baseSnapshot,
+            projects: [remotePersonal, ...baseSnapshot.projects],
+        });
+
+        await backends.start(bridge).loaded;
+        await backends.refreshDirectory(backends.connectionOf('team')!);
+        runInAction(() => {
+            backends.worker = {
+                memberships: [],
+                links: [{ projectId: FIXTURE_PROJECT_ID, backendId: 'backend_team', spaceId: 'space_site' }],
+            };
+        });
+        await root.load();
+        root.selectProject(FIXTURE_PROJECT_ID, { instant: true });
+        await vi.waitFor(() => expect(root.enrolled.has('enrolled:team:machine_build')).toBe(true));
+
+        expect(root.extraEnrolledProjects.some(p => p.id === 'prj_remote_personal')).toBe(false);
+        expect(root.navigationProjects.some(p => p.id === 'prj_remote_personal')).toBe(false);
+        root.dispose();
+    });
 });

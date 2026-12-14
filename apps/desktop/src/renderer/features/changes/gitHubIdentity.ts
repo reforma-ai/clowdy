@@ -148,6 +148,7 @@ export class GitHubIdentity {
     }
 
     get selected(): GitHubIdentityChoice | null {
+        if (this.connection?.kind === 'local') return 'personal';
         // Without a matching Space folder, only an explicit personal choice is valid.
         if (this.folder === null) return this.picked === 'personal' ? 'personal' : null;
         if (this.picked) return this.picked;
@@ -192,6 +193,11 @@ export class GitHubIdentity {
             return { kind: 'personal', verify: () => this.verifyOwner() };
         }
         if (!this.connection || !this.spaceId) return { kind: 'blocked', reason: m.desktop_git_team_connect_first() };
+        if (this.connection.kind === 'local') {
+            if (this.owner === undefined) return { kind: 'blocked', reason: 'Loading the machine' };
+            if (!this.owner) return { kind: 'blocked', reason: NOT_OWNER };
+            return { kind: 'personal', verify: () => this.verifyOwner() };
+        }
         if (this.folders.state === 'failed') {
             return { kind: 'blocked', reason: `Couldn't read the Space folder: ${this.folders.error}` };
         }

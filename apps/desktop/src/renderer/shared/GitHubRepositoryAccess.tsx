@@ -101,6 +101,7 @@ export function useGitHubRepositoryAccess({
         };
         current.refresh = () => void refresh();
         const focus = () => void refresh();
+        void refresh();
         window.addEventListener('focus', focus);
         const unsubscribe = watchGitHubChanges(transport, focus, () => {
             changed.current?.();
