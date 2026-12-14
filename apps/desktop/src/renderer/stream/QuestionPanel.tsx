@@ -574,16 +574,15 @@ export function QuestionPanel({
         }
     }, [question.questionId, questions, selection, baseline, selectedByQuestion, customByQuestion]);
 
-    const resolvedByQuestion: Record<string, ResolvedQuestionAnswer | undefined> = {};
-    for (const q of questions) {
-        const own = ownFor(q);
-        resolvedByQuestion[q.id] = resolveQuestionAnswer(
-            q,
-            selection[q.id] ?? [],
-            own.blocked ? undefined : own.take()
+    const readAnswers = (): Record<string, ResolvedQuestionAnswer | undefined> =>
+        Object.fromEntries(
+            questions.map(q => {
+                const own = ownFor(q);
+                return [q.id, resolveQuestionAnswer(q, selection[q.id] ?? [], own.blocked ? undefined : own.take())];
+            })
         );
-    }
 
+    const resolvedByQuestion = readAnswers();
     const unanswered = questions.filter(q => !resolvedByQuestion[q.id]);
     const answeredCount = questions.length - unanswered.length;
     const selectedOwnAnswers = questions.filter(q => selection[q.id]?.includes(CUSTOM_ID)).map(ownFor);
@@ -594,7 +593,9 @@ export function QuestionPanel({
         if (!canSubmit || isPending || anyUploading) return;
         if (failedMessage) return;
 
-        const [firstMissing] = unanswered;
+        // Rich drafts only redraw the panel when their empty state changes. Read the current text at submission.
+        const answers = readAnswers();
+        const firstMissing = questions.find(q => !answers[q.id]);
         if (firstMissing) {
             setSendRefused(true);
             const missingIndex = questions.indexOf(firstMissing);
@@ -612,12 +613,12 @@ export function QuestionPanel({
         setIsPending(true);
         try {
             if (questions.length === 1 && onAnswer) {
-                const only = resolvedByQuestion[questions[0]!.id]!;
+                const only = answers[questions[0]!.id]!;
                 await (only.attachmentIds ? onAnswer(only.answer, only.attachmentIds) : onAnswer(only.answer));
             } else if (onAnswerQuestions) {
                 const payload: Record<string, { answer: string; attachmentIds?: string[] }> = {};
                 for (const q of questions) {
-                    payload[q.id] = resolvedByQuestion[q.id]!;
+                    payload[q.id] = answers[q.id]!;
                 }
                 await onAnswerQuestions(payload);
             }

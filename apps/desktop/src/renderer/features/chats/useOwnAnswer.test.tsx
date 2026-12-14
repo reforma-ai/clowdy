@@ -159,6 +159,19 @@ describe('useOwnAnswer: the own answer of the question a chat waits on', () => {
         expect(messageOf(draftOf(key()))).toBe('');
     });
 
+    it('sends the whole custom answer on Enter after typing in successive edits', async () => {
+        await draw();
+        await pickOwn();
+        await write('П');
+        await write('олный ответ');
+
+        await act(async () => {
+            field().dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+        });
+
+        expect(onAnswer).toHaveBeenCalledExactlyOnceWith('Полный ответ');
+    });
+
     it('sends the files alone, and picks the answer when a file is put in it', async () => {
         await draw();
 
