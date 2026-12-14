@@ -4,6 +4,7 @@ import { MAX_ATTACHMENT_BYTES } from './api';
 import { commandSchema } from './commands';
 import { MAX_FS_QUERY_LENGTH } from './fs';
 import { MAX_GIT_COMMIT_PATHS, MAX_GIT_DISCARD_PATHS, MAX_GIT_MESSAGE_CHARS, parseGitScope } from './git';
+import { GITHUB_TOOL_IDS } from './github';
 import { isTerminalSize } from './terminals';
 
 import type { Chat, ChatWorkspace, ProjectFolder } from './domain';
@@ -98,7 +99,29 @@ export type BackendWorkspaceOperation =
     | 'terminal-close'
     | 'terminal-stream'
     | 'worktree-removal-options'
-    | 'worktree-removal-operation';
+    | 'worktree-removal-operation'
+    | 'agent-sign-in-terminal'
+    | 'pull-request-attribution-get'
+    | 'pull-request-attribution-set'
+    | 'github-get'
+    | 'github-install'
+    | 'github-sign-in'
+    | 'github-sign-in-cancel'
+    | 'github-app-get'
+    | 'github-app-authorize'
+    | 'github-app-authorize-cancel'
+    | 'github-app-disconnect'
+    | 'gitlab-get'
+    | 'gitlab-install'
+    | 'gitlab-sign-in'
+    | 'gitlab-sign-in-cancel'
+    | 'gitlab-hosts-add'
+    | 'gitlab-hosts-remove'
+    | 'skills-briefback-get'
+    | 'skills-briefback-update-get'
+    | 'skills-briefback-install'
+    | 'mcp-list'
+    | 'mcp-provider-config';
 
 export type BackendWorkspaceTransport = 'http' | 'sse' | 'websocket';
 export type BackendWorkspaceMethod = 'GET' | 'PUT' | 'POST' | 'DELETE';
@@ -208,6 +231,28 @@ export const BACKEND_WORKSPACE_LIVE_OPERATIONS = [
     'git-stash',
     'worktree-removal-options',
     'worktree-removal-operation',
+    'agent-sign-in-terminal',
+    'pull-request-attribution-get',
+    'pull-request-attribution-set',
+    'github-get',
+    'github-install',
+    'github-sign-in',
+    'github-sign-in-cancel',
+    'github-app-get',
+    'github-app-authorize',
+    'github-app-authorize-cancel',
+    'github-app-disconnect',
+    'gitlab-get',
+    'gitlab-install',
+    'gitlab-sign-in',
+    'gitlab-sign-in-cancel',
+    'gitlab-hosts-add',
+    'gitlab-hosts-remove',
+    'skills-briefback-get',
+    'skills-briefback-update-get',
+    'skills-briefback-install',
+    'mcp-list',
+    'mcp-provider-config',
 ] as const satisfies readonly BackendWorkspaceOperation[];
 
 export type BackendWorkspaceLiveOperation = (typeof BACKEND_WORKSPACE_LIVE_OPERATIONS)[number];
@@ -270,6 +315,20 @@ const JSON_BODIES = [
     'git-message',
     'git-github-access-set',
     'git-clone',
+    'agent-sign-in-terminal',
+    'pull-request-attribution-set',
+    'github-install',
+    'github-sign-in',
+    'github-sign-in-cancel',
+    'github-app-authorize',
+    'github-app-authorize-cancel',
+    'github-app-disconnect',
+    'gitlab-install',
+    'gitlab-sign-in',
+    'gitlab-sign-in-cancel',
+    'gitlab-hosts-add',
+    'skills-briefback-install',
+    'mcp-provider-config',
 ] as const;
 
 export function backendWorkspaceBody(operation: BackendWorkspaceOperation): BackendWorkspaceBody {
@@ -564,6 +623,38 @@ const SHAPES: Shape[] = [
         ['folderId', 'workspaceId']
     ),
     shape('worktree-removal-operation', 'GET', `${P}/worktree-removal-operations/${ID_TEXT}`),
+
+    // Owner-only Settings & machine management routes (blocked for granted members at both tunnel endpoints).
+    shape('agent-sign-in-terminal', 'POST', `/v1/agents/${ID_TEXT}/sign-in-terminal`, {}, [], 'http', true),
+    shape('pull-request-attribution-get', 'GET', '/v1/pull-request-attribution', {}, [], 'http', true),
+    shape('pull-request-attribution-set', 'POST', '/v1/pull-request-attribution', {}, [], 'http', true),
+    shape('github-get', 'GET', '/v1/github', {}, [], 'http', true),
+    shape('github-install', 'POST', '/v1/github/install', {}, [], 'http', true),
+    shape('github-sign-in', 'POST', '/v1/github/sign-in', {}, [], 'http', true),
+    shape('github-sign-in-cancel', 'POST', '/v1/github/sign-in/cancel', {}, [], 'http', true),
+    shape('github-app-get', 'GET', '/v1/github/app', {}, [], 'http', true),
+    shape('github-app-authorize', 'POST', '/v1/github/app/authorize', {}, [], 'http', true),
+    shape('github-app-authorize-cancel', 'POST', '/v1/github/app/authorize/cancel', {}, [], 'http', true),
+    shape('github-app-disconnect', 'POST', '/v1/github/app/disconnect', {}, [], 'http', true),
+    shape('gitlab-get', 'GET', '/v1/gitlab', {}, [], 'http', true),
+    shape('gitlab-install', 'POST', '/v1/gitlab/install', {}, [], 'http', true),
+    shape('gitlab-sign-in', 'POST', '/v1/gitlab/sign-in', {}, [], 'http', true),
+    shape('gitlab-sign-in-cancel', 'POST', '/v1/gitlab/sign-in/cancel', {}, [], 'http', true),
+    shape('gitlab-hosts-add', 'POST', '/v1/gitlab/hosts', {}, [], 'http', true),
+    shape('gitlab-hosts-remove', 'DELETE', '/v1/gitlab/hosts', { host: text(255) }, ['host'], 'http', true),
+    shape('skills-briefback-get', 'GET', '/v1/skills/briefback', {}, [], 'http', true),
+    shape(
+        'skills-briefback-update-get',
+        'GET',
+        '/v1/skills/briefback/update',
+        { fingerprint: text(256) },
+        ['fingerprint'],
+        'http',
+        true
+    ),
+    shape('skills-briefback-install', 'POST', '/v1/skills/briefback', {}, [], 'http', true),
+    shape('mcp-list', 'GET', '/v1/mcp', { projectId: id }, [], 'http', true),
+    shape('mcp-provider-config', 'POST', '/v1/mcp/provider-config', {}, [], 'http', true),
 ];
 
 /**
@@ -637,6 +728,23 @@ export const BACKEND_WORKSPACE_COMMAND_TYPES = [
     'run.stopBackground',
     'run.answer',
     'run.decide',
+    'agent.add',
+    'agent.update',
+    'agent.signIn',
+    'agent.cancelSignIn',
+    'agent.submitSignInCode',
+    'agent.maintain',
+    'agent.remove',
+    'agents.installNode',
+    'agents.refresh',
+    'agents.setSharedSetting',
+    'agents.setPermission',
+    'agents.setCommitMessageProvider',
+    'agents.setChatTitleProvider',
+    'skills.setEnabled',
+    'mcp.upsert',
+    'mcp.setEnabled',
+    'mcp.remove',
 ] as const;
 
 const workspaceCommand = commandSchema.refine(command => {
@@ -656,6 +764,7 @@ export function isOwnerOnlyWorkspaceCommand(raw: string): boolean {
         if (!value || typeof value !== 'object') return false;
         if (value.type === 'project.add' || value.type === 'project.reorder') return true;
         if (value.type === 'run.decide' && value.decision === 'allow_always') return true;
+        if (typeof value.type === 'string' && /^(?:agent\.|agents\.|skills\.|mcp\.)/.test(value.type)) return true;
         return false;
     } catch {
         return false;
@@ -765,6 +874,26 @@ const BODIES = {
             .array(z.string().refine(text(4096)))
             .max(1000)
             .optional(),
+    }),
+    'agent-sign-in-terminal': z
+        .strictObject({ cols: z.number(), rows: z.number() })
+        .refine(value => isTerminalSize(value.cols, value.rows)),
+    'pull-request-attribution-set': z.strictObject({ enabled: z.boolean(), migrate: z.boolean().optional() }),
+    'github-install': z.strictObject({ tool: z.enum(GITHUB_TOOL_IDS) }),
+    'github-sign-in': z.strictObject({}),
+    'github-sign-in-cancel': z.strictObject({}),
+    'github-app-authorize': z.strictObject({}),
+    'github-app-authorize-cancel': z.strictObject({}),
+    'github-app-disconnect': z.strictObject({}),
+    'gitlab-install': z.strictObject({}),
+    'gitlab-sign-in': z.strictObject({ host: z.string().min(1).max(255) }),
+    'gitlab-sign-in-cancel': z.strictObject({}),
+    'gitlab-hosts-add': z.strictObject({ host: z.string().min(1).max(255) }),
+    'skills-briefback-install': z.strictObject({ fingerprint: z.string().min(1).max(256) }),
+    'mcp-provider-config': z.strictObject({
+        providerId: z.string().min(1).max(64),
+        projectId: z.string().refine(id).optional(),
+        folderId: z.string().refine(id).optional(),
     }),
 } satisfies Record<(typeof JSON_BODIES)[number], z.ZodType>;
 
