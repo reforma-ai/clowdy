@@ -39,18 +39,25 @@ describe('Markdown', () => {
                 </RootStoreProvider>
             );
 
-        it('renders a trailing prose recap with clickable Markdown links', () => {
+        it('renders a trailing prose recap inside a labelled card with clickable Markdown links', () => {
             const out = reply('Setup is complete.\n\n:::recap\nSee the [guide](https://example.com).\n:::');
 
-            expect(out).toMatch(/Setup is complete\..*data-message-recap.*href="https:\/\/example\.com\/"/s);
+            expect(out).toMatch(
+                /Setup is complete\..*data-message-recap[^>]*data-variant="filled".*>Recap<.*href="https:\/\/example\.com\/"/s
+            );
             expect(out).not.toContain(':::');
         });
 
-        it('renders a streaming checklist with three named statuses and SVG icons', () => {
+        it('renders a streaming checklist with three named statuses and the expected SVG icons', () => {
             const out = reply(':::recap\n- [x] Build\n- [~] Review\n- [ ] Deploy\n::', true);
-            const steps = [...out.matchAll(/<li[^>]*>.*?<svg[^>]*>.*?<span[^>]*>([^<]+)<\/span>.*?<\/li>/gs)];
+            const steps = [
+                ...out.matchAll(/<li[^>]*>.*?(<svg[^>]*>.*?<\/svg>).*?<span[^>]*>([^<]+)<\/span>.*?<\/li>/gs),
+            ];
 
-            expect(steps.map(step => step[1])).toEqual(['Done', 'In progress', 'Pending']);
+            expect(steps.map(step => step[2])).toEqual(['Done', 'In progress', 'Pending']);
+            // In-progress uses the dashed circle (multiple path arcs or TaskPlaned); pending uses the solid circle (TaskPlaned2).
+            expect(steps[1][1]).not.toEqual(steps[2][1]);
+            expect(steps[1][1]).not.toContain('9.35311 6.64652');
             expect(out).not.toContain('::');
         });
 

@@ -1,5 +1,7 @@
+import { Card } from '@clowdy/components/Card';
+import { Text } from '@clowdy/components/Text';
 import * as m from '@clowdy/i18n/messages';
-import { Completed, TaskPlaned, TaskProgress } from '@clowdy/icons/14';
+import { Completed, TaskPlaned, TaskPlaned2 } from '@clowdy/icons/14';
 import { cn } from '@clowdy/lib';
 import { useRef } from 'react';
 import { type AnimateOptions, Streamdown } from 'streamdown';
@@ -22,13 +24,13 @@ const RECAP_STATUS = {
         },
     },
     '~': {
-        Icon: TaskProgress,
+        Icon: TaskPlaned,
         get label() {
             return m.desktop_conversation_in_progress();
         },
     },
     ' ': {
-        Icon: TaskPlaned,
+        Icon: TaskPlaned2,
         get label() {
             return m.desktop_conversation_pending();
         },
@@ -84,7 +86,10 @@ function Recap({ text, streaming }: { text: string; streaming: boolean }) {
     if (steps?.length === 0) return null;
 
     return (
-        <div className={styles.recap} data-message-recap="">
+        <Card variant="filled" paddingX="lg" paddingY="md" gap="xs" className={styles.recap} data-message-recap="">
+            <Text variant="xs" color="secondary" weight="medium">
+                {m.desktop_conversation_recap()}
+            </Text>
             {steps ? (
                 <ul className={styles.steps}>
                     {steps.map(({ status, text }, index) => {
@@ -101,6 +106,6 @@ function Recap({ text, streaming }: { text: string; streaming: boolean }) {
             ) : (
                 <MarkdownText text={text} streaming={streaming} />
             )}
-        </div>
+        </Card>
     );
 }

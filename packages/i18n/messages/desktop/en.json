@@ -443,6 +443,7 @@
     "desktop_conversation_waiting_for_a_free_slot": "Waiting for a free slot",
     "desktop_conversation_context_compacted": "Context compacted",
     "desktop_conversation_the_agent_could_not_compact_its_context": "The agent could not compact its context",
+    "desktop_conversation_recap": "Recap",
     "desktop_conversation_done": "Done",
     "desktop_conversation_in_progress": "In progress",
     "desktop_conversation_pending": "Pending",
