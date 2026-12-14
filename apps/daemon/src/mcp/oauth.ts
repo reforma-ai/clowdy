@@ -103,7 +103,8 @@ export class McpOAuthManager {
         if (server.transport !== 'http' || !server.url || hasStaticAuthorizationHeader(server.headers)) {
             return undefined;
         }
-        if (this.inflightProbe.has(server.id)) {
+        const key = this.probeKey(server.id, server.url);
+        if (this.inflightProbe.has(key)) {
             return { status: 'checking' };
         }
         return this.store.authState(server.id, server.url);
@@ -123,13 +124,14 @@ export class McpOAuthManager {
         if (server.transport !== 'http' || !server.url || hasStaticAuthorizationHeader(server.headers)) {
             return { status: 'none' };
         }
-        const existingProbe = this.inflightProbe.get(server.id);
+        const key = this.probeKey(server.id, server.url);
+        const existingProbe = this.inflightProbe.get(key);
         if (existingProbe) return existingProbe;
 
         const running = this.runProbe(server, projectId).finally(() => {
-            this.inflightProbe.delete(server.id);
+            this.inflightProbe.delete(key);
         });
-        this.inflightProbe.set(server.id, running);
+        this.inflightProbe.set(key, running);
         return running;
     }
 
@@ -168,7 +170,10 @@ export class McpOAuthManager {
         const stored = this.store.get(server.id, serverUrl);
 
         let clientInformation =
-            stored?.client && stored.client.issuer === issuer && stored.client.redirectUris?.includes(redirectUri)
+            stored?.authorizationServerUrl === authorizationServerUrl &&
+            stored.client &&
+            stored.client.issuer === issuer &&
+            stored.client.redirectUris?.includes(redirectUri)
                 ? stored.client
                 : undefined;
 
@@ -208,6 +213,9 @@ export class McpOAuthManager {
             state,
             ...(resource && { resource }),
         });
+        if (authorizationUrl.protocol !== 'https:' && authorizationUrl.protocol !== 'http:') {
+            throw invalid('Authorization server returned an unsupported authorization URL');
+        }
 
         this.pruneExpiredPending();
         if (this.pending.size >= MAX_PENDING_FLOWS) {
@@ -252,18 +260,21 @@ export class McpOAuthManager {
                 detail,
                 checkedAt: Date.now(),
             };
-            this.store.updateEntry(flow.serverId, flow.serverUrl, existing => ({
-                ...existing,
-                url: flow.serverUrl,
-                status: nextStatus.status,
-                detail,
-                checkedAt: nextStatus.checkedAt,
-                authorizationServerUrl: flow.authorizationServerUrl,
-                ...(flow.resourceMetadataUrl && { resourceMetadataUrl: flow.resourceMetadataUrl }),
-                ...(flow.resource && { resource: flow.resource }),
-                ...(flow.scope && { scope: flow.scope }),
-                client: flow.clientInformation,
-            }));
+            this.store.updateEntry(flow.serverId, flow.serverUrl, existing => {
+                const { tokens: _tokens, ...rest } = existing ?? {};
+                return {
+                    ...rest,
+                    url: flow.serverUrl,
+                    status: nextStatus.status,
+                    detail,
+                    checkedAt: nextStatus.checkedAt,
+                    authorizationServerUrl: flow.authorizationServerUrl,
+                    ...(flow.resourceMetadataUrl && { resourceMetadataUrl: flow.resourceMetadataUrl }),
+                    ...(flow.resource && { resource: flow.resource }),
+                    ...(flow.scope && { scope: flow.scope }),
+                    client: flow.clientInformation,
+                };
+            });
             this.onAuthChanged?.(flow.serverId, flow.projectId);
             throw invalid(detail);
         }
@@ -384,10 +395,20 @@ export class McpOAuthManager {
         const serverUrl = normalizeMcpUrl(server.url!);
         const now = Date.now();
         const existing = this.store.get(server.id, serverUrl);
-        const token = existing?.tokens?.accessToken ? await this.getAccessToken(server.id, serverUrl) : undefined;
+        let token = existing?.tokens?.accessToken ? await this.getAccessToken(server.id, serverUrl) : undefined;
 
         try {
-            const response = await this.sendInitialize(serverUrl, server.headers, token);
+            let response = await this.sendInitialize(serverUrl, server.headers, token);
+            if (response.status === 401 && token) {
+                const refreshed = await this.refreshAccessToken(server.id, serverUrl, token);
+                if (refreshed) {
+                    await response.body?.cancel().catch(() => undefined);
+                    token = refreshed;
+                    response = await this.sendInitialize(serverUrl, server.headers, refreshed);
+                }
+            }
+            await response.body?.cancel().catch(() => undefined);
+
             if (response.status === 401 || (response.status === 403 && this.hasInsufficientScope(response))) {
                 const { resourceMetadataUrl, scope } = extractWWWAuthenticateParams(response);
                 const info = await discoverOAuthServerInfo(serverUrl, {
@@ -457,7 +478,8 @@ export class McpOAuthManager {
                     return state;
                 }
 
-                this.store.delete(server.id);
+                // Persist `'none'` so `catalog()`'s `autoProbe` does not re-probe open servers in a loop.
+                this.store.setEntry(server.id, serverUrl, { status: 'none', checkedAt: now });
                 this.onAuthChanged?.(server.id, projectId);
                 return { status: 'none', checkedAt: now };
             }
@@ -561,6 +583,7 @@ export class McpOAuthManager {
     ): Promise<{ resourceMetadataUrl?: URL; scope?: string }> {
         try {
             const res = await this.sendInitialize(serverUrl, headers);
+            await res.body?.cancel().catch(() => undefined);
             if (res.status === 401 || res.status === 403) {
                 return extractWWWAuthenticateParams(res);
             }
@@ -568,6 +591,10 @@ export class McpOAuthManager {
             // Best-effort challenge probe; fall back to well-known discovery on serverUrl.
         }
         return {};
+    }
+
+    private probeKey(serverId: string, serverUrl: string): string {
+        return `${serverId}:${normalizeMcpUrl(serverUrl)}`;
     }
 
     private async sendInitialize(

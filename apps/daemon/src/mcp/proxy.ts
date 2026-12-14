@@ -134,7 +134,9 @@ export class McpProxy {
             );
         }
 
-        const upstreamUrl = url.search ? `${route.targetUrl}${url.search}` : route.targetUrl;
+        const target = new URL(route.targetUrl);
+        url.searchParams.forEach((value, key) => target.searchParams.append(key, value));
+        const upstreamUrl = target.href;
         const canBufferRetry = request.method === 'POST' || request.method === 'DELETE' || request.method === 'PUT';
         const bodyBytes = canBufferRetry && request.body ? await request.arrayBuffer() : undefined;
 
@@ -142,6 +144,7 @@ export class McpProxy {
         if (upstream.status === 401) {
             const refreshed = await this.oauth.refreshAccessToken(route.serverId, route.targetUrl, token);
             if (refreshed) {
+                await upstream.body?.cancel().catch(() => undefined);
                 upstream = await this.forward(upstreamUrl, request, route.headers, refreshed, bodyBytes);
             }
         }

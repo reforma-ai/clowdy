@@ -56,6 +56,7 @@ export class McpService {
     private readonly proxy: McpProxy;
     private readonly autoProbe: boolean;
     private readonly watchers = new FolderWatchers(150);
+    private stopped = false;
     private globalSignature?: string;
     private projectSignatures = new Map<string, string>();
 
@@ -86,6 +87,7 @@ export class McpService {
     }
 
     stop(): void {
+        this.stopped = true;
         this.watchers.stop();
         this.proxy.stop();
         this.projectSignatures.clear();
@@ -159,6 +161,9 @@ export class McpService {
             : undefined;
         const entry = this.settings.upsert(projectId, input);
 
+        if (previous && previous.id !== entry.id) {
+            this.oauth.deleteServerAuth(previous.id);
+        }
         const prevUrl = previous?.url ? normalizeMcpUrl(previous.url) : undefined;
         const nextUrl = entry.url ? normalizeMcpUrl(entry.url) : undefined;
         const urlChanged = previous ? prevUrl !== nextUrl : false;
@@ -233,6 +238,9 @@ export class McpService {
         for (const server of this.settings.list(project.id).servers) {
             this.oauth.deleteServerAuth(server.id);
         }
+        for (const server of readFolderMcpServers(project).entries) {
+            this.oauth.deleteServerAuth(server.id);
+        }
         this.forgetFolderWatchers(project);
         this.settings.removeProject(project.id);
     }
@@ -297,6 +305,7 @@ export class McpService {
     }
 
     private announce(projectId: string | undefined): void {
+        if (this.stopped) return;
         this.store.tx(() => {
             if (projectId) {
                 this.store.emit(projectId, { type: 'mcp.changed' });

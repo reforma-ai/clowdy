@@ -74,8 +74,10 @@ function createMockOAuthWorld() {
     let activeToken = 'access-1';
     let refreshCount = 0;
     let registerCount = 0;
+    let openProbeCount = 0;
     let failRefresh = false;
     const seenCustomHeaders: string[] = [];
+    const seenQueryStrings: string[] = [];
 
     const mockFetch = (async (input: string | URL | Request, init?: RequestInit): Promise<Response> => {
         const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
@@ -153,6 +155,7 @@ function createMockOAuthWorld() {
         }
 
         if (parsed.origin === 'https://mcp.example.com' && parsed.pathname === '/mcp/oauth') {
+            if (parsed.search) seenQueryStrings.push(parsed.search);
             const headers = new Headers(init?.headers);
             const auth = headers.get('authorization');
             const custom = headers.get('x-custom-trace');
@@ -174,6 +177,7 @@ function createMockOAuthWorld() {
         }
 
         if (parsed.origin === 'https://open.example.com' && parsed.pathname === '/mcp') {
+            openProbeCount += 1;
             return Response.json({ jsonrpc: '2.0', id: 1, result: { open: true } });
         }
 
@@ -195,7 +199,7 @@ function createMockOAuthWorld() {
         setFailRefresh: (value: boolean) => {
             failRefresh = value;
         },
-        stats: () => ({ registerCount, refreshCount, seenCustomHeaders }),
+        stats: () => ({ registerCount, refreshCount, openProbeCount, seenCustomHeaders, seenQueryStrings }),
     };
 }
 
@@ -380,6 +384,97 @@ describe('MCP OAuth, probing, proxy, and legacy SSE removal', () => {
                 url: 'https://open.example.com/mcp',
             });
             expect((await service.catalog()).servers.find(s => s.id === oauthServer.id)?.auth).toBeUndefined();
+        } finally {
+            service.stop();
+            store.db.close();
+        }
+    });
+
+    test('auto-probes open servers once without looping, merges proxy query params, refreshes on probe 401, and cleans up renamed auth entries', async () => {
+        const configDir = tempDir();
+        const config = testConfig(configDir);
+        mkdirSync(config.dataDir, { recursive: true });
+        const store = new Store(openDatabase(join(config.dataDir, 'clowdy.db')));
+        const spaceDir = tempDir();
+        const prj = project('prj_auto', spaceDir);
+        upsertProject(store.db, prj);
+
+        const world = createMockOAuthWorld();
+        const registry = new AgentRegistry({
+            discovery: new Discovery({ env: {}, loginPath: async () => undefined }),
+            dataDir: config.dataDir,
+            configDir,
+        });
+        const service = new McpService(store, config, registry, { HOME: tempDir() }, 'darwin', {
+            fetchFn: world.mockFetch,
+            autoProbe: true,
+        });
+
+        try {
+            const openServer = service.upsert(undefined, {
+                name: 'OpenAuto',
+                transport: 'http',
+                url: 'https://open.example.com/mcp',
+            });
+
+            // Wait for the background autoProbe launched by upsert to settle.
+            const deadline = Date.now() + 2000;
+            while (Date.now() < deadline) {
+                const status = (await service.catalog()).servers.find(s => s.id === openServer.id)?.auth?.status;
+                if (status === 'none') break;
+                await new Promise(resolve => setTimeout(resolve, 10));
+            }
+            expect((await service.catalog()).servers.find(s => s.id === openServer.id)?.auth?.status).toBe('none');
+            const probesAfterFirstSettle = world.stats().openProbeCount;
+            expect(probesAfterFirstSettle).toBe(1);
+
+            // Subsequent catalog() calls must not re-probe a settled open server.
+            await service.catalog();
+            await service.catalog();
+            await new Promise(resolve => setTimeout(resolve, 25));
+            expect(world.stats().openProbeCount).toBe(1);
+
+            // OAuth server with query params in its URL merges client query params via proxy and refreshes on probe 401.
+            const queryOAuth = service.upsert(undefined, {
+                name: 'QueryOAuth',
+                transport: 'http',
+                url: 'https://mcp.example.com/mcp/oauth?tenant=acme',
+            });
+            const started = await service.startOAuth({
+                id: queryOAuth.id,
+                redirectUri: 'http://127.0.0.1:41235/callback',
+            });
+            await service.finishOAuth({ state: started.state, code: 'auth-code-123' });
+
+            const proxied = service.serversForProject(prj).find(s => s.id === queryOAuth.id)!;
+            const queryCall = await fetch(`${proxied.url!}?sessionId=42`, {
+                method: 'POST',
+                headers: { 'content-type': 'application/json' },
+                body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }),
+            });
+            expect(queryCall.status).toBe(200);
+            expect(world.stats().seenQueryStrings.at(-1)).toBe('?tenant=acme&sessionId=42');
+
+            // Probe refreshes an invalidated token before giving up.
+            world.expireCurrentTokenOnServer();
+            expect(await service.probe({ id: queryOAuth.id })).toEqual({
+                auth: { status: 'authorized', checkedAt: expect.any(Number) },
+            });
+            expect(world.stats().refreshCount).toBe(1);
+
+            // Renaming a server removes the old server ID from mcp-auth.json.
+            const renamed = service.upsert(undefined, {
+                id: queryOAuth.id,
+                name: 'QueryOAuthRenamed',
+                transport: 'http',
+                url: 'https://mcp.example.com/mcp/oauth?tenant=acme',
+            });
+            expect(renamed.id).not.toBe(queryOAuth.id);
+            const authJson = JSON.parse(readFileSync(join(configDir, 'mcp-auth.json'), 'utf8')) as {
+                servers: Record<string, unknown>;
+            };
+            expect(authJson.servers[queryOAuth.id]).toBeUndefined();
+            expect(authJson.servers[openServer.id]).toBeDefined();
         } finally {
             service.stop();
             store.db.close();
