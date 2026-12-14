@@ -815,7 +815,7 @@ describe('HttpTransport event feed', () => {
         expect(sockets[1]!.readyState).toBe(3);
     });
 
-    it('loads local Git while metadata and GitHub reads wait, without occupying the chat socket', async () => {
+    it('loads commands, files, chat and local Git while pull request reads wait', async () => {
         const { open, sockets } = scriptedSockets();
         const transport = new HttpTransport({ url: 'http://daemon', token: 'secret', openSocket: open });
         const place = { folderId: 'f', workspaceId: 'w' };
@@ -824,9 +824,11 @@ describe('HttpTransport event feed', () => {
             () => undefined,
             () => undefined
         );
-        const metadata = transport.getProjectsInfo();
+        const servers = transport.listServers('p', place);
+        const files = transport.fileSystem('p', place.folderId, place.workspaceId).list('.clowdy', 1);
         const snapshot = transport.getRootSnapshot();
         const access = transport.getGitHubRepositoryAccess('p', place);
+        const pullRequests = transport.getGitBranchPullRequests('p', place.folderId, 'feature');
         const status = transport.getGitStatus('p', place);
         const changes = transport.getGitChanges('p', place, 'all');
 
@@ -836,7 +838,8 @@ describe('HttpTransport event feed', () => {
             const [background, foreground, git] = sockets as [ScriptedSocket, ScriptedSocket, ScriptedSocket];
             expect(background.sent.map(frame => [frame.type, frame.lane, frame.path])).toEqual([
                 ['subscribe', undefined, undefined],
-                ['request', 'background', '/v1/projects/info'],
+                ['request', 'background', '/v1/servers?folderId=f&workspaceId=w&projectId=p'],
+                ['request', 'background', '/v1/projects/p/fs/list?folderId=f&workspaceId=w&path=.clowdy&depth=1'],
             ]);
             expect(foreground.sent.map(frame => [frame.type, frame.lane, frame.path])).toEqual([
                 ['request', 'interactive', '/v1/snapshot'],
@@ -845,8 +848,9 @@ describe('HttpTransport event feed', () => {
                 ['interactive', '/v1/projects/p/git/status?folderId=f&workspaceId=w', 30000],
                 ['interactive', '/v1/projects/p/git/changes?folderId=f&workspaceId=w&scope=all', 30000],
                 ['background', '/v1/projects/p/git/github-access?folderId=f&workspaceId=w', 30000],
+                ['background', '/v1/projects/p/git/pull-requests?folderId=f&branch=feature', 30000],
             ]);
-            // The metadata and provider requests still have no answer; the current place and chat can load.
+            // The provider requests are still pending while the other reads finish.
             foreground.reply({
                 type: 'response',
                 id: foreground.sent[0]!.id,
@@ -855,16 +859,33 @@ describe('HttpTransport event feed', () => {
             });
             git.reply({ type: 'response', id: git.sent[0]!.id, status: 200, body: { isRepository: false } });
             git.reply({ type: 'response', id: git.sent[1]!.id, status: 200, body: { isRepository: false } });
-            expect(await Promise.all([snapshot, status, changes])).toEqual([
+            background.reply({
+                type: 'response',
+                id: background.sent[1]!.id,
+                status: 200,
+                body: { servers: [], problems: [] },
+            });
+            background.reply({ type: 'response', id: background.sent[2]!.id, status: 200, body: [] });
+            expect(await Promise.all([snapshot, status, changes, servers, files])).toEqual([
                 { cursor: 3, projects: [] },
                 { isRepository: false },
                 { isRepository: false },
+                { servers: [], problems: [] },
+                [],
             ]);
-            background.reply({ type: 'response', id: background.sent[1]!.id, status: 200, body: [] });
             git.reply({ type: 'response', id: git.sent[2]!.id, status: 200, body: { state: 'not_github' } });
-            expect(await Promise.all([metadata, access])).toEqual([[], { state: 'not_github' }]);
+            git.reply({
+                type: 'response',
+                id: git.sent[3]!.id,
+                status: 200,
+                body: { branch: 'feature', access: { state: 'not_github' }, pullRequests: [] },
+            });
+            expect(await Promise.all([access, pullRequests])).toEqual([
+                { state: 'not_github' },
+                { branch: 'feature', access: { state: 'not_github' }, pullRequests: [] },
+            ]);
         } finally {
-            void Promise.allSettled([metadata, snapshot, access, status, changes]);
+            void Promise.allSettled([servers, files, snapshot, access, pullRequests, status, changes]);
             transport.close();
         }
     });
