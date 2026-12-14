@@ -155,6 +155,7 @@ import type {
     ProjectInfo,
     ProjectSnapshot,
     ProjectWorkspaceInfo,
+    QuestionNoteInput,
     QueuedMessage,
     QueuedMessageMode,
     ReplyReference,
