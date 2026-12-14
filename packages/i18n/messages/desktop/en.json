@@ -3780,5 +3780,6 @@
     "desktop_settings_provider_sign_in_ended": "The sign-in ended",
     "desktop_connections_server_url": "Server address",
     "desktop_connections_credential_or_ssh": "Member credential or SSH",
-    "desktop_connections_sign_in_to_v0": "Sign in to {v0}"
+    "desktop_connections_sign_in_to_v0": "Sign in to {v0}",
+    "desktop_settings_target_device": "Device"
 }

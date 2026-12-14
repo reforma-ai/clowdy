@@ -3903,5 +3903,6 @@
     "desktop_settings_provider_sign_in_ended": "Вход завершён",
     "desktop_connections_server_url": "Адрес сервера",
     "desktop_connections_credential_or_ssh": "Токен участника или SSH",
-    "desktop_connections_sign_in_to_v0": "Войдите в {v0}"
+    "desktop_connections_sign_in_to_v0": "Войдите в {v0}",
+    "desktop_settings_target_device": "Устройство"
 }

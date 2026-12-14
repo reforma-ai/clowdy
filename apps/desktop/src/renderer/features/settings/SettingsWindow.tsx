@@ -32,6 +32,7 @@ import { McpSection } from './mcp';
 import { NotificationsPage } from './NotificationsPage';
 import { AddProjectButton, ProjectsPage } from './projects';
 import { ProvidersPage } from './providers';
+import { MACHINE_SCOPED_SETTINGS_PAGES, MachineHeaderSelect, SettingsDaemonScope } from './SettingsDaemonScope';
 import { ShortcutsPage } from './ShortcutsPage';
 import { SourceControlPage } from './SourceControlPage';
 import { SystemAccessPage } from './SystemAccessPage';
@@ -234,6 +235,7 @@ function NotificationsSettings() {
 /** The main action of a page, drawn at the end of the title's line. */
 function headerAction(page: SettingsPage, showAddSpace: boolean): ReactNode {
     if (page === 'projects' && showAddSpace) return <AddProjectButton />;
+    if (MACHINE_SCOPED_SETTINGS_PAGES.has(page)) return <MachineHeaderSelect />;
 
     return undefined;
 }
@@ -275,7 +277,11 @@ export const SettingsWindow = observer(function SettingsWindow() {
                 }
                 footer={page.id === 'worktrees' && <div ref={setFooterTarget} />}
             >
-                {page.render({ headerTarget, footerTarget })}
+                {MACHINE_SCOPED_SETTINGS_PAGES.has(page.id) ? (
+                    <SettingsDaemonScope>{page.render({ headerTarget, footerTarget })}</SettingsDaemonScope>
+                ) : (
+                    page.render({ headerTarget, footerTarget })
+                )}
             </SettingsLayout.Content>
         </SettingsLayout>
     );

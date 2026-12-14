@@ -847,6 +847,23 @@ export class RootStore {
         };
     }
 
+    /** Runs `input` against `transport`, wrapping transport errors into standard `CommandResult` failures. */
+    commandFor(transport: Transport, input: CommandInput): Promise<CommandResult> {
+        return this.#commandOn(transport, input, this.daemons.daemonIdOf(transport) ?? this.daemons.primaryId);
+    }
+
+    /** Refreshes agents on `transport` (primary or enrolled peer daemon). */
+    refreshAgentsFor(transport?: Transport): Promise<void> {
+        const peer = this.#peerForTransport(transport);
+        return peer ? this.refreshPeerAgents(peer) : this.refreshAgents();
+    }
+
+    /** Projects living on the daemon behind `transport` (or primary daemon when local/unset). */
+    projectsFor(transport?: Transport): Project[] {
+        const peer = this.#peerForTransport(transport);
+        return peer ? peer.projects : this.projects;
+    }
+
     /** Returns the `GitHubStore` for the daemon owning `transport` (or primary daemon). */
     githubFor(transport?: Transport): GitHubStore {
         const peer = this.#peerForTransport(transport);
@@ -1065,8 +1082,8 @@ export class RootStore {
             : undefined;
     }
 
-    /** Online local and connected remote/SSH machines available when creating a new Space. */
-    availableCreateMachines(): Array<{
+    /** Online local and connected remote/SSH machines available when creating a Space or configuring a device. */
+    availableCreateMachines(options?: { ownerOnly?: boolean }): Array<{
         daemonId: string;
         name: string;
         isLocal: boolean;
@@ -1102,7 +1119,7 @@ export class RootStore {
             for (const machine of machines) {
                 if (machine.id === ownId || !machine.online) continue;
                 const access = machine.workspace?.access;
-                if (access !== 'owner' && access !== 'granted') continue;
+                if (options?.ownerOnly ? access !== 'owner' : access !== 'owner' && access !== 'granted') continue;
                 if (seenMachineIds.has(machine.id)) continue;
                 seenMachineIds.add(machine.id);
                 choices.push({
@@ -2367,6 +2384,10 @@ export class RootStore {
                 this.#runDaemons.set(data.run.id, peer.daemonId);
             } else if (data.type === 'agents.changed') {
                 this.#schedulePeerAgents(peer);
+            } else if (data.type === 'skills.changed') {
+                this.skillsRevision++;
+            } else if (data.type === 'mcp.changed') {
+                this.mcpRevision++;
             } else if (data.type === 'github.changed') {
                 peer.github.changed();
             } else if (data.type === 'gitlab.changed') {

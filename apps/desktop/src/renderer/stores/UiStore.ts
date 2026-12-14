@@ -1,5 +1,6 @@
 import { makeAutoObservable, type ObservableMap, observable, observableRef, reaction } from 'mobx';
 
+import { LOCAL_DAEMON_ID } from '../../shared/daemons';
 import { isDraftSending } from '../features/chats/draftSending';
 import { panelMemory, type SidePanelMemoryMode } from '../features/sidePanel/panelMemoryPreference';
 import { NewChatDrafts } from './NewChatDrafts';
@@ -1360,6 +1361,8 @@ export class ProjectUi {
 export class UiStore {
     settingsOpen = false;
     settingsPage: SettingsPage = 'appearance';
+    /** Daemon targeted by machine-scoped Settings pages (`local` or `enrolled:<connectionId>:<machineId>`). */
+    settingsDaemonId: string = LOCAL_DAEMON_ID;
     /** The project whose own page is open inside Settings > Projects; `null` shows the list of projects. */
     settingsProjectId: ProjectId | null = null;
     settingsWorktreeTarget?: { projectId: ProjectId; folderId?: FolderId };
@@ -1460,6 +1463,11 @@ export class UiStore {
 
     setSettingsWorktreeTarget(projectId: ProjectId, folderId?: FolderId): void {
         this.settingsWorktreeTarget = { projectId, folderId };
+    }
+
+    /** Selects the daemon managed in Settings > Providers, Source Control, Skills, and MCPs. */
+    setSettingsDaemonId(daemonId: string): void {
+        this.settingsDaemonId = daemonId;
     }
 
     /** Shows the page of a project over Settings > Projects, or the list again with `null`: the Settings window's stack of nested pages, which the window asks to change. */
