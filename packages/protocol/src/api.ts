@@ -262,6 +262,8 @@ export const ROUTES = {
     projectGitPullRequests: (projectId: string) => `/v1/projects/${encodeURIComponent(projectId)}/git/pull-requests`,
     projectGitPullRequestArchive: (projectId: string) =>
         `/v1/projects/${encodeURIComponent(projectId)}/git/pull-requests/archive`,
+    projectChatPullRequests: (projectId: string, chatId: string) =>
+        `/v1/projects/${encodeURIComponent(projectId)}/chats/${encodeURIComponent(chatId)}/pull-requests`,
     projectGitCommit: (projectId: string) => `/v1/projects/${encodeURIComponent(projectId)}/git/commit`,
     projectGitInit: (projectId: string) => `/v1/projects/${encodeURIComponent(projectId)}/git/init`,
     projectGitPublish: (projectId: string) => `/v1/projects/${encodeURIComponent(projectId)}/git/publish`,

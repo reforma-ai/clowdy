@@ -2419,4 +2419,27 @@ describe('the fixture sub-agents', () => {
 
         expect(await transport.getGitHubAccount()).toMatchObject({ state: 'ready', login: 'dev' });
     });
+
+    it('links and unlinks pull requests for a chat and emits chat.pullRequests.changed', async () => {
+        const { transport, events } = await connected();
+
+        expect(await transport.getChatPullRequests(FIXTURE_PROJECT_ID, 'c-1')).toEqual({ items: [] });
+
+        const { link } = await transport.linkChatPullRequest(
+            FIXTURE_PROJECT_ID,
+            'c-1',
+            'https://github.com/acme/car-rental/pull/55/',
+            'feat/linked'
+        );
+
+        expect(link.url).toBe('https://github.com/acme/car-rental/pull/55');
+        expect(link.number).toBe(55);
+        expect(events.some(e => e.data.type === 'chat.pullRequests.changed' && e.data.chatId === 'c-1')).toBe(true);
+
+        const listed = await transport.getChatPullRequests(FIXTURE_PROJECT_ID, 'c-1');
+        expect(listed.items).toHaveLength(1);
+
+        expect(await transport.unlinkChatPullRequest(FIXTURE_PROJECT_ID, 'c-1', link.url)).toEqual({ removed: true });
+        expect(await transport.getChatPullRequests(FIXTURE_PROJECT_ID, 'c-1')).toEqual({ items: [] });
+    });
 });

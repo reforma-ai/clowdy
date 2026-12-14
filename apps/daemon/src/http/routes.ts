@@ -42,7 +42,14 @@ import { getRun } from '../db/runs';
 import { getToolImage } from '../db/toolImages';
 import { clearViewed, listViewed, setViewed } from '../db/viewed';
 import { readWorkflowConcurrency } from '../db/workflowSettings';
+import { chatsOfWorkspace } from '../db/workspaces';
 import { readDocsTree } from '../docs/tree';
+import {
+    linkChatPullRequest,
+    listHydratedChatPullRequests,
+    tryLinkChatPullRequest,
+    unlinkChatPullRequest,
+} from '../domain/chatPullRequests';
 import { requireChat } from '../domain/chats';
 import { streamHistoryChanges, streamItemPage, streamItems } from '../domain/items';
 import { resolvePlace, resolveWorkspacePlace } from '../domain/places';
@@ -299,6 +306,13 @@ const gitBranchDeleteBody = z.discriminatedUnion('action', [
         switchTo: z.string().optional(),
     }),
 ]);
+
+const chatPullRequestLinkBody = z
+    .object({
+        url: z.string().min(1).max(2048),
+        branch: z.string().min(1).max(300).optional(),
+    })
+    .strict();
 
 function integerParam(raw: string | null, name: string, fallback: number): number {
     if (raw === null) {
@@ -970,6 +984,52 @@ export function createRoutes(context: RouteContext): Route[] {
         },
         {
             method: 'GET',
+            pattern: /^\/v1\/projects\/([^/]+)\/chats\/([^/]+)\/pull-requests$/,
+            handle: async (request, _url, [id, chatId]) => {
+                const actor = actorOf(request);
+                assertProjectAccess(actor, id);
+                const chat = requireChat(store, chatId, actor);
+                if (chat.projectId !== id) throw notFound('Chat', chatId);
+                context.keepOpen(request);
+                return json({
+                    items: await listHydratedChatPullRequests(store, services.pullRequests, chatId),
+                });
+            },
+        },
+        {
+            method: 'POST',
+            pattern: /^\/v1\/projects\/([^/]+)\/chats\/([^/]+)\/pull-requests$/,
+            handle: async (request, _url, [id, chatId]) => {
+                const actor = actorOf(request);
+                assertProjectAccess(actor, id);
+                const chat = requireChat(store, chatId, actor);
+                if (chat.projectId !== id) throw notFound('Chat', chatId);
+                const body = await readJson(request, chatPullRequestLinkBody);
+                return json({
+                    link: linkChatPullRequest(store, {
+                        chatId,
+                        url: body.url,
+                        ...(body.branch && { branch: body.branch }),
+                    }),
+                });
+            },
+        },
+        {
+            method: 'DELETE',
+            pattern: /^\/v1\/projects\/([^/]+)\/chats\/([^/]+)\/pull-requests$/,
+            handle: async (request, url, [id, chatId]) => {
+                const actor = actorOf(request);
+                assertProjectAccess(actor, id);
+                const chat = requireChat(store, chatId, actor);
+                if (chat.projectId !== id) throw notFound('Chat', chatId);
+                const queryUrl = url.searchParams.get('url');
+                const targetUrl =
+                    queryUrl ?? (await readJson(request, z.object({ url: z.string().min(1) }).strict())).url;
+                return json({ removed: unlinkChatPullRequest(store, chatId, targetUrl) });
+            },
+        },
+        {
+            method: 'GET',
             pattern: /^\/v1\/projects\/([^/]+)\/git\/pull-requests$/,
             handle: async (request, url, [id]) => {
                 const place = resolvePlace(
@@ -1536,8 +1596,11 @@ export function createRoutes(context: RouteContext): Route[] {
                 return gitOperation(async () => {
                     await services.pullRequests.forget(place).catch(() => undefined);
                     try {
-                        return json(
-                            await services.createPullRequests.create(place, body, request.signal, async () => {
+                        const created = await services.createPullRequests.create(
+                            place,
+                            body,
+                            request.signal,
+                            async () => {
                                 const latest = resolvePlace(
                                     store,
                                     requireProject(store, id),
@@ -1546,8 +1609,20 @@ export function createRoutes(context: RouteContext): Route[] {
                                     actor
                                 );
                                 return { place: latest, options: await gitBaseOf(latest) };
-                            })
+                            }
                         );
+                        if (place.workspace?.id) {
+                            const ownerChatId = chatsOfWorkspace(store.db, place.workspace.id)[0];
+                            if (ownerChatId) {
+                                tryLinkChatPullRequest(store, {
+                                    chatId: ownerChatId,
+                                    url: created.url,
+                                    branch: body.branch,
+                                    folderId: place.folder.id,
+                                });
+                            }
+                        }
+                        return json(created);
                     } catch (error) {
                         if (request.signal.aborted) return new Response(null, { status: 499 });
                         throw error;

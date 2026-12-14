@@ -181,7 +181,11 @@ export const DELEGATION_TOOL_CATEGORIES = [
             'workflow_stop',
         ],
     },
-    { id: 'chats', label: 'Other chats', tools: ['chat_read', 'chat_find', 'chat_field', 'chat_search', 'chat_tell'] },
+    {
+        id: 'chats',
+        label: 'Other chats',
+        tools: ['chat_read', 'chat_find', 'chat_field', 'chat_search', 'chat_tell', 'chat_pr_link', 'chat_pr_unlink'],
+    },
     {
         id: 'coordination',
         label: 'Board and locks',

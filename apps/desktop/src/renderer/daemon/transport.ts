@@ -11,6 +11,8 @@ import type {
     BrowserSettings,
     BrowserSiteAccess,
     ChatId,
+    ChatPullRequestItem,
+    ChatPullRequestLink,
     ChatWorkspaceRemoval,
     ClowdyEvent,
     Command,
@@ -500,6 +502,14 @@ export interface Transport {
         projectId: ProjectId,
         request: GitPullRequestArchiveRequest
     ) => Promise<GitBranchPullRequests>;
+    getChatPullRequests: (projectId: ProjectId, chatId: ChatId) => Promise<{ items: ChatPullRequestItem[] }>;
+    linkChatPullRequest: (
+        projectId: ProjectId,
+        chatId: ChatId,
+        url: string,
+        branch?: string
+    ) => Promise<{ link: ChatPullRequestLink }>;
+    unlinkChatPullRequest: (projectId: ProjectId, chatId: ChatId, url: string) => Promise<{ removed: boolean }>;
     /**
      * Whether the chat's worktree may be removed together with the chat, which is what `chat.delete`'s `removeWorkspace` asks for: Clowdy made it, no other chat uses it, nothing in it
      * is uncommitted and its work is merged into its base. Read when the delete dialog opens, never pushed: a tree changes in a terminal or by an agent, and the daemon checks again

@@ -15,6 +15,7 @@ import { BrowserBroker } from './browser/broker';
 import { installShimOrWarn } from './cli/shim';
 import { openDatabase } from './db/connection';
 import { getPersonalProject, listProjects } from './db/projects';
+import { discoverChatPullRequest } from './domain/chatPullRequests';
 import { ensurePersonalProject } from './domain/projects';
 import { createEngines } from './engine';
 import { AgentRegistry } from './engine/acp/registry';
@@ -307,6 +308,18 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
         };
         const pullRequests =
             options.pullRequests ?? new PullRequests({ github: githubApp, native: nativePullRequests, useApp });
+        const previousOrchestratorStatus = runs.onOrchestratorStatus;
+        runs.onOrchestratorStatus = run => {
+            previousOrchestratorStatus(run);
+            if (run.status === 'succeeded' && run.chatId) {
+                const chatId = run.chatId;
+                store.afterCommit(() => {
+                    if (!stopping) {
+                        void discoverChatPullRequest(store, pullRequests, chatId).catch(() => undefined);
+                    }
+                });
+            }
+        };
         const gitRemote = new GitRemote({ store, environment: gitEnvironment, network: gitNetwork });
         const gitPublish = new NativeGitPublish({
             store,

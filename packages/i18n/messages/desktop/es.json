@@ -3819,5 +3819,9 @@
     "desktop_autopilot_triage_comments_bots": "Solo bots",
     "desktop_autopilot_triage_comments_all": "Todos los comentarios",
     "desktop_autopilot_auto_reply": "Respuesta automática",
-    "desktop_autopilot_merge_when_ready": "Fusionar cuando esté listo"
+    "desktop_autopilot_merge_when_ready": "Fusionar cuando esté listo",
+    "desktop_git_link_pr": "Vincular PR",
+    "desktop_git_unlink_pr": "Desvincular {short}",
+    "desktop_git_link_pr_placeholder": "Pega la URL del PR",
+    "desktop_git_link_pr_invalid": "Introduce una URL HTTPS válida de PR de GitHub o MR de GitLab"
 }

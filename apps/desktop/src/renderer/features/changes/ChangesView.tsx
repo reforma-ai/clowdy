@@ -188,6 +188,7 @@ const NativeChangesView = observer(function NativeChangesView({ projectId, place
                                 model={model}
                                 place={place}
                                 projectId={projectId}
+                                chatId={chat?.id}
                                 toggle={<ClosePanelButton />}
                             />
                         </Sidebar>

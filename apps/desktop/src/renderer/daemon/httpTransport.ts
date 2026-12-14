@@ -38,6 +38,8 @@ import type {
     BrowserSettings,
     BrowserSiteAccess,
     ChatId,
+    ChatPullRequestItem,
+    ChatPullRequestLink,
     ChatWorkspaceRemoval,
     ClowdyEvent,
     CommandResult,
@@ -1039,6 +1041,29 @@ export class HttpTransport implements Transport {
         request: GitPullRequestArchiveRequest
     ): Promise<GitBranchPullRequests> {
         return this.#write(ROUTES.projectGitPullRequestArchive(projectId), request);
+    }
+
+    getChatPullRequests(projectId: ProjectId, chatId: ChatId): Promise<{ items: ChatPullRequestItem[] }> {
+        return this.#read(ROUTES.projectChatPullRequests(projectId, chatId));
+    }
+
+    linkChatPullRequest(
+        projectId: ProjectId,
+        chatId: ChatId,
+        url: string,
+        branch?: string
+    ): Promise<{ link: ChatPullRequestLink }> {
+        return this.#write(ROUTES.projectChatPullRequests(projectId, chatId), {
+            url,
+            ...(branch && { branch }),
+        });
+    }
+
+    async unlinkChatPullRequest(projectId: ProjectId, chatId: ChatId, url: string): Promise<{ removed: boolean }> {
+        const route = `${ROUTES.projectChatPullRequests(projectId, chatId)}?url=${encodeURIComponent(url)}`;
+        const response = await this.#fetch(this.#base + route, { method: 'DELETE', headers: this.#headers });
+        if (!response.ok) throw await refusal(this.#body(response), route);
+        return (await this.#body(response).json()) as { removed: boolean };
     }
 
     getChatWorkspaceRemoval(chatId: ChatId): Promise<ChatWorkspaceRemoval> {

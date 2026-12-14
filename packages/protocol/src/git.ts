@@ -552,6 +552,83 @@ export interface GitPullRequestArchiveRequest {
     repo: GitHubRepo;
 }
 
+export interface ParsedPullRequestUrl {
+    /** Normalized HTTPS URL without query/hash/trailing slash. */
+    url: string;
+    provider: 'github' | 'gitlab';
+    repo: string;
+    number: number;
+}
+
+/** Parses a GitHub PR or GitLab MR HTTPS URL into its normalized URL, repo slug, and number. */
+export function parsePullRequestUrl(raw: string): ParsedPullRequestUrl | undefined {
+    let parsed: URL;
+    try {
+        parsed = new URL(raw.trim());
+    } catch {
+        return undefined;
+    }
+
+    if (parsed.protocol !== 'https:' || !parsed.hostname || parsed.username || parsed.password) {
+        return undefined;
+    }
+
+    const cleanPath = parsed.pathname.replace(/\/+$/, '');
+    const githubMatch = /^\/([^/]+\/[^/]+)\/pull\/(\d+)$/.exec(cleanPath);
+    if (githubMatch) {
+        const number = Number(githubMatch[2]);
+        if (!Number.isSafeInteger(number) || number <= 0) return undefined;
+        return {
+            url: `${parsed.origin}${cleanPath}`,
+            provider: 'github',
+            repo: githubMatch[1]!,
+            number,
+        };
+    }
+
+    const gitlabMatch = /^\/(.+?)\/-\/merge_requests\/(\d+)$/.exec(cleanPath);
+    if (gitlabMatch) {
+        const number = Number(gitlabMatch[2]);
+        if (!Number.isSafeInteger(number) || number <= 0) return undefined;
+        return {
+            url: `${parsed.origin}${cleanPath}`,
+            provider: 'gitlab',
+            repo: gitlabMatch[1]!,
+            number,
+        };
+    }
+
+    return undefined;
+}
+
+export interface ChatPullRequestLink {
+    id: string;
+    projectId: string;
+    chatId: string;
+    repo?: string;
+    number: number;
+    url: string;
+    branch?: string;
+    folderId?: string;
+    sourceChatId?: string;
+    sourceTitle?: string;
+    provider?: 'github' | 'gitlab';
+    createdAt: number;
+    triageCycles?: number;
+    triageFingerprint?: string;
+    triagePausedReason?: string;
+}
+
+export interface ChatPullRequestItem {
+    link: ChatPullRequestLink;
+    pr?: GitPullRequestSummary & {
+        checks?: GitChecks;
+        reviewDecision?: GitReviewDecision;
+        mergeability?: GitMergeability;
+    };
+    stale?: true;
+}
+
 /**
  * How a branch is moved. `fetch`, `pull` and `push` go to and from `origin` (publishing is a `push` of a branch that is not on origin under its own name). `update` merges the place's base into
  * the branch. `abort` undoes a merge that is in progress.

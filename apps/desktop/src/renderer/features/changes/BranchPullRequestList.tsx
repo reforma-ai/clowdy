@@ -10,9 +10,12 @@ import { PullRequestChip } from './PullRequestChip';
 
 import type { GitChecks, GitPullRequest, GitPullRequestSummary } from '@clowdy/protocol';
 
-interface PullRequestRow extends GitPullRequestSummary {
+export interface PullRequestRow extends GitPullRequestSummary {
     checks?: GitChecks;
     stale: boolean;
+    provider?: 'github' | 'gitlab';
+    sourceLabel?: string;
+    onUnlink?: () => void;
 }
 
 /** The current PR supplies its existing CI summary; history owns the other rows. */
@@ -57,7 +60,15 @@ export function BranchPullRequestList({
 
     const words = forgeWords(provider);
     const row = (pr: PullRequestRow) => (
-        <PullRequestChip key={pr.url} pr={pr} stale={pr.stale} provider={provider} onOpen={onOpen} />
+        <PullRequestChip
+            key={pr.url}
+            pr={pr}
+            stale={pr.stale}
+            provider={pr.provider === 'gitlab' ? 'gitlab' : pr.provider === 'github' ? undefined : provider}
+            sourceLabel={pr.sourceLabel}
+            onOpen={onOpen}
+            onUnlink={pr.onUnlink}
+        />
     );
 
     return (

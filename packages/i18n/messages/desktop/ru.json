@@ -3934,5 +3934,9 @@
     "desktop_autopilot_triage_comments_bots": "Только боты",
     "desktop_autopilot_triage_comments_all": "Все комменты",
     "desktop_autopilot_auto_reply": "Автоответ",
-    "desktop_autopilot_merge_when_ready": "Мержить когда готово"
+    "desktop_autopilot_merge_when_ready": "Мержить когда готово",
+    "desktop_git_link_pr": "Привязать PR",
+    "desktop_git_unlink_pr": "Отвязать {short}",
+    "desktop_git_link_pr_placeholder": "Вставьте ссылку на PR",
+    "desktop_git_link_pr_invalid": "Введите корректную HTTPS-ссылку на PR GitHub или MR GitLab"
 }

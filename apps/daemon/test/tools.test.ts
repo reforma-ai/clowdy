@@ -191,6 +191,8 @@ describe('the tool vocabulary', () => {
             'chat_field',
             'chat_search',
             'chat_tell',
+            'chat_pr_link',
+            'chat_pr_unlink',
         ]);
 
         const asking = await setup(undefined, {}, 'default');
@@ -220,6 +222,8 @@ describe('the tool vocabulary', () => {
             'chat_field',
             'chat_search',
             'chat_tell',
+            'chat_pr_link',
+            'chat_pr_unlink',
             'ask_user',
         ]);
 
@@ -277,6 +281,8 @@ describe('the tool vocabulary', () => {
             'chat_field',
             'chat_search',
             'chat_tell',
+            'chat_pr_link',
+            'chat_pr_unlink',
         ];
 
         expect(shell()).toEqual(['git_pr_attribution', ...sharedShellTools, ...taskTools, ...chatTools]);

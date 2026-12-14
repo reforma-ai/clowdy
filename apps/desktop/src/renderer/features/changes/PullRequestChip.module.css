@@ -39,21 +39,47 @@
 
 .metadata {
     gap: var(--spacing-6);
+    min-width: 0;
+}
+
+.source {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
 }
 
 .status {
     gap: var(--spacing-4);
+    flex-shrink: 0;
     color: var(--color-secondary-muted-text);
     font-size: calc(var(--text-xs) - var(--spacing-1));
     font-weight: 500;
 }
 
+.end,
 .indicators,
 .checkCounts,
 .checkCount {
     display: inline-flex;
     align-items: center;
     flex-shrink: 0;
+}
+
+.end {
+    gap: var(--spacing-4);
+}
+
+.controls {
+    display: inline-flex;
+    align-items: center;
+}
+
+@media (hover: hover) {
+    .row:not(:hover, :has(:focus-visible)) .controls {
+        opacity: 0;
+        pointer-events: none;
+    }
 }
 
 .indicators {

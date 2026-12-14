@@ -3,6 +3,7 @@ import { isAbsolute } from 'node:path';
 import { deleteTaskLocation, insertTaskLocation, locationsOfTask, updateTaskLocation } from '../db/taskLocations';
 import { invalid, notFound } from '../errors';
 import { newId } from '../ids';
+import { tryLinkChatPullRequest } from './chatPullRequests';
 import { requireChat } from './chats';
 import { requireTask } from './tasks';
 
@@ -53,6 +54,9 @@ export function addLocation(store: Store, taskId: string, fields: Fields) {
             ...(fields.prUrl !== undefined && { prUrl: fields.prUrl }),
         };
         insertTaskLocation(store.db, location);
+        if (location.prUrl) {
+            tryLinkChatPullRequest(store, { chatId: location.chatId, url: location.prUrl });
+        }
         return { location, task: publish(store, taskId) };
     });
 }
@@ -70,6 +74,9 @@ export function changeLocation(store: Store, taskId: string, locationId: string,
             prUrl: changes.prUrl === null ? undefined : (changes.prUrl ?? existing.prUrl),
         };
         updateTaskLocation(store.db, location);
+        if (location.prUrl) {
+            tryLinkChatPullRequest(store, { chatId: location.chatId, url: location.prUrl });
+        }
         return { location, task: publish(store, taskId) };
     });
 }
