@@ -73,7 +73,7 @@ const inSettings = () => {
 };
 const reset = () => {
     chatListPreferences.setShowFinishedThreads(true);
-    chatListPreferences.setExpandRunningAgents(true);
+    chatListPreferences.setShowWorkingSummary(true);
     chatListPreferences.setShowUnusedWorktrees(false);
 };
 
@@ -97,7 +97,7 @@ describe('the options of the Agents list', () => {
     it('are named once, in the wording of the Display menu, with no period after a description', () => {
         expect(CHAT_LIST_OPTIONS.map(option => [option.title, option.description])).toEqual([
             ['Show completed threads', 'Keeps finished delegated work in the chat list'],
-            ['Expand working threads', 'Shows ongoing delegated work under collapsed chats'],
+            ['Show working summary', 'Shows working agent counts under collapsed chats'],
             ['Show unused worktrees', 'Shows worktrees without chats in the list'],
         ]);
         expect(CHAT_LIST_OPTIONS.some(option => option.description.endsWith('.'))).toBe(false);

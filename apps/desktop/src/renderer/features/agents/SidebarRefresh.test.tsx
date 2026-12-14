@@ -56,7 +56,7 @@ let commits: string[];
 beforeEach(async () => {
     chatListPreferences.setShowUnusedWorktrees(true);
     chatListPreferences.setShowFinishedThreads(true);
-    chatListPreferences.setExpandRunningAgents(false);
+    chatListPreferences.setShowWorkingSummary(false);
     container = document.createElement('div');
     document.body.append(container);
     reactRoot = createRoot(container);
@@ -83,7 +83,7 @@ afterEach(() => {
     container.remove();
     store.dispose();
     chatListPreferences.setShowUnusedWorktrees(false);
-    chatListPreferences.setExpandRunningAgents(true);
+    chatListPreferences.setShowWorkingSummary(true);
 });
 
 describe('coming back to the window', () => {

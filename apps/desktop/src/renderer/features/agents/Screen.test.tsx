@@ -95,7 +95,7 @@ vi.mock('./RunDetail', () => ({
  * The Agents screen on the fixture project. Chats newest first: c-4 (empty), c-5, c-3, c-6 (Ship the checkout, at rest, with threads),
  * c-1 (Simplify booking, orchestrator r-orch-1), c-2. The threads of c-6, oldest first: c-6a (Fix the price rounding, working, with the finished thread c-6a1),
  * c-6b (finished), c-6c (failed), c-6e (waiting for background work). Native sub-agents live in r-orch-1's session (r-na-01 to r-na-05): cards in its
- * stream, and rows below c-1 once it is opened (with Expand running agents off, as here, they stay out while it is folded; `AgentListWorking.test.tsx` has them). The test build has no MobX observer plugin, so the screen is drawn again by hand after a change, as the observer does in the app.
+ * stream, and rows below c-1 once it is opened (with Show working summary off, as here, they stay out while it is folded; `AgentListWorking.test.tsx` has it on). The test build has no MobX observer plugin, so the screen is drawn again by hand after a change, as the observer does in the app.
  */
 
 const memoryStorage = (): KeyValueStorage => {
@@ -175,8 +175,8 @@ beforeEach(async () => {
     undoStack.clear();
     chatListPreferences.setShowUnusedWorktrees(false);
     chatListPreferences.setShowFinishedThreads(true);
-    // These tests read the list as it was before working agents opened their chats by themselves; `AgentListWorking.test.tsx` has the setting on.
-    chatListPreferences.setExpandRunningAgents(false);
+    // These tests read the list without working summary rows; `AgentListWorking.test.tsx` has the setting on.
+    chatListPreferences.setShowWorkingSummary(false);
     container = document.createElement('div');
     document.body.append(container);
     reactRoot = createRoot(container);
@@ -195,7 +195,7 @@ afterEach(() => {
     store.dispose();
     chatListPreferences.setShowUnusedWorktrees(false);
     chatListPreferences.setShowFinishedThreads(true);
-    chatListPreferences.setExpandRunningAgents(true);
+    chatListPreferences.setShowWorkingSummary(true);
 });
 
 const drag = async (from: string, to: string, before = false) => {
