@@ -1,12 +1,13 @@
 import { PanelEmptyState, PanelHeader } from '@clowdy/components/Panel';
 import { Scrollable } from '@clowdy/components/Scrollable';
 import * as m from '@clowdy/i18n/messages';
-import { useLayoutEffect, useRef } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 
 import { useChatStream, useProjectState, useProjectUi } from '../../stores';
 import { alwaysShowInfo } from '../sidePanel/alwaysShowInfo';
 import { ClosePanelButton } from '../sidePanel/ClosePanelButton';
 import { infoChat } from '../sidePanel/infoSelection';
+import { isRunActive } from './chatRun';
 import styles from './InfoTab.module.css';
 import { SummaryContext } from './SummaryBlocks';
 import { SummaryContent } from './SummaryContent';
@@ -24,6 +25,19 @@ export function InfoTab() {
     const run = chat?.orchestratorRunId ? project.runs.get(chat.orchestratorRunId) : undefined;
     const stream = useChatStream(chat);
     const panel = useRef<HTMLDivElement>(null);
+    const [lastReading, setLastReading] = useState<{ runId: string; finishedAt?: number }>();
+    const hasContext = !!run?.context && run.context.size > 0;
+
+    if (run && hasContext && (lastReading?.runId !== run.id || lastReading.finishedAt !== run.finishedAt)) {
+        setLastReading({ runId: run.id, finishedAt: run.finishedAt });
+    }
+
+    // Resending an edit invalidates the reading just before the run is queued again.
+    const awaitingContext =
+        !hasContext &&
+        run !== undefined &&
+        lastReading?.runId === run.id &&
+        ((run.finishedAt !== undefined && run.finishedAt === lastReading.finishedAt) || isRunActive(run));
 
     useLayoutEffect(
         () => () => {
@@ -58,12 +72,11 @@ export function InfoTab() {
                 <PanelEmptyState label={m.desktop_conversation_select_a_chat_to_see_its_info()} fill />
             )}
             <ComposerBannerVariantContext value="popover">
-                <div
-                    className={styles.footer}
-                    data-has-context={(!!chat && !!run?.context && run.context.size > 0) || undefined}
-                >
+                <div className={styles.footer} data-has-context={hasContext || awaitingContext || undefined}>
                     <div className={styles.previewDock} data-browser-preview-dock="" />
-                    {chat && run?.context && run.context.size > 0 && <SummaryContext chat={chat} run={run} />}
+                    {chat && (hasContext || awaitingContext) && (
+                        <SummaryContext chat={chat} run={run} awaitingReading={awaitingContext} />
+                    )}
                 </div>
             </ComposerBannerVariantContext>
         </div>

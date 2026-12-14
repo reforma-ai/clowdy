@@ -1,7 +1,7 @@
 import { Button } from '@clowdy/components/Button';
 import { GridList } from '@clowdy/components/List';
 import { openConfirmModal } from '@clowdy/components/modals';
-import { Meter } from '@clowdy/components/ProgressBar';
+import { Meter, ProgressBar } from '@clowdy/components/ProgressBar';
 import { Text } from '@clowdy/components/Text';
 import { Tooltip } from '@clowdy/components/Tooltip';
 import * as m from '@clowdy/i18n/messages';
@@ -26,17 +26,25 @@ import { type SummaryGit, summaryGitState } from './useSummaryGit';
 import type { Chat, Run } from '@clowdy/protocol';
 import type { ReactNode } from 'react';
 
-/** Usage and its compact action, shown when the context window has a usable size. */
-export function SummaryContext({ chat, run }: { chat: Chat; run: Run | undefined }) {
+/** Usage and its compact action, with a loading state while a reading is being replaced. */
+export function SummaryContext({
+    chat,
+    run,
+    awaitingReading = false,
+}: {
+    chat: Chat;
+    run: Run | undefined;
+    awaitingReading?: boolean;
+}) {
     const { agents } = useAgents();
     const fill = run?.context && run.context.size > 0 ? contextFill(run.context) : undefined;
     const cache = cacheReadout(run?.usage);
     const compacts = compactState(chat, run, agents);
     const { compact, isPending } = useCompact(chat.id);
 
-    if (!fill) return null;
+    if (!fill && !awaitingReading) return null;
 
-    const tokens = `${fill.used} / ${fill.size}`;
+    const tokens = fill && `${fill.used} / ${fill.size}`;
 
     return (
         <SummaryGroup
@@ -50,7 +58,7 @@ export function SummaryContext({ chat, run }: { chat: Chat; run: Run | undefined
                     className={styles.compact}
                     aria-label={m.desktop_conversation_compact_context()}
                     tooltip={compacts.hint}
-                    isDisabled={!compacts.available || compacts.queued}
+                    isDisabled={!fill || !compacts.available || compacts.queued}
                     isPending={isPending}
                     onPress={() => void compact()}
                 >
@@ -60,7 +68,7 @@ export function SummaryContext({ chat, run }: { chat: Chat; run: Run | undefined
         >
             <SummaryRow
                 detail={
-                    cache ? (
+                    tokens && cache ? (
                         <Tooltip
                             content={`${m.desktop_conversation_cache_hit_rate()}: ${cache.label}`}
                             nonInteractiveTrigger
@@ -74,13 +82,17 @@ export function SummaryContext({ chat, run }: { chat: Chat; run: Run | undefined
                 }
                 footer={
                     <div className={styles.context}>
-                        <Meter
-                            className={styles.meter}
-                            aria-label={m.desktop_conversation_context_used()}
-                            value={fill.percent}
-                            valueLabel={fill.label}
-                            tone={fill.tone === 'normal' ? 'primary' : fill.tone}
-                        />
+                        {fill ? (
+                            <Meter
+                                className={styles.meter}
+                                aria-label={m.desktop_conversation_context_used()}
+                                value={fill.percent}
+                                valueLabel={fill.label}
+                                tone={fill.tone === 'normal' ? 'primary' : fill.tone}
+                            />
+                        ) : (
+                            <ProgressBar className={styles.meter} aria-label={m.desktop_updating()} isIndeterminate />
+                        )}
                         {(compacts.reason ?? (compacts.queued ? compacts.hint : undefined)) && (
                             <Text variant="xs" className={styles.note}>
                                 {compacts.reason ?? compacts.hint}
@@ -89,7 +101,7 @@ export function SummaryContext({ chat, run }: { chat: Chat; run: Run | undefined
                     </div>
                 }
             >
-                {fill.label}
+                {fill?.label ?? m.desktop_updating()}
             </SummaryRow>
         </SummaryGroup>
     );

@@ -465,6 +465,36 @@ eachProtocol('a turn on an ACP agent', protocol => {
         ]);
     });
 
+    test('uses the saved Claude auto-compact window after the model reports its full capacity', async () => {
+        const folder = mkdtempSync(join(tmpdir(), 'clowdy-claude-context-'));
+        try {
+            writeFileSync(
+                join(folder, 'settings.json'),
+                JSON.stringify({ modelSettings: { 'claude-opus-5-5': { autoCompactWindow: 500_000 } } })
+            );
+            const runtime = use({ agentEnv: { CLAUDE_CONFIG_DIR: folder } });
+            const resolve = runtime.registry.resolve.bind(runtime.registry);
+            runtime.registry.resolve = async id => {
+                const found = await resolve(id);
+                return found.ok ? { ok: true, agent: { ...found.agent, id: 'claude' } } : found;
+            };
+            const { session } = runtime.start(
+                'context 300000 500000 claude-opus-5-5\ncontext 300100 1000000\ncontext 310000 1000000 claude-sonnet-5\nsay ok',
+                { cwd: folder }
+            );
+            const events = await collect(session);
+            await session.close();
+
+            expect(events.filter(event => event.type === 'context')).toEqual([
+                { type: 'context', used: 300_000, size: 500_000 },
+                { type: 'context', used: 300_100, size: 500_000 },
+                { type: 'context', used: 310_000, size: 1_000_000 },
+            ]);
+        } finally {
+            rmSync(folder, { recursive: true, force: true });
+        }
+    });
+
     test('a compact command reports its tool call and the smaller window, and a turn with no words still ends with done', async () => {
         const { session } = use().start('/compact');
         const events = await collect(session);
