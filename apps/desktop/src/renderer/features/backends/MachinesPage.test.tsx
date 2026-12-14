@@ -402,6 +402,31 @@ describe('Machines page', () => {
         expect(text(remoteRow)).toContain('Paired');
     });
 
+    it('requires Cloud sign-in before adding a direct SSH connection and opens the form after sign-in', async () => {
+        const ssh = mockBridge({ environments: [], statuses: {} });
+        const startedRemote = remoteEnvironments.start(ssh);
+        stopRemote = startedRemote.stop;
+        await startedRemote.loaded;
+        await draw([LOCAL, CLOUD_OUT], [MINE]);
+
+        bridge.signIn.mockImplementation(async () => {
+            bridge.send([LOCAL, CLOUD_IN]);
+            return CLOUD_IN;
+        });
+
+        await press(buttonNamed(container, 'SSH'));
+        await settle();
+        expect(text(document.body)).toContain('Sign in to Clowdy Cloud');
+        expect(document.body.querySelector('input[aria-label="Host"]')).toBeNull();
+        expect(buttonNamed(document.body, 'Connect')).toBeUndefined();
+
+        await press(buttonNamed(document.body, 'Sign in with browser'));
+        await settle();
+        expect(document.body.querySelector('input[aria-label="Host"]')).not.toBeNull();
+        expect(document.body.querySelector('input[aria-label="Identity file"]')).not.toBeNull();
+        expect(buttonNamed(document.body, 'Connect')).not.toBeUndefined();
+    });
+
     it('shows Desktop and Linux pairing instructions with ready-to-run Linux commands inside Connect dialog', async () => {
         const ssh = mockBridge({ environments: [], statuses: {} });
         const startedRemote = remoteEnvironments.start(ssh);

@@ -3781,5 +3781,16 @@
     "desktop_connections_server_url": "Server address",
     "desktop_connections_credential_or_ssh": "Member credential or SSH",
     "desktop_connections_sign_in_to_v0": "Sign in to {v0}",
-    "desktop_settings_target_device": "Device"
+    "desktop_settings_target_device": "Device",
+    "desktop_connections_sync_with_v0": "Sync with {v0}",
+    "desktop_connections_synced_with_v0_desc": "Tasks, folders, and connected devices sync with {v0}",
+    "desktop_connections_synced_as_v0_on_v1": "Synced as {v0} on {v1}",
+    "desktop_connections_sync_space_local_desc": "Store tasks in {v0} so connected devices can work in this Space",
+    "desktop_connections_sign_in_to_sync_space": "Sign in to {v0} to sync this Space and use connected devices",
+    "desktop_connections_sync_space_confirm_title": "Sync {space} with {backend}?",
+    "desktop_connections_sync_space_confirm_message": "Tasks, comments, labels, folders, and attachments move to {backend}, so your connected devices can work in this Space",
+    "desktop_connections_sync_space_action": "Sync Space",
+    "desktop_connections_space_synced_to_v0": "Space synced with {v0}",
+    "desktop_conversation_sync_space_to_use_remote_devices": "Sync this Space with {backend} in Space settings so remote devices can track tasks",
+    "desktop_conversation_personal_space_local_only": "Personal Space runs on this computer only"
 }

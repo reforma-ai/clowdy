@@ -720,4 +720,145 @@ describe('Enrolled machines in one Space', () => {
         expect(root.navigationProjects.some(p => p.id === 'prj_remote_personal')).toBe(false);
         root.dispose();
     });
+
+    it('lists remote machines in a local Space and keeps them disabled with a sync explanation', async () => {
+        const localConn: BackendConnection = {
+            id: 'local',
+            kind: 'local',
+            name: 'This computer',
+            url: 'http://127.0.0.1:45555',
+            backendId: 'backend_local',
+            user: { id: 'user_local', name: 'Local' },
+            ca: null,
+            status: 'connected',
+        };
+        const cloudConn: BackendConnection = {
+            id: 'cloud',
+            kind: 'remote',
+            name: 'Clowdy Cloud',
+            url: 'https://cloud.clowdy.app',
+            backendId: 'backend_cloud',
+            user: { id: 'user_max', name: 'Max' },
+            ca: null,
+            status: 'connected',
+        };
+        const cloudBox: BackendMachineView = {
+            id: 'machine_cloud',
+            name: 'Mac Mini',
+            ownerUserId: 'user_max',
+            platform: 'darwin',
+            arch: 'arm64',
+            teamId: null,
+            restricted: false,
+            capabilities: null,
+            online: true,
+            lastSeenAt: Date.now(),
+            workspace: { access: 'owner' },
+        };
+        const sshOnCloud: BackendMachineView = {
+            id: 'machine_ssh_cloud',
+            name: 'Docker 1',
+            ownerUserId: 'user_max',
+            platform: 'linux',
+            arch: 'x64',
+            teamId: null,
+            restricted: false,
+            capabilities: null,
+            online: true,
+            lastSeenAt: Date.now(),
+            workspace: { access: 'owner' },
+        };
+        const sshOnLocal: BackendMachineView = {
+            id: 'machine_ssh_local',
+            name: 'Docker 1',
+            ownerUserId: 'user_local',
+            platform: 'linux',
+            arch: 'x64',
+            teamId: null,
+            restricted: false,
+            capabilities: null,
+            online: true,
+            lastSeenAt: Date.now(),
+            workspace: { access: 'owner' },
+        };
+        const sshOnlyLocal: BackendMachineView = {
+            id: 'machine_ssh_only',
+            name: 'Homelab SSH',
+            ownerUserId: 'user_local',
+            platform: 'linux',
+            arch: 'x64',
+            teamId: null,
+            restricted: false,
+            capabilities: null,
+            online: true,
+            lastSeenAt: Date.now(),
+            workspace: { access: 'owner' },
+        };
+        const bridge: BackendsBridge = {
+            ...fixtureBackends(),
+            list: async () => [localConn, cloudConn],
+            request: (async ({ connectionId, method, path }) => {
+                if (method === 'GET' && path === '/v1/machines') {
+                    return {
+                        ok: true,
+                        status: 200,
+                        body: connectionId === 'cloud' ? [cloudBox, sshOnCloud] : [sshOnLocal, sshOnlyLocal],
+                    };
+                }
+                if (method === 'GET' && path === '/v1/teams') {
+                    return { ok: true, status: 200, body: [] };
+                }
+                return { ok: false, status: 404, error: { code: 'not_found', message: 'Not found' } };
+            }) as BackendsBridge['request'],
+        };
+
+        const backends = new Backends();
+        const root = new RootStore(localTransport, { backends });
+        await backends.start(bridge).loaded;
+        await backends.refreshDirectory(backends.connectionOf('local')!);
+        await backends.refreshDirectory(backends.connectionOf('cloud')!);
+        runInAction(() => {
+            backends.worker = {
+                memberships: [{ backendId: 'backend_local', url: localConn.url, machineId: 'm_me', pinnedCa: false }],
+                links: [{ projectId: FIXTURE_PROJECT_ID, backendId: 'backend_local', spaceId: 's_local' }],
+            };
+        });
+        await root.load();
+
+        const choices = root.spaceMachineChoices(FIXTURE_PROJECT_ID);
+        expect(choices.map(c => c.name)).toEqual(['This computer', 'Mac Mini', 'Docker 1', 'Homelab SSH']);
+
+        const host = document.createElement('div');
+        document.body.append(host);
+        const uiRoot = createRoot(host);
+        const onPick = vi.fn();
+        act(() => {
+            uiRoot.render(
+                <DraftMachineSelect
+                    choices={choices}
+                    selectedDaemonId="local"
+                    disableRemoteReason="Sync this Space with Clowdy Cloud in Space settings so remote devices can track tasks"
+                    onPick={onPick}
+                />
+            );
+        });
+
+        const trigger = host.querySelector('[aria-label="Machine: This computer"]') as HTMLButtonElement;
+        act(() => trigger.click());
+        expect(document.body.textContent).toContain('Mac Mini');
+        expect(document.body.textContent).toContain('Docker 1');
+        expect(document.body.textContent).toContain('Homelab SSH');
+        expect(document.body.textContent).toContain(
+            'Sync this Space with Clowdy Cloud in Space settings so remote devices can track tasks'
+        );
+
+        const macMiniItem = [...document.body.querySelectorAll('[role="menuitemradio"]')].find(el =>
+            el.textContent?.includes('Mac Mini')
+        );
+        expect(macMiniItem?.getAttribute('aria-disabled')).toBe('true');
+
+        act(() => uiRoot.unmount());
+        host.remove();
+        root.dispose();
+    });
 });

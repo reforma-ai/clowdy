@@ -1107,21 +1107,37 @@ export class RootStore {
                 binding: localBinding,
             });
         }
-        if (space) {
-            const conn = this.#backends?.connectionOfBackend(space.backendId);
+        const localBackendId = this.#backends?.connections.find(c => c.kind === 'local')?.backendId;
+        const isRemoteSpace = Boolean(space && (!localBackendId || space.backendId !== localBackendId));
+        const spaceConn = space && isRemoteSpace ? this.#backends?.connectionOfBackend(space.backendId) : undefined;
+        const machineConnections =
+            space && isRemoteSpace
+                ? spaceConn
+                    ? [spaceConn]
+                    : []
+                : this.#backends
+                  ? [
+                        ...this.#backends.connected.filter(c => c.kind !== 'local'),
+                        ...this.#backends.connected.filter(c => c.kind === 'local'),
+                    ]
+                  : [];
+        const seenNames = new Set<string>();
+        for (const conn of machineConnections) {
             const ownMachineId = this.#backends?.worker.memberships.find(
-                m => m.backendId === space.backendId
+                m => m.backendId === conn.backendId
             )?.machineId;
-            const machines = conn ? (this.#backends?.directories.get(conn.id)?.machines ?? []) : [];
+            const machines = this.#backends?.directories.get(conn.id)?.machines ?? [];
             for (const machine of machines) {
                 if (machine.id === ownMachineId) continue;
                 const access = machine.workspace?.access;
                 if (access !== 'owner' && access !== 'granted') continue;
                 const binding = bindings.find(candidate => candidate.machineId === machine.id);
-                if (machine.spaceIds ? !machine.spaceIds.includes(space.spaceId) : !binding) continue;
-                const daemonId = binding?.daemonId ?? `enrolled:${conn!.id}:${machine.id}`;
-                if (seen.has(daemonId)) continue;
+                if (isRemoteSpace && space && (machine.spaceIds ? !machine.spaceIds.includes(space.spaceId) : !binding))
+                    continue;
+                const daemonId = binding?.daemonId ?? `enrolled:${conn.id}:${machine.id}`;
+                if (seen.has(daemonId) || (!isRemoteSpace && !binding && seenNames.has(machine.name))) continue;
                 seen.add(daemonId);
+                seenNames.add(machine.name);
                 const entry = this.daemons.entryOf(daemonId);
                 const effectiveStatus: DaemonEntryStatus =
                     binding?.status ?? entry?.status ?? (machine.online ? 'connected' : 'offline');
@@ -1137,9 +1153,9 @@ export class RootStore {
                     isLocal: false,
                     name: machine.name,
                     machineId: machine.id,
-                    connectionId: conn!.id,
-                    backendId: space.backendId,
-                    spaceId: space.spaceId,
+                    connectionId: conn.id,
+                    ...(conn.backendId && { backendId: conn.backendId }),
+                    ...(space && { spaceId: space.spaceId }),
                     online: effectiveOnline,
                     linked: Boolean(binding),
                     status: effectiveStatus,

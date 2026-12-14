@@ -3789,5 +3789,16 @@
     "desktop_connections_server_url": "Dirección del servidor",
     "desktop_connections_credential_or_ssh": "Credencial de miembro o SSH",
     "desktop_connections_sign_in_to_v0": "Inicia sesión en {v0}",
-    "desktop_settings_target_device": "Dispositivo"
+    "desktop_settings_target_device": "Dispositivo",
+    "desktop_connections_sync_with_v0": "Sincronizar con {v0}",
+    "desktop_connections_synced_with_v0_desc": "Las tareas, carpetas y dispositivos conectados se sincronizan con {v0}",
+    "desktop_connections_synced_as_v0_on_v1": "Sincronizado como {v0} en {v1}",
+    "desktop_connections_sync_space_local_desc": "Guarda las tareas en {v0} para que los dispositivos conectados puedan trabajar en este Space",
+    "desktop_connections_sign_in_to_sync_space": "Inicia sesión en {v0} para sincronizar este Space y usar dispositivos conectados",
+    "desktop_connections_sync_space_confirm_title": "¿Sincronizar {space} con {backend}?",
+    "desktop_connections_sync_space_confirm_message": "Las tareas, comentarios, etiquetas, carpetas y adjuntos se moverán a {backend} para que tus dispositivos conectados puedan trabajar en este Space",
+    "desktop_connections_sync_space_action": "Sincronizar Space",
+    "desktop_connections_space_synced_to_v0": "Space sincronizado con {v0}",
+    "desktop_conversation_sync_space_to_use_remote_devices": "Sincroniza este Space con {backend} en los ajustes para que los dispositivos remotos puedan trabajar con las tareas",
+    "desktop_conversation_personal_space_local_only": "Personal Space solo se ejecuta en este equipo"
 }

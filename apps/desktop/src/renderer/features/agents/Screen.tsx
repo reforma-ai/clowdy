@@ -2,10 +2,12 @@ import * as m from '@clowdy/i18n/messages';
 import { folderNames, isBusyRunStatus } from '@clowdy/protocol';
 import { useCallback, useEffect, useRef, useState } from 'react';
 
+import { CLOUD_BACKEND_NAME } from '../../../shared/backends';
 import { PlaceTransportProvider } from '../../daemon/usePlaceTransport';
 import { SidebarLayout } from '../../shared';
 import { Unreachable } from '../../shell/Unreachable';
 import { ProjectProvider, ProjectUiProvider, useProjectState, useProjectUi, useRootStore } from '../../stores';
+import { connectionName } from '../backends/backendsView';
 import { portableGitUrl, resolveBackendFolderId } from '../backends/spaceSync';
 import { ChatView } from '../chats/ChatView';
 import { refreshFolderGit } from '../openWith/useFolderGit';
@@ -134,8 +136,16 @@ export function Screen() {
             if (!folderGitUrls.get(folder.id)) remoteNoGitIds.add(folder.id);
         }
     }
-    const disableRemoteReason =
-        (spaceProject.project.personal && !hasAnyGit) || (hasLocal && localProjectInfo !== undefined && !hasAnyGit)
+    const space = root.spaceForUiProject(spaceProject.id);
+    const localBackendId = root.backends?.connections.find(c => c.kind === 'local')?.backendId;
+    const isLocalSpace = !space || (Boolean(localBackendId) && space.backendId === localBackendId);
+    const remoteTarget = root.backends?.activeRemote;
+    const remoteBackendName = remoteTarget ? connectionName(remoteTarget) : CLOUD_BACKEND_NAME;
+    const disableRemoteReason = spaceProject.project.personal
+        ? m.desktop_conversation_personal_space_local_only()
+        : isLocalSpace
+          ? m.desktop_conversation_sync_space_to_use_remote_devices({ backend: remoteBackendName })
+          : hasLocal && localProjectInfo !== undefined && !hasAnyGit
             ? m.desktop_conversation_remote_requires_git_folder()
             : undefined;
     const worktreesByDaemon = new Map<string, readonly FolderWorktrees[]>(enrolledData.worktreesByDaemon);
@@ -185,6 +195,7 @@ export function Screen() {
 
     const handlePickMachine = useCallback(
         async (choice: DaemonMachineChoice, overrideFolderId?: FolderId) => {
+            if (!choice.isLocal && disableRemoteReason) return;
             setMachineError(null);
             const spaceFolders = spaceProject.project.folders;
             const spaceNames = folderNames(spaceFolders);

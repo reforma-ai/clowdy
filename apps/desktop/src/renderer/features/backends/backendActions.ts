@@ -487,8 +487,9 @@ export async function migrateSpaceToBackend(
             const teams = (await store.request<BackendTeam[]>(targetConnection.id, 'GET', '/v1/teams')).filter(
                 team => team.role !== 'member'
             );
-            if (teams.length !== 1) throw new Error('Choose an authorized Space in Settings');
-            chosenTeamId = teams[0]!.id;
+            const fallbackTeam = teams.find(team => team.name === 'Personal') ?? teams[0];
+            if (!fallbackTeam) throw new Error('No team is available to host this Space');
+            chosenTeamId = fallbackTeam.id;
         }
 
         assertCurrentConnection(store, targetConnection);
@@ -522,7 +523,7 @@ export async function migrateSpaceToBackend(
 
         const [localInfos, snapshot] = await Promise.all([
             transport.getProjectsInfo?.(projectId).catch(() => []) ?? [],
-            transport.getRootSnapshot().catch(() => ({ projects: [] as Project[] })),
+            transport.getRootSnapshot?.().catch(() => ({ projects: [] as Project[] })) ?? { projects: [] as Project[] },
         ]);
         const localProject = snapshot.projects.find(candidate => candidate.id === projectId);
         const localNameById = new Map<string, string>();

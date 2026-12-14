@@ -406,38 +406,33 @@ const ConnectMachineFlow = observer(function ConnectMachineFlow({
         void submitCode(code);
     };
 
+    const showSshForm = activeTab === 'ssh' && (!hasPairing || cloudConnected);
     const showCodeForm = cloudConnected && (activeTab === 'desktop' || (activeTab === 'linux' && useCodeOnLinux));
-    const actions: ReactNode =
-        activeTab === 'ssh' ? (
-            <>
-                <Button
-                    variant="bordered"
-                    color="secondary"
-                    isDisabled={sshForm.isPending}
-                    onPress={() => modal.cancel()}
-                >
-                    {m.common_cancel()}
-                </Button>
-                <Button type="submit" form={formId} color="contrast" isPending={sshForm.isPending}>
-                    {m.desktop_connections_connect()}
-                </Button>
-            </>
-        ) : showCodeForm ? (
-            <>
-                <Button variant="bordered" color="secondary" isDisabled={connecting} onPress={() => modal.cancel()}>
-                    {m.common_cancel()}
-                </Button>
-                <Button
-                    type="submit"
-                    form={formId}
-                    color="contrast"
-                    isDisabled={code.trim().length < 8}
-                    isPending={connecting}
-                >
-                    {m.desktop_connections_connect()}
-                </Button>
-            </>
-        ) : undefined;
+    const actions: ReactNode = showSshForm ? (
+        <>
+            <Button variant="bordered" color="secondary" isDisabled={sshForm.isPending} onPress={() => modal.cancel()}>
+                {m.common_cancel()}
+            </Button>
+            <Button type="submit" form={formId} color="contrast" isPending={sshForm.isPending}>
+                {m.desktop_connections_connect()}
+            </Button>
+        </>
+    ) : showCodeForm ? (
+        <>
+            <Button variant="bordered" color="secondary" isDisabled={connecting} onPress={() => modal.cancel()}>
+                {m.common_cancel()}
+            </Button>
+            <Button
+                type="submit"
+                form={formId}
+                color="contrast"
+                isDisabled={code.trim().length < 8}
+                isPending={connecting}
+            >
+                {m.desktop_connections_connect()}
+            </Button>
+        </>
+    ) : undefined;
 
     const codeField = (
         <div className={styles.codeSection}>
@@ -524,7 +519,7 @@ const ConnectMachineFlow = observer(function ConnectMachineFlow({
                         <Text variant="sm" color="secondary">
                             {m.desktop_pairing_guide_ssh_description()} <SetupGuide />
                         </Text>
-                        <EnvironmentFormFields form={sshForm} />
+                        {showSshForm ? <EnvironmentFormFields form={sshForm} /> : signInGate}
                     </>
                 ) : activeTab === 'desktop' ? (
                     <>
