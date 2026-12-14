@@ -1571,6 +1571,7 @@ const WorkingSummaryItem = memo(function WorkingSummaryItem({
             id={id}
             text={label}
             aria-label={ariaLabel}
+            plateless
             icon={
                 <span className={styles.workingSummaryLeading} aria-hidden="true">
                     <CornerBottomLeft className={styles.workingConnector} />
@@ -1579,7 +1580,7 @@ const WorkingSummaryItem = memo(function WorkingSummaryItem({
                     ) : shownEngines.length === 1 ? (
                         <ProviderIcon
                             agentId={shownEngines[0]}
-                            size={14}
+                            size={12}
                             data-provider={shownEngines[0]}
                             className={styles.workingProviderIcon}
                         />
@@ -1587,7 +1588,7 @@ const WorkingSummaryItem = memo(function WorkingSummaryItem({
                         <span className={styles.workingStack}>
                             {shownEngines.map(engine => (
                                 <span key={engine} className={styles.workingStackItem} data-provider={engine}>
-                                    <ProviderIcon agentId={engine} size={11} />
+                                    <ProviderIcon agentId={engine} size={10} />
                                 </span>
                             ))}
                         </span>
@@ -1598,7 +1599,7 @@ const WorkingSummaryItem = memo(function WorkingSummaryItem({
             style={{ '--depth': depth } as CSSProperties}
             data-depth={depth}
         >
-            <span className={styles.title}>{label}</span>
+            <span className={cn(styles.title, styles.workingLabel)}>{label}</span>
         </GridListItem>
     );
 });
