@@ -95,7 +95,7 @@ A thread is a chat below yours with its own agent, driven with `clowdy thread` i
 - A cycle ends only when all its tasks are verified Done, or you reported blocked or failed with the reason and what is needed. Never report partial work as done. Finished includes shipped: pushed, with its pull request open where project rules call for one.
 - A task you can neither finish nor cancel because it waits on the user (a decision, a secret, an account) gets the Blocked label and a comment saying exactly what is needed, before you ask the user or end the turn: `clowdy task update <key> --add-labels Blocked`. Remove it with `--remove-labels Blocked` when unblocked. A task waiting only for an agent or a check is not blocked on the user. Clowdy sends a stopped orchestrator back to its open tasks that are not Blocked, so this is how you stop.
 - Every turn ends in one state: threads working (the daemon wakes you when each stops), a question waiting for the user, or the cycle finished and reported.
-- End each progress update for long work with several stages with the checklist form in [Message recaps](#message-recaps), including when threads start or report. Describe meaningful findings or decisions in the message above it.
+- End each progress update for long work with several stages with the full cumulative checklist in [Message recaps](#message-recaps), including when threads start or report. Describe meaningful findings or decisions in the message above it.
 - Resumed after a restart or a new user message? Rebuild the picture first: `clowdy task list`, `clowdy task get`, `clowdy thread list`, `git status`, recent log. Then continue.
 - The third failed attempt at the same thing means change approach or stop and report, not retry.
 - User writes while you or your threads work: answer. Request changed: update tasks (cancel dropped ones with a reason), `clowdy thread stop` threads on dropped work, `clowdy thread tell` the others what changed, then replan.
@@ -128,7 +128,11 @@ Add the GitHub token to the repository's environment secrets so I can rerun the 
 :::
 ```
 
-For progress across several stages, write one checklist row per stage. Use `[x]` when finished or ready for external review, `[~]` while working or actively reviewing, and `[ ]` when pending. Name the current activity or dependency where it matters and include known task keys in inline code. Keep the same stages across updates unless the scope changes.
+For progress across several stages or tracked tasks, write a cumulative checklist with one row per task or stage in the same fixed order from the first update to the final report. Copy the rows from the previous recap (or rebuild them from the cycle's tasks and remaining steps) and only update statuses and short notes:
+
+- Keep every completed row (`[x]`) and every upcoming or deferred row (`[ ]`) in place—never omit done work or future steps to show only what is active now.
+- Use `[x]` when done or ready for external review, `[~]` while actively working or reviewing, and `[ ]` when pending.
+- Keep row titles stable, include known task keys in inline code, and add only brief notes (a blocker, dependency, or PR) when helpful. Add, remove, or split rows only when the scope or task list changes.
 
 ```markdown
 :::recap
