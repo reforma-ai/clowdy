@@ -55,4 +55,28 @@ describe('NewChatDefaults', () => {
             undefined,
         ]);
     });
+
+    it('persists autopilotLevel and migrates legacy autopilot mode', () => {
+        const storage = memoryStorage();
+        const defaults = new NewChatDefaults(storage);
+
+        defaults.setAutopilotLevel('full');
+        expect([new NewChatDefaults(storage).autopilotLevel, new NewChatDefaults(storage).mode]).toEqual([
+            'full',
+            'autopilot',
+        ]);
+
+        defaults.setAutopilotLevel(undefined);
+        expect([new NewChatDefaults(storage).autopilotLevel, new NewChatDefaults(storage).mode]).toEqual([
+            undefined,
+            undefined,
+        ]);
+
+        const legacy = memoryStorage();
+        legacy.setItem('clowdy:new-chat-mode', JSON.stringify('autopilot'));
+        expect([new NewChatDefaults(legacy).autopilotLevel, new NewChatDefaults(legacy).mode]).toEqual([
+            'safe',
+            'autopilot',
+        ]);
+    });
 });

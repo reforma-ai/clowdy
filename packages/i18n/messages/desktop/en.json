@@ -3794,5 +3794,22 @@
     "desktop_connections_sync_space_action": "Sync Space",
     "desktop_connections_space_synced_to_v0": "Space synced with {v0}",
     "desktop_conversation_sync_space_to_use_remote_devices": "Sync this Space with {backend} in Space settings so remote devices can track tasks",
-    "desktop_conversation_personal_space_local_only": "Personal Space runs on this computer only"
+    "desktop_conversation_personal_space_local_only": "Personal Space runs on this computer only",
+    "desktop_autopilot_safe": "Safe",
+    "desktop_autopilot_full": "Full",
+    "desktop_autopilot_configure_aria": "Configure Autopilot",
+    "desktop_autopilot_review_section": "Review",
+    "desktop_autopilot_code_review": "Code review",
+    "desktop_autopilot_visual_review": "Visual review",
+    "desktop_autopilot_configure_role": "Configure",
+    "desktop_autopilot_delivery_section": "Delivery",
+    "desktop_autopilot_keep_here": "Keep here",
+    "desktop_autopilot_push": "Push",
+    "desktop_autopilot_merge_into": "Merge into {branch}",
+    "desktop_autopilot_open_pr": "Open PR",
+    "desktop_autopilot_triage_pr": "Triage PR",
+    "desktop_autopilot_triage_comments_bots": "Bots only",
+    "desktop_autopilot_triage_comments_all": "All comments",
+    "desktop_autopilot_auto_reply": "Auto-reply",
+    "desktop_autopilot_merge_when_ready": "Merge when ready"
 }

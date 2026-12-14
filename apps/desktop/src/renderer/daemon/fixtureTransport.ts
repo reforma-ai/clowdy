@@ -5,6 +5,7 @@ import {
     branchPrefixOf,
     branchPrefixProblem,
     COMMIT_MESSAGE_SETTING_ID,
+    chatModeForAutopilotLevel,
     commitMessageAgent,
     DEFAULT_ARCHIVE_RETENTION,
     DEFAULT_GLOBAL_PERMISSION,
@@ -19,6 +20,7 @@ import {
     MAX_BROWSER_COMMENT_IMAGE_BYTES,
     mainFolder,
     PROTOCOL_VERSION,
+    resolveAutopilotPolicy,
     STOPPED_TOOL,
     turnScopeTrees,
     writesCommitMessages,
@@ -3445,7 +3447,10 @@ export class FixtureTransport implements Transport {
                     projectId: command.projectId,
                     ...(command.sideChat && { sideChat: true }),
                     title: command.title ?? task?.title ?? 'New chat',
-                    mode: command.mode ?? 'autopilot',
+                    mode: command.autopilotPolicy
+                        ? chatModeForAutopilotLevel(command.autopilotPolicy.level)
+                        : (command.mode ?? 'autopilot'),
+                    ...(command.autopilotPolicy && { autopilotPolicy: command.autopilotPolicy }),
                     ...(command.engine && { engine: command.engine }),
                     ...(command.model && { model: command.model }),
                     ...(command.effort && { effort: command.effort }),
@@ -3516,12 +3521,37 @@ export class FixtureTransport implements Transport {
                 if (!chat) return fail('not_found', 'No such chat');
 
                 if (command.type === 'chat.rename') chat.title = command.title;
-                else chat.mode = command.mode;
+                else {
+                    chat.mode = command.mode;
+                    if (chat.autopilotPolicy) {
+                        chat.autopilotPolicy = resolveAutopilotPolicy(chat.autopilotPolicy, command.mode);
+                    }
+                }
 
                 chat.updatedAt = Date.now();
                 this.#emit(chat.projectId, { type: 'chat.upserted', chat });
 
                 return ok();
+            }
+            case 'chat.setAutopilot': {
+                const chat = data.chats.find(candidate => candidate.id === command.chatId);
+
+                if (!chat) return fail('not_found', 'No such chat');
+
+                const lastActiveLevel =
+                    command.policy.level === 'off'
+                        ? (command.policy.lastActiveLevel ??
+                          (chat.autopilotPolicy?.level === 'full'
+                              ? 'full'
+                              : (chat.autopilotPolicy?.lastActiveLevel ?? 'safe')))
+                        : command.policy.level;
+                const normalized = { ...command.policy, lastActiveLevel };
+                chat.autopilotPolicy = normalized;
+                chat.mode = chatModeForAutopilotLevel(normalized.level);
+                chat.updatedAt = Date.now();
+                this.#emit(chat.projectId, { type: 'chat.upserted', chat });
+
+                return ok({ chat: structuredClone(chat) });
             }
             case 'chat.setModel': {
                 const chat = data.chats.find(candidate => candidate.id === command.chatId);

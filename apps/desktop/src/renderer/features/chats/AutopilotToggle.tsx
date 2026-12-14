@@ -1,55 +1,106 @@
 import { Button } from '@clowdy/components/Button';
+import { Popover, PopoverTrigger } from '@clowdy/components/Popover';
 import * as m from '@clowdy/i18n/messages';
-import { Autopilot } from '@clowdy/icons/14';
+import { Autopilot, ChevronDown } from '@clowdy/icons/14';
+import { type AutopilotPolicy, toggleAutopilotPolicy } from '@clowdy/protocol';
 
+import { type AutopilotGitContext, AutopilotPopover } from './AutopilotPopover';
 import styles from './AutopilotToggle.module.css';
 
-import type { ChatMode } from '@clowdy/protocol';
+import type { ProjectId } from '@clowdy/protocol';
+import type { Place } from '../sidePanel/currentPlace';
 
 export interface AutopilotToggleProps {
-    mode: ChatMode;
+    policy: AutopilotPolicy;
     /** The orchestrator works: a change applies from its next message, which the tooltip adds to what Autopilot is. */
     appliesLater?: boolean;
     /** The mode cannot change now (the chat is being made): the toggle stays as it is. */
     isDisabled?: boolean;
-    onChange: (mode: ChatMode) => void;
+    gitContext?: AutopilotGitContext;
+    projectId?: ProjectId;
+    place?: Place;
+    isWorktree?: boolean;
+    onConfigureRole?: (roleId: 'review' | 'design') => void;
+    onChange: (policy: AutopilotPolicy) => void;
 }
 
 /**
- * The pill at the end of the row under the message box that says how the orchestrator works, and flips it when pressed: the icon, Autopilot and On or Off.
- * On, it decides on its own and reports what it chose (`autopilot`); off, it settles the significant decisions with the person, then builds as agreed
- * (`default`). On is green; off is gray and mutes the whole pill. Its tooltip says what Autopilot does when it is on, since the pill gives only the name; off adds nothing, so it has no words of its own.
+ * The two-zone split control under the message box: left toggles Off <-> the chat's last configured Autopilot policy,
+ * right shows `Off` / `Safe` / `Full` with a chevron and opens the `Review` & `Delivery` configuration popover.
  */
-export function AutopilotToggle({ mode, appliesLater, isDisabled, onChange }: AutopilotToggleProps) {
-    const on = mode === 'autopilot';
+export function AutopilotToggle({
+    policy,
+    appliesLater,
+    isDisabled,
+    gitContext,
+    projectId,
+    place,
+    isWorktree,
+    onConfigureRole,
+    onChange,
+}: AutopilotToggleProps) {
+    const on = policy.level !== 'off';
     const name = m.desktop_conversation_autopilot();
+    const statusLabel =
+        policy.level === 'full'
+            ? m.desktop_autopilot_full()
+            : policy.level === 'safe'
+              ? m.desktop_autopilot_safe()
+              : m.desktop_conversation_off();
 
     return (
-        <Button
-            size="sm"
-            variant="filling"
-            rounded
-            className={styles.toggle}
-            aria-label={name}
-            aria-pressed={on}
-            tooltip={
-                <>
-                    <div>{m.desktop_autopilot_help()}</div>
-                    <div>
-                        {m.desktop_conversation_it_reports_what_it_chose_and_stops_only_when_it_needs_something_from_you()}
-                    </div>
-                    {appliesLater && <div>{m.desktop_conversation_a_change_applies_from_the_next_message()}</div>}
-                </>
-            }
-            tooltipPlacement="top"
-            isDisabled={isDisabled}
-            onPress={() => onChange(on ? 'default' : 'autopilot')}
-        >
-            <span className={styles.name}>
-                <Autopilot aria-hidden="true" className={styles.icon} />
-                {name}
-            </span>
-            <span className={styles.value}>{on ? m.desktop_conversation_on() : m.desktop_conversation_off()}</span>
-        </Button>
+        <div className={styles.group} data-level={policy.level}>
+            <Button
+                size="sm"
+                variant="filling"
+                rounded
+                className={styles.toggle}
+                aria-label={name}
+                aria-pressed={on}
+                tooltip={
+                    <>
+                        <div>{m.desktop_autopilot_help()}</div>
+                        <div>
+                            {m.desktop_conversation_it_reports_what_it_chose_and_stops_only_when_it_needs_something_from_you()}
+                        </div>
+                        {appliesLater && <div>{m.desktop_conversation_a_change_applies_from_the_next_message()}</div>}
+                    </>
+                }
+                tooltipPlacement="top"
+                isDisabled={isDisabled}
+                onPress={() => onChange(toggleAutopilotPolicy(policy))}
+            >
+                <span className={styles.name}>
+                    <Autopilot aria-hidden="true" className={styles.icon} />
+                    {name}
+                </span>
+            </Button>
+
+            <PopoverTrigger>
+                <Button
+                    size="sm"
+                    variant="filling"
+                    rounded
+                    className={styles.statusButton}
+                    contentClassName={styles.statusContent}
+                    aria-label={m.desktop_autopilot_configure_aria()}
+                    isDisabled={isDisabled}
+                >
+                    <span className={styles.value}>{statusLabel}</span>
+                    <ChevronDown size={12} aria-hidden="true" className={styles.chevron} />
+                </Button>
+                <Popover placement="top end" spacing="sm">
+                    <AutopilotPopover
+                        policy={policy}
+                        onChange={onChange}
+                        gitContext={gitContext}
+                        projectId={projectId}
+                        place={place}
+                        isWorktree={isWorktree}
+                        onConfigureRole={onConfigureRole}
+                    />
+                </Popover>
+            </PopoverTrigger>
+        </div>
     );
 }

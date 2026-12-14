@@ -1209,7 +1209,13 @@ describe('Composer', () => {
 
             await act(async () => button('Autopilot')!.click());
 
-            expect(sent).toEqual([{ type: 'chat.setMode', chatId: chat.id, mode: 'default' }]);
+            expect(sent).toEqual([
+                {
+                    type: 'chat.setAutopilot',
+                    chatId: chat.id,
+                    policy: expect.objectContaining({ level: 'off', lastActiveLevel: 'safe' }),
+                },
+            ]);
         });
 
         it('says when a change of Autopilot applies, only while the orchestrator works', async () => {
@@ -1219,6 +1225,14 @@ describe('Composer', () => {
                 await mount(accepted, runWith('running'));
                 await act(async () => button('Autopilot')!.click());
                 expect(info).toHaveBeenCalledWith({ message: 'Autopilot turns off from the next message' });
+
+                info.mockClear();
+                await act(async () => button('Configure Autopilot')!.click());
+                const fullButton = [
+                    ...document.body.querySelectorAll<HTMLButtonElement>('[role="dialog"] button'),
+                ].find(btn => btn.textContent === 'Full')!;
+                await act(async () => fullButton.click());
+                expect(info).toHaveBeenCalledWith({ message: 'A change applies from the next message' });
 
                 info.mockClear();
                 await mount(accepted, runWith('succeeded'));

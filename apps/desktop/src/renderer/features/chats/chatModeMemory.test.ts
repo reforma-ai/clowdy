@@ -1,6 +1,14 @@
+import { defaultAutopilotPolicy } from '@clowdy/protocol';
 import { describe, expect, it } from 'vitest';
 
-import { readRememberedMode, startingMode, writeRememberedMode } from './chatModeMemory';
+import {
+    readRememberedAutopilotPolicy,
+    readRememberedMode,
+    startingAutopilotPolicy,
+    startingMode,
+    writeRememberedAutopilotPolicy,
+    writeRememberedMode,
+} from './chatModeMemory';
 
 import type { KeyValueStorage } from '../../stores/storage';
 
@@ -53,5 +61,25 @@ describe('chatModeMemory', () => {
         expect(startingMode('default', 'autopilot')).toBe('default');
         expect(startingMode(undefined, 'default')).toBe('default');
         expect(startingMode(undefined, undefined)).toBe('autopilot');
+    });
+
+    it('persists and restores remembered AutopilotPolicy and derives starting policy precedence', () => {
+        const storage = memory();
+        const custom = {
+            ...defaultAutopilotPolicy('full'),
+            review: { code: true, visual: false },
+        };
+
+        expect(readRememberedAutopilotPolicy(storage)).toBeUndefined();
+        writeRememberedAutopilotPolicy(custom, storage);
+        expect(readRememberedAutopilotPolicy(storage)).toEqual(custom);
+        expect(readRememberedMode(storage)).toBe('autopilot');
+
+        expect(startingAutopilotPolicy(undefined, 'off', custom)).toEqual(defaultAutopilotPolicy('off'));
+        expect(startingAutopilotPolicy('default', undefined, custom)).toEqual(defaultAutopilotPolicy('off'));
+        expect(startingAutopilotPolicy(undefined, undefined, custom)).toEqual(custom);
+        expect(startingAutopilotPolicy(undefined, undefined, undefined, 'default')).toEqual(
+            defaultAutopilotPolicy('off')
+        );
     });
 });

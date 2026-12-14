@@ -7,18 +7,19 @@ import { LAST_USED } from '@clowdy/protocol';
 import { useAgents } from '../../stores';
 import { isUsableProvider, providerAgents } from './providers/providerView';
 
-import type { ChatMode } from '@clowdy/protocol';
+import type { AutopilotLevel, ChatMode } from '@clowdy/protocol';
 import type { ReactNode } from 'react';
 
-const MODES: ReadonlyArray<{ id: ChatMode; label: string }> = [
-    { id: 'autopilot', label: 'On' },
-    { id: 'default', label: 'Off' },
+const LEVELS: ReadonlyArray<{ id: AutopilotLevel; label: () => string }> = [
+    { id: 'safe', label: () => m.desktop_autopilot_safe() },
+    { id: 'full', label: () => m.desktop_autopilot_full() },
+    { id: 'off', label: () => m.desktop_conversation_off() },
 ];
 
 export interface NewChatChoicesProps {
     /** What is chosen: an agent's id, `LAST_USED`. */
     engine: string;
-    /** A mode, `LAST_USED`. */
+    /** An Autopilot level (`off`, `safe`, `full`), legacy `ChatMode`, or `LAST_USED`. */
     mode: string;
     onEngineChange: (next: string) => void;
     onModeChange: (next: string) => void;
@@ -27,7 +28,7 @@ export interface NewChatChoicesProps {
 
 /**
  * The New chats section, in Settings > Chat: the agent a new chat starts
- * with and whether Autopilot is on. "Last used" starts it where the last chat left off on this computer; a chat can still choose for itself.
+ * with and its Autopilot preset. "Last used" starts it where the last chat left off on this computer; a chat can still choose for itself.
  */
 export function NewChatChoices({ engine, mode, onEngineChange, onModeChange, children }: NewChatChoicesProps) {
     const { agents } = useAgents();
@@ -38,11 +39,12 @@ export function NewChatChoices({ engine, mode, onEngineChange, onModeChange, chi
     ];
     const selected = agentChoices.some(choice => choice.id === engine);
     const unavailableName = providers.find(agent => agent.id === engine)?.name ?? engine;
+    const selectedMode = mode === 'autopilot' ? 'safe' : mode === 'default' ? 'off' : mode;
     const modeChoices = [
         { id: LAST_USED, label: m.desktop_last_used() },
-        ...MODES.map(choice => ({
-            ...choice,
-            label: choice.id === 'autopilot' ? m.desktop_conversation_on() : m.desktop_conversation_off(),
+        ...LEVELS.map(choice => ({
+            id: choice.id,
+            label: choice.label(),
         })),
     ];
 
@@ -75,9 +77,9 @@ export function NewChatChoices({ engine, mode, onEngineChange, onModeChange, chi
                         aria-label={m.desktop_conversation_autopilot()}
                         size="sm"
                         items={modeChoices}
-                        selectedKey={mode}
+                        selectedKey={selectedMode}
                         onSelectionChange={(key: unknown) => {
-                            if (typeof key === 'string' && key !== mode) onModeChange(key);
+                            if (typeof key === 'string' && key !== selectedMode) onModeChange(key);
                         }}
                     >
                         {choice => <ListBoxItem id={choice.id} text={choice.label} />}
@@ -89,7 +91,15 @@ export function NewChatChoices({ engine, mode, onEngineChange, onModeChange, chi
     );
 }
 
-/** The mode a choice names, or nothing for "Last used". */
+/** The Autopilot level a choice names, or nothing for "Last used". */
+export function autopilotLevelOf(key: string): AutopilotLevel | undefined {
+    if (key === 'autopilot') return 'safe';
+    if (key === 'default') return 'off';
+    return LEVELS.find(choice => choice.id === key)?.id;
+}
+
+/** The legacy mode a choice names, or nothing for "Last used". */
 export function modeOf(key: string): ChatMode | undefined {
-    return MODES.find(choice => choice.id === key)?.id;
+    const level = autopilotLevelOf(key);
+    return level === undefined ? undefined : level === 'off' ? 'default' : 'autopilot';
 }

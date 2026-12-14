@@ -1,8 +1,15 @@
+import {
+    type AutopilotLevel,
+    type AutopilotPolicy,
+    autopilotPolicySchema,
+    type ChatMode,
+    defaultAutopilotPolicy,
+} from '@clowdy/protocol';
+
 import { browserStorage, type KeyValueStorage, readStored, writeStored } from '../../stores/storage';
 
-import type { ChatMode } from '@clowdy/protocol';
-
 const STORAGE_KEY = 'clowdy:chat-mode';
+const POLICY_STORAGE_KEY = 'clowdy:autopilot-policy';
 
 const MODES: readonly ChatMode[] = ['autopilot', 'default'];
 
@@ -20,4 +27,37 @@ export function writeRememberedMode(mode: ChatMode, storage: KeyValueStorage | u
 /** The mode a new chat starts in: the preferred initial mode, else the one last picked, else Autopilot on (`autopilot`). */
 export function startingMode(preferredMode: ChatMode | undefined, remembered: ChatMode | undefined): ChatMode {
     return preferredMode ?? remembered ?? 'autopilot';
+}
+
+export function readRememberedAutopilotPolicy(
+    storage: KeyValueStorage | undefined = browserStorage()
+): AutopilotPolicy | undefined {
+    const raw = readStored(storage, POLICY_STORAGE_KEY);
+    if (typeof raw !== 'string' || !raw) return undefined;
+    try {
+        const parsed = autopilotPolicySchema.safeParse(JSON.parse(raw));
+        return parsed.success ? parsed.data : undefined;
+    } catch {
+        return undefined;
+    }
+}
+
+export function writeRememberedAutopilotPolicy(
+    policy: AutopilotPolicy,
+    storage: KeyValueStorage | undefined = browserStorage()
+): void {
+    writeStored(storage, POLICY_STORAGE_KEY, JSON.stringify(policy));
+    writeRememberedMode(policy.level === 'off' ? 'default' : 'autopilot', storage);
+}
+
+export function startingAutopilotPolicy(
+    preferredMode: ChatMode | undefined,
+    preferredLevel: AutopilotLevel | undefined,
+    rememberedPolicy: AutopilotPolicy | undefined,
+    rememberedMode?: ChatMode
+): AutopilotPolicy {
+    if (preferredLevel !== undefined) return defaultAutopilotPolicy(preferredLevel);
+    if (preferredMode !== undefined) return defaultAutopilotPolicy(preferredMode === 'default' ? 'off' : 'safe');
+    if (rememberedPolicy !== undefined) return rememberedPolicy;
+    return defaultAutopilotPolicy(rememberedMode === 'default' ? 'off' : 'safe');
 }

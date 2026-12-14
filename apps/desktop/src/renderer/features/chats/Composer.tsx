@@ -10,6 +10,7 @@ import {
 import { toast } from '@clowdy/components/Toast';
 import * as m from '@clowdy/i18n/messages';
 import { Clip, CollapseAll, ExpandAll } from '@clowdy/icons/14';
+import { chatModeForAutopilotLevel, resolveAutopilotPolicy } from '@clowdy/protocol';
 import {
     type DragEvent,
     type MouseEvent,
@@ -47,7 +48,12 @@ import { ComposerField } from './ComposerField';
 import { ComposerQueue } from './ComposerQueue';
 import { ComposerSendSlot } from './ComposerSendSlot';
 import { ContextRing } from './ContextRing';
-import { readRememberedMode, startingMode, writeRememberedMode } from './chatModeMemory';
+import {
+    readRememberedAutopilotPolicy,
+    readRememberedMode,
+    startingAutopilotPolicy,
+    writeRememberedAutopilotPolicy,
+} from './chatModeMemory';
 import { isRunActive, isRunBusy } from './chatRun';
 import { perform } from './commands';
 import {
@@ -117,6 +123,8 @@ import { useStopRun } from './useStopRun';
 
 import type {
     Attachment,
+    AutopilotLevel,
+    AutopilotPolicy,
     Chat,
     ChatId,
     ChatMode,
@@ -227,6 +235,8 @@ function withReplyDoc(doc: ComposerDoc, quote?: string): ComposerDoc {
     };
 }
 
+const PERSONAL_GIT_CONTEXT = { isRepository: false, hasRemote: false, isWorktree: false } as const;
+
 export interface EditMode {
     /** The key of the session's words and files (`editDraftKey`): `composerDrafts` and `composerFiles` keep both under it, apart from the chat's own. */
     draftKey: string;
@@ -277,7 +287,7 @@ export interface ComposerProps {
         around?: (create: () => Promise<CommandResult>) => Promise<CommandResult>;
         waiting?: string;
         onStarted: (chatId: ChatId, draftKey?: string) => unknown;
-        defaults?: { engine?: string; mode?: ChatMode };
+        defaults?: { engine?: string; mode?: ChatMode; autopilotLevel?: AutopilotLevel };
         initialModel?: import('./modelSelection').ModelChoice;
         onModelPick?: (choice: import('./modelSelection').ModelChoice) => void;
     };
@@ -409,13 +419,20 @@ export function Composer({
     const unresolved = Boolean(start?.journal?.get()?.operation || start?.journal?.get()?.firstMessage);
     const discarding = Boolean(start?.journal?.get()?.deleting);
     const draftLocked = Boolean(start && (inFlight || checking || unresolved || discarding));
-    // The mode a new chat starts in: what was picked on this page for this project, else the initial mode or the last pick.
-    const [rememberedMode, setRememberedMode] = useState(readRememberedMode);
-    const [pickedMode, setPickedMode] = useState<{ projectId: ProjectId | undefined; mode: ChatMode }>();
-    const draftMode =
-        pickedMode && pickedMode.projectId === start?.projectId
-            ? pickedMode.mode
-            : startingMode(start?.defaults?.mode, rememberedMode);
+    // The mode a new chat starts in: what was picked on this page for this project, else the initial level/mode or the last pick.
+    const [rememberedPolicy, setRememberedPolicy] = useState(readRememberedAutopilotPolicy);
+    const [rememberedMode] = useState(readRememberedMode);
+    const [pickedPolicy, setPickedPolicy] = useState<{ projectId: ProjectId | undefined; policy: AutopilotPolicy }>();
+    const draftPolicy =
+        pickedPolicy && pickedPolicy.projectId === start?.projectId
+            ? pickedPolicy.policy
+            : startingAutopilotPolicy(
+                  start?.defaults?.mode,
+                  start?.defaults?.autopilotLevel,
+                  rememberedPolicy,
+                  rememberedMode
+              );
+    const draftMode = chatModeForAutopilotLevel(draftPolicy.level);
     // The chat a first message made, when sending the message then failed. It belongs to the project, the folder and the place in it (`where`: its worktree is fixed from
     // the start) it was made for: the page of another project, folder or place (the same composer, drawn again) starts its own chat, and a model picked there is not picked for this one.
     const where = JSON.stringify(start?.workspace ?? null);
@@ -470,7 +487,7 @@ export function Composer({
                 }))
         );
     }, [start?.journal?.key]);
-    const { folders } = useProjectState().project;
+    const { folders, personal } = useProjectState().project;
     // Where the message is read: the chat's folder and its worktree, or the folder of the new chat and the worktree it chose when that exists (a new worktree is made by the first
     // message, so there is none to name before). The `@` menu lists that place's files and documents, and a path in the message is the one the agent reads from its working directory there.
     const place = target
@@ -1135,6 +1152,7 @@ export function Composer({
                               ...(start.folderId && { folderId: start.folderId }),
                               ...(start.workspace && { workspace: branchPrefix.withPrefix(start.workspace) }),
                               mode: draftMode,
+                              autopilotPolicy: draftPolicy,
                               ...(choice && {
                                   engine: choice.engine,
                                   ...(choice.model && { model: choice.model }),
@@ -1904,25 +1922,49 @@ export function Composer({
                         // A thread has no mode to pick: it always runs in autopilot and has no tool to ask the person.
                         chat?.parentChatId ? undefined : (
                             <AutopilotToggle
-                                mode={target?.mode ?? draftMode}
+                                policy={
+                                    target ? resolveAutopilotPolicy(target.autopilotPolicy, target.mode) : draftPolicy
+                                }
                                 // While the orchestrator works the mode still changes, from its next message on.
                                 appliesLater={running}
                                 // A chat made by a first message that failed keeps the mode it was made with.
                                 isDisabled={!chat && made !== undefined}
+                                projectId={target?.projectId ?? start?.projectId}
+                                place={place}
+                                isWorktree={
+                                    !target &&
+                                    (start?.workspace?.mode === 'new' || start?.workspace?.mode === 'existing')
+                                }
+                                gitContext={personal ? PERSONAL_GIT_CONTEXT : undefined}
+                                onConfigureRole={() => root.ui.openSettings('delegation')}
                                 onChange={picked => {
+                                    const current = target
+                                        ? resolveAutopilotPolicy(target.autopilotPolicy, target.mode)
+                                        : draftPolicy;
                                     if (chat) {
-                                        void perform(root, { type: 'chat.setMode', chatId: chat.id, mode: picked });
+                                        void perform(root, {
+                                            type: 'chat.setAutopilot',
+                                            chatId: chat.id,
+                                            policy: picked,
+                                        });
 
-                                        // The change is accepted while the orchestrator works, but its open session keeps the old mode: say when it applies.
-                                        if (running)
-                                            toast.info({
-                                                message: `Autopilot turns ${picked === 'autopilot' ? 'on' : 'off'} from the next message`,
-                                            });
-                                    } else setPickedMode({ projectId: start?.projectId, mode: picked });
+                                        // The change is accepted while the orchestrator works, but its open session keeps the old policy: say when it applies.
+                                        if (running) {
+                                            if (picked.level === 'off' && current.level !== 'off')
+                                                toast.info({ message: 'Autopilot turns off from the next message' });
+                                            else if (picked.level !== 'off' && current.level === 'off')
+                                                toast.info({ message: 'Autopilot turns on from the next message' });
+                                            else if (JSON.stringify(picked) !== JSON.stringify(current))
+                                                toast.info({
+                                                    message:
+                                                        m.desktop_conversation_a_change_applies_from_the_next_message(),
+                                                });
+                                        }
+                                    } else setPickedPolicy({ projectId: start?.projectId, policy: picked });
 
                                     // Every pick is remembered, as the model's is, for the next new chat that has no mode of its project's.
-                                    setRememberedMode(picked);
-                                    writeRememberedMode(picked);
+                                    setRememberedPolicy(picked);
+                                    writeRememberedAutopilotPolicy(picked);
                                 }}
                             />
                         )

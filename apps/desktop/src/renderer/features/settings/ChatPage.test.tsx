@@ -255,10 +255,20 @@ describe('ChatPage', () => {
         expect([select('Agent').textContent, select('Autopilot').textContent]).toEqual(['Last used', 'Last used']);
         await choose('Agent', 'Codex');
         await choose('Autopilot', 'Off');
-        expect([newChatDefaults.engine, newChatDefaults.mode]).toEqual(['codex', 'default']);
+        expect([newChatDefaults.engine, newChatDefaults.mode, newChatDefaults.autopilotLevel]).toEqual([
+            'codex',
+            'default',
+            'off',
+        ]);
+        await choose('Autopilot', 'Full');
+        expect([newChatDefaults.mode, newChatDefaults.autopilotLevel]).toEqual(['autopilot', 'full']);
         await choose('Agent', 'Last used');
         await choose('Autopilot', 'Last used');
-        expect([newChatDefaults.engine, newChatDefaults.mode]).toEqual([undefined, undefined]);
+        expect([newChatDefaults.engine, newChatDefaults.mode, newChatDefaults.autopilotLevel]).toEqual([
+            undefined,
+            undefined,
+            undefined,
+        ]);
     });
 
     it('shows an unavailable saved agent outside the choices', () => {

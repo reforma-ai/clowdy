@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
 import { type ComposerDoc, docMentions, emptyComposerDoc, removeMentionsByIds } from '@clowdy/components/RichInput';
+import { defaultAutopilotPolicy } from '@clowdy/protocol';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -240,7 +241,15 @@ describe('Composer without a chat', () => {
         await pressEnter();
 
         expect(sent).toEqual([
-            { type: 'chat.create', projectId: 'p', mode: 'autopilot', engine: 'claude', model: 'opus', effort: 'high' },
+            {
+                type: 'chat.create',
+                projectId: 'p',
+                mode: 'autopilot',
+                autopilotPolicy: defaultAutopilotPolicy('safe'),
+                engine: 'claude',
+                model: 'opus',
+                effort: 'high',
+            },
             { type: 'chat.send', chatId: 'c-new', text: 'Build the thing', mode: 'steer' },
         ]);
         expect(started).toEqual(['c-new']);
@@ -325,6 +334,7 @@ describe('Composer without a chat', () => {
             projectId: 'p',
             folderId: 'fld-api',
             mode: 'autopilot',
+            autopilotPolicy: defaultAutopilotPolicy('safe'),
             engine: 'claude',
             model: 'opus',
             effort: 'high',
