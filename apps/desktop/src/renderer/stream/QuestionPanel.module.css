@@ -86,10 +86,13 @@
     min-width: 0;
 }
 
-.optionItem {
+:is(.optionItem, .cancelledOption) {
     /* The icon's height. Text keeps its normal line; padding centers a single line on the icon. */
     --ask-option-line: var(--leading-xl);
     --ask-option-inset: calc((var(--ask-option-line) - var(--leading-md)) / 2);
+}
+
+.optionItem {
     --clowdy-listbox-item-padding: var(--spacing-6);
 
     min-height: 0;
@@ -100,6 +103,11 @@
     align-items: flex-start;
     gap: var(--spacing-md);
     padding: var(--spacing-6);
+    color: var(--color-secondary-muted-text);
+}
+
+.cancelledOption .recommended {
+    color: inherit;
 }
 
 .optionIcon {
@@ -128,7 +136,8 @@
     font-weight: 500;
 }
 
-.optionList[data-size='md'] .optionItem .optionLabel {
+.optionList[data-size='md'] .optionItem .optionLabel,
+.cancelledOption .optionLabel {
     display: flex;
     flex-direction: column;
     gap: var(--spacing-xxs);

@@ -917,11 +917,6 @@ export function CancelledQuestionOptions({ question, itemId }: { question: Quest
                                 itemId={index === 0 ? itemId : undefined}
                                 label={questionBadgeLabel(q, index, questions.length)}
                             />
-                            {index === 0 && (
-                                <Text variant="sm" color="secondary" className={styles.prose}>
-                                    {m.desktop_question_cancelled()}
-                                </Text>
-                            )}
                             <div className={styles.card}>
                                 {q.options.map((option, optIndex) => (
                                     <div className={styles.cancelledOption} key={option.id}>
@@ -953,6 +948,9 @@ export function CancelledQuestionOptions({ question, itemId }: { question: Quest
                     );
                 }}
             </For>
+            <Text variant="sm" color="secondary" className={styles.prose}>
+                {m.desktop_question_cancelled()}
+            </Text>
         </div>
     );
 }
