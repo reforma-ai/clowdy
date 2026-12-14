@@ -4,7 +4,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import Modal from '../Modal/Modal';
-import { Lightbox, type LightboxImage } from './Lightbox';
+import { Lightbox, LightboxHost, type LightboxImage } from './Lightbox';
 
 // Browsers mark a cancelled animation's `finished` rejection as handled; happy-dom does not.
 const cancelAnimation = Animation.prototype.cancel;
@@ -340,5 +340,48 @@ describe('Lightbox', () => {
 
         expect(document.body.textContent).toContain('Heritage print shop');
         expect(document.body.querySelector('[data-modal-close]')).not.toBeNull();
+    });
+
+    describe('with LightboxHost', () => {
+        it('keeps an open preview alive when its trigger unmounts and reports active URLs until closed', async () => {
+            const onOpenImagesChange = vi.fn();
+
+            act(() => {
+                root.render(
+                    <LightboxHost onOpenImagesChange={onOpenImagesChange}>
+                        <Lightbox src={GALLERY[0]!.src} alt={GALLERY[0]!.alt} gallery={GALLERY}>
+                            {open => (
+                                <button type="button" onClick={open}>
+                                    Open image
+                                </button>
+                            )}
+                        </Lightbox>
+                    </LightboxHost>
+                );
+            });
+
+            expect(onOpenImagesChange).toHaveBeenLastCalledWith([]);
+
+            act(() => {
+                host.querySelector<HTMLButtonElement>('button')?.click();
+            });
+            await nextFrame();
+
+            expect(image().src).toBe(GALLERY[0]!.src);
+            expect(onOpenImagesChange).toHaveBeenLastCalledWith(GALLERY.map(entry => entry.src));
+
+            // Unmounting the trigger row (e.g. a stream collapsing tool calls) must not close the preview.
+            act(() => {
+                root.render(<LightboxHost onOpenImagesChange={onOpenImagesChange}>{null}</LightboxHost>);
+            });
+            await nextFrame();
+
+            expect(image().src).toBe(GALLERY[0]!.src);
+            expect(Modal.opened).toHaveLength(1);
+
+            await closeAll();
+
+            expect(onOpenImagesChange).toHaveBeenLastCalledWith([]);
+        });
     });
 });

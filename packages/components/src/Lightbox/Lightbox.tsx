@@ -1,6 +1,6 @@
 import * as m from '@clowdy/i18n/messages';
 import { observer } from 'mobx-react-lite';
-import { type ReactNode, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { createContext, type ReactNode, use, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 
 import { Box } from '../Box';
 import { For } from '../For';
@@ -21,6 +21,12 @@ export type LightboxImage = {
     /** Text under the image. */
     description?: string;
 };
+
+export type LightboxOpenPayload = LightboxImage & {
+    gallery?: readonly LightboxImage[];
+};
+
+const LightboxHostContext = createContext<((payload: LightboxOpenPayload) => void) | null>(null);
 
 export type LightboxProps = LightboxImage & {
     /**
@@ -61,7 +67,9 @@ export const Lightbox = observer(function Lightbox({
     // The image stepped to, kept only for the `src` it was opened from.
     const [stepped, setStepped] = useState<{ from: string; src: string }>();
     const viewerRef = useRef<HTMLDivElement>(null);
-    const isOpen = isOpenProp ?? uncontrolledOpen;
+    const hostOpen = use(LightboxHostContext);
+    const isHosted = isOpenProp === undefined && hostOpen !== null;
+    const isOpen = isHosted ? false : (isOpenProp ?? uncontrolledOpen);
     const setOpen = useCallback(
         (next: boolean) => {
             onOpenChange?.(next);
@@ -77,8 +85,13 @@ export const Lightbox = observer(function Lightbox({
         [isOpenProp, onOpenChange]
     );
     const open = useCallback(() => {
+        if (isHosted) {
+            hostOpen({ src, alt, label, description, gallery });
+            return;
+        }
+
         setOpen(true);
-    }, [setOpen]);
+    }, [isHosted, hostOpen, src, alt, label, description, gallery, setOpen]);
 
     const images = gallery?.some(image => image.src === src) ? gallery : [{ src, alt, label, description }];
     const selected = stepped?.from === src && images.some(image => image.src === stepped.src) ? stepped.src : src;
@@ -130,6 +143,10 @@ export const Lightbox = observer(function Lightbox({
 
         return () => document.removeEventListener('keydown', onKeyDown, true);
     }, [isOpen, index, images, show]);
+
+    if (isHosted) {
+        return <>{children?.(open)}</>;
+    }
 
     return (
         <>
@@ -195,6 +212,61 @@ export const Lightbox = observer(function Lightbox({
 });
 
 Lightbox.displayName = 'Lightbox';
+
+/**
+ * Shared overlay host for uncontrolled {@link Lightbox} triggers inside volatile lists (such as a live message stream),
+ * so regrouping or folding a trigger row never closes an open preview.
+ */
+export function LightboxHost({
+    children,
+    onOpenImagesChange,
+}: {
+    children: ReactNode;
+    onOpenImagesChange?: (srcs: readonly string[]) => void;
+}) {
+    const [active, setActive] = useState<LightboxOpenPayload | null>(null);
+    const open = useCallback((payload: LightboxOpenPayload) => {
+        setActive(payload);
+    }, []);
+
+    useEffect(() => {
+        if (!onOpenImagesChange) {
+            return;
+        }
+
+        if (!active) {
+            onOpenImagesChange([]);
+            return;
+        }
+
+        const srcs = new Set<string>([active.src]);
+
+        for (const item of active.gallery ?? []) {
+            srcs.add(item.src);
+        }
+
+        onOpenImagesChange([...srcs]);
+    }, [active, onOpenImagesChange]);
+
+    return (
+        <LightboxHostContext value={open}>
+            {children}
+            <Lightbox
+                src={active?.src ?? ''}
+                alt={active?.alt ?? ''}
+                label={active?.label}
+                description={active?.description}
+                gallery={active?.gallery}
+                isOpen={active !== null}
+                onOpenChange={next => {
+                    if (!next) {
+                        setActive(null);
+                    }
+                }}
+            />
+        </LightboxHostContext>
+    );
+}
 
 /** The overlay scrolls vertically when the selected image is long. */
 function longImage(viewer: HTMLElement | null): HTMLElement | null {
