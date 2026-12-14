@@ -189,13 +189,16 @@ export function FolderWorktreesList({
                                 projectId={projectId}
                                 group={group}
                                 folder={folder}
-                                onCreate={() =>
-                                    openCreateWorktree({
-                                        root,
-                                        projectId,
-                                        folderId: group.folderId,
-                                        reload: reloadAfterIndividualAction,
-                                    })
+                                onCreate={
+                                    tidy
+                                        ? undefined
+                                        : () =>
+                                              openCreateWorktree({
+                                                  root,
+                                                  projectId,
+                                                  folderId: group.folderId,
+                                                  reload: reloadAfterIndividualAction,
+                                              })
                                 }
                                 scrollToFolder={targetFolderId === group.folderId}
                                 onSetup={
