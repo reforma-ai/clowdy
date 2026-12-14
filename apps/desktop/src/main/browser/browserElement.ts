@@ -39,7 +39,7 @@ export async function resolveBrowserElement(
     if (issued.generation !== lease.snapshot.generation) throw new Error(BROWSER_ERROR.staleRef(ref));
     const guard = () => {
         check();
-        if (serial !== lease.userSerial) throw new Error(BROWSER_ERROR.paused);
+        if (serial !== lease.userSerial) throw new Error(BROWSER_ERROR.userIntervened);
         if (issued.generation !== lease.snapshot.generation) throw new Error(BROWSER_ERROR.staleRef(ref));
     };
     const send = (method: string, params: object) =>

@@ -610,6 +610,7 @@ export class BrowserBroker {
                 BROWSER_ERROR.tabHidden,
                 BROWSER_ERROR.noSelectedPage,
                 BROWSER_ERROR.paused,
+                BROWSER_ERROR.userIntervened,
                 BROWSER_ERROR.updateRequired,
                 BROWSER_ERROR.remoteUnavailable,
                 BROWSER_ERROR.unsupported,

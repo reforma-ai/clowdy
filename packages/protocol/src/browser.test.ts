@@ -230,6 +230,7 @@ describe('the contract', () => {
             BROWSER_ERROR.hiddenRef(12),
             BROWSER_ERROR.tabHidden,
             BROWSER_ERROR.paused,
+            BROWSER_ERROR.userIntervened,
             BROWSER_ERROR.revoked,
             BROWSER_ERROR.updateRequired,
         ]).toEqual([
@@ -241,6 +242,7 @@ describe('the contract', () => {
             'Ref 12 is not visible.',
             'The browser tab is not visible. Ask the user to bring it back.',
             'The user paused the browser. Ask in chat before continuing.',
+            'The user interacted with this tab. Read the current page before continuing.',
             'Browser control was revoked',
             'Update Clowdy to use the browser',
         ]);

@@ -1254,6 +1254,7 @@ export class BrowserViews {
                 tab?.view.webContents.reload();
                 break;
             case 'stop':
+                if (tab) this.onAgentInput?.(tab.view.webContents);
                 tab?.view.webContents.stop();
                 break;
             case 'zoom':

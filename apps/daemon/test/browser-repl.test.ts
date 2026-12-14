@@ -5,7 +5,7 @@ import { BrowserBroker } from '../src/browser/broker';
 import { BrowserRepl } from '../src/browser/repl';
 import { browserTools } from '../src/runs/browser-tools';
 
-import type { BrowserRequest } from '@clowdy/protocol';
+import type { BrowserAction, BrowserRequest } from '@clowdy/protocol';
 import type { BrowserConnection } from '../src/browser/broker';
 
 const owner = { runId: 'run-1', chatId: 'chat-1' };
@@ -27,7 +27,7 @@ function setup(
     const messages: BrowserRequest[] = [];
     let contextLocal = selectedFile;
     let generation = 1;
-    let observationError: string | undefined;
+    let actionError: { type: BrowserAction['type']; message: string } | undefined;
     const tabs = new Map([['tab-1', selectedFile ? 'file:///example.html' : 'https://example.test/']]);
     const markers = new Map<string, string>();
     const leases = new Map<string, string>();
@@ -89,9 +89,9 @@ function setup(
             }
             if (message.action.type === 'navigate' && message.action.url)
                 tabs.set(leases.get(message.leaseId) ?? lastTab, message.action.url);
-            if (message.action.type === 'observe' && observationError) {
-                const error = observationError;
-                observationError = undefined;
+            if (actionError && message.action.type === actionError.type) {
+                const error = actionError.message;
+                actionError = undefined;
                 queueMicrotask(() => broker.reply(connection, message.leaseId, message.actionId, undefined, error));
                 return;
             }
@@ -151,8 +151,8 @@ function setup(
         setGeneration: (value: number) => {
             generation = value;
         },
-        failObservation: (error: string) => {
-            observationError = error;
+        failAction: (type: BrowserAction['type'], message: string) => {
+            actionError = { type, message };
         },
     };
 }
@@ -481,8 +481,8 @@ test('CUA creates a first tab and binds its real desktop ID without reopening it
 });
 
 test('a created tab remains bound when its initial observation fails', async () => {
-    const { repl, messages, failObservation } = setup();
-    failObservation('Temporary observation failure');
+    const { repl, messages, failAction } = setup();
+    failAction('observe', 'Temporary observation failure');
     const result = await repl.execute(
         'let created=await cua.createBrowserTab("iab","https://example.test/"); created.id',
         signal(),
@@ -503,8 +503,8 @@ test('a created tab remains bound when its initial observation fails', async () 
 });
 
 test('a paused initial observation is not swallowed by tab creation', async () => {
-    const { repl, messages, failObservation } = setup();
-    failObservation(BROWSER_ERROR.paused);
+    const { repl, messages, failAction } = setup();
+    failAction('observe', BROWSER_ERROR.paused);
     await expect(
         repl.execute('await cua.createBrowserTab("iab","https://example.test/")', signal(), 'Create', true)
     ).rejects.toThrow(BROWSER_ERROR.paused);
@@ -1538,6 +1538,27 @@ test('a call cannot run while the lease was already paused', async () => {
     if (!opened || opened.type !== 'action') throw new Error('Missing open');
     broker.state(connection, opened.leaseId, 'paused');
     await expect(repl.execute('await tab.wait(10000); return "finished"', signal())).rejects.toThrow();
+});
+
+test('after manual input interrupts a click the script can read the same tab and continue', async () => {
+    const { repl, messages, failAction, selectTab } = setup();
+    await repl.execute('let page=await cua.getTab(); await page.goto("https://example.test/")', signal(), 'Open', true);
+    selectTab('tab-1', 'https://example.test/new-section');
+    failAction('click', 'The user interacted with this tab. Read the current page before continuing.');
+    const recovered = await repl.execute(
+        `let interruption;
+         try { await tab.click(1); } catch (error) { interruption = error.message; }
+         const state = await page.getAXState();
+         return { interruption, state, tabId: page.id };`,
+        signal(),
+        'Continue',
+        true
+    );
+    expect(recovered.text).toContain('The user interacted with this tab. Read the current page before continuing.');
+    expect(recovered.text).toContain('button');
+    expect(recovered.text).toContain('tab-1');
+    expect(browserActions(messages).filter(action => action.type === 'open')).toHaveLength(1);
+    expect(browserActions(messages).filter(action => action.type === 'click')).toHaveLength(1);
 });
 
 test('the desktop open refusal reaches the script unchanged', async () => {

@@ -1073,6 +1073,7 @@ ${MANUAL.replace(
                 const message = error instanceof Error ? error.message : '';
                 const safe: string[] = [
                     BROWSER_ERROR.paused,
+                    BROWSER_ERROR.userIntervened,
                     BROWSER_ERROR.tabHidden,
                     BROWSER_ERROR.noSelectedPage,
                     BROWSER_ERROR.updateRequired,
