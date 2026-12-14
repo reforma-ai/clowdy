@@ -7,6 +7,7 @@ import { useEffect, useState } from 'react';
 
 import { displayError } from '../../../shared/i18nDaemon';
 import { useAgents, useRootStore } from '../../../stores';
+import { daemonCommand, daemonRefreshAgents, useTargetTransport } from '../../../stores/daemonScope';
 import { ReadFailed } from '../ReadFailed';
 import { PermissionsRow } from './PermissionsRow';
 import { ProviderCard } from './ProviderCard';
@@ -20,6 +21,7 @@ const POLL_MS = 60_000;
 export function ProvidersPage() {
     const { agents, status, error, refresh } = useAgents();
     const root = useRootStore();
+    const transport = useTargetTransport();
     const providers = providerAgents(agents);
     const custom = providers.find(agent => agent.id === 'custom' && agent.custom);
     const updatable = providers.filter(
@@ -37,29 +39,31 @@ export function ProvidersPage() {
         setUpdatingAll(true);
 
         const results = await Promise.all(
-            updatable.map(agent => root.command({ type: 'agent.maintain', id: agent.id, action: 'update' }))
+            updatable.map(agent =>
+                daemonCommand(root, transport, { type: 'agent.maintain', id: agent.id, action: 'update' })
+            )
         );
 
         results.forEach((result, index) => {
             if (!result.ok) toast.error({ message: `${updatable[index]!.name}: ${displayError(result.error)}` });
         });
 
-        await root.refreshAgents();
+        await daemonRefreshAgents(root, transport);
         setUpdatingAll(false);
     };
 
     // The daemon reads accounts and usage again when somebody asks for the agents and its last read is old, and it lets a
     // finished sign-in lapse the same way: what the app fetched an hour ago is not what the page should show.
     useEffect(() => {
-        void root.refreshAgents();
+        void daemonRefreshAgents(root, transport);
 
         // Usage moves while the page is open; a hidden window does not need it.
         const timer = setInterval(() => {
-            if (!document.hidden) void root.refreshAgents();
+            if (!document.hidden) void daemonRefreshAgents(root, transport);
         }, POLL_MS);
 
         return () => clearInterval(timer);
-    }, [root]);
+    }, [root, transport]);
 
     if (status === 'loading' && agents.length === 0) {
         return (

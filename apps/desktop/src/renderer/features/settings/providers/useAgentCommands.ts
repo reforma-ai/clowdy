@@ -4,9 +4,10 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { displayError } from '../../../shared/i18nDaemon';
 import { useRootStore } from '../../../stores';
+import { daemonAgentsState, daemonCommand, daemonRefreshAgents, useTargetTransport } from '../../../stores/daemonScope';
 import { terminalsStoreOf } from '../../terminal/useTerminalsStore';
 
-import type { CommandInput } from '../../../daemon/transport';
+import type { CommandInput, Transport } from '../../../daemon/transport';
 import type { RootStore } from '../../../stores';
 
 /** How often the agents are fetched while a read that was asked for is on its way, and when the wait is given up. */
@@ -24,13 +25,14 @@ export async function waitForRead(
     root: RootStore,
     lastRead: () => number | undefined,
     before: number | undefined,
-    isActive: () => boolean
+    isActive: () => boolean,
+    transport: Transport = root.transport
 ): Promise<void> {
     const giveUpAt = Date.now() + READ_GIVE_UP_MS;
 
     while (isActive() && lastRead() === before && Date.now() < giveUpAt) {
         await wait(READ_POLL_MS);
-        await root.refreshAgents();
+        await daemonRefreshAgents(root, transport);
     }
 }
 
@@ -40,6 +42,7 @@ export async function waitForRead(
  */
 export function useAgentCommands(agentId: string) {
     const root = useRootStore();
+    const transport = useTargetTransport();
     const [pending, setPending] = useState<ReadonlySet<string>>(new Set());
     const isMounted = useRef(true);
 
@@ -56,11 +59,11 @@ export function useAgentCommands(agentId: string) {
         async (key: string, input: CommandInput, settle?: () => Promise<void>): Promise<boolean> => {
             setPending(keys => new Set(keys).add(key));
 
-            const result = await root.command(input);
+            const result = await daemonCommand(root, transport, input);
 
             if (root.disposed) return false;
             if (result.ok) {
-                await root.refreshAgents();
+                await daemonRefreshAgents(root, transport);
                 if (root.disposed) return false;
                 await settle?.();
             } else toast.error({ message: displayError(result.error) });
@@ -75,7 +78,7 @@ export function useAgentCommands(agentId: string) {
 
             return result.ok;
         },
-        [root]
+        [root, transport]
     );
 
     return {
@@ -95,7 +98,7 @@ export function useAgentCommands(agentId: string) {
         submitSignInCode: (code: string) => send('submitCode', { type: 'agent.submitSignInCode', id: agentId, code }),
         /** Opens the terminal of the agent's sign-in on the selected host, with its command typed and run; the card shows it. */
         signInInTerminal: async (): Promise<void> => {
-            const store = terminalsStoreOf(root.transport);
+            const store = terminalsStoreOf(transport);
 
             setPending(keys => new Set(keys).add('signInTerminal'));
 
@@ -123,11 +126,12 @@ export function useAgentCommands(agentId: string) {
          * until the agent's last read (`signIn.checkedAt`, which every read moves, a failed one too) is a newer one.
          */
         refresh: () => {
-            const lastRead = () => root.agents.find(agent => agent.id === agentId)?.signIn?.checkedAt;
+            const lastRead = () =>
+                daemonAgentsState(root, transport).agents.find(agent => agent.id === agentId)?.signIn?.checkedAt;
             const before = lastRead();
 
             return send('refresh', { type: 'agents.refresh' }, () =>
-                waitForRead(root, lastRead, before, () => isMounted.current)
+                waitForRead(root, lastRead, before, () => isMounted.current, transport)
             );
         },
     };

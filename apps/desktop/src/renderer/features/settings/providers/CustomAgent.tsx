@@ -8,6 +8,13 @@ import { useRef, useState } from 'react';
 
 import { displayError } from '../../../shared/i18nDaemon';
 import { useRootStore } from '../../../stores';
+import {
+    daemonAgentsState,
+    daemonCommand,
+    daemonModels,
+    daemonRefreshAgents,
+    useTargetTransport,
+} from '../../../stores/daemonScope';
 import styles from './CustomAgent.module.css';
 import { formatCommandLine, parseCommandLine } from './commandLine';
 
@@ -15,6 +22,7 @@ import type { AgentInfo } from '@clowdy/protocol';
 
 export function CustomAgent({ agent }: { agent?: AgentInfo }) {
     const root = useRootStore();
+    const transport = useTargetTransport();
     const [draft, setDraft] = useState<string | undefined>();
     const saved = agent?.customCommand ? formatCommandLine(agent.customCommand.command, agent.customCommand.args) : '';
     const line = draft ?? saved;
@@ -28,13 +36,17 @@ export function CustomAgent({ agent }: { agent?: AgentInfo }) {
         setSaving(true);
         try {
             const input = { id: 'custom', command: words[0], args: words.slice(1) };
-            const result = await root.command(
+            const result = await daemonCommand(
+                root,
+                transport,
                 agent ? { type: 'agent.update', ...input } : { type: 'agent.add', name: 'Custom', ...input }
             );
             if (result.ok) {
-                await root.refreshAgents();
-                void root.models.of('custom').checkCapabilities(true);
-                const refreshed = root.agents.find(item => item.id === 'custom')?.customCommand;
+                await daemonRefreshAgents(root, transport);
+                void daemonModels(root, transport).of('custom').checkCapabilities(true);
+                const refreshed = daemonAgentsState(root, transport).agents.find(
+                    item => item.id === 'custom'
+                )?.customCommand;
                 if (
                     refreshed &&
                     formatCommandLine(refreshed.command, refreshed.args) === formatCommandLine(words[0], words.slice(1))
