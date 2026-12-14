@@ -31,12 +31,12 @@
 }
 
 /* Keep the accessible grid in place while each visible block previews its new slot. */
-:is(.chatRow, .agentRow, .worktreeCard) {
+:is(.chatRow, .agentRow, .workingRow, .worktreeCard) {
     transform: translateY(var(--reorder-offset));
     transition: transform var(--transition-duration-fast) ease-out;
 }
 
-:is(.chatRow, .agentRow, .worktreeCard)[data-reorder-source] {
+:is(.chatRow, .agentRow, .workingRow, .worktreeCard)[data-reorder-source] {
     opacity: var(--opacity-disabled);
 }
 
@@ -46,7 +46,7 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-    :is(.chatRow, .agentRow, .worktreeCard) {
+    :is(.chatRow, .agentRow, .workingRow, .worktreeCard) {
         transition: none;
     }
 }
@@ -139,6 +139,57 @@
 .linkedThread {
     /* Center the 24px fold control over the 14px icon, 3px from the row's inset at each depth. */
     padding-inline-start: calc(var(--spacing-8) + var(--depth, 0) * var(--spacing-20));
+}
+
+/* Working summary row: its L-connector sits under the parent chat's icon so the provider mark aligns with child rows. */
+.workingRow {
+    padding-inline-start: calc(var(--spacing-8) + (var(--depth, 1) - 1) * var(--spacing-20) + var(--spacing-4));
+}
+
+.workingSummaryLeading {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--spacing-4);
+    flex-shrink: 0;
+}
+
+.workingConnector {
+    width: var(--spacing-14);
+    height: var(--spacing-14);
+    flex-shrink: 0;
+    color: var(--color-secondary-muted-text);
+    transform: translateY(-2px);
+}
+
+.workingAgentIcon,
+.workingProviderIcon {
+    flex-shrink: 0;
+}
+
+.workingAgentIcon {
+    color: var(--color-secondary-muted-text);
+}
+
+.workingStack {
+    display: inline-flex;
+    align-items: center;
+    flex-shrink: 0;
+    isolation: isolate;
+}
+
+.workingStackItem {
+    display: inline-grid;
+    place-items: center;
+    width: var(--spacing-16);
+    height: var(--spacing-16);
+    flex-shrink: 0;
+    border-radius: var(--radius-full);
+    background-color: var(--color-surface);
+    box-shadow: 0 0 0 1.5px var(--color-surface);
+}
+
+.workingStackItem + .workingStackItem {
+    margin-inline-start: calc(var(--spacing-6) * -1);
 }
 
 .chatRow:has(.archiveStatus) {

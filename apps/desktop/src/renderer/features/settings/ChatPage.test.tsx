@@ -56,7 +56,7 @@ const press = (target: HTMLElement) =>
         target.click();
     });
 const finished = () => named<HTMLInputElement>(container, 'input', 'Show completed threads')!;
-const expanding = () => named<HTMLInputElement>(container, 'input', 'Expand working threads')!;
+const workingSummary = () => named<HTMLInputElement>(container, 'input', 'Show working summary')!;
 const unusedWorktrees = () => named<HTMLInputElement>(container, 'input', 'Show unused worktrees')!;
 const select = (group: string) => named<HTMLElement>(container, 'button', group)!;
 const choose = async (group: string, label: string) => {
@@ -84,7 +84,7 @@ function reset() {
     newChatDefaults.setEngine(undefined);
     newChatDefaults.setMode(undefined);
     chatListPreferences.setShowFinishedThreads(true);
-    chatListPreferences.setExpandRunningAgents(true);
+    chatListPreferences.setShowWorkingSummary(true);
     chatListPreferences.setShowUnusedWorktrees(false);
 }
 
@@ -380,8 +380,8 @@ describe('ChatPage', () => {
         const lines = [
             'Show completed threads',
             'Keeps finished delegated work in the chat list',
-            'Expand working threads',
-            'Shows ongoing delegated work under collapsed chats',
+            'Show working summary',
+            'Shows working agent counts under collapsed chats',
             'Show unused worktrees',
             'Shows worktrees without chats in the list',
         ];
@@ -393,24 +393,24 @@ describe('ChatPage', () => {
         expect(lines.map(line => text.indexOf(line))).toEqual(
             lines.map(line => text.indexOf(line)).sort((a, b) => a - b)
         );
-        expect([finished().checked, expanding().checked, unusedWorktrees().checked]).toEqual([true, true, false]);
+        expect([finished().checked, workingSummary().checked, unusedWorktrees().checked]).toEqual([true, true, false]);
     });
 
-    it('keeps Expand working threads on this computer, off and on again', () => {
-        act(() => expanding().click());
+    it('keeps Show working summary on this computer, off and on again', () => {
+        act(() => workingSummary().click());
 
-        expect(chatListPreferences.expandRunningAgents).toBe(false);
-        expect(expanding().checked).toBe(false);
-        expect(localStorage.getItem('clowdy:expand-running-agents')).toBe('false');
-        expect(new ChatListPreferences(window.localStorage).expandRunningAgents).toBe(false);
+        expect(chatListPreferences.showWorkingSummary).toBe(false);
+        expect(workingSummary().checked).toBe(false);
+        expect(localStorage.getItem('clowdy:show-working-summary')).toBe('false');
+        expect(new ChatListPreferences(window.localStorage).showWorkingSummary).toBe(false);
         // The other two are left as they were.
         expect([finished().checked, unusedWorktrees().checked]).toEqual([true, false]);
 
-        act(() => expanding().click());
+        act(() => workingSummary().click());
 
-        expect(chatListPreferences.expandRunningAgents).toBe(true);
-        expect(expanding().checked).toBe(true);
-        expect(localStorage.getItem('clowdy:expand-running-agents')).toBe('true');
+        expect(chatListPreferences.showWorkingSummary).toBe(true);
+        expect(workingSummary().checked).toBe(true);
+        expect(localStorage.getItem('clowdy:show-working-summary')).toBe('true');
     });
 
     it('keeps Show unused worktrees on this computer, on and off again', () => {
@@ -420,7 +420,7 @@ describe('ChatPage', () => {
         expect(unusedWorktrees().checked).toBe(true);
         expect(localStorage.getItem('clowdy:show-unused-worktrees')).toBe('true');
         expect(new ChatListPreferences(window.localStorage).showUnusedWorktrees).toBe(true);
-        expect([finished().checked, expanding().checked]).toEqual([true, true]);
+        expect([finished().checked, workingSummary().checked]).toEqual([true, true]);
 
         act(() => unusedWorktrees().click());
 

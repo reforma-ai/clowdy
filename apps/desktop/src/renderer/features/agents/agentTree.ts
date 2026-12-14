@@ -34,6 +34,8 @@ export interface ChatRow extends RowBase {
     chat: Chat;
 }
 
+export const WORKING_SUMMARY_PREFIX = '@working:';
+
 /** A native sub-agent of a chat, one level in below it, or below the sub-agent that started it. It has no fold: what it started is listed below it. */
 export interface SubagentRow extends RowBase {
     kind: 'subagent';
@@ -42,7 +44,16 @@ export interface SubagentRow extends RowBase {
     chat: Chat;
 }
 
-export type AgentRow = ChatRow | SubagentRow;
+/** A compact summary row under a collapsed chat showing how many active agents work hidden inside it. */
+export interface WorkingSummaryRow extends RowBase {
+    kind: 'working';
+    id: string;
+    chat: Chat;
+    count: number;
+    engines: string[];
+}
+
+export type AgentRow = ChatRow | SubagentRow | WorkingSummaryRow;
 
 export interface AgentRowsInput {
     /** The chats at depth 0, in the list's order (`visibleChats`). */
@@ -59,8 +70,8 @@ export interface AgentRowsInput {
     expanded: ReadonlySet<ChatId>;
     /** List a thread whose run is over, and a sub-agent whose run is over. */
     showFinished: boolean;
-    /** List what works under a folded chat too (a thread, a sub-agent), not only what waits for the person. */
-    expandRunning?: boolean;
+    /** Show a compact working summary row under a collapsed chat that has hidden active agents inside it. */
+    showWorkingSummary?: boolean;
     /** The chat the screen shows: it stays listed whatever the filter says. */
     openChatId?: ChatId;
     /** The sub-agent whose page is open: it stays listed whatever the filter says. */
@@ -171,9 +182,11 @@ const countNodes = (nodes: readonly AgentNode[]): number =>
  * one started is nested below that one, whether it works or is over. A thread's own sub-agents are below that thread.
  *
  * A folded chat still lists what waits for the person (a thread or a sub-agent, and the chats and sub-agents between), so a question is never behind a
- * fold, and with `expandRunning` what works too; the row keeps its fold, closed, and the rest stays out until the chat is expanded. Archived threads are
- * not rows, nor are archived sub-agents and what each one started, the open page among them (bringing one back is what opening it does, `openRun`). Without `showFinished`, a thread or a sub-agent that is over is left out unless something listed is below it (it still works, or it is the
- * open page) or it is the open page itself (the open chat, the open sub-agent, which stays below a folded chat too), and a row's fold counts only what is listed.
+ * fold; with `showWorkingSummary`, a folded chat with hidden active agents inside shows one compact summary row right below it. The row keeps its fold,
+ * closed, and the rest stays out until the chat is expanded. Archived threads are not rows, nor are archived sub-agents and what each one started, the open
+ * page among them (bringing one back is what opening it does, `openRun`). Without `showFinished`, a thread or a sub-agent that is over is left out unless
+ * something listed is below it (it still works, or it is the open page) or it is the open page itself (the open chat, the open sub-agent, which stays below
+ * a folded chat too), and a row's fold counts only what is listed.
  */
 export function agentRows({
     roots,
@@ -182,7 +195,7 @@ export function agentRows({
     agentsOf,
     expanded,
     showFinished,
-    expandRunning = false,
+    showWorkingSummary = false,
     openChatId,
     openRunId,
 }: AgentRowsInput): AgentRow[] {
@@ -220,11 +233,11 @@ export function agentRows({
         return kept;
     };
 
-    // A sub-agent below a folded chat: it is the open page, it asks, or it works (when that is listed), or one of those is below it.
+    // A sub-agent below a folded chat: it is the open page or it asks, or one of those is below it.
     const surfaceAgents = (nodes: readonly AgentNode[]): AgentNode[] =>
         nodes.flatMap(({ run, children }) => {
             const below = surfaceAgents(children);
-            const own = run.id === openRunId || shownRunStatus(run) === 'waiting_user' || (expandRunning && works(run));
+            const own = run.id === openRunId || shownRunStatus(run) === 'waiting_user';
 
             return own || below.length > 0 ? [{ run, children: below }] : [];
         });
@@ -274,21 +287,71 @@ export function agentRows({
         return known;
     };
 
-    // The chat shows below a folded one: it asks, or works (when that is listed), or has a sub-agent that is shown so, or a thread below it is shown so.
+    // The chat shows below a folded one: it asks, or has a sub-agent that is shown so, or a thread below it is shown so.
     const surfaces = (chat: Chat): boolean => {
         const known = surfacing.get(chat.id);
 
         if (known !== undefined) return known;
 
         const is =
-            asksThePerson(chat, runs) ||
-            (expandRunning && isActiveThread(chat, runs)) ||
-            agentsOfChat(chat).folded.length > 0 ||
-            listedThreads(chat.id).some(surfaces);
+            asksThePerson(chat, runs) || agentsOfChat(chat).folded.length > 0 || listedThreads(chat.id).some(surfaces);
 
         surfacing.set(chat.id, is);
 
         return is;
+    };
+
+    const collectAgentIds = (nodes: readonly AgentNode[], into: Set<RunId>) => {
+        for (const node of nodes) {
+            into.add(node.run.id);
+            collectAgentIds(node.children, into);
+        }
+    };
+
+    // Active agents tucked under a collapsed chat's fold (excluding rows already surfaced below it, and surfaced child threads that manage their own fold).
+    const hiddenSummary = (
+        threads: readonly Chat[],
+        allAgents: readonly AgentNode[],
+        foldedAgents: readonly AgentNode[]
+    ): { count: number; engines: string[] } => {
+        let count = 0;
+        const engines = new Set<string>();
+        const recordEngine = (engine: string | undefined) => {
+            if (engine) engines.add(engine);
+        };
+        const surfacedIds = new Set<RunId>();
+
+        if (foldedAgents.length > 0) collectAgentIds(foldedAgents, surfacedIds);
+
+        const walkAgentNodes = (nodes: readonly AgentNode[], checkSurfaced: boolean) => {
+            for (const node of nodes) {
+                if ((!checkSurfaced || !surfacedIds.has(node.run.id)) && works(node.run)) {
+                    count++;
+                    recordEngine(node.run.engine);
+                }
+                walkAgentNodes(node.children, checkSurfaced);
+            }
+        };
+
+        const walkHiddenThread = (thread: Chat) => {
+            const orch = orchestratorOf(thread, runs);
+
+            if (isRunActive(orch)) {
+                count++;
+                recordEngine(thread.engine ?? orch.engine);
+            }
+            walkAgentNodes(agentsOfChat(thread).all, false);
+
+            for (const child of listedThreads(thread.id)) walkHiddenThread(child);
+        };
+
+        walkAgentNodes(allAgents, true);
+
+        for (const thread of threads) {
+            if (!surfaces(thread)) walkHiddenThread(thread);
+        }
+
+        return { count, engines: [...engines] };
     };
 
     // The threads and the sub-agents of a chat in one list, the oldest first (both come oldest first, so this is a merge).
@@ -331,6 +394,22 @@ export function agentRows({
         };
 
         rows.push({ kind: 'chat', id: chat.id, chat, depth, childCount, isExpanded });
+
+        if (!isExpanded && showWorkingSummary) {
+            const summary = hiddenSummary(threads, all, folded);
+
+            if (summary.count > 0)
+                rows.push({
+                    kind: 'working',
+                    id: `${WORKING_SUMMARY_PREFIX}${chat.id}`,
+                    chat,
+                    depth: depth + 1,
+                    childCount: 0,
+                    isExpanded: false,
+                    count: summary.count,
+                    engines: summary.engines,
+                });
+        }
 
         for (const below of isExpanded ? inOrder(threads, all) : inOrder(threads.filter(surfaces), folded))
             if (below.kind === 'thread') walk(below.chat, depth + 1);

@@ -603,13 +603,14 @@ describe('agentRows, with sub-agents', () => {
             agentsOf: candidate => (candidate.orchestratorRunId && byRoot.get(candidate.orchestratorRunId)) || [],
             expanded: new Set(),
             showFinished: true,
-            expandRunning: true,
             ...input,
         });
     };
     const shape = (input: Partial<AgentRowsInput> = {}, runList?: readonly Run[], chats?: readonly Chat[]) =>
-        rowsWith(input, runList, chats as Chat[]).map(
-            row => `${'  '.repeat(row.depth)}${row.id}${row.childCount > 0 ? (row.isExpanded ? ' -' : ' +') : ''}`
+        rowsWith(input, runList, chats as Chat[]).map(row =>
+            row.kind === 'working'
+                ? `${'  '.repeat(row.depth)}${row.id}=${row.count}[${row.engines.join(',')}]`
+                : `${'  '.repeat(row.depth)}${row.id}${row.childCount > 0 ? (row.isExpanded ? ' -' : ' +') : ''}`
         );
     const asking = (id: string, runList: readonly Run[] = baseRuns) =>
         runList.map(candidate => (candidate.id === id ? { ...candidate, status: 'waiting_user' as const } : candidate));
@@ -633,7 +634,6 @@ describe('agentRows, with sub-agents', () => {
             expect(shape(open)).toEqual([
                 'root -',
                 '  t1 +',
-                '    s1',
                 '  t2',
                 '  a',
                 '    a1',
@@ -650,7 +650,7 @@ describe('agentRows, with sub-agents', () => {
             const lines = shape(open, [...baseRuns, run('run-a0', 'succeeded', { createdAt: 5 })], same);
 
             // The sub-agent `a` sorts before the thread `a0`.
-            expect(lines.slice(4, 8)).toEqual(['  a', '    a1', '  a0', '  b']);
+            expect(lines.slice(3, 7)).toEqual(['  a', '    a1', '  a0', '  b']);
         });
 
         it('mixes a thread in among the sub-agents by the time it was made', () => {
@@ -659,7 +659,6 @@ describe('agentRows, with sub-agents', () => {
             expect(shape(open, [...baseRuns, run('run-t3', 'succeeded', { createdAt: 6.5 })], between)).toEqual([
                 'root -',
                 '  t1 +',
-                '    s1',
                 '  t2',
                 '  a',
                 '    a1',
@@ -693,8 +692,13 @@ describe('agentRows, with sub-agents', () => {
             expect(rowsWith(open).find(row => row.id === 'a1')).toMatchObject({ depth: 2 });
         });
 
-        it('has the same rows when the setting is off: the person opened the chat', () => {
-            expect(shape({ ...open, expandRunning: false }).slice(0, 4)).toEqual(['root -', '  t1 +', '  t2', '  a']);
+        it('hides the working summary row when the chat is expanded', () => {
+            expect(shape({ ...open, showWorkingSummary: true }).slice(0, 4)).toEqual([
+                'root -',
+                '  t1 +',
+                '    @working:t1=1[fake]',
+                '  t2',
+            ]);
         });
     });
 
@@ -703,7 +707,7 @@ describe('agentRows, with sub-agents', () => {
             const lines = shape({ ...open, showFinished: false });
 
             // e is over and has nothing below it; b is over, but d works below it.
-            expect(lines).toEqual(['root -', '  t1 +', '    s1', '  a', '    a1', '  b', '    d', '  c', 'root2']);
+            expect(lines).toEqual(['root -', '  t1 +', '  a', '    a1', '  b', '    d', '  c', 'root2']);
         });
 
         it('keeps a finished thread that has a sub-agent working, with the finished left out', () => {
@@ -722,7 +726,6 @@ describe('agentRows, with sub-agents', () => {
             expect(shape({ ...open, showFinished: false }, over)).toEqual([
                 'root -',
                 '  t1 +',
-                '    s1',
                 '  a',
                 '    a1',
                 '  c',
@@ -767,7 +770,7 @@ describe('agentRows, with sub-agents', () => {
             // d works below b and is not archived itself: bringing b back is what lists it again.
             const lines = shape(open, archive(['b']));
 
-            expect(lines).toEqual(['root -', '  t1 +', '    s1', '  t2', '  a', '    a1', '  c', '  e', 'root2']);
+            expect(lines).toEqual(['root -', '  t1 +', '  t2', '  a', '    a1', '  c', '  e', 'root2']);
             expect(lines).not.toContain('    d');
         });
 
@@ -775,7 +778,6 @@ describe('agentRows, with sub-agents', () => {
             expect(shape(open, archive(['a']))).toEqual([
                 'root -',
                 '  t1 +',
-                '    s1',
                 '  t2',
                 '  b',
                 '    d',
@@ -793,9 +795,10 @@ describe('agentRows, with sub-agents', () => {
         });
 
         it('is not shown below a folded chat, whether it asks or works', () => {
-            const lines = shape({}, archive(['c', 'a']));
+            const lines = shape({ showWorkingSummary: true }, archive(['c', 'a']));
 
-            expect(lines).toEqual(['root +', '  t1 +', '    s1', '  b', '    d', 'root2']);
+            // Archived `a` and `a1` are left out; `t1` + `s1` + `d` remain active inside folded `root`.
+            expect(lines).toEqual(['root +', '  @working:root=3[fake]', 'root2']);
         });
 
         it('leaves its chat with no fold when it was the only thing below it, and the fold counts only what is listed', () => {
@@ -836,87 +839,87 @@ describe('agentRows, with sub-agents', () => {
     });
 
     describe('a folded chat', () => {
-        it('lists what works and what asks, with the threads and sub-agents between, in the order they were made', () => {
-            expect(shape()).toEqual(['root +', '  t1 +', '    s1', '  a', '    a1', '  b', '    d', '  c', 'root2']);
+        it('lists only what waits for the person by default, without expanding working rows', () => {
+            expect(shape()).toEqual(['root +', '  c', 'root2']);
+            expect(shape({}, asking('run-t1'))).toEqual(['root +', '  t1 +', '  c', 'root2']);
         });
 
-        it('keeps a finished sub-agent that has one that works below it, and leaves out one that is over with nothing below it', () => {
-            const lines = shape();
-
-            expect(lines).toContain('  b');
-            expect(lines).not.toContain('  e');
-            expect(lines.some(line => line.trim() === 't2')).toBe(false);
+        it('lists a sub-agent that waits with the sub-agents it sits below, and not its siblings', () => {
+            expect(shape({}, asking('a1'))).toEqual(['root +', '  a', '    a1', '  c', 'root2']);
+            expect(shape({}, asking('d'))).toEqual(['root +', '  b', '    d', '  c', 'root2']);
         });
 
-        it('lists only what waits for the person with the setting off, which is how the list was', () => {
-            expect(shape({ expandRunning: false })).toEqual(['root +', '  c', 'root2']);
-            expect(shape({ expandRunning: false }, asking('run-t1'))).toEqual(['root +', '  t1 +', '  c', 'root2']);
+        it('lists a thread whose sub-agent waits for the person', () => {
+            expect(shape({}, asking('s1'))).toEqual(['root +', '  t1 +', '    s1', '  c', 'root2']);
         });
 
-        it('lists a sub-agent that waits with the sub-agents it sits below, and not its siblings, with the setting off', () => {
-            expect(shape({ expandRunning: false }, asking('a1'))).toEqual(['root +', '  a', '    a1', '  c', 'root2']);
-            expect(shape({ expandRunning: false }, asking('d'))).toEqual(['root +', '  b', '    d', '  c', 'root2']);
+        it('keeps the row of the open sub-agent, whatever its state, and the sub-agents above it', () => {
+            expect(shape({ openRunId: 'e', openChatId: 'root' })).toEqual(['root +', '  c', '  e', 'root2']);
+            expect(shape({ openRunId: 'd', openChatId: 'root' })).toEqual(['root +', '  b', '    d', '  c', 'root2']);
         });
 
-        it('lists a thread whose sub-agent waits for the person, with the setting off', () => {
-            expect(shape({ expandRunning: false }, asking('s1'))).toEqual([
+        it('lists the sub-agents of a thread that is open, below a folded chat, and the thread at the place it was made', () => {
+            expect(shape({ expanded: new Set(['t1']) }, asking('s1'))).toEqual([
                 'root +',
+                '  t1 -',
+                '    s1',
+                '  c',
+                'root2',
+            ]);
+        });
+
+        it('keeps the open sub-agent and the finished one it is below, with the finished left out', () => {
+            expect(shape({ showFinished: false, openRunId: 'd', openChatId: 'root' })).toEqual([
+                'root +',
+                '  b',
+                '    d',
+                '  c',
+                'root2',
+            ]);
+        });
+
+        it('shows one working summary row below a folded chat with hidden active agents, and omits surfaced ones from the count', () => {
+            // Hidden active under root: t1, s1, a, a1, d (c is surfaced as waiting_user).
+            expect(shape({ showWorkingSummary: true })).toEqual(['root +', '  @working:root=5[fake]', '  c', 'root2']);
+
+            // When s1 asks, t1 and s1 surface; hidden active under root are now a, a1, d (3).
+            expect(shape({ showWorkingSummary: true }, asking('s1'))).toEqual([
+                'root +',
+                '  @working:root=3[fake]',
                 '  t1 +',
                 '    s1',
                 '  c',
                 'root2',
             ]);
-        });
 
-        it('keeps the row of the open sub-agent, whatever its state, and the sub-agents above it', () => {
-            expect(shape({ expandRunning: false, openRunId: 'e', openChatId: 'root' })).toEqual([
+            // Once all active agents finish (except c which asks), no working summary row is shown.
+            expect(shape({ showWorkingSummary: true }, finish(['a', 'a1', 'd', 'run-t1', 's1']))).toEqual([
                 'root +',
-                '  c',
-                '  e',
-                'root2',
-            ]);
-            expect(shape({ expandRunning: false, openRunId: 'd', openChatId: 'root' })).toEqual([
-                'root +',
-                '  b',
-                '    d',
                 '  c',
                 'root2',
             ]);
         });
 
-        it('lists the sub-agents of a thread that is open, below a folded chat, and the thread at the place it was made', () => {
-            expect(shape({ expanded: new Set(['t1']) })).toEqual([
-                'root +',
-                '  t1 -',
-                '    s1',
-                '  a',
-                '    a1',
-                '  b',
-                '    d',
-                '  c',
-                'root2',
-            ]);
-        });
-
-        it('keeps the open sub-agent and the finished one it is below, with the finished left out and the setting off', () => {
-            expect(shape({ expandRunning: false, showFinished: false, openRunId: 'd', openChatId: 'root' })).toEqual([
-                'root +',
-                '  b',
-                '    d',
-                '  c',
-                'root2',
-            ]);
-        });
-
-        it('lists what works in a chat that rests, and a chat with nothing at work has none', () => {
-            const resting = baseRuns.map(candidate =>
-                candidate.rootRunId === 'run-root' || candidate.id === 'run-root'
-                    ? { ...candidate, status: 'succeeded' as const }
-                    : candidate
+        it('collects unique providers in discovery order for the working summary row', () => {
+            const mixedRuns = baseRuns.map(candidate =>
+                candidate.id === 'run-t1'
+                    ? { ...candidate, engine: 'claude' }
+                    : candidate.id === 's1'
+                      ? { ...candidate, engine: 'codex' }
+                      : candidate.id === 'a'
+                        ? { ...candidate, engine: 'claude' }
+                        : candidate
+            );
+            const mixedList = list.map(candidate =>
+                candidate.id === 't1' ? { ...candidate, engine: 'claude' } : candidate
             );
 
-            expect(shape({}, resting)).toEqual(['root +', '  t1 +', '    s1', 'root2']);
-            expect(shape({}, finish(['s1', 'run-t1'], resting))).toEqual(['root +', 'root2']);
+            expect(shape({ showWorkingSummary: true }, mixedRuns, mixedList)).toEqual([
+                'root +',
+                '  @working:root=5[claude,fake,codex]',
+                '  c',
+                'root2',
+            ]);
         });
 
         it('counts what it holds below, shown or not, and reads folded', () => {
@@ -989,7 +992,7 @@ describe('agentRows, with sub-agents', () => {
                 },
                 expanded: new Set(['root', 't1']),
                 showFinished: true,
-                expandRunning: true,
+                showWorkingSummary: true,
             });
 
             expect(rows).toHaveLength(rowsWith({ expanded: new Set(['root', 't1']) }).length + 300);
