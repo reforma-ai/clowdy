@@ -12,6 +12,7 @@ import { useState } from 'react';
 
 import { ProjectIcon } from '../../../shared/ProjectIcon';
 import { useRootStore } from '../../../stores';
+import { daemonProjects, useTargetTransport } from '../../../stores/daemonScope';
 import { ReadFailed } from '../ReadFailed';
 import { RecommendedSkill } from './RecommendedSkill';
 import { SkillRow } from './SkillRow';
@@ -22,9 +23,10 @@ import type { SkillEntry } from '@clowdy/protocol';
 
 export const SkillsSection = observer(function SkillsSection() {
     const root = useRootStore();
+    const projects = daemonProjects(root, useTargetTransport());
     const [selected, setSelected] = useState('global');
-    const { scope, pending, reload, toggle } = useSkills(root.projects);
-    const project = root.projects.find(item => item.id === selected);
+    const { scope, pending, reload, toggle } = useSkills(projects);
+    const project = projects.find(item => item.id === selected);
     const selectedId = project?.id ?? '';
     const global = scope('');
     const active = scope(selectedId);
@@ -41,7 +43,7 @@ export const SkillsSection = observer(function SkillsSection() {
             count: entries('', 'user')?.length,
             project: undefined,
         },
-        ...root.projects.map(item => ({
+        ...projects.map(item => ({
             id: item.id,
             name: item.name,
             count: entries(item.id, 'project')?.length,

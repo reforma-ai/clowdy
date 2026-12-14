@@ -4,9 +4,11 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { enrolledDaemonId } from '../../../../shared/daemons';
 import { createFixtureData, FIXTURE_EMPTY_PROJECT_ID, FIXTURE_PROJECT_ID } from '../../../daemon/fixtureData';
 import { FixtureTransport } from '../../../daemon/fixtureTransport';
 import { overrideTransport } from '../../../daemon/testing';
+import { PlaceTransportProvider } from '../../../daemon/usePlaceTransport';
 import { RootStore, RootStoreProvider } from '../../../stores';
 import { McpSection } from './McpSection';
 
@@ -456,5 +458,73 @@ describe('McpSection', () => {
         await flush();
 
         expect(container.textContent).not.toContain('filesystem');
+    });
+
+    it('reads MCP catalogs and toggles servers through the bound remote transport', async () => {
+        const localBase = new FixtureTransport();
+        const localGetMcp = vi.fn((projectId?: string) => localBase.getMcp(projectId));
+        const localCommand = vi.fn((input: Parameters<Transport['command']>[0]) => localBase.command(input));
+        const localTransport = overrideTransport(localBase, { getMcp: localGetMcp, command: localCommand });
+
+        const remoteBase = new FixtureTransport();
+        const remoteGetMcp = vi.fn(async (projectId?: string) => {
+            const catalog = await remoteBase.getMcp(projectId);
+            return {
+                ...catalog,
+                servers: catalog.servers.map(server =>
+                    server.name === 'filesystem' ? { ...server, name: 'remote-fs-mcp' } : server
+                ),
+            };
+        });
+        const remoteCommand = vi.fn((input: Parameters<Transport['command']>[0]) => remoteBase.command(input));
+        const remoteTransport = overrideTransport(remoteBase, { getMcp: remoteGetMcp, command: remoteCommand });
+
+        store = new RootStore(localTransport, {
+            storage: { getItem: () => null, setItem: () => {} },
+            ensureWorkspace: async ({ connectionId, machineId }) => ({
+                daemonId: enrolledDaemonId(connectionId, machineId),
+                url: 'http://127.0.0.1:4555',
+                token: 'tok',
+                status: 'connected',
+            }),
+            createEnrolledTransport: () => remoteTransport,
+        });
+        await store.load();
+        const peer = await store.openEnrolledDaemon({
+            connectionId: 'conn_1',
+            machineId: 'mach_1',
+            backendId: 'bk_1',
+        });
+        localGetMcp.mockClear();
+        localCommand.mockClear();
+
+        await act(async () =>
+            reactRoot.render(
+                <RootStoreProvider value={store}>
+                    <PlaceTransportProvider value={peer.gatedTransport}>
+                        <McpSection />
+                    </PlaceTransportProvider>
+                </RootStoreProvider>
+            )
+        );
+        await flush();
+
+        expect(container.textContent).toContain('remote-fs-mcp');
+        expect(remoteGetMcp).toHaveBeenCalled();
+        expect(localGetMcp).not.toHaveBeenCalled();
+
+        const toggle = container.querySelector<HTMLInputElement>('input[aria-label="Use remote-fs-mcp"]')!;
+        await act(async () => {
+            toggle.click();
+        });
+        await flush();
+
+        expect(remoteCommand).toHaveBeenCalledWith({
+            type: 'mcp.setEnabled',
+            id: 'mcp_global_fs',
+            projectId: undefined,
+            enabled: false,
+        });
+        expect(localCommand).not.toHaveBeenCalled();
     });
 });
