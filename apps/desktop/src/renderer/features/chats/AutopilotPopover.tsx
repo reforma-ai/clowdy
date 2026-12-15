@@ -224,9 +224,14 @@ function AutopilotPopoverBody({
         <Dialog aria-label={m.desktop_conversation_autopilot()} className={styles.root}>
             <div className={styles.section}>
                 <div className={styles.toggleRow}>
-                    <Text variant="md" weight="medium">
-                        {m.desktop_autopilot_grill()}
-                    </Text>
+                    <div className={styles.rowHeading}>
+                        <Text variant="md" weight="medium">
+                            {m.desktop_autopilot_grill()}
+                        </Text>
+                        <Text variant="xs" color="secondary">
+                            {m.desktop_autopilot_grill_description()}
+                        </Text>
+                    </div>
                     <Switch
                         size="sm"
                         aria-label={m.desktop_autopilot_grill()}
@@ -236,24 +241,29 @@ function AutopilotPopoverBody({
                 </div>
 
                 <div className={styles.toggleRow}>
-                    <div className={styles.toggleLabelGroup}>
-                        <Text variant="md" weight="medium">
-                            {m.desktop_autopilot_code_review()}
+                    <div className={styles.rowHeading}>
+                        <div className={styles.toggleLabelGroup}>
+                            <Text variant="md" weight="medium">
+                                {m.desktop_autopilot_code_review()}
+                            </Text>
+                            {onConfigureRole && (
+                                <Button
+                                    size="xs"
+                                    iconOnly
+                                    variant="filling"
+                                    color="secondary"
+                                    className={styles.configureBtn}
+                                    aria-label={`${m.desktop_autopilot_configure_role()}: ${m.desktop_autopilot_code_review()}`}
+                                    tooltip={m.desktop_autopilot_configure_role()}
+                                    onPress={() => configure('review')}
+                                >
+                                    <Sliders />
+                                </Button>
+                            )}
+                        </div>
+                        <Text variant="xs" color="secondary">
+                            {m.desktop_autopilot_code_review_description()}
                         </Text>
-                        {onConfigureRole && (
-                            <Button
-                                size="xs"
-                                iconOnly
-                                variant="filling"
-                                color="secondary"
-                                className={styles.configureBtn}
-                                aria-label={`${m.desktop_autopilot_configure_role()}: ${m.desktop_autopilot_code_review()}`}
-                                tooltip={m.desktop_autopilot_configure_role()}
-                                onPress={() => configure('review')}
-                            >
-                                <Sliders />
-                            </Button>
-                        )}
                     </div>
                     <Switch
                         size="sm"
@@ -264,24 +274,29 @@ function AutopilotPopoverBody({
                 </div>
 
                 <div className={styles.toggleRow}>
-                    <div className={styles.toggleLabelGroup}>
-                        <Text variant="md" weight="medium">
-                            {m.desktop_autopilot_visual_review()}
+                    <div className={styles.rowHeading}>
+                        <div className={styles.toggleLabelGroup}>
+                            <Text variant="md" weight="medium">
+                                {m.desktop_autopilot_visual_review()}
+                            </Text>
+                            {onConfigureRole && (
+                                <Button
+                                    size="xs"
+                                    iconOnly
+                                    variant="filling"
+                                    color="secondary"
+                                    className={styles.configureBtn}
+                                    aria-label={`${m.desktop_autopilot_configure_role()}: ${m.desktop_autopilot_visual_review()}`}
+                                    tooltip={m.desktop_autopilot_configure_role()}
+                                    onPress={() => configure('design')}
+                                >
+                                    <Sliders />
+                                </Button>
+                            )}
+                        </div>
+                        <Text variant="xs" color="secondary">
+                            {m.desktop_autopilot_visual_review_description()}
                         </Text>
-                        {onConfigureRole && (
-                            <Button
-                                size="xs"
-                                iconOnly
-                                variant="filling"
-                                color="secondary"
-                                className={styles.configureBtn}
-                                aria-label={`${m.desktop_autopilot_configure_role()}: ${m.desktop_autopilot_visual_review()}`}
-                                tooltip={m.desktop_autopilot_configure_role()}
-                                onPress={() => configure('design')}
-                            >
-                                <Sliders />
-                            </Button>
-                        )}
                     </div>
                     <Switch
                         size="sm"
@@ -298,9 +313,14 @@ function AutopilotPopoverBody({
                     <div className={styles.formGrid} data-inactive={isOff || undefined}>
                         <PopoverContext.Provider value={null}>
                             <OverlayTriggerStateContext.Provider value={null}>
-                                <Text variant="md" weight="medium" className={styles.fieldLabel}>
-                                    {m.desktop_autopilot_delivery_section()}
-                                </Text>
+                                <div className={styles.rowHeading}>
+                                    <Text variant="md" weight="medium" className={styles.fieldLabel}>
+                                        {m.desktop_autopilot_delivery_section()}
+                                    </Text>
+                                    <Text variant="xs" color="secondary">
+                                        {m.desktop_autopilot_delivery_description()}
+                                    </Text>
+                                </div>
                                 <Select
                                     size="sm"
                                     variant="filled"
@@ -322,9 +342,14 @@ function AutopilotPopoverBody({
 
                                 {showTriage && (
                                     <>
-                                        <Text variant="md" weight="medium" className={styles.fieldLabel}>
-                                            {m.desktop_autopilot_triage_pr()}
-                                        </Text>
+                                        <div className={styles.rowHeading}>
+                                            <Text variant="md" weight="medium" className={styles.fieldLabel}>
+                                                {m.desktop_autopilot_triage_pr()}
+                                            </Text>
+                                            <Text variant="xs" color="secondary">
+                                                {m.desktop_autopilot_triage_description()}
+                                            </Text>
+                                        </div>
                                         <MenuTrigger>
                                             <Button
                                                 size="sm"

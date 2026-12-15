@@ -67,3 +67,7 @@
 .chevron {
     color: var(--color-secondary-muted-text);
 }
+
+.popover {
+    max-width: min(calc(100vw - var(--spacing-16)), 23rem);
+}
