@@ -1,36 +1,46 @@
-/* Two-zone split control matching the filling pill style: left toggles Off <-> last policy, right opens the configuration popover. */
-.group {
-    display: inline-flex;
-    align-items: center;
-    gap: var(--spacing-2);
-}
-
-.group[data-level='off'] .toggle,
-.group[data-level='off'] .statusButton {
+/* Single compact select pill: transparent at rest when Off; soft unified tint when active (Safe/Full/Custom). */
+.pill {
+    --clowdy-button-transform-pressed: none;
+    --clowdy-button-bg: transparent;
+    --clowdy-button-bg--hover: var(--color-secondary-muted-light);
     --clowdy-button-color: var(--color-secondary-muted-text);
-    --clowdy-button-color--hover: var(--color-secondary-muted-text);
+    --clowdy-button-color--hover: var(--color-text);
+    padding-inline: var(--spacing-8);
+    transition: background-color 150ms ease-out;
 }
 
-.toggle {
-    padding-inline-end: var(--spacing-xs);
-    border-top-right-radius: 0;
-    border-bottom-right-radius: 0;
+.pill[data-level='off'][aria-expanded='true'] {
+    --clowdy-button-bg: var(--color-secondary-muted-light);
+    --clowdy-button-color: var(--color-text);
 }
 
-.statusButton {
-    padding-inline-start: var(--spacing-xs);
-    border-top-left-radius: 0;
-    border-bottom-left-radius: 0;
+.pill[data-level='safe'] {
+    --clowdy-button-bg: var(--color-success-muted-light);
+    --clowdy-button-bg--hover: var(--color-success-muted-light);
+    --clowdy-button-color: var(--color-success-text);
+    --clowdy-button-color--hover: var(--color-success-text);
 }
 
-.statusContent {
-    gap: var(--spacing-xxs);
+.pill[data-level='full'] {
+    --clowdy-button-bg: var(--color-primary-muted-light);
+    --clowdy-button-bg--hover: var(--color-primary-muted-light);
+    --clowdy-button-color: var(--color-primary-text);
+    --clowdy-button-color--hover: var(--color-primary-text);
 }
 
-.name {
-    display: inline-flex;
-    align-items: center;
+.pill[data-level='custom'] {
+    --clowdy-button-bg: var(--color-accent-muted-light);
+    --clowdy-button-bg--hover: var(--color-accent-muted-light);
+    --clowdy-button-color: var(--color-accent-text);
+    --clowdy-button-color--hover: var(--color-accent-text);
+}
+
+.content {
     gap: var(--spacing-xs);
+}
+
+.icon {
+    color: var(--color-secondary-muted-text);
 }
 
 .icon [stroke] {
@@ -38,16 +48,20 @@
     stroke: currentColor;
 }
 
-.value {
+.pill[data-level='safe'] .icon {
     color: var(--color-success-text);
 }
 
-.group[data-level='off'] .value {
-    color: inherit;
+.pill[data-level='full'] .icon {
+    color: var(--color-primary);
 }
 
-.group[data-level='full'] .value {
-    color: var(--color-warning-text);
+.pill[data-level='custom'] .icon {
+    color: var(--color-accent-text);
+}
+
+.value {
+    color: inherit;
 }
 
 .chevron {

@@ -33,9 +33,11 @@ import { workerStoreFor } from '../backend/client';
 import { executeCommandAsync, waitsForAgent } from '../commands';
 import {
     readBrowserSettings,
+    readGitAutoSync,
     readPullRequestAttribution,
     readThreadLimits,
     writeBrowserSettings,
+    writeGitAutoSync,
     writePullRequestAttribution,
 } from '../db/appSettings';
 import { getRun } from '../db/runs';
@@ -131,6 +133,7 @@ const OWNER_ONLY_ROUTES: readonly RegExp[] = [
     /^\/v1\/database(?:\/compact)?$/,
     /^\/v1\/browser-settings$/,
     /^\/v1\/archive-retention(?:\/preview)?$/,
+    /^\/v1\/git-auto-sync$/,
     /^\/v1\/pull-request-attribution$/,
     /^\/v1\/shutdown$/,
     /^\/v1\/backend-worker(?:\/|$)/,
@@ -486,6 +489,22 @@ export function createRoutes(context: RouteContext): Route[] {
                     value,
                     chats: services.archiveRetention.preview(value),
                 } satisfies ArchiveRetentionPreview);
+            },
+        },
+        {
+            method: 'GET',
+            pattern: /^\/v1\/git-auto-sync$/,
+            handle: () => json({ enabled: readGitAutoSync(store.db) }),
+        },
+        {
+            method: 'POST',
+            pattern: /^\/v1\/git-auto-sync$/,
+            handle: async request => {
+                const { enabled, migrate } = await readJson(
+                    request,
+                    z.object({ enabled: z.boolean(), migrate: z.boolean().optional() })
+                );
+                return json({ enabled: writeGitAutoSync(store.db, enabled, migrate) });
             },
         },
         {

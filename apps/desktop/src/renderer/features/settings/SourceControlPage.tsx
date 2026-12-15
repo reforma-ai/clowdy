@@ -15,8 +15,10 @@ import { useAgents, useRootStore } from '../../stores';
 import { daemonCommand, useTargetTransport } from '../../stores/daemonScope';
 import {
     currentPullRequestAttribution,
+    saveGitAutoSync,
     savePullRequestAttribution,
     sourceControlPreferences,
+    syncGitAutoSync,
 } from '../changes/sourceControlPreferences';
 import { GitHubSection } from './github/GitHubSection';
 import { GitLabSection } from './gitlab/GitLabSection';
@@ -31,9 +33,14 @@ export const SourceControlPage = observer(function SourceControlPage() {
     const [saving, setSaving] = useState(false);
     const [attribution, setAttribution] = useState<boolean>();
     const [attributionError, setAttributionError] = useState(false);
+    const isLocalDaemon = transport === root.transport;
+    const [remoteAutoSync, setRemoteAutoSync] = useState<boolean>();
     const [savingAttribution, setSavingAttribution] = useState(false);
+    const [savingAutoSync, setSavingAutoSync] = useState(false);
     const attributionEpoch = useRef(0);
     const savingAttributionRef = useRef(false);
+    const autoSyncEpoch = useRef(0);
+    const savingAutoSyncRef = useRef(false);
     const selected = commitMessageAgent(agents);
     const options = [
         { id: '$off', label: 'Off', provider: null },
@@ -63,14 +70,30 @@ export const SourceControlPage = observer(function SourceControlPage() {
                         setAttributionError(true);
                 }
             );
+            if (!savingAutoSyncRef.current) {
+                const syncEpoch = autoSyncEpoch.current;
+                if (isLocalDaemon) {
+                    void syncGitAutoSync(transport).catch(() => undefined);
+                } else {
+                    void transport.getGitAutoSync().then(
+                        ({ enabled }) => {
+                            if (active && !savingAutoSyncRef.current && syncEpoch === autoSyncEpoch.current) {
+                                setRemoteAutoSync(enabled);
+                            }
+                        },
+                        () => undefined
+                    );
+                }
+            }
         };
+        if (!isLocalDaemon) setRemoteAutoSync(undefined);
         load();
         window.addEventListener('focus', load);
         return () => {
             active = false;
             window.removeEventListener('focus', load);
         };
-    }, [transport]);
+    }, [isLocalDaemon, transport]);
 
     async function selectAttribution(enabled: boolean) {
         const epoch = ++attributionEpoch.current;
@@ -89,6 +112,40 @@ export const SourceControlPage = observer(function SourceControlPage() {
             if (epoch === attributionEpoch.current) {
                 savingAttributionRef.current = false;
                 setSavingAttribution(false);
+            }
+        }
+    }
+
+    async function toggleAutoSync(enabled: boolean) {
+        const previous = isLocalDaemon ? sourceControlPreferences.autoSync : (remoteAutoSync ?? true);
+        const epoch = ++autoSyncEpoch.current;
+        savingAutoSyncRef.current = true;
+        setSavingAutoSync(true);
+        if (isLocalDaemon) {
+            sourceControlPreferences.applyAutoSync(enabled);
+        } else {
+            setRemoteAutoSync(enabled);
+        }
+        try {
+            if (isLocalDaemon) {
+                await saveGitAutoSync(transport, enabled);
+            } else {
+                const saved = await transport.setGitAutoSync(enabled);
+                if (epoch === autoSyncEpoch.current) setRemoteAutoSync(saved.enabled);
+            }
+        } catch {
+            if (epoch === autoSyncEpoch.current) {
+                if (isLocalDaemon) {
+                    sourceControlPreferences.applyAutoSync(previous);
+                } else {
+                    setRemoteAutoSync(previous);
+                }
+                toast.error({ message: m.desktop_settings_auto_sync_save_failed() });
+            }
+        } finally {
+            if (epoch === autoSyncEpoch.current) {
+                savingAutoSyncRef.current = false;
+                setSavingAutoSync(false);
             }
         }
     }
@@ -199,8 +256,9 @@ export const SourceControlPage = observer(function SourceControlPage() {
                     >
                         <Switch
                             size="sm"
-                            isSelected={sourceControlPreferences.autoSync}
-                            onChange={enabled => sourceControlPreferences.setAutoSync(enabled)}
+                            isDisabled={savingAutoSync || (!isLocalDaemon && remoteAutoSync === undefined)}
+                            isSelected={isLocalDaemon ? sourceControlPreferences.autoSync : (remoteAutoSync ?? false)}
+                            onChange={enabled => void toggleAutoSync(enabled)}
                         />
                     </SettingsLayout.Row>
                     <SettingsLayout.Row

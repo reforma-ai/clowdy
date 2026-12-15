@@ -3,16 +3,20 @@ import { Popover, PopoverTrigger } from '@clowdy/components/Popover';
 import * as m from '@clowdy/i18n/messages';
 import { Autopilot, ChevronDown } from '@clowdy/icons/14';
 import { type AutopilotPolicy, toggleAutopilotPolicy } from '@clowdy/protocol';
+import { useRef, useState } from 'react';
 
 import { type AutopilotGitContext, AutopilotPopover } from './AutopilotPopover';
 import styles from './AutopilotToggle.module.css';
+import { writeCustomAutopilotPreset } from './chatModeMemory';
 
 import type { ProjectId } from '@clowdy/protocol';
 import type { Place } from '../sidePanel/currentPlace';
 
 export interface AutopilotToggleProps {
     policy: AutopilotPolicy;
-    /** The orchestrator works: a change applies from its next message, which the tooltip adds to what Autopilot is. */
+    /** Optional global custom preset override (defaults to local storage). */
+    customPreset?: AutopilotPolicy;
+    /** The orchestrator works: a change applies from its next message, which the tooltip and popover note. */
     appliesLater?: boolean;
     /** The mode cannot change now (the chat is being made): the toggle stays as it is. */
     isDisabled?: boolean;
@@ -25,11 +29,12 @@ export interface AutopilotToggleProps {
 }
 
 /**
- * The two-zone split control under the message box: left toggles Off <-> the chat's last configured Autopilot policy,
- * right shows `Off` / `Safe` / `Full` with a chevron and opens the `Review` & `Delivery` configuration popover.
+ * Single pill button under the composer showing `Off` / `Safe` / `Full` / `Custom` and opening the Autopilot configuration popover.
+ * Cmd+Click (or Ctrl+Click) quickly toggles Off <-> the chat's last active Autopilot preset without opening the popover.
  */
 export function AutopilotToggle({
     policy,
+    customPreset,
     appliesLater,
     isDisabled,
     gitContext,
@@ -39,24 +44,46 @@ export function AutopilotToggle({
     onConfigureRole,
     onChange,
 }: AutopilotToggleProps) {
-    const on = policy.level !== 'off';
+    const [isOpen, setIsOpen] = useState(false);
+    const quickToggleRef = useRef(false);
     const name = m.desktop_conversation_autopilot();
     const statusLabel =
         policy.level === 'full'
             ? m.desktop_autopilot_full()
-            : policy.level === 'safe'
-              ? m.desktop_autopilot_safe()
-              : m.desktop_conversation_off();
+            : policy.level === 'custom'
+              ? m.desktop_autopilot_custom()
+              : policy.level === 'safe'
+                ? m.desktop_autopilot_safe()
+                : m.desktop_conversation_off();
+
+    const emitChange = (next: AutopilotPolicy) => {
+        if (next.level === 'custom') {
+            writeCustomAutopilotPreset(next);
+        }
+        onChange(next);
+    };
 
     return (
-        <div className={styles.group} data-level={policy.level}>
+        <PopoverTrigger
+            isOpen={isOpen}
+            onOpenChange={nextOpen => {
+                if (quickToggleRef.current) {
+                    quickToggleRef.current = false;
+                    setIsOpen(false);
+                    emitChange(toggleAutopilotPolicy(policy));
+                    return;
+                }
+                setIsOpen(nextOpen);
+            }}
+        >
             <Button
                 size="sm"
                 variant="filling"
                 rounded
-                className={styles.toggle}
+                className={styles.pill}
+                contentClassName={styles.content}
+                data-level={policy.level}
                 aria-label={name}
-                aria-pressed={on}
                 tooltip={
                     <>
                         <div>{m.desktop_autopilot_help()}</div>
@@ -67,40 +94,38 @@ export function AutopilotToggle({
                     </>
                 }
                 tooltipPlacement="top"
+                tooltipDisabled={isOpen}
                 isDisabled={isDisabled}
-                onPress={() => onChange(toggleAutopilotPolicy(policy))}
+                onPointerDownCapture={event => {
+                    quickToggleRef.current = event.metaKey || event.ctrlKey;
+                }}
+                onClickCapture={event => {
+                    quickToggleRef.current = event.metaKey || event.ctrlKey;
+                }}
             >
-                <span className={styles.name}>
-                    <Autopilot aria-hidden="true" className={styles.icon} />
-                    {name}
-                </span>
+                <Autopilot aria-hidden="true" className={styles.icon} />
+                <span className={styles.value}>{statusLabel}</span>
+                <ChevronDown size={10} aria-hidden="true" className={styles.chevron} />
             </Button>
-
-            <PopoverTrigger>
-                <Button
-                    size="sm"
-                    variant="filling"
-                    rounded
-                    className={styles.statusButton}
-                    contentClassName={styles.statusContent}
-                    aria-label={m.desktop_autopilot_configure_aria()}
-                    isDisabled={isDisabled}
-                >
-                    <span className={styles.value}>{statusLabel}</span>
-                    <ChevronDown size={12} aria-hidden="true" className={styles.chevron} />
-                </Button>
-                <Popover placement="top end" spacing="sm">
-                    <AutopilotPopover
-                        policy={policy}
-                        onChange={onChange}
-                        gitContext={gitContext}
-                        projectId={projectId}
-                        place={place}
-                        isWorktree={isWorktree}
-                        onConfigureRole={onConfigureRole}
-                    />
-                </Popover>
-            </PopoverTrigger>
-        </div>
+            <Popover
+                placement="top end"
+                spacing="xl"
+                shouldCloseOnInteractOutside={element =>
+                    !element.closest('[data-autopilot-submenu], [role="listbox"], [role="menu"]')
+                }
+            >
+                <AutopilotPopover
+                    policy={policy}
+                    customPreset={customPreset}
+                    appliesLater={appliesLater}
+                    onChange={emitChange}
+                    gitContext={gitContext}
+                    projectId={projectId}
+                    place={place}
+                    isWorktree={isWorktree}
+                    onConfigureRole={onConfigureRole}
+                />
+            </Popover>
+        </PopoverTrigger>
     );
 }

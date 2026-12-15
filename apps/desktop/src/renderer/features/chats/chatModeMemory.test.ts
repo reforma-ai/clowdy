@@ -2,10 +2,12 @@ import { defaultAutopilotPolicy } from '@clowdy/protocol';
 import { describe, expect, it } from 'vitest';
 
 import {
+    readCustomAutopilotPreset,
     readRememberedAutopilotPolicy,
     readRememberedMode,
     startingAutopilotPolicy,
     startingMode,
+    writeCustomAutopilotPreset,
     writeRememberedAutopilotPolicy,
     writeRememberedMode,
 } from './chatModeMemory';
@@ -67,13 +69,26 @@ describe('chatModeMemory', () => {
         const storage = memory();
         const custom = {
             ...defaultAutopilotPolicy('full'),
+            level: 'custom' as const,
+            lastActiveLevel: 'custom' as const,
             review: { code: true, visual: false },
         };
 
         expect(readRememberedAutopilotPolicy(storage)).toBeUndefined();
+        expect(readCustomAutopilotPreset(storage)).toBeUndefined();
         writeRememberedAutopilotPolicy(custom, storage);
         expect(readRememberedAutopilotPolicy(storage)).toEqual(custom);
+        expect(readCustomAutopilotPreset(storage)).toEqual(custom);
         expect(readRememberedMode(storage)).toBe('autopilot');
+
+        const standaloneCustom = {
+            ...defaultAutopilotPolicy('custom'),
+            review: { code: false, visual: true },
+        };
+        writeCustomAutopilotPreset(standaloneCustom, storage);
+        expect(
+            startingAutopilotPolicy(undefined, 'custom', undefined, undefined, readCustomAutopilotPreset(storage))
+        ).toEqual(standaloneCustom);
 
         expect(startingAutopilotPolicy(undefined, 'off', custom)).toEqual(defaultAutopilotPolicy('off'));
         expect(startingAutopilotPolicy('default', undefined, custom)).toEqual(defaultAutopilotPolicy('off'));

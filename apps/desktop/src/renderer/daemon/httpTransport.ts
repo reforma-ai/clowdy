@@ -1401,6 +1401,14 @@ export class HttpTransport implements Transport {
         return this.#write(ROUTES.power, { sleepMode });
     }
 
+    getGitAutoSync(): Promise<{ enabled: boolean }> {
+        return this.#get(ROUTES.gitAutoSync);
+    }
+
+    setGitAutoSync(enabled: boolean, migrate = false): Promise<{ enabled: boolean }> {
+        return this.#write(ROUTES.gitAutoSync, { enabled, migrate });
+    }
+
     getPullRequestAttribution(): Promise<{ enabled: boolean }> {
         return this.#get(ROUTES.pullRequestAttribution);
     }

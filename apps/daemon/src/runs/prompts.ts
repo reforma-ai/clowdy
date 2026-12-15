@@ -1,6 +1,11 @@
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { BROWSER_DISABLED_MESSAGE, mainFolder } from '@clowdy/protocol';
+import {
+    autopilotPermissionTier,
+    BROWSER_DISABLED_MESSAGE,
+    mainFolder,
+    resolveAutopilotTriage,
+} from '@clowdy/protocol';
 
 import { spellReference } from '../domain/taskReferences';
 import { CLOWDY_TAG_PREFIX, clowdyTagged } from '../engine/tags';
@@ -180,42 +185,59 @@ function projectFacts(project: Project, cwd: string, worktreeOf?: string): strin
     ].join('\n');
 }
 
-function autopilotPolicyLines(policy: AutopilotPolicy | undefined, mode: ChatMode): string[] {
+function reviewPolicyLines(policy: AutopilotPolicy): string[] {
+    return [
+        policy.review.code
+            ? 'Review policy — Code review enabled: before finishing implementation work, run an independent review (`review` role) and fix valid findings.'
+            : 'Review policy — Code review disabled: verify with tests and direct checks without adding a separate review round unless asked.',
+        policy.review.visual
+            ? 'Review policy — Visual review enabled: inspect affected UI in the live app or browser (`design` or `qa` role, reading `DESIGN.md` and `orchestrate/references/visual-review.md` when available) across states and layouts.'
+            : 'Review policy — Visual review disabled: do not autonomously open the browser or external sites to inspect UI; note any unchecked visual behavior in your report unless the user explicitly asks you to open a URL.',
+    ];
+}
+
+function autopilotPolicyLines(policy: AutopilotPolicy | undefined, mode: ChatMode, autoSync = true): string[] {
     if (mode === 'default' || policy?.level === 'off') {
-        return [
-            'Use clowdy MCP ask_user for significant decisions, even with workflow templates. If deferred, load it via tool search. Use chat only if discovery or the call fails or the user requests text. Never use native CLI question tools. Decide routine matters.',
-            'Autopilot is Off: do not run unrequested review loops, push, open pull requests, or merge on your own. A user request to push or merge is a one-time action for that change only, never permission for later turns.',
+        const grillEnabled = policy?.grill !== false;
+        const lines: string[] = [
+            ...(grillEnabled
+                ? [
+                      'Use clowdy MCP ask_user for significant decisions, even with workflow templates. If deferred, load it via tool search. Use chat only if discovery or the call fails or the user requests text. Never use native CLI question tools. Decide routine matters.',
+                  ]
+                : []),
+            autoSync
+                ? 'Autopilot is Off: do not open pull requests or merge on your own. Commits automatically push to origin via Sync after commit settings unless skipped; a user request to push or merge manually is a one-time action for that change only.'
+                : 'Autopilot is Off: do not push, open pull requests, or merge on your own. A user request to push or merge is a one-time action for that change only, never permission for later turns.',
         ];
+        if (policy) {
+            lines.push(...reviewPolicyLines(policy));
+        }
+        return lines;
     }
 
     const level = policy?.level ?? 'safe';
+    const isFullTier = policy ? autopilotPermissionTier(policy) === 'full' : false;
+    const modeName = level === 'custom' ? 'Custom' : level === 'full' ? 'Full' : 'Safe';
+    const grill = Boolean(policy?.grill);
     const lines: string[] = [
-        level === 'full'
-            ? 'Autopilot Full mode: decide within the request and continue independently with full tool and delivery authority below. Consult an advisor sub-agent when useful; report choices and assumptions (note assumptions on tasks). Stop only for what only the user can provide, and say what.'
-            : 'Autopilot Safe mode: decide within the request and continue without asking questions. Consult an advisor sub-agent when useful, including for a grill; report choices and assumptions (note assumptions on tasks). Never force-push, rewrite shared history, or merge into protected release branches. Stop only for what only the user can provide, and say what.',
+        isFullTier
+            ? grill
+                ? `Autopilot ${modeName} mode with Grill: use clowdy MCP ask_user (load via tool search if deferred; never native CLI question tools) to clarify open requirements or trade-offs before implementing, then continue independently with full tool and delivery authority below.`
+                : `Autopilot ${modeName} mode: decide within the request and continue independently with full tool and delivery authority below. Consult an advisor sub-agent when useful; report choices and assumptions (note assumptions on tasks). Stop only for what only the user can provide, and say what.`
+            : grill
+              ? `Autopilot ${modeName} mode with Grill: use clowdy MCP ask_user (load via tool search if deferred; never native CLI question tools) to clarify open requirements or trade-offs before implementing, then proceed autonomously within the safety bounds below. Never force-push, rewrite shared history, or merge into protected release branches.`
+              : `Autopilot ${modeName} mode: decide within the request and continue without asking questions. Consult an advisor sub-agent when useful, including for a grill; report choices and assumptions (note assumptions on tasks). Never force-push, rewrite shared history, or merge into protected release branches. Stop only for what only the user can provide, and say what.`,
     ];
 
     if (policy) {
-        lines.push(
-            policy.review.code
-                ? 'Review policy — Code review enabled: before finishing implementation work, run an independent review (`review` role) and fix valid findings.'
-                : 'Review policy — Code review disabled: verify with tests and direct checks without adding a separate review round unless asked.'
-        );
-        lines.push(
-            policy.review.visual
-                ? 'Review policy — Visual review enabled: inspect affected UI in the live app or browser (`design` or `qa` role, reading `DESIGN.md` and `orchestrate/references/visual-review.md` when available) across states and layouts.'
-                : 'Review policy — Visual review disabled: do not autonomously open the browser or external sites to inspect UI; note any unchecked visual behavior in your report unless the user explicitly asks you to open a URL.'
-        );
+        lines.push(...reviewPolicyLines(policy));
 
         switch (policy.delivery.mode) {
             case 'keep':
                 lines.push(
-                    'Delivery policy — Keep here: commit verified work normally on the current branch/worktree; do not push, merge into another branch, or open a pull request unless the user explicitly asks.'
-                );
-                break;
-            case 'push':
-                lines.push(
-                    'Delivery policy — Push: commit verified work and push the current branch to its remote; do not open a pull request or merge unless the user explicitly asks.'
+                    autoSync
+                        ? 'Delivery policy — Keep here: commit verified work on the current branch/worktree (commits automatically push to origin via Sync after commit settings); do not merge into another branch or open a pull request unless the user explicitly asks.'
+                        : 'Delivery policy — Keep here: commit verified work locally on the current branch/worktree; do not push, merge into another branch, or open a pull request unless the user explicitly asks.'
                 );
                 break;
             case 'merge-checkout':
@@ -224,15 +246,27 @@ function autopilotPolicyLines(policy: AutopilotPolicy | undefined, mode: ChatMod
                 );
                 break;
             case 'pr': {
-                const { triage } = policy.delivery;
+                const triage = resolveAutopilotTriage(policy.delivery.triage);
                 lines.push(
                     'Delivery policy — Open PR: commit verified work, push the feature branch, and open or update a pull request with a full summary.'
                 );
-                lines.push(
-                    triage.enabled
-                        ? `PR triage enabled (comments: ${triage.comments === 'bots' ? 'bots only' : 'all comments'}, auto-reply: ${triage.autoReply ? 'enabled' : 'disabled'}, merge when ready: ${triage.mergeWhenReady ? 'enabled' : 'disabled'}).`
-                        : `PR triage disabled; merge when ready is ${triage.mergeWhenReady ? 'enabled' : 'disabled — do not merge pull requests on your own'}.`
-                );
+                if (triage.enabled) {
+                    const watch = [
+                        triage.conflicts && 'conflicts',
+                        triage.ci && 'CI',
+                        triage.bots && 'bots',
+                        triage.humans && 'humans',
+                    ]
+                        .filter(Boolean)
+                        .join(', ');
+                    lines.push(
+                        `PR triage enabled (${watch}; auto-reply: ${triage.autoReply ? 'enabled' : 'disabled'}, merge when ready: ${triage.mergeWhenReady ? 'enabled' : 'disabled'}).`
+                    );
+                } else {
+                    lines.push(
+                        `PR triage disabled; merge when ready is ${triage.mergeWhenReady ? 'enabled' : 'disabled — do not merge pull requests on your own'}.`
+                    );
+                }
                 break;
             }
         }
@@ -253,7 +287,8 @@ export function systemPrompt(
     chat?: PromptChat,
     terminalsDir?: string,
     skillsDir?: string,
-    policy?: AutopilotPolicy
+    policy?: AutopilotPolicy,
+    autoSync = true
 ): string {
     return [
         !chat?.worker &&
@@ -267,7 +302,7 @@ export function systemPrompt(
             'Start clear work requests in the same turn, including requests phrased as feedback. Do not end with a promise to act: use tools and carry out the authorized work unless a real decision or blocker prevents progress. Respect requests for discussion or planning only.',
         chat?.parent && threadIntro(chat.parent, skillAvailable(skillsDir, THREAD_SKILL)),
         // A thread is told nothing of asking: it has no tool for it, so it decides within its brief and reports to its parent. A worker is told in `workerIntro`.
-        ...(!chat?.parent && !chat?.worker ? autopilotPolicyLines(policy, mode) : []),
+        ...(!chat?.parent && !chat?.worker ? autopilotPolicyLines(policy, mode, autoSync) : []),
         ...(chat?.parent && !chat?.worker && policy
             ? [
                   policy.review.visual

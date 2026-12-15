@@ -13,13 +13,14 @@ import type { ReactNode } from 'react';
 const LEVELS: ReadonlyArray<{ id: AutopilotLevel; label: () => string }> = [
     { id: 'safe', label: () => m.desktop_autopilot_safe() },
     { id: 'full', label: () => m.desktop_autopilot_full() },
+    { id: 'custom', label: () => m.desktop_autopilot_custom() },
     { id: 'off', label: () => m.desktop_conversation_off() },
 ];
 
 export interface NewChatChoicesProps {
     /** What is chosen: an agent's id, `LAST_USED`. */
     engine: string;
-    /** An Autopilot level (`off`, `safe`, `full`), legacy `ChatMode`, or `LAST_USED`. */
+    /** An Autopilot level (`off`, `safe`, `full`, `custom`), legacy `ChatMode`, or `LAST_USED`. */
     mode: string;
     onEngineChange: (next: string) => void;
     onModeChange: (next: string) => void;

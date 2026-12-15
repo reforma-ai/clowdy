@@ -33,6 +33,12 @@ export interface ReasoningSliderProps {
     value: string | undefined;
     onChange: (level: string) => void;
     disabled?: boolean;
+    /** Accessible name for the slider control. Defaults to the reasoning effort label. */
+    'aria-label'?: string;
+    /** Formats a level for `aria-valuetext`. Defaults to reasoning effort formatting. */
+    formatValue?: (level: string) => string;
+    /** Neutral appearance for an inactive state (such as Autopilot Off). */
+    inactive?: boolean;
 }
 
 /**
@@ -40,7 +46,15 @@ export interface ReasoningSliderProps {
  * dragging the thumb follows the pointer only part of the way (`REASONING_DRAG_PULL`), so it still sits near the level in force. Arrow
  * keys step, Home and End jump to the ends. Made for two levels or more; with fewer it holds still and offers nothing to change.
  */
-export function ReasoningSlider({ levels, value, onChange, disabled = false }: ReasoningSliderProps) {
+export function ReasoningSlider({
+    levels,
+    value,
+    onChange,
+    disabled = false,
+    'aria-label': ariaLabel,
+    formatValue = levelLabel,
+    inactive = false,
+}: ReasoningSliderProps) {
     const count = levels.length;
     const last = Math.max(0, count - 1);
     const index = Math.max(0, value === undefined ? 0 : levels.indexOf(value));
@@ -101,15 +115,16 @@ export function ReasoningSlider({ levels, value, onChange, disabled = false }: R
                 } as CSSProperties
             }
             data-dragging={dragging || undefined}
+            data-inactive={inactive || undefined}
             role="slider"
             tabIndex={disabled ? -1 : 0}
-            aria-label={m.desktop_conversation_reasoning_effort()}
+            aria-label={ariaLabel ?? m.desktop_conversation_reasoning_effort()}
             aria-disabled={disabled || undefined}
             aria-valuemin={0}
             aria-valuemax={last}
             aria-valuenow={index}
             aria-valuetext={
-                disabled ? 'Unavailable' : levels[index] === undefined ? undefined : levelLabel(levels[index])
+                disabled ? 'Unavailable' : levels[index] === undefined ? undefined : formatValue(levels[index])
             }
             onPointerDown={event => {
                 if (disabled || event.button !== 0) return;

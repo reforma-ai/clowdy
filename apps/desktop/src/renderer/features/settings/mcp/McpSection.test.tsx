@@ -243,7 +243,8 @@ describe('McpSection', () => {
         const base = new FixtureTransport({ data });
         await open({}, base);
         await flush();
-        expect(container.textContent).toContain('http + auth');
+        expect(container.textContent).toContain('Auth');
+        expect(container.textContent).not.toContain('http + auth');
         expect(container.textContent).not.toContain('2 headers');
 
         const edit = async () => {
@@ -297,7 +298,7 @@ describe('McpSection', () => {
         await act(async () => setInput(tokenInput(), ''));
         await save();
         expect((await base.getMcp()).servers[0]?.headers).toEqual({ 'X-Client-Name': 'clowdy' });
-        expect(container.textContent).toContain('http');
+        expect(container.textContent).not.toContain('Auth');
         expect(container.textContent).not.toContain('http + auth');
         expect(container.textContent).not.toContain('1 header');
     });
@@ -435,7 +436,6 @@ describe('McpSection', () => {
         expect(container.textContent).toContain('playwright');
         expect(container.textContent).toContain('npx');
         expect(container.textContent).toContain('supabase');
-        expect(container.textContent).toContain('http');
         const openRepoBtn = container.querySelector<HTMLButtonElement>(
             'button[aria-label="Open car-rental/.clowdy/.mcp.json"]'
         )!;

@@ -66,6 +66,12 @@ describe('NewChatDefaults', () => {
             'autopilot',
         ]);
 
+        defaults.setAutopilotLevel('custom');
+        expect([new NewChatDefaults(storage).autopilotLevel, new NewChatDefaults(storage).mode]).toEqual([
+            'custom',
+            'autopilot',
+        ]);
+
         defaults.setAutopilotLevel(undefined);
         expect([new NewChatDefaults(storage).autopilotLevel, new NewChatDefaults(storage).mode]).toEqual([
             undefined,

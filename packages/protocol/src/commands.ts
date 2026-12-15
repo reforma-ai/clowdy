@@ -62,13 +62,14 @@ const hasQuestionAnswer = ({ answer, answers }: { answer?: string; answers?: unk
 const missingQuestionAnswer = { message: 'Either answer or answers is required' };
 
 const chatMode = z.enum(['autopilot', 'default']);
-export const autopilotLevelSchema = z.enum(['off', 'safe', 'full']);
-export const autopilotDeliveryModeSchema = z.enum(['keep', 'push', 'merge-checkout', 'pr']);
+export const autopilotLevelSchema = z.enum(['off', 'safe', 'full', 'custom']);
+export const autopilotDeliveryModeSchema = z.enum(['keep', 'merge-checkout', 'pr']);
 export const autopilotTriageCommentsSchema = z.enum(['bots', 'all']);
 export const autopilotPolicySchema = z
     .object({
         level: autopilotLevelSchema,
-        lastActiveLevel: z.enum(['safe', 'full']).optional(),
+        lastActiveLevel: z.enum(['safe', 'full', 'custom']).optional(),
+        grill: z.boolean().optional(),
         review: z
             .object({
                 code: z.boolean(),
@@ -81,7 +82,11 @@ export const autopilotPolicySchema = z
                 triage: z
                     .object({
                         enabled: z.boolean(),
-                        comments: autopilotTriageCommentsSchema,
+                        conflicts: z.boolean().optional(),
+                        ci: z.boolean().optional(),
+                        bots: z.boolean().optional(),
+                        humans: z.boolean().optional(),
+                        comments: autopilotTriageCommentsSchema.optional(),
                         autoReply: z.boolean(),
                         mergeWhenReady: z.boolean(),
                     })

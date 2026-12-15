@@ -1938,28 +1938,12 @@ export function Composer({
                                 gitContext={personal ? PERSONAL_GIT_CONTEXT : undefined}
                                 onConfigureRole={() => root.ui.openSettings('delegation')}
                                 onChange={picked => {
-                                    const current = target
-                                        ? resolveAutopilotPolicy(target.autopilotPolicy, target.mode)
-                                        : draftPolicy;
                                     if (chat) {
                                         void perform(root, {
                                             type: 'chat.setAutopilot',
                                             chatId: chat.id,
                                             policy: picked,
                                         });
-
-                                        // The change is accepted while the orchestrator works, but its open session keeps the old policy: say when it applies.
-                                        if (running) {
-                                            if (picked.level === 'off' && current.level !== 'off')
-                                                toast.info({ message: 'Autopilot turns off from the next message' });
-                                            else if (picked.level !== 'off' && current.level === 'off')
-                                                toast.info({ message: 'Autopilot turns on from the next message' });
-                                            else if (JSON.stringify(picked) !== JSON.stringify(current))
-                                                toast.info({
-                                                    message:
-                                                        m.desktop_conversation_a_change_applies_from_the_next_message(),
-                                                });
-                                        }
                                     } else setPickedPolicy({ projectId: start?.projectId, policy: picked });
 
                                     // Every pick is remembered, as the model's is, for the next new chat that has no mode of its project's.

@@ -1,5 +1,6 @@
 import {
     ACTIVE_RUN_STATUSES,
+    autopilotPermissionTier,
     defaultAutopilotPolicy,
     isTerminalRunStatus,
     resolveAutopilotPolicy,
@@ -328,8 +329,8 @@ export class RunService {
     }
 
     /**
-     * Effective Autopilot policy of `run`: root chats resolve their saved `autopilotPolicy` (`Off / Safe / Full`); threads always run autonomously
-     * (falling back to `safe` when the root chat is `off`) and inherit the root chat's `visual` and safety boundaries.
+     * Effective Autopilot policy of `run`: root chats resolve their saved `autopilotPolicy` (`Off / Safe / Full / Custom`); threads always run autonomously
+     * (falling back to `safe` when the root chat is `off`) and inherit the root chat's `review` and safety boundaries.
      */
     policyOf(run: Run): AutopilotPolicy {
         const chatId = run.chatId ?? getRun(this.store.db, run.rootRunId)?.chatId;
@@ -347,7 +348,7 @@ export class RunService {
         }
         const rootPolicy = resolveAutopilotPolicy(root.autopilotPolicy, root.mode);
         if (rootPolicy.level === 'off') {
-            return defaultAutopilotPolicy('safe');
+            return { ...defaultAutopilotPolicy('safe'), review: rootPolicy.review };
         }
         return rootPolicy;
     }
@@ -369,8 +370,8 @@ export class RunService {
             const policy = this.policyOf(run);
             if (
                 readBrowserSiteAccess(this.store.db) === 'allow' ||
-                policy.level === 'full' ||
-                (policy.level === 'safe' && policy.review.visual)
+                (policy.level !== 'off' && autopilotPermissionTier(policy) === 'full') ||
+                policy.review.visual
             ) {
                 return true;
             }
