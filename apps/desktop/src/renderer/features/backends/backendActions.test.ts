@@ -301,9 +301,9 @@ describe('canonical task backend choice', () => {
             ]),
             'POST /v1/spaces': ok({ id: 'remote_space', name: 'Cloud Space', teamId: 'personal' }),
             'GET /v1/machines': ok([
-                machine({ id: 'machine_me', ownerUserId: 'user_max' }),
-                machine({ id: 'machine_linux', ownerUserId: 'user_max' }),
-                machine({ id: 'machine_other', ownerUserId: 'user_bob' }),
+                machine({ id: 'machine_me', name: 'Mac', ownerUserId: 'user_max' }),
+                machine({ id: 'machine_linux', name: 'Linux', ownerUserId: 'user_max' }),
+                machine({ id: 'machine_other', name: 'Bob', ownerUserId: 'user_bob' }),
             ]),
             'POST /v1/machines/machine_me/spaces': ok({}),
             'POST /v1/machines/machine_linux/spaces': ok({}),
