@@ -270,7 +270,7 @@ describe('AutopilotToggle', () => {
         expect(document.body.querySelector('[role="dialog"]')).not.toBeNull();
     });
 
-    it('hides Deliver without a repository, allows multi-select Triage checkboxes, and keeps current level when changing options', async () => {
+    it('hides Deliver without a repository, allows multi-select Triage switches, and keeps current level when changing options', async () => {
         const onChange = vi.fn();
 
         await draw(defaultAutopilotPolicy('safe'), onChange, {
@@ -308,20 +308,31 @@ describe('AutopilotToggle', () => {
         expect(popover.textContent).toContain('Pull Request to main');
         expect(popover.textContent).toContain('Conflicts, CI, Bots');
 
-        // Multi-select Triage menu keeps open while toggling multiple checkboxes.
+        // Multi-select Triage menu keeps open while toggling switches without nested switch inputs or row selection shading.
         await clickButton('Triage');
         const triageMenu = [...document.body.querySelectorAll('[role="menu"]')].at(-1)!;
+        expect(triageMenu.getAttribute('data-selection-appearance')).toBe('control');
         expect(triageMenu.textContent).toContain('Resolve conflicts');
         expect(triageMenu.textContent).toContain('Solve CI issues');
         expect(triageMenu.textContent).toContain('Resolve bot comments');
         expect(triageMenu.textContent).toContain('Resolve human comments');
         expect(triageMenu.textContent).toContain('Auto-reply to comments');
+        expect(triageMenu.querySelectorAll('[role="menuitemcheckbox"][aria-checked="true"]')).toHaveLength(3);
+        const indicators = [...triageMenu.querySelectorAll('[data-switch-indicator]')];
+        expect(indicators).toHaveLength(5);
+        expect(indicators.every(node => node.getAttribute('aria-hidden') === 'true')).toBe(true);
+        expect(triageMenu.querySelectorAll('[role="switch"], input')).toHaveLength(0);
+        expect(triageMenu.querySelectorAll('[data-switch-indicator][data-selected="true"]')).toHaveLength(3);
 
-        await clickMenuItem('Resolve human comments');
+        // Clicking directly on the SwitchIndicator bubbles to toggle its parent MenuItem row.
+        const humansIndicator = [...triageMenu.querySelectorAll<HTMLElement>('[role="menuitemcheckbox"]')]
+            .find(item => item.textContent?.includes('Resolve human comments'))
+            ?.querySelector<HTMLElement>('[data-switch-indicator]');
+        expect(humansIndicator).not.toBeNull();
+        await act(async () => {
+            humansIndicator!.click();
+        });
         expect(document.body.querySelector('[role="menu"]')).not.toBeNull();
-        expect(
-            triageMenu.querySelector('[data-key="bots"], [aria-checked]')?.getAttribute('aria-checked')
-        ).toBeDefined();
         expect(onChange).toHaveBeenLastCalledWith(
             expect.objectContaining({
                 level: 'safe',
@@ -330,6 +341,12 @@ describe('AutopilotToggle', () => {
                 }),
             })
         );
+
+        await draw(onChange.mock.calls.at(-1)![0] as AutopilotPolicy, onChange, {
+            gitContext: { isRepository: true, hasRemote: true, isWorktree: false },
+        });
+        expect(triageMenu.querySelectorAll('[role="menuitemcheckbox"][aria-checked="true"]')).toHaveLength(4);
+        expect(triageMenu.querySelectorAll('[data-switch-indicator][data-selected="true"]')).toHaveLength(4);
 
         await draw(
             {

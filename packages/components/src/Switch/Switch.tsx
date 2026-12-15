@@ -17,6 +17,31 @@ export interface SwitchProps extends Omit<RACSwitchProps, 'children'> {
     isPending?: boolean;
 }
 
+export interface SwitchIndicatorProps {
+    isSelected: boolean;
+    size?: SwitchSize;
+    className?: string;
+}
+
+/** Presentational switch track/handle for rows (such as `MenuItem`) that manage checked state and keyboard focus on the row itself. */
+export function SwitchIndicator({ isSelected, size = 'sm', className }: SwitchIndicatorProps) {
+    return (
+        <span
+            className={cn(styles.root, className)}
+            data-switch-indicator=""
+            data-size={size}
+            data-selected={isSelected || undefined}
+            aria-hidden="true"
+        >
+            <span className={styles.track}>
+                <span className={styles.handle} />
+            </span>
+        </span>
+    );
+}
+
+SwitchIndicator.displayName = 'SwitchIndicator';
+
 export function Switch(props: SwitchProps) {
     const { size = 'md', className, children, isPending, isReadOnly, ...switchProps } = useSlotContextProps(props);
 

@@ -3,11 +3,10 @@ import { ListBoxItem, Menu, MenuItem, MenuSeparator, MenuTrigger } from '@clowdy
 import { OverlayTriggerStateContext, Popover } from '@clowdy/components/Popover';
 import { Select } from '@clowdy/components/Select';
 import { Separator } from '@clowdy/components/Separator';
-import { Switch } from '@clowdy/components/Switch';
+import { Switch, SwitchIndicator } from '@clowdy/components/Switch';
 import { Text } from '@clowdy/components/Text';
 import * as m from '@clowdy/i18n/messages';
 import { ChevronDown } from '@clowdy/icons/10';
-import { CheckXsmall } from '@clowdy/icons/12';
 import { Sliders } from '@clowdy/icons/14';
 import {
     type AutopilotDeliveryMode,
@@ -79,14 +78,6 @@ function triageLabel(triage: ReturnType<typeof resolveAutopilotTriage>): string 
         return triage.autoReply ? m.desktop_autopilot_triage_all_auto_reply() : m.desktop_autopilot_triage_all();
     }
     return triageTags(triage).join(', ');
-}
-
-function CheckBoxIcon({ checked }: { checked: boolean }) {
-    return (
-        <span className={styles.checkBox} data-checked={checked || undefined} aria-hidden="true">
-            {checked && <CheckXsmall />}
-        </span>
-    );
 }
 
 function AutopilotPopoverBody({
@@ -353,38 +344,39 @@ function AutopilotPopoverBody({
                                                     size="sm"
                                                     aria-label={m.desktop_autopilot_triage_pr()}
                                                     selectionMode="multiple"
+                                                    selectionAppearance="control"
                                                     selectedKeys={selectedTriageKeys}
                                                     onSelectionChange={updateTriageSelection}
                                                 >
                                                     <MenuItem
                                                         id="conflicts"
                                                         shouldCloseOnSelect={false}
-                                                        startAffix={<CheckBoxIcon checked={triage.conflicts} />}
+                                                        endAffix={<SwitchIndicator isSelected={triage.conflicts} />}
                                                         text={m.desktop_autopilot_triage_conflicts_action()}
                                                     />
                                                     <MenuItem
                                                         id="ci"
                                                         shouldCloseOnSelect={false}
-                                                        startAffix={<CheckBoxIcon checked={triage.ci} />}
+                                                        endAffix={<SwitchIndicator isSelected={triage.ci} />}
                                                         text={m.desktop_autopilot_triage_ci_action()}
                                                     />
                                                     <MenuItem
                                                         id="bots"
                                                         shouldCloseOnSelect={false}
-                                                        startAffix={<CheckBoxIcon checked={triage.bots} />}
+                                                        endAffix={<SwitchIndicator isSelected={triage.bots} />}
                                                         text={m.desktop_autopilot_triage_bots_action()}
                                                     />
                                                     <MenuItem
                                                         id="humans"
                                                         shouldCloseOnSelect={false}
-                                                        startAffix={<CheckBoxIcon checked={triage.humans} />}
+                                                        endAffix={<SwitchIndicator isSelected={triage.humans} />}
                                                         text={m.desktop_autopilot_triage_humans_action()}
                                                     />
                                                     <MenuSeparator />
                                                     <MenuItem
                                                         id="autoReply"
                                                         shouldCloseOnSelect={false}
-                                                        startAffix={<CheckBoxIcon checked={triage.autoReply} />}
+                                                        endAffix={<SwitchIndicator isSelected={triage.autoReply} />}
                                                         text={m.desktop_autopilot_triage_auto_reply_action()}
                                                     />
                                                 </Menu>

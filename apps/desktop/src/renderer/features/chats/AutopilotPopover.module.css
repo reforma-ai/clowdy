@@ -36,6 +36,19 @@
 .configureBtn {
     --clowdy-button-color: var(--color-secondary-muted-text);
     --clowdy-button-color--hover: var(--color-text);
+    opacity: 0;
+    transition: opacity var(--transition-duration-fast) var(--ease-in-out);
+}
+
+.toggleRow:hover .configureBtn,
+.toggleRow:focus-within .configureBtn {
+    opacity: 1;
+}
+
+@media (hover: none) {
+    .configureBtn {
+        opacity: 1;
+    }
 }
 
 .formGrid {
@@ -85,27 +98,6 @@
 .triageTrigger[aria-expanded='true'] .selectChevron,
 .triageTrigger[data-pressed] .selectChevron {
     transform: rotate(180deg);
-}
-
-.checkBox {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    width: var(--spacing-16);
-    height: var(--spacing-16);
-    border-radius: calc(var(--radius-xs) * var(--squircle-radius-factor));
-    corner-shape: superellipse(var(--squircle-value));
-    border: 1px solid var(--color-secondary-muted-border);
-    background: var(--color-secondary-muted-light);
-    color: var(--color-primary-content);
-    transition:
-        background-color var(--transition-duration-fast) var(--ease-in-out),
-        border-color var(--transition-duration-fast) var(--ease-in-out);
-}
-
-.checkBox[data-checked] {
-    border-color: var(--color-primary);
-    background: var(--color-primary);
 }
 
 .sliderSection {

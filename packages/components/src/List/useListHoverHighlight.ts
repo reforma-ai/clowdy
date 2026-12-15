@@ -71,7 +71,7 @@ export function useListHoverHighlight(list: ListTarget, enabled: boolean, itemSe
 
         const blocked = (row: HTMLElement) =>
             row.hasAttribute('data-disabled') ||
-            row.hasAttribute('data-selected') ||
+            (root.getAttribute('data-selection-appearance') !== 'control' && row.hasAttribute('data-selected')) ||
             row.hasAttribute('data-highlighted') ||
             row.hasAttribute('data-nested-selected');
 

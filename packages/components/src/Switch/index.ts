@@ -1,1 +1,7 @@
-export { Switch, type SwitchProps, type SwitchSize } from './Switch';
+export {
+    Switch,
+    SwitchIndicator,
+    type SwitchIndicatorProps,
+    type SwitchProps,
+    type SwitchSize,
+} from './Switch';
