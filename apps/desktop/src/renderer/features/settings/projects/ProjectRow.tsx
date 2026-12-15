@@ -4,14 +4,16 @@ import { Popover } from '@clowdy/components/Popover';
 import { Badge } from '@clowdy/components/Tag';
 import { Text } from '@clowdy/components/Text';
 import * as m from '@clowdy/i18n/messages';
-import { Folder, More, Sliders, Trash } from '@clowdy/icons/14';
+import { Cloud, Folder, More, Sliders, Trash } from '@clowdy/icons/14';
 import { mainFolder } from '@clowdy/protocol';
+import { observer } from 'mobx-react-lite';
 
 import { CommandHotkey } from '../../../hotkeys/CommandHotkey';
 import { CardRow } from '../../../shared/CardRow';
 import { PathText } from '../../../shared/PathText';
 import { ProjectIcon } from '../../../shared/ProjectIcon';
 import { projectSwitchCommand } from '../../../shell/projectSwitch';
+import { backends, spaceSyncStatus } from '../../backends';
 import styles from './ProjectRow.module.css';
 import { holdingMarks } from './projectView';
 
@@ -38,11 +40,22 @@ export interface ProjectRowProps {
  * One project of the list: what it holds as marks after its name, and where it is (its main folder, and how many it has besides). A click
  * opens its page in Settings, and its menu configures the project, opens it or removes it. The keys that open the project show before the menu's button.
  */
-export function ProjectRow({ project, info, slot, onManage, onOpen, onRemove }: ProjectRowProps) {
+export const ProjectRow = observer(function ProjectRow({
+    project,
+    info,
+    slot,
+    onManage,
+    onOpen,
+    onRemove,
+}: ProjectRowProps) {
     const holdings = holdingMarks(info);
     const missing = info?.folders[0]?.exists === false;
     const path = mainFolder(project).path;
     const more = project.folders.length - 1;
+    const { isSyncedRemote, isRemoteOffline } = backends.available
+        ? spaceSyncStatus(backends, project.id)
+        : { isSyncedRemote: false, isRemoteOffline: false };
+    const synced = isSyncedRemote || isRemoteOffline;
 
     return (
         <CardRow
@@ -57,6 +70,11 @@ export function ProjectRow({ project, info, slot, onManage, onOpen, onRemove }: 
             }
             marks={
                 <>
+                    {synced && (
+                        <Badge size="xs" color="success" icon={<Cloud />} textValue={m.desktop_connections_synced()}>
+                            {m.desktop_connections_synced()}
+                        </Badge>
+                    )}
                     {missing && (
                         <Badge size="xs" color="warning" textValue={m.desktop_folder_missing()}>
                             {m.desktop_folder_missing()}
@@ -125,4 +143,4 @@ export function ProjectRow({ project, info, slot, onManage, onOpen, onRemove }: 
             </span>
         </CardRow>
     );
-}
+});

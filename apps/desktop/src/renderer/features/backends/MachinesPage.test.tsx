@@ -121,6 +121,10 @@ async function draw(
             );
             return ok({ ok: true });
         },
+        'DELETE /v1/machines/machine_other': () => {
+            currentMachines = currentMachines.filter(item => item.id !== 'machine_other');
+            return ok({ ok: true });
+        },
     });
     bridge.leave.mockImplementation(async id => {
         if (id === 'cloud') {
@@ -229,6 +233,8 @@ describe('Machines page', () => {
         const thisMacCard = container.querySelector('section[aria-label="Studio Mac"]');
         expect(text(thisMacCard)).not.toContain('Local only');
         expect(text(thisMacCard)).not.toContain('Studio Mac');
+        expect(text(thisMacCard)).not.toContain('This device');
+        expect(container.querySelector('section[aria-label="Clowdy Cloud"]')).not.toBeNull();
     });
 
     it('guides through Clowdy Cloud sign-in straight to pairing code generation when signed out', async () => {
@@ -396,6 +402,31 @@ describe('Machines page', () => {
         expect(text(remoteRow)).toContain('Paired');
     });
 
+    it('requires Cloud sign-in before adding a direct SSH connection and opens the form after sign-in', async () => {
+        const ssh = mockBridge({ environments: [], statuses: {} });
+        const startedRemote = remoteEnvironments.start(ssh);
+        stopRemote = startedRemote.stop;
+        await startedRemote.loaded;
+        await draw([LOCAL, CLOUD_OUT], [MINE]);
+
+        bridge.signIn.mockImplementation(async () => {
+            bridge.send([LOCAL, CLOUD_IN]);
+            return CLOUD_IN;
+        });
+
+        await press(buttonNamed(container, 'SSH'));
+        await settle();
+        expect(text(document.body)).toContain('Sign in to Clowdy Cloud');
+        expect(document.body.querySelector('input[aria-label="Host"]')).toBeNull();
+        expect(buttonNamed(document.body, 'Connect')).toBeUndefined();
+
+        await press(buttonNamed(document.body, 'Sign in with browser'));
+        await settle();
+        expect(document.body.querySelector('input[aria-label="Host"]')).not.toBeNull();
+        expect(document.body.querySelector('input[aria-label="Identity file"]')).not.toBeNull();
+        expect(buttonNamed(document.body, 'Connect')).not.toBeUndefined();
+    });
+
     it('shows Desktop and Linux pairing instructions with ready-to-run Linux commands inside Connect dialog', async () => {
         const ssh = mockBridge({ environments: [], statuses: {} });
         const startedRemote = remoteEnvironments.start(ssh);
@@ -412,7 +443,7 @@ describe('Machines page', () => {
 
         await press(buttonNamed(container, 'Pairing code'));
         await settle();
-        expect(text(document.body)).toContain('Settings > Connections');
+        expect(text(document.body)).toContain('Settings > Cloud & Devices');
         expect(text(document.body)).toContain('Remote access');
         expect(text(document.body)).toContain('Get pairing code');
 
@@ -483,6 +514,36 @@ describe('Machines page', () => {
         expect(text(document.body)).toContain('Connect directly over SSH');
         expect(document.body.querySelector('input[aria-label="Host"]')).not.toBeNull();
         expect(document.body.querySelector('input[aria-label="Identity file"]')).not.toBeNull();
+    });
+
+    it('lets you remove an offline paired machine from its actions menu', async () => {
+        const offlinePaired = machine({
+            id: 'machine_other',
+            name: 'clowdy-linux-2',
+            platform: 'linux',
+            online: false,
+            workspace: { access: 'owner', grants: [] },
+        });
+        await draw(
+            [LOCAL, CLOUD_IN],
+            [MINE, offlinePaired],
+            [{ backendId: 'backend_cloud', url: CLOUD_IN.url, machineId: 'machine_me', pinnedCa: false }]
+        );
+
+        const row = container.querySelector<HTMLElement>('li[aria-label="clowdy-linux-2"]')!;
+        expect(text(row)).toContain('Offline');
+        await press(buttonNamed(row, 'clowdy-linux-2 actions'));
+        await settle();
+        expect(text(document.body)).toContain('Remove');
+        await press(
+            document.body.querySelector<HTMLElement>('[role="menuitem"][data-key="remove"], [role="menuitem"]')
+        );
+        const modal = confirm.mock.calls.at(-1)?.[0] as OpenConfirmModalOptions;
+        expect(modal.title).toBe('Remove clowdy-linux-2?');
+        await act(async () => modal.onConfirm?.());
+        await settle();
+
+        expect(container.querySelector('li[aria-label="clowdy-linux-2"]')).toBeNull();
     });
 
     it('shows Keep this Mac awake when remote access is enabled and updates sleepMode', async () => {
@@ -703,7 +764,7 @@ describe('Machines page', () => {
         await settle();
         expect(text(sshRow)).toContain('Online');
         expect(text(sshRow)).toContain('A new server version is available');
-        expect(buttonNamed(sshRow, 'Updating').hasAttribute('data-pending')).toBe(true);
+        expect(buttonNamed(sshRow, 'Updating')?.hasAttribute('data-pending')).toBe(true);
 
         finishUpdate();
         ssh.send({

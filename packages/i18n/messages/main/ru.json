@@ -55,6 +55,12 @@
     "main_ok": "ОК",
     "main_deny": "Запретить",
     "main_allow": "Разрешить",
+    "main_computer_approval": "Разрешить агенту доступ к приложению {app}?",
+    "main_computer_approval_detail": "Агент сможет читать интерфейс и управлять приложением. Постоянный доступ можно отозвать в настройках управления компьютером.",
+    "main_computer_foreground": "Вывести приложение {app} на передний план?",
+    "main_computer_foreground_detail": "Это действие сменит активное приложение на вашем Mac",
+    "main_computer_allow_session": "Разрешить на эту сессию",
+    "main_computer_always_allow": "Разрешать всегда",
     "main_allow_this_site_to_change_a_file_or_folder": "Разрешить сайту изменять файл или папку?",
     "main_allow_this_site_to_read_a_file_or_folder": "Разрешить сайту читать файл или папку?",
     "main_allow_this_site_to_open_another_app": "Разрешить сайту открыть другое приложение?",
@@ -144,5 +150,7 @@
     "main_popup_forward": "Вперёд",
     "main_popup_address": "Адрес или запрос",
     "main_popup_address_placeholder": "Поиск или ввод адреса",
-    "main_popup_invalid_address": "Введите корректный адрес"
+    "main_popup_invalid_address": "Введите корректный адрес",
+    "main_mcp_oauth_complete": "Авторизация завершена",
+    "main_mcp_oauth_return_to_clowdy": "Можете закрыть эту вкладку и вернуться в Clowdy"
 }

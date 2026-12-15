@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import { Modal } from '@clowdy/components/Modal';
 import { ToastRegion, toast } from '@clowdy/components/Toast';
+import { runInAction } from 'mobx';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -119,6 +120,26 @@ const checkbox = () => confirmation().querySelector<HTMLInputElement>('input[ari
 const deleteChats = () => confirmation().querySelector<HTMLInputElement>('input[role="switch"]');
 const click = (element: HTMLElement) => act(async () => element.click());
 const removals = () => command.mock.calls.map(([input]) => input).filter(input => input.type === 'workspace.remove');
+
+async function until<T>(find: () => T | null | undefined | false, message: string): Promise<T> {
+    const deadline = Date.now() + 4000;
+    for (;;) {
+        await settle();
+        const found = find();
+        if (found) return found;
+        if (Date.now() > deadline) throw new Error(message);
+    }
+}
+
+const openTooltip = () => until(() => document.querySelector('[role="tooltip"]'), 'The tooltip did not open');
+
+async function focusByKeyboard(target: HTMLElement) {
+    await settle();
+    await act(async () => {
+        document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true }));
+        target.focus();
+    });
+}
 
 /** Opens the More menu of a row, and gives its Remove item. */
 async function removeItem(path: string) {
@@ -324,13 +345,18 @@ describe('Remove in Manage worktrees', () => {
         expect(removals()).toEqual([]);
     });
 
-    it('does not offer removal when the read fails', async () => {
+    it('does not offer removal when the read fails, and shows the reason in the Remove button tooltip', async () => {
         await open();
         getProjectWorktrees.mockRejectedValueOnce(new Error('Read failed'));
         await click(await removeItem(CLEAN_MERGED));
         await settle();
-        expect(confirmation().querySelector('[role=alert]')?.textContent).toContain('Read failed');
-        expect(textButton(confirmation(), 'Remove worktree')?.disabled).toBe(true);
+        expect(confirmation().querySelector('[role=alert]')).toBeNull();
+        const removeBtn = textButton(confirmation(), 'Remove worktree')!;
+        expect(removeBtn.disabled).toBe(true);
+        await focusByKeyboard(removeBtn.closest<HTMLElement>('[role="button"][aria-disabled="true"]')!);
+        const tip = (await openTooltip()).textContent;
+        expect(tip).toContain('Read failed');
+        expect(tip).not.toContain('close and reopen');
         expect(removals()).toEqual([]);
     });
 
@@ -726,14 +752,37 @@ describe('Remove in Manage worktrees', () => {
     });
 
     describe('a worktree that cannot be removed', () => {
-        it('refuses a working chat and names its blocker', async () => {
+        it('refuses a working chat in the Remove tooltip, cleans multiline chat titles, and unlocks once finished', async () => {
             const data = dataWithKinds();
-            data.runs.find(run => run.chatId === 'c-9')!.status = 'running';
+            const runningChat = data.chats.find(chat => chat.id === 'c-9')!;
+            runningChat.title = 'Implement the plan from here\n`chat:cht_01M9QVV8EWDAXPYSB7RQ`';
+            const runningRun = data.runs.find(run => run.chatId === 'c-9')!;
+            runningRun.status = 'running';
             await open({ data });
             await click(await removeItem(CLOWDY_WORKTREE));
             await settle();
-            expect(confirmation().querySelector('[role=alert]')?.textContent).toContain('still working');
+            expect(confirmation().querySelector('[role=alert]')).toBeNull();
+            const removeBtn = textButton(confirmation(), 'Remove worktree')!;
+            expect(removeBtn.disabled).toBe(true);
+            await focusByKeyboard(removeBtn.closest<HTMLElement>('[role="button"][aria-disabled="true"]')!);
+            const tip = (await openTooltip()).textContent;
+            expect(tip).toBe('The chat "Implement the plan from here" is still working');
             expect(removals()).toEqual([]);
+
+            // When the active run completes, the dialog re-checks and enables the Remove button.
+            runningRun.status = 'succeeded';
+            await act(async () => {
+                const state = store.projectState(FIXTURE_PROJECT_ID);
+                if (state && state.status === 'ready') {
+                    runInAction(() => {
+                        state.runs.set(runningRun.id, { ...runningRun, status: 'succeeded' });
+                    });
+                }
+            });
+            await until(
+                () => textButton(confirmation(), 'Remove worktree')?.disabled === false,
+                'Remove button did not re-enable'
+            );
         });
 
         it('identifies an already archived linked thread and describes both removal choices', async () => {
@@ -800,6 +849,11 @@ describe('Remove in Manage worktrees', () => {
             expect(confirmation().textContent).toContain('1 chat will be archived');
             expect(confirmation().textContent).not.toContain('already archived');
             expect(confirmation().textContent).not.toContain('including');
+            const summaryAlerts = confirmation().querySelectorAll('[role="status"]');
+            expect(summaryAlerts).toHaveLength(1);
+            expect(
+                deleteChats()!.compareDocumentPosition(summaryAlerts[0]!) & Node.DOCUMENT_POSITION_FOLLOWING
+            ).toBeTruthy();
             expect(deleteChats()!.checked).toBe(false);
             expect(deleteChats()!.getAttribute('role')).toBe('switch');
             await click(deleteChats()!);

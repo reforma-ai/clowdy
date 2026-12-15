@@ -153,6 +153,25 @@ export function parseEnvironmentInput(
         throw new RemoteInputError('Invalid auto-connect setting');
     }
 
+    let remoteMachineIds: Record<string, string> | undefined;
+    if (raw.remoteMachineIds !== undefined) {
+        if (
+            typeof raw.remoteMachineIds !== 'object' ||
+            raw.remoteMachineIds === null ||
+            Array.isArray(raw.remoteMachineIds)
+        ) {
+            throw new RemoteInputError('Invalid remote machine mappings');
+        }
+        const entries: [string, string][] = [];
+        for (const [k, v] of Object.entries(raw.remoteMachineIds as Record<string, unknown>)) {
+            if (typeof v !== 'string' || !/^[A-Za-z0-9_-]{1,200}$/.test(k) || !/^[A-Za-z0-9_-]{1,200}$/.test(v)) {
+                throw new RemoteInputError('Invalid remote machine mappings');
+            }
+            entries.push([k, v]);
+        }
+        if (entries.length > 0) remoteMachineIds = Object.fromEntries(entries);
+    }
+
     return {
         ...(id !== undefined && { id }),
         name,
@@ -165,6 +184,7 @@ export function parseEnvironmentInput(
         ...(identityFile !== undefined && { identityFile }),
         ...(dataDir !== undefined && { dataDir }),
         ...(!direct && raw.autoConnect === false && { autoConnect: false }),
+        ...(remoteMachineIds !== undefined && { remoteMachineIds }),
     };
 }
 

@@ -5,7 +5,7 @@ import type { GitHubRepo, GitPullRequestSummary } from '@clowdy/protocol';
 export const repositoryKey = ({ host, owner, name }: GitHubRepo): string =>
     `${host.toLowerCase()}/${owner.toLowerCase()}/${name.toLowerCase()}`;
 
-/** The last complete list that GitHub returned. Undefined means this branch has not been read successfully. */
+/** The last successful read of the branch's open and recent ended pull requests. */
 export function readPullRequestHistory(
     db: Database,
     repository: string,
@@ -21,7 +21,7 @@ export function readPullRequestHistory(
 export const canArchivePullRequest = (pr: GitPullRequestSummary): boolean =>
     pr.state === 'merged' || pr.state === 'closed';
 
-/** Saves a complete read and removes marks from any pull requests that have reopened. Run in one transaction. */
+/** Saves a successful read and removes marks from any pull requests that have reopened. Run in one transaction. */
 export function writePullRequestHistory(
     db: Database,
     repository: string,

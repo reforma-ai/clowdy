@@ -17,6 +17,7 @@ import {
     WINDOW_MATERIAL_ARGUMENT,
 } from '../shared/bridge';
 import { type DownloadNotice } from '../shared/browserDownloads';
+import { COMPUTER_ACCESS_CHANNELS, type ComputerAccessSettings } from '../shared/computerAccess';
 import { parseNativeActivityTarget } from '../shared/nativeActivity';
 import { REMOTE_CHANNELS, type RemoteBridge } from '../shared/remote';
 import { parseRemoteState } from '../shared/remoteState';
@@ -65,6 +66,7 @@ const backends: BackendsBridge = {
     remove: id => ipcRenderer.invoke(BACKEND_CHANNELS.remove, id),
     retry: id => ipcRenderer.invoke(BACKEND_CHANNELS.retry, id),
     request: request => ipcRenderer.invoke(BACKEND_CHANNELS.request, request),
+    readBinary: request => ipcRenderer.invoke(BACKEND_CHANNELS.readBinary, request),
     signIn: input => ipcRenderer.invoke(BACKEND_CHANNELS.signIn, input),
     cancelSignIn: () => ipcRenderer.invoke(BACKEND_CHANNELS.cancelSignIn),
     signOut: id => ipcRenderer.invoke(BACKEND_CHANNELS.signOut, id),
@@ -151,6 +153,15 @@ const desktop: DesktopBridge = {
         status: () => ipcRenderer.invoke(IPC_CHANNELS.systemAccessStatus),
         open: kind => ipcRenderer.invoke(IPC_CHANNELS.systemAccessOpen, kind),
     },
+    computerAccess: {
+        settings: () => ipcRenderer.invoke(COMPUTER_ACCESS_CHANNELS.settings),
+        update: update => ipcRenderer.invoke(COMPUTER_ACCESS_CHANNELS.update, update),
+        onChanged: listener => {
+            const handler = (_event: unknown, value: ComputerAccessSettings) => listener(value);
+            ipcRenderer.on(COMPUTER_ACCESS_CHANNELS.changed, handler);
+            return () => void ipcRenderer.removeListener(COMPUTER_ACCESS_CHANNELS.changed, handler);
+        },
+    },
     reportCommunication: status => ipcRenderer.send(IPC_CHANNELS.communicationStatus, status),
     askOverlay: {
         setBounds: bounds => ipcRenderer.invoke(IPC_CHANNELS.askOverlayBounds, bounds),
@@ -219,6 +230,7 @@ const desktop: DesktopBridge = {
         setActiveChat: chatId => ipcRenderer.invoke(IPC_CHANNELS.browserActiveChat, chatId),
         freeze: () => ipcRenderer.invoke(IPC_CHANNELS.browserFreeze),
         compactPreview: true,
+        independentPreview: true,
         setLinkDestinations: destinations => ipcRenderer.invoke(IPC_CHANNELS.browserLinkPreference, destinations),
         setDownloads: preferences => ipcRenderer.invoke(IPC_CHANNELS.browserDownloads, preferences),
         onDownload: listener => {
@@ -370,6 +382,11 @@ const desktop: DesktopBridge = {
     writeClipboardFiles: paths => ipcRenderer.invoke(IPC_CHANNELS.copyFiles, paths),
     pasteClipboardFiles: (folder, items) => ipcRenderer.invoke(IPC_CHANNELS.pasteFiles, folder, items),
     computerInfo: () => ipcRenderer.invoke(IPC_CHANNELS.computerInfo),
+    mcpOAuth: {
+        begin: () => invokePlain(IPC_CHANNELS.mcpOAuthBegin),
+        complete: input => invokePlain(IPC_CHANNELS.mcpOAuthComplete, input),
+        cancel: sessionId => invokePlain(IPC_CHANNELS.mcpOAuthCancel, sessionId),
+    },
     ...(daemon && { daemon }),
 };
 

@@ -2,6 +2,7 @@ import { toast } from '@clowdy/components/Toast';
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { useRootStore } from '../../../stores';
+import { daemonGitHub, useTargetTransport } from '../../../stores/daemonScope';
 
 import type { GitHubToolId } from '@clowdy/protocol';
 
@@ -10,7 +11,8 @@ import type { GitHubToolId } from '@clowdy/protocol';
  * new state arrives. `install` answers whether the daemon took the command.
  */
 export function useGitHubCommands() {
-    const { github } = useRootStore();
+    const root = useRootStore();
+    const github = daemonGitHub(root, useTargetTransport());
     const [pending, setPending] = useState<ReadonlySet<string>>(new Set());
     const isMounted = useRef(true);
 

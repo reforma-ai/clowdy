@@ -21,7 +21,7 @@ import { newChatDefaults } from '../chats/newChatDefaults';
 import { recapPreference } from '../chats/recapPreference';
 import { swipeToReply } from '../chats/swipeReplyPreference';
 import { ArchiveRetentionRow } from './ArchiveRetentionRow';
-import { modeOf, NewChatChoices } from './NewChatChoices';
+import { autopilotLevelOf, NewChatChoices } from './NewChatChoices';
 import { ChatTitlesRow } from './providers/ChatTitlesRow';
 import { PermissionsRow } from './providers/PermissionsRow';
 import { providerAgents } from './providers/providerView';
@@ -192,9 +192,9 @@ export function ChatPage() {
 
             <NewChatChoices
                 engine={newChatDefaults.engine ?? LAST_USED}
-                mode={newChatDefaults.mode ?? LAST_USED}
+                mode={newChatDefaults.autopilotLevel ?? newChatDefaults.mode ?? LAST_USED}
                 onEngineChange={next => newChatDefaults.setEngine(next === LAST_USED ? undefined : next)}
-                onModeChange={next => newChatDefaults.setMode(modeOf(next))}
+                onModeChange={next => newChatDefaults.setAutopilotLevel(autopilotLevelOf(next))}
             >
                 {agents.length > 0 ? (
                     <ChatTitlesRow agents={providerAgents(agents)} isDisabled={status === 'loading'} />

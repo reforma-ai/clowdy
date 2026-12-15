@@ -47,4 +47,15 @@ export const TASK_SCHEMA = `
         ownerUserId TEXT NOT NULL REFERENCES users(id), localChatId TEXT NOT NULL, runStatus TEXT, createdAt INTEGER NOT NULL, updatedAt INTEGER NOT NULL,
         PRIMARY KEY(taskId, machineId, localChatId));
     CREATE INDEX IF NOT EXISTS task_local_chats_chat ON task_local_chats(machineId, localChatId);
+    CREATE TABLE IF NOT EXISTS task_attachments (
+        id TEXT PRIMARY KEY,
+        taskId TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+        name TEXT NOT NULL,
+        mediaType TEXT NOT NULL,
+        size INTEGER NOT NULL,
+        createdAt INTEGER NOT NULL,
+        createdBy TEXT NOT NULL,
+        detachedAt INTEGER
+    );
+    CREATE INDEX IF NOT EXISTS task_attachments_task ON task_attachments(taskId, detachedAt, createdAt);
 `;

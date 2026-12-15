@@ -374,13 +374,7 @@ export class BrowserBroker {
             if (!this.#leases.has(leaseId)) throw new Error('Browser lease is unavailable');
             return { leaseId, ...response };
         } catch (error) {
-            if (
-                !existing &&
-                !(
-                    error instanceof Error &&
-                    (error.message === BROWSER_ERROR.paused || error.message === BROWSER_ERROR.tabHidden)
-                )
-            )
+            if (!existing && !(error instanceof Error && error.message === BROWSER_ERROR.paused))
                 this.#end(leaseId, 'Browser tab could not be opened', false);
             throw error;
         }
@@ -616,6 +610,7 @@ export class BrowserBroker {
                 BROWSER_ERROR.tabHidden,
                 BROWSER_ERROR.noSelectedPage,
                 BROWSER_ERROR.paused,
+                BROWSER_ERROR.userIntervened,
                 BROWSER_ERROR.updateRequired,
                 BROWSER_ERROR.remoteUnavailable,
                 BROWSER_ERROR.unsupported,

@@ -14,7 +14,18 @@ import { Show } from '@clowdy/components/Show';
 import { Spinner } from '@clowdy/components/Spinner';
 import { toast } from '@clowdy/components/Toast';
 import * as m from '@clowdy/i18n/messages';
-import { Archive, Check, Close, Message, More, NewChat, Plus, Robot2, Summary } from '@clowdy/icons/14';
+import {
+    Archive,
+    Check,
+    Close,
+    CornerBottomLeft,
+    Message,
+    More,
+    NewChat,
+    Plus,
+    Robot2,
+    Summary,
+} from '@clowdy/icons/14';
 import { cn } from '@clowdy/lib';
 import { mainFolder } from '@clowdy/protocol';
 import { when } from 'mobx';
@@ -59,6 +70,7 @@ import { isDraftSending } from '../chats/draftSending';
 import { forkChat } from '../chats/forkChat';
 import { startHandoff } from '../chats/handoff';
 import { workspaceHead } from '../openWith/workspaceHead';
+import { ProviderIcon } from '../settings/providers/ProviderIcon';
 import { isSideChat } from '../sideChats/sideChatsStore';
 import { taskDraftDoc } from '../tasks/commands';
 import styles from './AgentList.module.css';
@@ -83,6 +95,8 @@ import {
     orchestratorOf,
     type SubagentRow,
     visibleChats,
+    WORKING_SUMMARY_PREFIX,
+    type WorkingSummaryRow,
 } from './agentTree';
 import { BranchPullRequestBadge } from './BranchPullRequestBadge';
 import { ChatIcon, ChatStatus } from './ChatIcon';
@@ -158,10 +172,10 @@ interface ChatActions {
 
 /**
  * The project's agents: the row that starts a chat, then the chats in use in the person's order, each with what works for it below: the native sub-agents it
- * started and the threads its agents started in one list, oldest first, folded until the person opens them, except what works (with Expand working threads on)
- * or waits for the person. Archived chats are in the Space menu's archive and take their threads with them. `missing` are the folders gone from the disk
- * (`Screen` reads them once for the list and the new-chat page): their group is marked and its new-chat button is off. In the folder layout, chats stand
- * under a heading whose icon folds the group and whose name opens its actions.
+ * started and the threads its agents started in one list, oldest first, folded until the person opens them, except a compact working summary row (with Show
+ * working summary on) or what waits for the person. Archived chats are in the Space menu's archive and take their threads with them. `missing` are the
+ * folders gone from the disk (`Screen` reads them once for the list and the new-chat page): their group is marked and its new-chat button is off. In the
+ * folder layout, chats stand under a heading whose icon folds the group and whose name opens its actions.
  */
 export function AgentList({
     selection,
@@ -413,7 +427,7 @@ export function AgentList({
             : undefined;
     };
 
-    const { showFinishedThreads, expandRunningAgents, showUnusedWorktrees } = chatListPreferences;
+    const { showFinishedThreads, showWorkingSummary, showUnusedWorktrees } = chatListPreferences;
     const rank = new Map(ui.worktreeOrder.map((key, index) => [key, index]));
     const additionalCards: WorktreeCard[] = [];
     const mainCards: WorktreeCard[] = [];
@@ -592,7 +606,7 @@ export function AgentList({
             agentsOf,
             expanded: new Set(ui.expandedChats),
             showFinished: showFinishedThreads,
-            expandRunning: expandRunningAgents,
+            showWorkingSummary,
             openChatId,
             openRunId: openRun?.id,
         });
@@ -791,12 +805,22 @@ export function AgentList({
         contextMenu.areaProps.onContextMenu(event);
     };
 
+    const expandFromSummary = (chatId: ChatId, summaryRowId: string) => {
+        const restoreFocus = document.activeElement?.getAttribute('data-key') === summaryRowId;
+        ui.expandChats([chatId]);
+        if (restoreFocus)
+            requestAnimationFrame(() =>
+                list.current?.querySelector<HTMLElement>(`[role="row"][data-key="${CSS.escape(chatId)}"]`)?.focus()
+            );
+    };
+
     /** The fold a row has, if any: the threads of a chat, or the chats of a folder's group. */
     const foldOf = (key: string | undefined): { isExpanded: boolean; toggle: () => void } | undefined => {
         const entry = entries.find(candidate => entryKey(candidate) === key);
         const row = key === undefined ? undefined : visibleRows.get(key);
 
-        // Only a chat has a fold: a sub-agent's row has none.
+        // Only a chat has a fold: a sub-agent's row has none. Clicking/expanding a working summary row opens its parent chat.
+        if (row?.kind === 'working') return { isExpanded: false, toggle: () => expandFromSummary(row.chat.id, row.id) };
         if (row && row.childCount > 0)
             return { isExpanded: row.isExpanded, toggle: () => ui.toggleChatExpanded(row.id) };
         if (entry?.kind === 'worktree')
@@ -852,6 +876,7 @@ export function AgentList({
     const select = (id: string) => {
         const row = visibleRows.get(id);
         if (id.startsWith(ARCHIVE_PREFIX)) setArchiveOpenKey(id.slice(ARCHIVE_PREFIX.length));
+        else if (id.startsWith(WORKING_SUMMARY_PREFIX)) expandFromSummary(id.slice(WORKING_SUMMARY_PREFIX.length), id);
         else if (id.startsWith(LINKED_THREAD_PREFIX)) ui.openChat(id.slice(LINKED_THREAD_PREFIX.length));
         else if (id.startsWith('@draft:')) ui.openDraftId(id.slice('@draft:'.length));
         else if (row?.kind === 'subagent') ui.openRun(row.id);
@@ -1200,6 +1225,17 @@ export function AgentList({
                 return renderRow(row, card);
             case 'subagent':
                 return renderSubagent(row);
+            case 'working':
+                return (
+                    <WorkingSummaryItem
+                        key={row.id}
+                        id={row.id}
+                        chatTitle={row.chat.title}
+                        depth={row.depth}
+                        count={row.count}
+                        engines={row.engines}
+                    />
+                );
         }
     };
 
@@ -1503,6 +1539,67 @@ const SubagentItem = memo(function SubagentItem({
             <span className={styles.title} title={label}>
                 {label}
             </span>
+        </GridListItem>
+    );
+});
+
+const MAX_STACKED_PROVIDERS = 4;
+
+/**
+ * Compact summary row shown directly below a collapsed chat when active threads or sub-agents are tucked inside it.
+ * Clicking or activating it expands the parent chat.
+ */
+const WorkingSummaryItem = memo(function WorkingSummaryItem({
+    id,
+    chatTitle,
+    depth,
+    count,
+    engines,
+}: {
+    id: string;
+    chatTitle: string;
+    depth: number;
+    count: number;
+    engines: readonly string[];
+}) {
+    const label = m.desktop_conversation_working_summary_count({ count });
+    const ariaLabel = m.desktop_conversation_expand_working_summary({ title: chatTitle, count });
+    const shownEngines = engines.slice(0, MAX_STACKED_PROVIDERS);
+
+    return (
+        <GridListItem
+            id={id}
+            text={label}
+            aria-label={ariaLabel}
+            plateless
+            icon={
+                <span className={styles.workingSummaryLeading} aria-hidden="true">
+                    <CornerBottomLeft className={styles.workingConnector} />
+                    {shownEngines.length === 0 ? (
+                        <Robot2 className={styles.workingAgentIcon} />
+                    ) : shownEngines.length === 1 ? (
+                        <ProviderIcon
+                            agentId={shownEngines[0]}
+                            size={12}
+                            data-provider={shownEngines[0]}
+                            className={styles.workingProviderIcon}
+                        />
+                    ) : (
+                        <span className={styles.workingStack}>
+                            {shownEngines.map(engine => (
+                                <span key={engine} className={styles.workingStackItem} data-provider={engine}>
+                                    <ProviderIcon agentId={engine} size={10} />
+                                </span>
+                            ))}
+                        </span>
+                    )}
+                </span>
+            }
+            className={styles.workingRow}
+            style={{ '--depth': depth } as CSSProperties}
+            data-depth={depth}
+        >
+            <span className={cn(styles.title, styles.workingLabel)}>{label}</span>
         </GridListItem>
     );
 });

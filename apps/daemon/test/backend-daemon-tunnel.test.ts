@@ -634,6 +634,38 @@ test('space-ensure supports >16 KiB control payloads without tripping 4002 and r
     expect((await f.remote(f.client.token, 'health')).status).toBe(200);
 });
 
+test('POST /v1/machines/:id/spaces/:space/ensure filters provisioning to requested folderIds', async () => {
+    const f = await fixture();
+    f.machines.setSpaceGrant(f.client.principal, f.machine.id, f.space.id, true);
+    const { workerStoreFor } = await import('../src/backend/client');
+    const ws = workerStoreFor(f.h.daemon.services.config.dataDir);
+    const dirA = join(f.h.daemon.services.config.projectsDir, 'only-a');
+    const dirB = join(f.h.daemon.services.config.projectsDir, 'only-b');
+    mkdirSync(dirA, { recursive: true });
+    mkdirSync(dirB, { recursive: true });
+    f.store.db.run('INSERT INTO space_folders VALUES (?,?,?,?,?)', ['fld_a', f.space.id, 'A', null, Date.now()]);
+    f.store.db.run('INSERT INTO space_folders VALUES (?,?,?,?,?)', ['fld_b', f.space.id, 'B', null, Date.now()]);
+    ws.mapFolder(f.backendId, f.space.id, 'fld_a', dirA);
+    ws.mapFolder(f.backendId, f.space.id, 'fld_b', dirB);
+
+    const missing = await f.call(f.client.token, `/v1/machines/${f.machine.id}/spaces/${f.space.id}/ensure`, 'POST', {
+        body: JSON.stringify({ folderIds: ['fld_missing'] }),
+        headers: { 'content-type': 'application/json' },
+    });
+    expect(missing.status).toBe(404);
+
+    const selective = await f.call(f.client.token, `/v1/machines/${f.machine.id}/spaces/${f.space.id}/ensure`, 'POST', {
+        body: JSON.stringify({ folderIds: ['fld_b'] }),
+        headers: { 'content-type': 'application/json' },
+    });
+    expect(selective.status).toBe(200);
+    const body = (await selective.json()) as {
+        projectId: string;
+        folders: { backendFolderId: string; name: string }[];
+    };
+    expect(body.folders.map(item => item.backendFolderId)).toEqual(['fld_b']);
+});
+
 test('BackendDaemonTunnel errors response stream on mid-stream worker error instead of clean EOF', async () => {
     const f = await fixture();
     const { workerStoreFor } = await import('../src/backend/client');

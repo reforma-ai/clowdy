@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'vitest';
 
 import { MAX_ATTACHMENTS_PER_MESSAGE, MAX_BASE_BRANCH_LENGTH, MAX_SETUP_COMMAND_LENGTH, MAX_SETUP_FILES } from './api';
+import { parseBackendWorkspaceBody } from './backendWorkspace';
 import {
     commandSchema,
     delegationProfiles,
@@ -12,7 +13,20 @@ import {
     mergeToolDeny,
     removeDelegationRole,
 } from './commands';
-import { BLOCKED_LABEL, isBlockedLabel, labelKey, MAX_TASK_REFERENCES } from './domain';
+import {
+    applyAutopilotPreset,
+    BLOCKED_LABEL,
+    chatModeForAutopilotLevel,
+    defaultAutopilotPolicy,
+    enforceAutopilotLevel,
+    isBlockedLabel,
+    labelKey,
+    MAX_TASK_REFERENCES,
+    normalizeAutopilotPolicy,
+    resolveAutopilotPolicy,
+    resolveAutopilotTriage,
+    toggleAutopilotPolicy,
+} from './domain';
 
 const base = { requestId: 'req-00000001' };
 
@@ -70,6 +84,15 @@ describe('run.answer', () => {
                 attachmentIds: Array.from({ length: MAX_ATTACHMENTS_PER_MESSAGE + 1 }, (_, index) => `a${index}`),
             }).success
         ).toBe(false);
+    });
+
+    test('requires an answer and a note in the dedicated note command', () => {
+        const withNote = { ...answer, type: 'run.answerWithNote' };
+        const note = { text: '', attachmentIds: ['a1'] };
+        expect(commandSchema.safeParse({ ...withNote, answer: 'Admins only' }).success).toBe(false);
+        expect(commandSchema.safeParse({ ...withNote, note }).success).toBe(false);
+        const command = { ...withNote, answers: { q1: { answer: 'Admins only' } }, note };
+        expect(commandSchema.parse(command)).toEqual(command);
     });
 });
 
@@ -814,7 +837,8 @@ describe('MCP commands', () => {
             { name: 'bad name', transport: 'stdio', command: 'echo' },
             { name: 'docs', transport: 'stdio' },
             { name: 'docs', transport: 'http', url: 'ftp://example.com' },
-            { name: 'docs', transport: 'sse', url: 'not-a-url' },
+            { name: 'docs', transport: 'http', url: 'not-a-url' },
+            { name: 'docs', transport: 'sse', url: 'https://example.com/sse' },
         ]) {
             expect(commandSchema.safeParse({ requestId, type: 'mcp.upsert', server }).success).toBe(false);
         }
@@ -825,5 +849,126 @@ describe('MCP commands', () => {
         expect(
             commandSchema.safeParse({ requestId, type: 'mcp.remove', id: 'srv_1', projectId: 'prj_1' }).success
         ).toBe(true);
+    });
+});
+
+describe('autopilot policies', () => {
+    const requestId = 'req-12345678';
+
+    test('validates chat.setAutopilot and chat.create with granular policies', () => {
+        const policy = defaultAutopilotPolicy('safe');
+        expect(commandSchema.safeParse({ requestId, type: 'chat.setAutopilot', chatId: 'c1', policy }).success).toBe(
+            true
+        );
+        expect(
+            parseBackendWorkspaceBody(
+                'workspace-command',
+                JSON.stringify({ requestId, type: 'chat.setAutopilot', chatId: 'c1', policy })
+            )
+        ).not.toBeNull();
+        expect(
+            commandSchema.safeParse({
+                requestId,
+                type: 'chat.create',
+                projectId: 'p1',
+                autopilotPolicy: defaultAutopilotPolicy('full'),
+            }).success
+        ).toBe(true);
+        expect(
+            commandSchema.safeParse({
+                requestId,
+                type: 'chat.setAutopilot',
+                chatId: 'c1',
+                policy: { ...policy, level: 'custom' },
+            }).success
+        ).toBe(true);
+        expect(
+            commandSchema.safeParse({
+                requestId,
+                type: 'chat.setAutopilot',
+                chatId: 'c1',
+                policy: { ...policy, level: 'turbo' },
+            }).success
+        ).toBe(false);
+    });
+
+    test('preserves customized options as Custom across Off toggle and resolves legacy modes', () => {
+        const customized = {
+            ...defaultAutopilotPolicy('safe'),
+            review: { code: true, visual: true },
+            delivery: {
+                mode: 'merge-checkout' as const,
+                triage: { enabled: false, comments: 'bots' as const, autoReply: false, mergeWhenReady: false },
+            },
+        };
+        const off = toggleAutopilotPolicy(customized);
+        expect(off).toMatchObject({ level: 'off', grill: true, lastActiveLevel: 'safe', review: customized.review });
+        expect(toggleAutopilotPolicy(off)).toMatchObject({
+            level: 'custom',
+            lastActiveLevel: 'custom',
+            grill: false,
+            review: { code: true, visual: true },
+            delivery: { mode: 'merge-checkout' },
+        });
+        expect(defaultAutopilotPolicy('off').grill).toBe(true);
+        expect(defaultAutopilotPolicy('safe').grill).toBe(false);
+        expect(defaultAutopilotPolicy('full').grill).toBe(false);
+        expect(enforceAutopilotLevel(defaultAutopilotPolicy('custom')).level).toBe('custom');
+        expect(
+            resolveAutopilotPolicy({ ...defaultAutopilotPolicy('off'), lastActiveLevel: 'full' }, 'autopilot')
+        ).toEqual(defaultAutopilotPolicy('full'));
+        expect(applyAutopilotPreset(off, 'full')).toEqual(defaultAutopilotPolicy('full'));
+        const savedCustom = {
+            ...defaultAutopilotPolicy('custom'),
+            review: { code: true, visual: true },
+        };
+        expect(applyAutopilotPreset(off, 'custom', savedCustom)).toEqual({
+            ...savedCustom,
+            level: 'custom',
+            lastActiveLevel: 'custom',
+            grill: false,
+        });
+        expect(chatModeForAutopilotLevel('off')).toBe('default');
+        expect(chatModeForAutopilotLevel('safe')).toBe('autopilot');
+        expect(chatModeForAutopilotLevel('full')).toBe('autopilot');
+        expect(chatModeForAutopilotLevel('custom')).toBe('autopilot');
+        expect(resolveAutopilotPolicy(undefined, 'default').level).toBe('off');
+        expect(resolveAutopilotPolicy(undefined, 'autopilot')).toEqual(defaultAutopilotPolicy('safe'));
+
+        // Deviating from Safe switches to Custom cleanly and reverts to Safe when reset to preset defaults.
+        const prSafe = {
+            ...defaultAutopilotPolicy('safe'),
+            delivery: {
+                mode: 'pr' as const,
+                triage: {
+                    enabled: true,
+                    conflicts: true,
+                    ci: true,
+                    bots: true,
+                    humans: false,
+                    autoReply: false,
+                    mergeWhenReady: false,
+                },
+            },
+        };
+        expect(enforceAutopilotLevel(prSafe).level).toBe('custom');
+        expect(
+            normalizeAutopilotPolicy({
+                ...prSafe,
+                delivery: { ...prSafe.delivery, triage: { ...prSafe.delivery.triage, humans: true, autoReply: true } },
+            })?.level
+        ).toBe('custom');
+        expect(
+            resolveAutopilotTriage({ enabled: true, comments: 'bots', autoReply: false, mergeWhenReady: false })
+        ).toEqual({
+            enabled: true,
+            conflicts: true,
+            ci: true,
+            bots: true,
+            humans: false,
+            comments: 'bots',
+            autoReply: false,
+            mergeWhenReady: false,
+        });
     });
 });

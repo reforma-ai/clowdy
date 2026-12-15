@@ -73,6 +73,7 @@ export const projectHandlers: Pick<
             'The space that started the workflow was deleted'
         );
         deleteProject(store, command.projectId, { attachments, skills, mcp });
+        workerStoreFor(services.config.dataDir).unlink(command.projectId);
 
         return { projectId: command.projectId };
     },

@@ -33,7 +33,68 @@ export const aiMemberSchema = z.strictObject({
 
 const base = { requestId: z.string().min(8).max(100) };
 
+const questionNoteSchema = z.object({
+    text: z.string(),
+    attachmentIds: z.array(z.string()).max(MAX_ATTACHMENTS_PER_MESSAGE).optional(),
+});
+
+export type QuestionNoteInput = z.infer<typeof questionNoteSchema>;
+
+const questionAnswerFields = {
+    ...base,
+    runId: z.string(),
+    questionId: z.string(),
+    answer: z.string().optional(),
+    attachmentIds: z.array(z.string()).max(MAX_ATTACHMENTS_PER_MESSAGE).optional(),
+    answers: z
+        .record(
+            z.string(),
+            z.object({
+                answer: z.string(),
+                attachmentIds: z.array(z.string()).max(MAX_ATTACHMENTS_PER_MESSAGE).optional(),
+            })
+        )
+        .optional(),
+};
+
+const hasQuestionAnswer = ({ answer, answers }: { answer?: string; answers?: unknown }) =>
+    answer !== undefined || answers !== undefined;
+const missingQuestionAnswer = { message: 'Either answer or answers is required' };
+
 const chatMode = z.enum(['autopilot', 'default']);
+export const autopilotLevelSchema = z.enum(['off', 'safe', 'full', 'custom']);
+export const autopilotDeliveryModeSchema = z.enum(['keep', 'merge-checkout', 'pr']);
+export const autopilotTriageCommentsSchema = z.enum(['bots', 'all']);
+export const autopilotPolicySchema = z
+    .object({
+        level: autopilotLevelSchema,
+        lastActiveLevel: z.enum(['safe', 'full', 'custom']).optional(),
+        grill: z.boolean().optional(),
+        review: z
+            .object({
+                code: z.boolean(),
+                visual: z.boolean(),
+            })
+            .strict(),
+        delivery: z
+            .object({
+                mode: autopilotDeliveryModeSchema,
+                triage: z
+                    .object({
+                        enabled: z.boolean(),
+                        conflicts: z.boolean().optional(),
+                        ci: z.boolean().optional(),
+                        bots: z.boolean().optional(),
+                        humans: z.boolean().optional(),
+                        comments: autopilotTriageCommentsSchema.optional(),
+                        autoReply: z.boolean(),
+                        mergeWhenReady: z.boolean(),
+                    })
+                    .strict(),
+            })
+            .strict(),
+    })
+    .strict();
 const engine = z.string().min(1).max(64);
 const model = z.string().min(1).max(200);
 const chatWorkspaceChoice = z.union([
@@ -125,7 +186,11 @@ export const DELEGATION_TOOL_CATEGORIES = [
             'workflow_stop',
         ],
     },
-    { id: 'chats', label: 'Other chats', tools: ['chat_read', 'chat_find', 'chat_field', 'chat_search', 'chat_tell'] },
+    {
+        id: 'chats',
+        label: 'Other chats',
+        tools: ['chat_read', 'chat_find', 'chat_field', 'chat_search', 'chat_tell', 'chat_pr_link', 'chat_pr_unlink'],
+    },
     {
         id: 'coordination',
         label: 'Board and locks',
@@ -504,7 +569,7 @@ export const mcpServerInputSchema = z
             context.addIssue({
                 code: z.ZodIssueCode.custom,
                 path: ['url'],
-                message: 'URL is required for HTTP and SSE servers',
+                message: 'URL is required for HTTP servers',
             });
             return;
         }
@@ -729,6 +794,7 @@ export const commandSchema = z.discriminatedUnion('type', [
         taskId: z.string().min(1).optional(),
         title: z.string().optional(),
         mode: chatMode.optional(),
+        autopilotPolicy: autopilotPolicySchema.optional(),
         engine: engine.optional(),
         model: model.optional(),
         effort: effort.optional(),
@@ -740,6 +806,7 @@ export const commandSchema = z.discriminatedUnion('type', [
     z.object({ ...base, type: z.literal('chat.promote'), chatId: z.string() }),
     z.object({ ...base, type: z.literal('chat.rename'), chatId: z.string(), title: z.string().min(1) }),
     z.object({ ...base, type: z.literal('chat.setMode'), chatId: z.string(), mode: chatMode }),
+    z.object({ ...base, type: z.literal('chat.setAutopilot'), chatId: z.string(), policy: autopilotPolicySchema }),
     /**
      * Changes what a chat runs on, from its next turn. `model` and `effort` change at any time (`null` clears one, leaving the agent's own
      * choice); `engine` only while the chat has no orchestrator yet, and a new `engine` without a `model` clears both.
@@ -1021,26 +1088,12 @@ export const commandSchema = z.discriminatedUnion('type', [
      * multi-question callers pass `answers` keyed by `QuestionEntry.id` (with `answer` and optional `attachmentIds` per question).
      */
     z
-        .object({
-            ...base,
-            type: z.literal('run.answer'),
-            runId: z.string(),
-            questionId: z.string(),
-            answer: z.string().optional(),
-            attachmentIds: z.array(z.string()).max(MAX_ATTACHMENTS_PER_MESSAGE).optional(),
-            answers: z
-                .record(
-                    z.string(),
-                    z.object({
-                        answer: z.string(),
-                        attachmentIds: z.array(z.string()).max(MAX_ATTACHMENTS_PER_MESSAGE).optional(),
-                    })
-                )
-                .optional(),
-        })
-        .refine(command => command.answer !== undefined || command.answers !== undefined, {
-            message: 'Either answer or answers is required',
-        }),
+        .object({ ...questionAnswerFields, type: z.literal('run.answer') })
+        .refine(hasQuestionAnswer, missingQuestionAnswer),
+    /** Answers a question and adds a comment for the whole card. A separate command lets older daemons reject the request atomically. */
+    z
+        .object({ ...questionAnswerFields, type: z.literal('run.answerWithNote'), note: questionNoteSchema })
+        .refine(hasQuestionAnswer, missingQuestionAnswer),
     /** Decides an `approval` stream item that is `open`: the run goes on when none is left. `allow_always` makes Clowdy answer the same request for the rest of the run without asking; the agent itself is told to allow it once. */
     z.object({
         ...base,

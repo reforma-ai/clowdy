@@ -76,8 +76,6 @@ function acpMcpServers(
 
         if (server.transport === 'http' && mcpCapabilities?.http) {
             servers.push({ type: 'http', name: server.name, url: server.url, headers });
-        } else if (server.transport === 'sse' && mcpCapabilities?.sse) {
-            servers.push({ type: 'sse', name: server.name, url: server.url, headers });
         }
     }
 
@@ -666,14 +664,20 @@ export class V1Layer implements ProtocolLayer {
             // An agent that was to continue a conversation and starts a new one has not seen it: it is told what it said, so the work is not lost.
             const record = (options.resumeSessionId || options.reconstruct) && !resumed ? host.record() : undefined;
 
-            // An agent that cannot take a system prompt gets it in front of the first message of a conversation it has not seen.
-            const preface = prefaceOf({ systemPrompt: options.systemPrompt, supportsSystemPrompt, resumed, record });
+            const preface = prefaceOf({
+                systemPrompt: options.systemPrompt,
+                refreshSystemPrompt: options.refreshSystemPrompt,
+                supportsSystemPrompt,
+                resumed,
+                record,
+            });
 
             const mapper = new UpdateMapper({
                 toolNames: options.tools.map(tool => tool.name),
                 costBefore: deps.costs.get(id),
                 fork: agent.fork,
                 log: deps.log,
+                compactWindow: await host.compactWindow,
             });
 
             if (agent.v1Subagents)

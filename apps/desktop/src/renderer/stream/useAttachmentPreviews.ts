@@ -1,6 +1,7 @@
 import { use, useEffect, useState } from 'react';
 
 import { isPicture } from '../shared/pictures';
+import { useRevokeBlobUrl } from './blobUrlRetention';
 import { requestPreview } from './previewRequests';
 import { StreamLinksContext } from './StreamLinks';
 
@@ -15,6 +16,7 @@ export function useAttachmentPreviews(
     annotations?: readonly BrowserAnnotation[]
 ): ReadonlyMap<string, string | null> {
     const { attachmentBlob, annotationBlob } = use(StreamLinksContext);
+    const revokeBlobUrl = useRevokeBlobUrl();
     const [previews, setPreviews] = useState<ReadonlyMap<string, string | null>>(new Map());
 
     useEffect(() => {
@@ -72,10 +74,10 @@ export function useAttachmentPreviews(
         return () => {
             gone = true;
             requests.forEach(request => request.cancel());
-            urls.forEach(url => URL.revokeObjectURL(url));
+            urls.forEach(url => revokeBlobUrl(url));
             setPreviews(new Map());
         };
-    }, [attachments, annotations, attachmentBlob, annotationBlob]);
+    }, [attachments, annotations, attachmentBlob, annotationBlob, revokeBlobUrl]);
 
     return previews;
 }

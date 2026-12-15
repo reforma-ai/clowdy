@@ -32,13 +32,12 @@ describe('HttpTransport backend worker', () => {
         expect(calls[0]).toMatchObject({ url: BASE, method: undefined });
     });
 
-    it('pairs, leaves, links and unlinks on the daemon routes', async () => {
+    it('pairs, leaves, and links on the daemon routes', async () => {
         const { calls, transport } = recording(() => json({ ok: true }));
 
         await transport.pairBackendWorker({ url: 'https://b.example', code: 'C', name: 'Mac' });
         await transport.leaveBackendWorker('b/1');
         await transport.linkProjectToBackend('p1', { backendId: 'b1', spaceId: 's1' });
-        await transport.unlinkProjectFromBackend('p1');
 
         expect(calls).toEqual([
             {
@@ -48,7 +47,6 @@ describe('HttpTransport backend worker', () => {
             },
             { url: `${BASE}/memberships/b%2F1`, method: 'DELETE', body: undefined },
             { url: `${BASE}/links/p1`, method: 'PUT', body: JSON.stringify({ backendId: 'b1', spaceId: 's1' }) },
-            { url: `${BASE}/links/p1`, method: 'DELETE', body: undefined },
         ]);
     });
 

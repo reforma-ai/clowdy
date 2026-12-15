@@ -3,13 +3,22 @@ import { makeAutoObservable, observable, reaction, runInAction } from 'mobx';
 
 import { BackendRequestError, type Backends } from './backendsStore';
 import { isConnected } from './backendsView';
-import { type BackendTaskExtras, extrasOf, type MappedBoard, mapBoard, mapComment, mapTask } from './taskMapping';
+import {
+    type BackendTaskExtras,
+    extrasOf,
+    type MappedBoard,
+    mapAttachment,
+    mapBoard,
+    mapComment,
+    mapTask,
+} from './taskMapping';
 
 import type {
     BackendActor,
     BackendFolder,
     BackendMachineView,
     BackendTask,
+    BackendTaskAttachment,
     BackendTaskBoard,
     BackendTaskChatActivity,
     BackendTaskComment,
@@ -20,6 +29,7 @@ import type {
     ErrorCode,
     Task,
     TaskAssignee,
+    TaskAttachment,
     TaskComment,
     TaskLabel,
 } from '@clowdy/protocol';
@@ -43,7 +53,6 @@ export type TaskCapability =
     | 'labelAdmin'
     | 'location'
     | 'chatTasks'
-    | 'external'
     | 'start'
     | 'referenceEdit';
 
@@ -92,9 +101,6 @@ export const UNSUPPORTED_REASON: Record<TaskCapability, string> = {
     },
     get chatTasks() {
         return m.desktop_connections_the_tasks_of_a_chat_of_a_shared_space_cannot_be_read_here();
-    },
-    get external() {
-        return m.desktop_connections_linear_sync_is_not_available_for_tasks_of_a_shared_space();
     },
     get start() {
         return m.desktop_connections_starting_chats_from_tasks_of_a_shared_space_comes_later();
@@ -163,6 +169,7 @@ export class BackendTaskSource {
     /** Who wrote each comment read so far, by comment id: the local comment has no user id, the backend's has. */
     readonly commentAuthors = observable.map<string, BackendActor>({}, { deep: false });
     readonly folderNames = observable.map<string, string>({}, { deep: false });
+    readonly folders = observable.map<string, BackendFolder>({}, { deep: false });
     #watchers = 0;
     #timer: ReturnType<typeof setTimeout> | undefined;
     #reads = 0;
@@ -247,6 +254,7 @@ export class BackendTaskSource {
         this.failure = m.desktop_connections_space_unavailable();
         this.assignees = [];
         this.folderNames.clear();
+        this.folders.clear();
         this.machineNames.clear();
         this.commentAuthors.clear();
     }
@@ -339,7 +347,11 @@ export class BackendTaskSource {
 
             if (folders.status === 'fulfilled') {
                 this.folderNames.clear();
-                folders.value.forEach(folder => this.folderNames.set(folder.id, folder.name));
+                this.folders.clear();
+                folders.value.forEach(folder => {
+                    this.folderNames.set(folder.id, folder.name);
+                    this.folders.set(folder.id, folder);
+                });
             }
 
             if (assignees.status === 'fulfilled') this.assignees = assignees.value;
@@ -389,6 +401,7 @@ export class BackendTaskSource {
         this.loaded = false;
         this.assignees = [];
         this.folderNames.clear();
+        this.folders.clear();
         this.machineNames.clear();
         this.commentAuthors.clear();
     }
@@ -466,6 +479,41 @@ export class BackendTaskSource {
         runInAction(() => detail.comments.forEach(comment => this.commentAuthors.set(comment.id, comment.author)));
 
         return { comments, total: comments.length };
+    }
+
+    /** The attachments of a task, oldest first. */
+    async attachments(taskId: string): Promise<TaskAttachment[]> {
+        const detail = await this.#request<BackendTaskDetail>('GET', `/tasks/${encodeURIComponent(taskId)}`);
+        return (detail.attachments ?? []).map(mapAttachment);
+    }
+
+    async uploadAttachment(taskId: string, file: File): Promise<TaskAttachment> {
+        const reason = this.unreachable;
+        const connection = this.connection;
+        if (reason !== undefined || !connection)
+            throw new BackendRequestError(reason ?? m.desktop_connections_backend_unavailable(), 0);
+        const bytes = await file.arrayBuffer();
+        const query = new URLSearchParams({ name: file.name });
+        const created = await this.backends.uploadBinary<BackendTaskAttachment>(
+            connection.id,
+            'POST',
+            `/v1/spaces/${encodeURIComponent(this.target.spaceId)}/tasks/${encodeURIComponent(taskId)}/attachments?${query}`,
+            { bytes, mediaType: file.type || 'application/octet-stream' }
+        );
+        this.host?.bumpComments(taskId);
+        return mapAttachment(created);
+    }
+
+    async readAttachment(taskId: string, attachmentId: string): Promise<Blob> {
+        const reason = this.unreachable;
+        const connection = this.connection;
+        if (reason !== undefined || !connection)
+            throw new BackendRequestError(reason ?? m.desktop_connections_backend_unavailable(), 0);
+        const { mediaType, bytes } = await this.backends.readBinary(
+            connection.id,
+            `/v1/spaces/${encodeURIComponent(this.target.spaceId)}/tasks/${encodeURIComponent(taskId)}/attachments/${encodeURIComponent(attachmentId)}`
+        );
+        return new Blob([bytes], { type: mediaType });
     }
 
     /** Whether the member this computer acts as wrote the comment: only then it has Edit and Delete here. */
@@ -764,6 +812,24 @@ export class BackendTaskSource {
                     void this.refresh();
 
                     return { ok: true, requestId, data: { labelId } };
+                });
+            case 'task.attachment.add':
+                return this.#write(requestId, async () => {
+                    const attachment = await this.#request<BackendTaskAttachment>(
+                        'POST',
+                        `/tasks/${encodeURIComponent(input.taskId)}/attachments/${encodeURIComponent(input.attachmentId)}/attach`
+                    );
+                    this.host?.bumpComments(input.taskId);
+                    return { ok: true, requestId, data: { attachment: mapAttachment(attachment) } };
+                });
+            case 'task.attachment.remove':
+                return this.#write(requestId, async () => {
+                    await this.#request<{ attachmentId: string }>(
+                        'DELETE',
+                        `/tasks/${encodeURIComponent(input.taskId)}/attachments/${encodeURIComponent(input.attachmentId)}`
+                    );
+                    this.host?.bumpComments(input.taskId);
+                    return { ok: true, requestId, data: { taskId: input.taskId, attachmentId: input.attachmentId } };
                 });
             case 'task.start':
                 return refusal(requestId, 'unavailable', UNSUPPORTED_REASON.start);

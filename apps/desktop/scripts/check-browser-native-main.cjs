@@ -784,7 +784,10 @@ async function checkViewportAgent(base, otherBase, BrowserViews, BrowserAgent) {
     contents.setBackgroundThrottling(false);
     await waitFor(() => !contents.isLoading(), 'the agent’s page did not load');
     const tab = () => views.state().tabs.find(item => item.id === tabId);
+    assert.equal(tab().control?.phase, 'active');
+    views.execute({ type: 'close', id: tabId });
     const responsive = JSON.parse((await ask({ type: 'viewport' })).text);
+    assert.equal(contents.isDestroyed(), false, 'the person closed the tab while the agent was working');
     assert.equal(responsive.width, 700);
     assert.equal(responsive.height, 500);
     assert.equal(responsive.mobile, false);
@@ -1012,11 +1015,67 @@ async function checkPreview(base, BrowserViews, BrowserAgent) {
     assert.deepEqual(view.getBounds(), { x: 0, y: 12, width: 700, height: 500 });
     assert.equal(views.agentInputScale(tabId), 1);
     await settle(contents, { width: 700, height: 500 }, 'the page lost its size when the panel came back');
-    // 4. Collapse: the preview again, including full-width docked bounds that crop excess vertical height.
-    views.execute({ type: 'bounds', bounds: null });
-    views.execute({ type: 'bounds', bounds: corner, preview: true });
+    // 4. Switch tabs while the agent is navigating in the open panel. Its native view moves to the ready preview.
+    const other = views.execute({ type: 'new', url: `${base}/viewport` }).selectedId;
+    assert.notEqual(other, tabId);
+    const otherContents = views.agentTab('p', other, false, false).contents;
+    otherContents.setBackgroundThrottling(false);
+    await waitFor(
+        () => otherContents.getURL() === `${base}/viewport` && !otherContents.isLoading(),
+        'the other tab did not load'
+    );
+    views.execute({ type: 'select', id: tabId });
+    views.execute({ type: 'previewBounds', bounds: corner, tabId, whenUnselected: true });
+    assert.equal(views.previewShown, false, 'the preview duplicates the selected panel page');
+    const otherContainer = window.contentView.children.find(
+        child => child.children[0].children[0].webContents === otherContents
+    );
+    contents.once('did-start-loading', () => views.execute({ type: 'select', id: other }));
+    const destination = `${base}/viewport?panel-switch`;
+    assert.equal((await ask({ type: 'navigate', url: destination })).url, destination);
+    assert.equal(views.state().selectedId, other);
+    assert.equal(views.agentVisible(tabId, 'p'), true);
+    assert.equal(views.previewShown, true);
     assert.equal(container.getBounds().width, width);
-    assert.equal(views.state().selectedId, tabId);
+    assert.equal(views.agentInputScale(tabId), scale);
+    assert.equal(views.agentInputScale(other), 1);
+    assert.equal(otherContainer.getVisible(), true);
+    assert.deepEqual(otherContainer.getBounds(), area);
+    const panelImage = await views.freeze();
+    assert.match(panelImage, /^data:image\/png;base64,/);
+    assert(Buffer.from(panelImage.split(',')[1], 'base64').readUInt32BE(16) >= area.width);
+
+    views.execute({ type: 'bounds', bounds: null });
+    assert.equal(otherContainer.getVisible(), false);
+    assert.equal(views.agentVisible(tabId, 'p'), true, 'clearing the panel hid the preview');
+    views.execute({ type: 'bounds', bounds: area });
+    views.execute({ type: 'previewBounds', bounds: null });
+    assert.equal(otherContainer.getVisible(), true, 'clearing the preview hid the panel');
+    views.execute({ type: 'previewBounds', bounds: corner, tabId, whenUnselected: true });
+
+    views.execute({ type: 'select', id: tabId });
+    assert.equal(views.previewShown, false);
+    assert.deepEqual(container.getBounds(), area);
+    assert.equal(otherContainer.getVisible(), false);
+    assert.equal(loads, 1, 'moving the native view caused an extra navigation');
+    loads = 0;
+
+    // 5. Collapse while a browser action is starting, with another tab selected in the panel.
+    views.execute({ type: 'select', id: other });
+    views.execute({ type: 'previewBounds', bounds: null });
+    views.execute({ type: 'bounds', bounds: null });
+    const inspected = ask({ type: 'viewport' }).catch(error => error);
+    await pause(75);
+    views.execute({ type: 'bounds', bounds: corner, preview: true, previewTabId: tabId });
+    const inspection = await inspected;
+    if (inspection instanceof Error) throw inspection;
+    assert.equal(JSON.parse(inspection.text).width, 700);
+    assert.equal(container.getBounds().width, width);
+    assert.equal(views.state().selectedId, other, 'the preview displaced the panel selection');
+    assert.equal(views.agentVisible(tabId, 'p'), true);
+    assert.equal(views.agentVisible(other, 'p'), false);
+    views.execute({ type: 'close', id: other });
+    await waitFor(() => views.state().selectedId === tabId, 'the other tab did not close');
     assert.equal(loads, 0, 'expanding or collapsing loaded the page again');
     assert.equal(views.agentTab('p', tabId).contents, contents);
     const docked = { x: 600, y: 400, width: 350, height: 150 };
@@ -1026,7 +1085,7 @@ async function checkPreview(base, BrowserViews, BrowserAgent) {
     assert.equal(views.agentInputScale(tabId), 350 / 700);
     await settle(contents, { width: 700, height: 500 }, 'the docked preview changed the page layout');
 
-    // 5. A minimized window and a hidden preview stop the agent, and no action runs behind them.
+    // A minimized window and a hidden preview stop the agent, and no action runs behind them.
     window.isMinimized = () => true;
     assert.equal(views.controlVisible, false, 'a minimized window still counts as on screen');
     await assert.rejects(ask({ type: 'click', target: { x: 200, y: 350 } }), /not visible|unavailable/i);
@@ -1065,6 +1124,46 @@ async function checkPreview(base, BrowserViews, BrowserAgent) {
     await settle(contents, { width: 700, height: 500 }, 'the page did not return to the panel');
     await waitFor(() => !contents.debugger.isAttached(), 'the preview left a debugger on the page');
     assert.equal(loads, 0, 'the page was loaded again');
+
+    // 9. Opening with no bounds on screen waits for the compact preview to report bounds and loads at the fallback desktop size.
+    views.execute({ type: 'bounds', bounds: null });
+    const freshViews = new BrowserViews(
+        window,
+        session.fromPartition('persist:browser-preview-open-check'),
+        () => undefined
+    );
+    freshViews.execute({ type: 'space', space: 'p' });
+    const freshAgent = new BrowserAgent(() => undefined);
+    const opening = freshAgent.execute(
+        {
+            type: 'action',
+            actionId: 'a2',
+            leaseId: 'lp-fresh',
+            runId: 'r2',
+            chatId: 'c2',
+            spaceId: 'p',
+            action: { type: 'open', url: `${base}/viewport` },
+        },
+        freshViews
+    );
+    await waitFor(
+        () => freshViews.state().tabs.some(tab => tab.control?.phase === 'active'),
+        'preview control state did not appear'
+    );
+    freshViews.execute({ type: 'bounds', bounds: corner, preview: true });
+    const opened = await opening;
+    assert.equal(opened.url, `${base}/viewport`);
+    const freshContents = freshViews.agentTab('p', opened.tabId).contents;
+    freshContents.setBackgroundThrottling(false);
+    await waitFor(() => !freshContents.isLoading(), 'the fresh preview page did not load');
+    await settle(
+        freshContents,
+        { width: 1280, height: 800 },
+        'the fresh preview did not lay out at the fallback desktop size'
+    );
+    freshAgent.endAll();
+    assert.equal(await freshViews.closeAll(), true);
+    freshViews.dispose();
 
     agent.endAll();
     assert.equal(await views.closeAll(), true);

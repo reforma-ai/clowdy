@@ -12,6 +12,7 @@ import { defineConfig, searchForWorkspaceRoot } from 'vite';
 import babel from 'vite-plugin-babel';
 import svgr from 'vite-plugin-svgr';
 
+import { compileMessages } from '../../packages/i18n/scripts/vite.ts';
 import { pinCssLayerOrderPlugin } from '../../packages/styles/layer-order.ts';
 
 const require = createRequire(import.meta.url);
@@ -58,6 +59,7 @@ export default defineConfig({
         },
     },
     plugins: [
+        compileMessages(),
         pinCssLayerOrderPlugin(),
         { ...localesPlugin.vite({ locales: ['en-US', 'es-ES', 'ru-RU'] }), enforce: 'pre' },
         babel({

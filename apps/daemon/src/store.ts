@@ -45,6 +45,8 @@ function resolveEventOwner(
             return { scoped: true, owner: explicitOwner ?? getChatOwner(db, data.chat.id) };
         case 'chat.deleted':
             return { scoped: true, owner: explicitOwner ?? getChatOwner(db, data.chatId) };
+        case 'chat.pullRequests.changed':
+            return { scoped: true, owner: explicitOwner ?? getChatOwner(db, data.chatId) };
         case 'run.upserted':
             return {
                 scoped: true,

@@ -17,6 +17,7 @@ import {
     TEST_NOTIFICATION_ID,
     type UpdateStatus,
 } from '../shared/bridge';
+import { COMPUTER_ACCESS_CHANNELS } from '../shared/computerAccess';
 import { isValidDaemonId } from '../shared/daemons';
 import { isLocaleChoice, type LocaleSnapshot } from '../shared/locale';
 import { REMOTE_CHANNELS } from '../shared/remote';
@@ -31,6 +32,7 @@ import { registerSpeechIpc, type SpeechIpcService } from './speech/ipc';
 import type { IpcMain, IpcMainInvokeEvent } from 'electron';
 import type { BackendsBridge } from '../shared/backends';
 import type { MicrophoneAccess } from '../shared/speech';
+import type { McpOAuthBroker } from './mcpOAuth';
 import type { RemoteActions } from './remote';
 
 type Sender = Pick<IpcMainInvokeEvent, 'sender' | 'senderFrame'>;
@@ -109,6 +111,7 @@ function diagnostic(value: unknown): { key: string; description: string } | unde
 }
 
 export interface IpcActions {
+    computerAccess?: Pick<import('./computer/nativeComputer').NativeComputer, 'settings' | 'update'>;
     localeChanged?: (snapshot: LocaleSnapshot) => void;
     setThemeSource: (theme: Theme) => void;
     /** Where the named (or default) daemon listens, or `undefined` when unavailable. */
@@ -139,12 +142,15 @@ export interface IpcActions {
     speech?: { service: SpeechIpcService; requestMicrophone: () => Promise<MicrophoneAccess> };
     /** Optional override for local hardware/OS specs (used in tests). */
     readComputerInfo?: () => Promise<import('../shared/bridge').ComputerInfo>;
+    /** Optional loopback OAuth broker for MCP servers. */
+    mcpOAuth?: McpOAuthBroker;
 }
 
 export function registerIpc(
     ipcMain: Pick<IpcMain, 'handle' | 'on'>,
     trustedOrigin: string,
     {
+        computerAccess,
         localeChanged,
         setThemeSource,
         getDaemon,
@@ -161,6 +167,7 @@ export function registerIpc(
         backends,
         speech,
         readComputerInfo = defaultReadComputerInfo,
+        mcpOAuth,
     }: IpcActions
 ): void {
     ipcMain.handle(IPC_CHANNELS.getLocale, event => {
@@ -180,7 +187,10 @@ export function registerIpc(
     ipcMain.handle(IPC_CHANNELS.taskAttachment, async (event, input: unknown) => {
         assertTrustedSender(event, trustedOrigin);
         if (!input || typeof input !== 'object') throw new Error('Invalid attachment');
-        const { taskId, attachmentId, name, action, daemonId } = input as Record<string, unknown>;
+        const { taskId, attachmentId, name, action, daemonId, connectionId, spaceId } = input as Record<
+            string,
+            unknown
+        >;
         if (
             typeof taskId !== 'string' ||
             typeof attachmentId !== 'string' ||
@@ -192,17 +202,36 @@ export function registerIpc(
             basename(name) !== name ||
             name.includes('\\') ||
             (action !== 'open' && action !== 'download') ||
-            (daemonId !== undefined && !isValidDaemonId(daemonId))
+            (daemonId !== undefined && !isValidDaemonId(daemonId)) ||
+            (connectionId !== undefined && typeof connectionId !== 'string') ||
+            (spaceId !== undefined && typeof spaceId !== 'string')
         )
             throw new Error('Invalid attachment');
-        const daemon = await getDaemon(daemonId);
-        if (!daemon) throw new Error('No daemon is configured');
-        const response = await fetch(new URL(ROUTES.taskAttachment(taskId, attachmentId), daemon.url), {
-            headers: { authorization: `Bearer ${daemon.token}` },
-            redirect: 'error',
-        });
-        if (!response.ok) throw new Error(await response.text());
-        const bytes = await response.arrayBuffer();
+        let bytes: ArrayBuffer;
+        if (
+            typeof connectionId === 'string' &&
+            connectionId &&
+            typeof spaceId === 'string' &&
+            spaceId &&
+            backends?.readBinary
+        ) {
+            const response = await backends.readBinary({
+                connectionId,
+                method: 'GET',
+                path: `/v1/spaces/${encodeURIComponent(spaceId)}/tasks/${encodeURIComponent(taskId)}/attachments/${encodeURIComponent(attachmentId)}`,
+            });
+            if (!response.ok) throw new Error(response.message ?? response.error);
+            bytes = response.bytes;
+        } else {
+            const daemon = await getDaemon(daemonId);
+            if (!daemon) throw new Error('No daemon is configured');
+            const response = await fetch(new URL(ROUTES.taskAttachment(taskId, attachmentId), daemon.url), {
+                headers: { authorization: `Bearer ${daemon.token}` },
+                redirect: 'error',
+            });
+            if (!response.ok) throw new Error(await response.text());
+            bytes = await response.arrayBuffer();
+        }
         if (bytes.byteLength > MAX_ATTACHMENT_BYTES) throw new Error('Attachment is too large');
         if (action === 'download') {
             const chosen = await dialog.showSaveDialog({ defaultPath: name });
@@ -217,6 +246,24 @@ export function registerIpc(
         if (error) throw new Error(error);
     });
 
+    ipcMain.handle(COMPUTER_ACCESS_CHANNELS.settings, event => {
+        assertTrustedSender(event, trustedOrigin);
+        if (!computerAccess || process.platform !== 'darwin')
+            throw new Error('Computer Use is available on macOS only');
+        return computerAccess.settings;
+    });
+    ipcMain.handle(COMPUTER_ACCESS_CHANNELS.update, (event, input: unknown) => {
+        assertTrustedSender(event, trustedOrigin);
+        if (!computerAccess || process.platform !== 'darwin')
+            throw new Error('Computer Use is available on macOS only');
+        if (input && typeof input === 'object' && Object.keys(input).length === 1) {
+            const { enabled, revoke } = input as Record<string, unknown>;
+            if (typeof enabled === 'boolean') return computerAccess.update({ enabled });
+            if (typeof revoke === 'string' && /^[a-z0-9][a-z0-9._-]{0,249}$/.test(revoke))
+                return computerAccess.update({ revoke });
+        }
+        throw new Error('Invalid Computer Use setting');
+    });
     ipcMain.handle(IPC_CHANNELS.systemAccessStatus, event => {
         assertTrustedSender(event, trustedOrigin);
         if (process.platform !== 'darwin') throw new Error('System access is available on macOS only');
@@ -484,6 +531,38 @@ export function registerIpc(
 
         return readComputerInfo();
     });
+
+    if (mcpOAuth) {
+        ipcMain.handle(IPC_CHANNELS.mcpOAuthBegin, event => {
+            assertTrustedSender(event, trustedOrigin);
+            return mcpOAuth.begin();
+        });
+
+        ipcMain.handle(IPC_CHANNELS.mcpOAuthComplete, (event, input: unknown) => {
+            assertTrustedSender(event, trustedOrigin);
+            if (
+                typeof input !== 'object' ||
+                input === null ||
+                typeof (input as { sessionId?: unknown }).sessionId !== 'string' ||
+                typeof (input as { authorizeUrl?: unknown }).authorizeUrl !== 'string' ||
+                typeof (input as { state?: unknown }).state !== 'string'
+            ) {
+                throw new Error('Invalid MCP OAuth completion input');
+            }
+            const { sessionId, authorizeUrl, state } = input as {
+                sessionId: string;
+                authorizeUrl: string;
+                state: string;
+            };
+            return mcpOAuth.complete({ sessionId, authorizeUrl, state });
+        });
+
+        ipcMain.handle(IPC_CHANNELS.mcpOAuthCancel, (event, sessionId: unknown) => {
+            assertTrustedSender(event, trustedOrigin);
+            if (typeof sessionId !== 'string') return;
+            return mcpOAuth.cancel(sessionId);
+        });
+    }
 
     if (remote) registerRemoteIpc(ipcMain, trustedOrigin, remote);
 

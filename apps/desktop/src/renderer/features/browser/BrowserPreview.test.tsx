@@ -167,6 +167,7 @@ describe('the compact browser preview', () => {
             type: 'bounds',
             bounds: { x: 900, y: 60, width: 144, height: 90 },
             preview: true,
+            previewTabId: 'agent-tab',
         });
         // A page that must be hidden (a menu over it, a minimized or hidden window) is hidden, with no preview flag.
         await report(null);
@@ -246,26 +247,78 @@ describe('the compact browser preview', () => {
         expect(card()).toBeNull();
     });
 
-    it('minimizes without pause IPC and stays hidden through agent state updates', async () => {
-        expect(button('Pause')).toBeNull();
-        expect(button('Resume')).toBeNull();
-        command.mockClear();
-        await act(async () => button('Minimize preview')!.click());
-        await settle();
-        expect(card()).toBeNull();
-        // Clearing native bounds keeps the existing visibility guard in force.
-        expect(sent()).toEqual([{ type: 'bounds', bounds: null }]);
-        await update({ ...state, tabs: [page({ phase: 'paused' })] });
-        await update({ ...state, tabs: [page({ phase: 'active' })] });
-        expect(card()).toBeNull();
+    it('brings the agent page back to the preview after browsing another tab in the panel', async () => {
         act(() => ui().openSidePanelTab('browser'));
         await settle();
-        expect(state.selectedId).toBe('agent-tab');
+        state = { selectedId: 'user-tab', tabs: [page(undefined, 'user-tab'), page({ phase: 'active' })] };
+
         act(() => ui().closeSidePanel());
         await settle();
+        const bounds = { x: 900, y: 60, width: 144, height: 90 };
+        await report(bounds);
         expect(card()).not.toBeNull();
-        expect(sent().every(value => value.type === 'bounds' || value.type === 'state')).toBe(true);
+        expect(sent().at(-1)).toEqual({ type: 'bounds', bounds, preview: true, previewTabId: 'agent-tab' });
+        expect(sent().some(value => value.type === 'select')).toBe(false);
+
+        act(() => button('Show in the browser panel')!.click());
+        expect(sent()).toContainEqual({ type: 'select', id: 'agent-tab' });
+        expect(ui().sidePanelTab).toBe('browser');
     });
+
+    it('keeps the preview ready while the agent tab is selected and reveals it when another tab is selected', async () => {
+        install({ independentPreview: true });
+        await remount();
+        act(() => ui().openSidePanelTab('browser'));
+        await settle();
+        expect(card()?.getAttribute('aria-hidden')).toBe('true');
+        const bounds = { x: 400, y: 60, width: 144, height: 90 };
+        await report(bounds);
+        expect(sent().at(-1)).toEqual({ type: 'previewBounds', bounds, tabId: 'agent-tab', whenUnselected: true });
+        command.mockClear();
+
+        const tabs = [page(undefined, 'user-tab'), page({ phase: 'active' })];
+        await update({ selectedId: 'user-tab', tabs });
+        expect(card()?.getAttribute('aria-hidden')).toBeNull();
+        expect(sent()).toEqual([]);
+        expect(ui().sidePanelTab).toBe('browser');
+
+        act(() => button('Show in the browser panel')!.click());
+        expect(sent()).toEqual([{ type: 'select', id: 'agent-tab' }]);
+        await update({ selectedId: 'agent-tab', tabs });
+        expect(card()?.getAttribute('aria-hidden')).toBe('true');
+    });
+
+    it.each([false, true])(
+        'restores a minimized preview after opening the panel (independent: %s)',
+        async independent => {
+            if (independent) {
+                install({ independentPreview: true });
+                await remount();
+            }
+            expect(button('Pause')).toBeNull();
+            expect(button('Resume')).toBeNull();
+            command.mockClear();
+            await act(async () => button('Minimize preview')!.click());
+            await settle();
+            expect(card()).toBeNull();
+            // Clearing native bounds keeps the existing visibility guard in force.
+            expect(sent()).toEqual([{ type: independent ? 'previewBounds' : 'bounds', bounds: null }]);
+            await update({ ...state, tabs: [page({ phase: 'paused' })] });
+            await update({ ...state, tabs: [page({ phase: 'active' })] });
+            expect(card()).toBeNull();
+            act(() => ui().openSidePanelTab('browser'));
+            await settle();
+            expect(state.selectedId).toBe('agent-tab');
+            act(() => ui().closeSidePanel());
+            await settle();
+            expect(card()).not.toBeNull();
+            expect(
+                sent().every(
+                    value => value.type === 'bounds' || value.type === 'previewBounds' || value.type === 'state'
+                )
+            ).toBe(true);
+        }
+    );
 
     it('moves the single preview into Info and returns to floating when its dock leaves', async () => {
         const dock = document.createElement('div');
@@ -389,6 +442,7 @@ describe('the compact browser preview', () => {
             type: 'bounds',
             bounds: { x: 600, y: 500, width: 372, height: 220 },
             preview: true,
+            previewTabId: 'agent-tab',
             previewFillWidth: true,
         });
 

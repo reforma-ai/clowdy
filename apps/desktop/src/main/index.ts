@@ -29,6 +29,7 @@ import { IPC_CHANNELS, type UpdateStatus } from '../shared/bridge';
 import { browserAddress } from '../shared/browser';
 import { parseDownloadPreferences } from '../shared/browserDownloads';
 import { parseBrowsingDataChoice } from '../shared/browsingData';
+import { COMPUTER_ACCESS_CHANNELS } from '../shared/computerAccess';
 import { LOCAL_DAEMON_ID, parseEnrolledDaemonId } from '../shared/daemons';
 import { DEV_BUILD_MARKER } from '../shared/dev';
 import {
@@ -78,6 +79,7 @@ import { type DaemonKeeper, daemonBundle } from './daemonKeeper';
 import { connectDaemon, daemonRuntime, startKeeper } from './daemonLifecycle';
 import { registerIpc } from './ipc';
 import { initLocale } from './locale';
+import { createMcpOAuthBroker } from './mcpOAuth';
 import { type AppMenuOptions, createAppMenu, createUpdateMenuState } from './menu';
 import { NativeActivity } from './nativeActivity';
 import { attachNativeScroll } from './nativeScroll';
@@ -515,9 +517,9 @@ function start(): void {
             const [width, height] = window.getContentSize();
             const zoom = window.webContents.getZoomFactor();
             const command = parseBrowserCommand(input, Math.ceil(width / zoom), Math.ceil(height / zoom));
-            if (command.type === 'bounds' && command.bounds)
-                command.bounds = zoomBounds(command.bounds, zoom, width, height);
-            if (storageGate.busy && command.type !== 'state' && command.type !== 'bounds')
+            const isBounds = command.type === 'bounds' || command.type === 'previewBounds';
+            if (isBounds && command.bounds) command.bounds = zoomBounds(command.bounds, zoom, width, height);
+            if (storageGate.busy && command.type !== 'state' && !isBounds)
                 throw new Error('Browser site data import is in progress');
             let initialization = browserInitializations.get(window.id);
             if (!initialization) {
@@ -554,7 +556,7 @@ function start(): void {
             const browser = await initialization;
             if (window.isDestroyed() || closingBrowserWindows.has(window.id))
                 throw new Error('Browser window unavailable');
-            if (storageGate.busy && command.type !== 'state' && command.type !== 'bounds')
+            if (storageGate.busy && command.type !== 'state' && !isBounds)
                 throw new Error('Browser site data import is in progress');
             if (command.type === 'openExternal') {
                 const state = browser.state();
@@ -593,18 +595,33 @@ function start(): void {
             known: knownHosts,
             overrides: {
                 reverseTarget: () => backendsRef?.localBackendTarget()?.port,
+                daemonChanged: (environmentId, address) => {
+                    backendsRef?.updateSshDaemonAddress(environmentId, address);
+                },
+                daemonDisconnected: environmentId => {
+                    backendsRef?.unregisterSshDaemon(environmentId);
+                },
                 pairDaemon: async (environment, address) => {
                     if (!backendsRef || address.relayPort === undefined) return;
+                    const sshDaemon = daemonCaller({
+                        port: Number(new URL(address.url).port),
+                        token: address.token,
+                        protocol: PROTOCOL_VERSION,
+                    });
                     const result = await backendsRef.pairLocalDaemon({
-                        daemon: daemonCaller({
-                            port: Number(new URL(address.url).port),
-                            token: address.token,
-                            protocol: PROTOCOL_VERSION,
-                        }),
+                        daemon: sshDaemon,
                         name: environment.name,
                         relayPort: address.relayPort,
                     });
                     if (result.kind === 'failed') throw new Error(result.detail);
+                    await backendsRef.enrollSshDaemon({
+                        environmentId: environment.id,
+                        name: environment.name,
+                        address,
+                        daemon: sshDaemon,
+                        localMachineId: result.machineId,
+                        remoteMachineIds: environment.remoteMachineIds,
+                    });
                     return result.machineId ? { machineId: result.machineId } : undefined;
                 },
                 onMachineRemoved: async machineId => {
@@ -628,6 +645,8 @@ function start(): void {
             dataDir,
             own: { version: 0, rendererRoot: ownRendererRoot, dir: null, rendererFiles: null },
             shellVersion: app.getVersion(),
+            // Bundle 308 introduced the per-machine SSH state exposed by the preload.
+            minBundleVersion: 308,
             protocol: PROTOCOL_VERSION,
             publicKey: release.otaPublicKey,
             feed: release.otaFeed,
@@ -758,6 +777,7 @@ function start(): void {
             // The sign-in page is an app action: it always opens in the system browser, never the browser panel.
             openBrowser: url => shell.openExternal(url),
             known: knownHosts,
+            onSshRemoteMachineIds: (environmentId, ids) => remote.setRemoteMachineIds(environmentId, ids),
             log: message => console.info(`[backends] ${message}`),
         });
         backendsRef = backends;
@@ -782,46 +802,70 @@ function start(): void {
         void remote.connectAuto();
 
         const browserAgent = new BrowserAgent((id, phase) => browserControl.state(id, phase));
-        const nativeComputer = new NativeComputer();
+        const trustedAppWindows = () =>
+            BrowserWindow.getAllWindows().filter(
+                candidate => !candidate.isDestroyed() && isTrustedUrl(candidate.webContents.getURL(), trustedOrigin)
+            );
+        const nativeComputer = new NativeComputer(undefined, {
+            file: path.join(app.getPath('userData'), 'computer-access.json'),
+            changed: settings => toAppWindows(COMPUTER_ACCESS_CHANNELS.changed, settings),
+            approve: async (chatId, approval, signal) => {
+                const windows = trustedAppWindows().filter(window => window.isVisible() && !window.isMinimized());
+                const window =
+                    windows.find(window => browserActiveChats.get(window.id) === chatId) ??
+                    windows.find(window => window.isFocused()) ??
+                    windows[0];
+                if (!window || signal.aborted) return 'deny';
+                const foreground = approval.kind === 'foreground';
+                const answer = await dialog.showMessageBox(window, {
+                    type: 'question',
+                    message: foreground
+                        ? m.main_computer_foreground({ app: approval.name })
+                        : m.main_computer_approval({ app: approval.name }),
+                    detail: foreground ? m.main_computer_foreground_detail() : m.main_computer_approval_detail(),
+                    buttons: foreground
+                        ? [m.main_deny(), m.main_allow()]
+                        : [m.main_deny(), m.main_computer_allow_session(), m.main_computer_always_allow()],
+                    defaultId: 0,
+                    cancelId: 0,
+                    signal,
+                });
+                return answer.response === 1 ? 'session' : !foreground && answer.response === 2 ? 'always' : 'deny';
+            },
+        });
+        const resolveBrowser = async (chatId: string) => {
+            const candidates = trustedAppWindows();
+            const window =
+                candidates.find(candidate => browserActiveChats.get(candidate.id) === chatId) ??
+                candidates.find(candidate => browsers.has(candidate.id) || browserInitializations.has(candidate.id));
+            if (!window) throw new Error(BROWSER_ERROR.tabHidden);
+            if (!browsers.has(window.id) && browserInitializations.has(window.id))
+                await browserInitializations.get(window.id)?.catch(() => undefined);
+            const browser = browsers.get(window.id);
+            if (window.isDestroyed() || !browser || browserSessionGate?.busy || closingBrowserWindows.has(window.id))
+                throw new Error(BROWSER_ERROR.tabHidden);
+            return { window, browser };
+        };
         const browserControl = new BrowserControl(
             id => browserAgent.end(id),
             async (request, valid) => {
                 const leasedView = browserAgent.viewForLease(request.leaseId);
-                const candidates = BrowserWindow.getAllWindows().filter(
-                    candidate => !candidate.isDestroyed() && isTrustedUrl(candidate.webContents.getURL(), trustedOrigin)
-                );
-                const window = leasedView
-                    ? candidates.find(candidate => browsers.get(candidate.id) === leasedView)
-                    : (candidates.find(candidate => browserActiveChats.get(candidate.id) === request.chatId) ??
-                      candidates.find(candidate => browsers.has(candidate.id)));
+                if (!leasedView) {
+                    if (request.action.type !== 'open') throw new Error(BROWSER_ERROR.tabHidden);
+                    const { window, browser } = await resolveBrowser(request.chatId);
+                    if (!valid()) throw new Error(BROWSER_ERROR.tabHidden);
+                    const isActiveChat = browserActiveChats.get(window.id) === request.chatId;
+                    if (!isActiveChat && request.action.attachSelected) throw new Error(BROWSER_ERROR.tabHidden);
+                    if (isActiveChat) window.webContents.send(IPC_CHANNELS.browserControlRequested, request.chatId);
+                    // Activate the agent's tab when nothing is on screen so PiP preview opens; never steal an open page for another chat.
+                    return browserAgent.execute(request, browser, isActiveChat || !browser.controlVisible);
+                }
+                const window = trustedAppWindows().find(candidate => browsers.get(candidate.id) === leasedView);
                 if (!window) throw new Error(BROWSER_ERROR.tabHidden);
-                if (!leasedView && browserActiveChats.get(window.id) !== request.chatId) {
-                    if (request.action.type !== 'open' || request.action.attachSelected)
-                        throw new Error(BROWSER_ERROR.tabHidden);
-                    const browser = browsers.get(window.id);
-                    if (!valid() || !browser || browserSessionGate?.busy || closingBrowserWindows.has(window.id))
-                        throw new Error(BROWSER_ERROR.tabHidden);
-                    return browserAgent.execute(request, browser, false);
-                }
-                if (!leasedView) window.webContents.send(IPC_CHANNELS.browserControlRequested, request.chatId);
-                const deadline = Date.now() + 10_000;
-                let browser = browsers.get(window.id);
-                while (
-                    (!browser || !browser.controlVisible) &&
-                    Date.now() < deadline &&
-                    valid() &&
-                    !window.isDestroyed()
-                ) {
-                    await new Promise(resolve => setTimeout(resolve, 50));
-                    browser = browsers.get(window.id);
-                }
-                if (
-                    !valid() ||
-                    window.isDestroyed() ||
-                    (!leasedView && browserActiveChats.get(window.id) !== request.chatId)
-                )
-                    throw new Error('Browser lease is unavailable');
-                if (!browser?.controlVisible || browserSessionGate?.busy || closingBrowserWindows.has(window.id))
+                const browser = browsers.get(window.id);
+                if (!browser) throw new Error(BROWSER_ERROR.tabHidden);
+                if (!valid() || window.isDestroyed()) throw new Error('Browser lease is unavailable');
+                if (browserSessionGate?.busy || closingBrowserWindows.has(window.id))
                     throw new Error('Browser is unavailable');
                 return browserAgent.execute(request, browser, browserActiveChats.get(window.id) === request.chatId);
             },
@@ -829,15 +873,7 @@ function start(): void {
             (id, title) => browserAgent.setCallTitle(id, title),
             nativeComputer,
             async ({ chatId, spaceId, mark }) => {
-                const window = BrowserWindow.getAllWindows().find(
-                    candidate =>
-                        !candidate.isDestroyed() &&
-                        isTrustedUrl(candidate.webContents.getURL(), trustedOrigin) &&
-                        browserActiveChats.get(candidate.id) === chatId
-                );
-                const browser = window && browsers.get(window.id);
-                if (!browser || browserSessionGate?.busy || closingBrowserWindows.has(window!.id))
-                    throw new Error(BROWSER_ERROR.tabHidden);
+                const { browser } = await resolveBrowser(chatId);
                 if (mark) {
                     browserAgent.markBlankTab(chatId, spaceId, mark.tabId, browser, mark.marker);
                     return '';
@@ -853,15 +889,8 @@ function start(): void {
                 );
             },
             async ({ chatId, spaceId, tabId }, signal) => {
-                const window = BrowserWindow.getAllWindows().find(
-                    candidate =>
-                        !candidate.isDestroyed() &&
-                        isTrustedUrl(candidate.webContents.getURL(), trustedOrigin) &&
-                        browserActiveChats.get(candidate.id) === chatId
-                );
-                const browser = window && browsers.get(window.id);
-                if (!browser || browserSessionGate?.busy || closingBrowserWindows.has(window!.id))
-                    throw new Error(BROWSER_ERROR.tabHidden);
+                const { browser } = await resolveBrowser(chatId);
+                if (signal.aborted) throw new Error('Browser tab close was cancelled');
                 await browserAgent.closeCreatedTab(chatId, spaceId, tabId, browser, signal);
             }
         );
@@ -888,8 +917,13 @@ function start(): void {
         let keeper: DaemonKeeper | undefined;
 
         const speech = createSpeechService();
-        app.on('will-quit', () => speech.dispose());
+        const mcpOAuth = createMcpOAuthBroker(url => shell.openExternal(url));
+        app.on('will-quit', () => {
+            speech.dispose();
+            mcpOAuth.dispose();
+        });
         registerIpc(ipcMain, trustedOrigin, {
+            computerAccess: nativeComputer,
             localeChanged: snapshot => {
                 refreshAppMenu();
                 nativeActivity.refreshLocale();
@@ -923,6 +957,7 @@ function start(): void {
             remote,
             backends,
             speech: { service: speech, requestMicrophone: () => microphoneAccess() },
+            mcpOAuth,
         });
 
         /**
@@ -958,12 +993,8 @@ function start(): void {
                 void daemonUp(true).catch((error: unknown) => console.warn('After the daemon was replaced:', error)),
             onFailed: () => void daemonDown(),
         });
-        const backendStarted = backends.start();
         // Without a runtime the app still joins a daemon that is running; when it cannot, the runtime's failure is the reason shown.
         const { error: daemonError, ours } = await connectDaemon(context, keeper);
-
-        // In the background: the window does not wait for the local backend, and a failure only shows in its connection.
-        void backendStarted;
 
         if (daemonError) {
             // Relaunching on the previous bundle.
@@ -971,6 +1002,9 @@ function start(): void {
         } else {
             void daemonUp(ours).catch((error: unknown) => console.warn('After the daemon came up:', error));
         }
+
+        // Pair the local backend after the initial daemon startup or replacement, without delaying the window.
+        void backends.start();
 
         const window = openWindow();
 

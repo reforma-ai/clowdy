@@ -4,9 +4,11 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { enrolledDaemonId } from '../../../../shared/daemons';
 import { createFixtureData, FIXTURE_EMPTY_PROJECT_ID, FIXTURE_PROJECT_ID } from '../../../daemon/fixtureData';
 import { FixtureTransport } from '../../../daemon/fixtureTransport';
 import { overrideTransport } from '../../../daemon/testing';
+import { PlaceTransportProvider } from '../../../daemon/usePlaceTransport';
 import { RootStore, RootStoreProvider } from '../../../stores';
 import { McpSection } from './McpSection';
 
@@ -170,7 +172,7 @@ describe('McpSection', () => {
         });
     });
 
-    it('adds a new MCP server through the modal dialog and refreshes the catalog', async () => {
+    it('adds a new MCP server through the unified Command or URL dialog and refreshes the catalog', async () => {
         await open();
         await flush();
 
@@ -183,19 +185,32 @@ describe('McpSection', () => {
         await flush();
 
         const nameInput = document.body.querySelector<HTMLInputElement>('input[aria-label="Name"]')!;
-        const commandInput = document.body.querySelector<HTMLInputElement>('input[aria-label="Command"]')!;
-        const argsInput = document.body.querySelector<HTMLInputElement>('input[aria-label="Arguments"]')!;
-        const envArea = document.body.querySelector<HTMLTextAreaElement>(
-            'textarea[aria-label="Environment variables"]'
-        )!;
+        const targetInput = document.body.querySelector<HTMLInputElement>('input[aria-label="Command or URL"]')!;
         const submit = document.body.querySelector<HTMLButtonElement>('button[type="submit"]')!;
 
         expect(submit.disabled).toBe(true);
+        expect(document.body.querySelector('select[aria-label="Transport"]')).toBeNull();
 
+        // Typing an https:// URL switches from Environment variables to Headers/Authorization.
+        await act(async () => {
+            setInput(targetInput, 'https://mcp.context7.com/mcp/oauth');
+        });
+        expect(document.body.querySelector('textarea[aria-label="Environment variables"]')).toBeNull();
+        expect(
+            [...document.body.querySelectorAll('button')].some(
+                btn => btn.textContent === 'Add headers or authorization'
+            )
+        ).toBe(true);
+
+        // Typing a shell command switches back to Environment variables and parses command + args.
         await act(async () => {
             setInput(nameInput, 'github');
-            setInput(commandInput, 'npx');
-            setInput(argsInput, '-y @modelcontextprotocol/server-github');
+            setInput(targetInput, 'npx -y @modelcontextprotocol/server-github');
+        });
+        const envArea = document.body.querySelector<HTMLTextAreaElement>(
+            'textarea[aria-label="Environment variables"]'
+        )!;
+        await act(async () => {
             setInput(envArea, 'GITHUB_TOKEN=secret');
         });
 
@@ -228,7 +243,8 @@ describe('McpSection', () => {
         const base = new FixtureTransport({ data });
         await open({}, base);
         await flush();
-        expect(container.textContent).toContain('http + auth');
+        expect(container.textContent).toContain('Auth');
+        expect(container.textContent).not.toContain('http + auth');
         expect(container.textContent).not.toContain('2 headers');
 
         const edit = async () => {
@@ -282,7 +298,7 @@ describe('McpSection', () => {
         await act(async () => setInput(tokenInput(), ''));
         await save();
         expect((await base.getMcp()).servers[0]?.headers).toEqual({ 'X-Client-Name': 'clowdy' });
-        expect(container.textContent).toContain('http');
+        expect(container.textContent).not.toContain('Auth');
         expect(container.textContent).not.toContain('http + auth');
         expect(container.textContent).not.toContain('1 header');
     });
@@ -420,7 +436,6 @@ describe('McpSection', () => {
         expect(container.textContent).toContain('playwright');
         expect(container.textContent).toContain('npx');
         expect(container.textContent).toContain('supabase');
-        expect(container.textContent).toContain('http');
         const openRepoBtn = container.querySelector<HTMLButtonElement>(
             'button[aria-label="Open car-rental/.clowdy/.mcp.json"]'
         )!;
@@ -456,5 +471,125 @@ describe('McpSection', () => {
         await flush();
 
         expect(container.textContent).not.toContain('filesystem');
+    });
+
+    it('reads MCP catalogs and toggles servers through the bound remote transport', async () => {
+        const localBase = new FixtureTransport();
+        const localGetMcp = vi.fn((projectId?: string) => localBase.getMcp(projectId));
+        const localCommand = vi.fn((input: Parameters<Transport['command']>[0]) => localBase.command(input));
+        const localTransport = overrideTransport(localBase, { getMcp: localGetMcp, command: localCommand });
+
+        const remoteBase = new FixtureTransport();
+        const remoteGetMcp = vi.fn(async (projectId?: string) => {
+            const catalog = await remoteBase.getMcp(projectId);
+            return {
+                ...catalog,
+                servers: catalog.servers.map(server =>
+                    server.name === 'filesystem' ? { ...server, name: 'remote-fs-mcp' } : server
+                ),
+            };
+        });
+        const remoteCommand = vi.fn((input: Parameters<Transport['command']>[0]) => remoteBase.command(input));
+        const remoteTransport = overrideTransport(remoteBase, { getMcp: remoteGetMcp, command: remoteCommand });
+
+        store = new RootStore(localTransport, {
+            storage: { getItem: () => null, setItem: () => {} },
+            ensureWorkspace: async ({ connectionId, machineId }) => ({
+                daemonId: enrolledDaemonId(connectionId, machineId),
+                url: 'http://127.0.0.1:4555',
+                token: 'tok',
+                status: 'connected',
+            }),
+            createEnrolledTransport: () => remoteTransport,
+        });
+        await store.load();
+        const peer = await store.openEnrolledDaemon({
+            connectionId: 'conn_1',
+            machineId: 'mach_1',
+            backendId: 'bk_1',
+        });
+        localGetMcp.mockClear();
+        localCommand.mockClear();
+
+        await act(async () =>
+            reactRoot.render(
+                <RootStoreProvider value={store}>
+                    <PlaceTransportProvider value={peer.gatedTransport}>
+                        <McpSection />
+                    </PlaceTransportProvider>
+                </RootStoreProvider>
+            )
+        );
+        await flush();
+
+        expect(container.textContent).toContain('remote-fs-mcp');
+        expect(remoteGetMcp).toHaveBeenCalled();
+        expect(localGetMcp).not.toHaveBeenCalled();
+
+        const toggle = container.querySelector<HTMLInputElement>('input[aria-label="Use remote-fs-mcp"]')!;
+        await act(async () => {
+            toggle.click();
+        });
+        await flush();
+
+        expect(remoteCommand).toHaveBeenCalledWith({
+            type: 'mcp.setEnabled',
+            id: 'mcp_global_fs',
+            projectId: undefined,
+            enabled: false,
+        });
+        expect(localCommand).not.toHaveBeenCalled();
+    });
+
+    it('runs OAuth sign-in and sign-out for an unauthorized HTTP MCP server', async () => {
+        const data = createFixtureData();
+        data.mcpServers = [
+            {
+                id: 'mcp_global_context7',
+                name: 'Context7',
+                scope: 'global',
+                transport: 'http',
+                enabled: true,
+                url: 'https://mcp.context7.com/mcp/oauth',
+                auth: { status: 'unauthorized', detail: 'Sign in required' },
+            },
+        ];
+        const base = new FixtureTransport({ data });
+        const begin = vi.fn(async () => ({
+            sessionId: 'sess_1',
+            redirectUri: 'http://127.0.0.1:43210/callback',
+        }));
+        const complete = vi.fn(async ({ state }: { state: string }) => ({
+            state,
+            code: 'oauth-code-1',
+        }));
+        const cancel = vi.fn(async () => undefined);
+        Object.assign(window, { desktop: { mcpOAuth: { begin, complete, cancel } } });
+
+        await open({}, base);
+        await flush();
+
+        expect(container.textContent).toContain('Requires authorization');
+        const signInButton = container.querySelector<HTMLButtonElement>('button[aria-label="Sign in to Context7"]')!;
+        await act(async () => {
+            signInButton.click();
+        });
+        await flush();
+
+        expect(begin).toHaveBeenCalledTimes(1);
+        expect(complete).toHaveBeenCalledWith({
+            sessionId: 'sess_1',
+            authorizeUrl: expect.stringContaining('https://auth.example.com/authorize'),
+            state: 'fixture-state-mcp_global_context7',
+        });
+        expect(container.textContent).toContain('Signed in');
+
+        const signOutButton = container.querySelector<HTMLButtonElement>('button[aria-label="Sign out of Context7"]')!;
+        await act(async () => {
+            signOutButton.click();
+        });
+        await flush();
+
+        expect(container.textContent).toContain('Requires authorization');
     });
 });

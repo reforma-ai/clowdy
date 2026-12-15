@@ -6,9 +6,11 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { enrolledDaemonId } from '../../../../shared/daemons';
 import { createFixtureData } from '../../../daemon/fixtureData';
 import { FixtureTransport } from '../../../daemon/fixtureTransport';
 import { overrideTransport } from '../../../daemon/testing';
+import { PlaceTransportProvider } from '../../../daemon/usePlaceTransport';
 import { RootStore, RootStoreProvider } from '../../../stores';
 import { terminalsStoreOf } from '../../terminal/useTerminalsStore';
 import { named } from '../accessibleName';
@@ -906,22 +908,25 @@ describe('the switch of a provider', () => {
         expect(card('Claude Code').querySelector('[aria-label="Enable sub-agents"]')).toBeNull();
     });
 
-    it('sends a setting by its id and shows the new value', async () => {
+    it.each([
+        ['Claude Code', 'claude', 'Memory', 'memory'],
+        ['Codex', 'codex', 'Use native computer use', 'nativeComputerUse'],
+    ])('sends a provider setting by its id and shows the new value for %s', async (name, id, label, settingId) => {
         await start();
 
         const command = vi.spyOn(store, 'command');
 
-        await press(switchOf(card('Claude Code'), 'Memory'));
+        expect(switchOf(card(name), label).checked).toBe(false);
+        await press(switchOf(card(name), label));
         await vi.waitFor(() =>
             expect(
-                store.agents.find(agent => agent.id === 'claude')?.settings?.find(setting => setting.id === 'memory')
-                    ?.value
+                store.agents.find(agent => agent.id === id)?.settings?.find(setting => setting.id === settingId)?.value
             ).toBe(true)
         );
         await draw();
 
-        expect(command).toHaveBeenCalledWith({ type: 'agent.update', id: 'claude', settings: { memory: true } });
-        expect(switchOf(card('Claude Code'), 'Memory').checked).toBe(true);
+        expect(command).toHaveBeenCalledWith({ type: 'agent.update', id, settings: { [settingId]: true } });
+        expect(switchOf(card(name), label).checked).toBe(true);
     });
 });
 
@@ -2164,5 +2169,50 @@ describe('the missing provider dialog', () => {
         const command = vi.spyOn(store, 'command');
         await press(button(dialog, 'Check again'));
         expect(command).toHaveBeenCalledWith({ type: 'agents.refresh' });
+    });
+});
+
+describe('remote transport scope', () => {
+    it('reads agents from the bound PlaceTransportProvider and sends commands to it', async () => {
+        const remoteTransport = withAgent('codex', agent => {
+            agent.signIn = { status: 'signed-in', account: { email: 'remote@example.com' }, checkedAt: 1 };
+        });
+        const localCommand = vi.spyOn(transport, 'command');
+        const remoteCommand = vi.spyOn(remoteTransport, 'command');
+
+        store = new RootStore(transport, {
+            storage,
+            ensureWorkspace: async ({ connectionId, machineId }) => ({
+                daemonId: enrolledDaemonId(connectionId, machineId),
+                url: 'http://127.0.0.1:4555',
+                token: 'tok',
+                status: 'connected',
+            }),
+            createEnrolledTransport: () => remoteTransport,
+        });
+        await store.load();
+        const peer = await store.openEnrolledDaemon({
+            connectionId: 'conn_1',
+            machineId: 'mach_1',
+            backendId: 'bk_1',
+        });
+        await vi.waitFor(() => expect(peer.agentsStatus).toBe('ready'));
+
+        await act(async () => {
+            reactRoot.render(
+                <RootStoreProvider value={store}>
+                    <PlaceTransportProvider value={peer.gatedTransport}>
+                        <ProvidersPage />
+                    </PlaceTransportProvider>
+                </RootStoreProvider>
+            );
+        });
+
+        expect(card('Codex').textContent).toContain('remote@example.com');
+
+        await press(switchOf(card('Codex'), 'Use Codex in Clowdy'));
+
+        expect(remoteCommand).toHaveBeenCalledWith({ type: 'agent.update', id: 'codex', enabled: false });
+        expect(localCommand).not.toHaveBeenCalled();
     });
 });

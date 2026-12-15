@@ -1,13 +1,46 @@
-/* A pill like the folder's and the model's: the icon and the name, then On in green or Off in gray. Off mutes the icon and the name as well, at rest and under the pointer. */
-.toggle[aria-pressed='false'] {
+/* Single compact select pill: transparent at rest when Off; soft unified tint when active (Safe/Full/Custom). */
+.pill {
+    --clowdy-button-transform-pressed: none;
+    --clowdy-button-bg: transparent;
+    --clowdy-button-bg--hover: var(--color-secondary-muted-light);
     --clowdy-button-color: var(--color-secondary-muted-text);
-    --clowdy-button-color--hover: var(--color-secondary-muted-text);
+    --clowdy-button-color--hover: var(--color-text);
+    padding-inline: var(--spacing-8);
+    transition: background-color 150ms ease-out;
 }
 
-.name {
-    display: inline-flex;
-    align-items: center;
+.pill[data-level='off'][aria-expanded='true'] {
+    --clowdy-button-bg: var(--color-secondary-muted-light);
+    --clowdy-button-color: var(--color-text);
+}
+
+.pill[data-level='safe'] {
+    --clowdy-button-bg: var(--color-success-muted-light);
+    --clowdy-button-bg--hover: var(--color-success-muted-light);
+    --clowdy-button-color: var(--color-success-text);
+    --clowdy-button-color--hover: var(--color-success-text);
+}
+
+.pill[data-level='full'] {
+    --clowdy-button-bg: var(--color-primary-muted-light);
+    --clowdy-button-bg--hover: var(--color-primary-muted-light);
+    --clowdy-button-color: var(--color-primary-text);
+    --clowdy-button-color--hover: var(--color-primary-text);
+}
+
+.pill[data-level='custom'] {
+    --clowdy-button-bg: var(--color-accent-muted-light);
+    --clowdy-button-bg--hover: var(--color-accent-muted-light);
+    --clowdy-button-color: var(--color-accent-text);
+    --clowdy-button-color--hover: var(--color-accent-text);
+}
+
+.content {
     gap: var(--spacing-xs);
+}
+
+.icon {
+    color: var(--color-secondary-muted-text);
 }
 
 .icon [stroke] {
@@ -15,10 +48,26 @@
     stroke: currentColor;
 }
 
-.value {
+.pill[data-level='safe'] .icon {
     color: var(--color-success-text);
 }
 
-.toggle[aria-pressed='false'] .value {
+.pill[data-level='full'] .icon {
+    color: var(--color-primary);
+}
+
+.pill[data-level='custom'] .icon {
+    color: var(--color-accent-text);
+}
+
+.value {
     color: inherit;
+}
+
+.chevron {
+    color: var(--color-secondary-muted-text);
+}
+
+.popover {
+    max-width: min(calc(100vw - var(--spacing-16)), 23rem);
 }

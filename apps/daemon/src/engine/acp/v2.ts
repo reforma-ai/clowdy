@@ -951,11 +951,18 @@ export class V2Layer implements ProtocolLayer {
 
             // An agent that was to continue a conversation and starts a new one has not seen it: it is told what it said, so the work is not lost.
             const record = (options.resumeSessionId || options.reconstruct) && !resumed ? host.record() : undefined;
-            const preface = prefaceOf({ systemPrompt: options.systemPrompt, supportsSystemPrompt, resumed, record });
+            const preface = prefaceOf({
+                systemPrompt: options.systemPrompt,
+                refreshSystemPrompt: options.refreshSystemPrompt,
+                supportsSystemPrompt,
+                resumed,
+                record,
+            });
             const mapper = new UpdateMapperV2({
                 toolNames: options.tools.map(tool => tool.name),
                 costBefore: deps.costs.get(id),
                 log: deps.log,
+                compactWindow: await host.compactWindow,
             });
 
             this.mapper = mapper;

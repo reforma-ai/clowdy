@@ -8,6 +8,7 @@ import * as m from '@clowdy/i18n/messages';
 import { useCallback, useEffect, useState } from 'react';
 
 import { TransportError } from '../../../daemon/transport';
+import { useBoundPlaceTransport } from '../../../daemon/usePlaceTransport';
 import { displayError } from '../../../shared/i18nDaemon';
 import { useRootStore } from '../../../stores';
 import styles from './RecommendedSkill.module.css';
@@ -22,7 +23,8 @@ type State =
     | { kind: 'ready'; status: Status; error?: string };
 
 export function RecommendedSkill({ onInstalled, revision }: { onInstalled: () => void; revision: number }) {
-    const { transport } = useRootStore();
+    const { transport: localTransport } = useRootStore();
+    const transport = useBoundPlaceTransport() ?? localTransport;
     const [state, setState] = useState<State>({ kind: 'loading' });
     const [installing, setInstalling] = useState(false);
     const [attempt, setAttempt] = useState(0);

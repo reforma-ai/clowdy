@@ -3,7 +3,6 @@ import { pullRequestRows } from '../changes/BranchPullRequestList';
 import { partitionPullRequests, useBranchPullRequests } from '../changes/branchPullRequests';
 import { commitsWords } from '../changes/changesActions';
 import { type ChangesSummary, changesSummary } from '../changes/changesStage';
-import { gitHubLookupBlock } from '../changes/gitHubIdentityGate';
 import { useGitFacts } from '../changes/useGitFacts';
 import { currentPlace } from './currentPlace';
 
@@ -17,7 +16,7 @@ export interface RailChanges extends ChangesSummary {
 
 /**
  * What the rail says of the changes of the place the window works in (the one the Changes tab shows), whether that tab is on show or not. It reads the place's git facts and the
- * pull requests of its branch, as the tab does (the stores count the readers, so they are one). Nothing while no project's screen is on show, the place is a worktree not made
+ * same single branch pull request as the sidebar badge. Nothing while no project's screen is on show, the place is a worktree not made
  * yet, or it is no repository.
  */
 export function useChangesSummary(): RailChanges | undefined {
@@ -30,12 +29,9 @@ export function useChangesSummary(): RailChanges | undefined {
     const facts = useGitFacts(project?.id, place, binding?.transport);
     const status = facts?.status.value;
     const branch = status?.isRepository === true && status.head.kind === 'branch' ? status.head.name : undefined;
-    // The folder's pull requests are not asked of `gh` while a chat of it uses another GitHub identity, or is not known yet.
-    const lookupBlock = project && place ? gitHubLookupBlock(project.id, place.folder.id) : undefined;
     const history = useBranchPullRequests(
-        project && place && branch && !lookupBlock
-            ? { projectId: project.id, folderId: place.folder.id, branch }
-            : undefined
+        project && place && branch ? { projectId: project.id, folderId: place.folder.id, branch } : undefined,
+        'badge'
     );
 
     if (!facts) return undefined;

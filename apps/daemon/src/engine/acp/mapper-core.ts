@@ -737,13 +737,21 @@ export class Gauges {
     cost?: number;
     private limit?: string;
     private fill?: string;
+    private model?: string;
 
-    constructor(private log?: (line: string) => void) {}
+    constructor(
+        private log?: (line: string) => void,
+        private compactWindow?: (model?: string) => number | undefined
+    ) {}
 
     update(update: UsageFacts): EngineEvent[] {
         if (update.cost && update.cost.currency === 'USD' && Number.isFinite(update.cost.amount)) {
             this.cost = update.cost.amount;
         }
+
+        const model = update._meta?.['_claude/model'];
+        if (typeof model === 'string') this.model = model;
+        else if (model === null || update._meta === null) this.model = undefined;
 
         return [...this.context(update), ...this.rateLimit(update)];
     }
@@ -754,7 +762,9 @@ export class Gauges {
             return [];
         }
 
-        const signature = `${used}/${size}`;
+        const compactWindow = this.compactWindow?.(this.model);
+        const window = compactWindow === undefined ? size : Math.min(size, compactWindow);
+        const signature = `${used}/${window}`;
 
         if (signature === this.fill) {
             return [];
@@ -762,7 +772,7 @@ export class Gauges {
 
         this.fill = signature;
 
-        return [{ type: 'context', used, size }];
+        return [{ type: 'context', used, size: window }];
     }
 
     private rateLimit(update: UsageFacts): EngineEvent[] {

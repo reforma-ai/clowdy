@@ -1,5 +1,6 @@
 import { Button } from '@clowdy/components/Button';
 import { CopyButton } from '@clowdy/components/CopyButton';
+import { Input } from '@clowdy/components/Input';
 import { Panel, PanelHeader } from '@clowdy/components/Panel';
 import { Scrollable } from '@clowdy/components/Scrollable';
 import { Text } from '@clowdy/components/Text';
@@ -21,24 +22,18 @@ import styles from './ChangesSidebar.module.css';
 import viewStyles from './ChangesView.module.css';
 import { CommitBox } from './CommitBox';
 import { CreatePullRequest } from './CreatePullRequest';
-import { createRepositoryButton, trackingOf } from './changesActions';
+import { createRepositoryButton } from './changesActions';
+import { mergeChatPullRequestRows, useChatPullRequests } from './chatPullRequests';
 import { GitHubAccessCard } from './GitHubAccessCard';
-import { GitHubGateNote } from './GitHubGateNote';
-import { GitHubIdentityPicker } from './GitHubIdentityPicker';
 import { GitHubSetup } from './GitHubSetup';
 import { GitLabSetup } from './GitLabSetup';
 import { gitFactsOf, placeRef } from './gitFacts';
-import { gitHubLookupBlock } from './gitHubIdentityGate';
-import { TEAM_PR_STATUS, TEAM_UPSTREAM } from './gitHubIdentityRules';
 import { accessHint } from './gitSummary';
 import { RemoteMenu } from './RemoteMenu';
-import { TeamPullRequest } from './TeamPullRequest';
-import { useActionGate } from './useChatGitHubIdentity';
 
-import type { GitStatus } from '@clowdy/protocol';
+import type { ChatId, GitStatus } from '@clowdy/protocol';
 import type { ReactNode } from 'react';
 import type { Place } from '../sidePanel/currentPlace';
-import type { GitHubIdentity } from './gitHubIdentity';
 import type { PlaceChanges } from './PlaceChanges';
 
 /** How the checked-out head is named: the branch, or the commit a detached head is at. Nothing until the status has been read, and for a folder that is no repository. */
@@ -59,8 +54,8 @@ type ChangesSidebarProps = {
     model: PlaceChanges;
     place: Place;
     projectId: string;
+    chatId?: ChatId;
     toggle: ReactNode;
-    gitHubIdentity?: GitHubIdentity;
 };
 
 export function ChangesSidebar(props: ChangesSidebarProps) {
@@ -71,8 +66,8 @@ const NativeChangesSidebar = observer(function NativeChangesSidebar({
     model,
     place,
     projectId,
+    chatId,
     toggle,
-    gitHubIdentity,
 }: ChangesSidebarProps) {
     const { facts } = model;
     const git = useFolderGit(projectId, place.folder.id, place.workspace);
@@ -98,20 +93,9 @@ const NativeChangesSidebar = observer(function NativeChangesSidebar({
             histories.rememberWorkspaceBranch(projectId, workspaceId, git.detached ? null : (git.branch ?? null));
         }
     }, [histories, projectId, workspaceId, git]);
-    // The open chat's own identity governs its actions; the reads shared by the folder's chats ask `gh` only when every chat there is local or on this
-    // computer's own account (`gitHubGateOf`).
-    const chatGate = useActionGate(facts);
-    const gate = chatGate?.kind === 'personal' ? undefined : chatGate;
-    const folderGate = gitHubLookupBlock(projectId, place.folder.id);
-    const lookupsOff = folderGate !== undefined;
     const history = useBranchPullRequests(
-        historyBranch && !lookupsOff ? { projectId, folderId: place.folder.id, branch: historyBranch } : undefined
+        historyBranch ? { projectId, folderId: place.folder.id, branch: historyBranch } : undefined
     );
-    const untracked =
-        status?.isRepository === true &&
-        status.head.kind === 'branch' &&
-        ['none', 'gone'].includes(trackingOf(status).kind);
-    const note = gate?.kind === 'blocked' && !gitHubIdentity ? gate : !gate ? folderGate : undefined;
     const pr = currentBranch && facts.pr?.head === currentBranch ? facts.pr : undefined;
     const repo = facts.repo;
     const prStale = facts.pullRequest.stale;
@@ -121,6 +105,21 @@ const NativeChangesSidebar = observer(function NativeChangesSidebar({
     }, [history, repo, pr, prStale]);
     const rows = pullRequestRows(history?.pullRequests ?? [], history?.stale ?? false, pr, facts.pullRequest.stale);
     const hasOpen = rows.some(row => row.state === 'open' || row.state === 'draft');
+    const {
+        items: linkedPullRequests,
+        link: linkPullRequest,
+        unlink: unlinkPullRequest,
+        linking: linkingPullRequest,
+        error: linkPullRequestError,
+        clearError: clearLinkPullRequestError,
+    } = useChatPullRequests({
+        projectId,
+        chatId,
+        refreshKey: facts.generation,
+    });
+    const displayRows = mergeChatPullRequestRows(rows, linkedPullRequests, url => void unlinkPullRequest(url));
+    const [linkingFormOpen, setLinkingFormOpen] = useState(false);
+    const [linkUrl, setLinkUrl] = useState('');
     // A repository on a GitLab host (GitLab.com, or a self-managed host the user added) has merge requests, read through `glab`: the daemon says so, whatever the host's name.
     const gitlab =
         facts.provider === 'gitlab' || history?.value?.provider === 'gitlab' ? ('gitlab' as const) : undefined;
@@ -142,7 +141,7 @@ const NativeChangesSidebar = observer(function NativeChangesSidebar({
         projectId,
         place: placeRef(facts.key),
         onAccessChanged: refreshAccess,
-        enabled: provider === 'GitHub' && !git?.gone && !gate && !lookupsOff,
+        enabled: provider === 'GitHub' && !git?.gone,
     });
 
     const priorRead = useRef({ history, generation: facts.generation });
@@ -210,11 +209,8 @@ const NativeChangesSidebar = observer(function NativeChangesSidebar({
             </PanelHeader>
 
             <Scrollable className={styles.body} contentClass={styles.bodyContent}>
-                {(rows.length > 0 || hint || status?.isRepository === true || offersRepository) && (
+                {(displayRows.length > 0 || hint || status?.isRepository === true || offersRepository) && (
                     <div className={styles.facts}>
-                        {!git?.gone && gitHubIdentity && gitHubIdentity.applies !== false && (
-                            <GitHubIdentityPicker identity={gitHubIdentity} />
-                        )}
                         {!git?.gone && (
                             <RemoteMenu
                                 facts={facts}
@@ -224,19 +220,74 @@ const NativeChangesSidebar = observer(function NativeChangesSidebar({
                                 github={provider === 'GitHub' ? github : undefined}
                             />
                         )}
-                        {!git?.gone &&
+                        {!git?.gone && !offersRepository && !pr && !hasOpen && <CreatePullRequest facts={facts} />}
+                        <BranchPullRequestList key={historyBranch} rows={displayRows} provider={gitlab} />
+                        {chatId &&
+                            !git?.gone &&
                             !offersRepository &&
-                            !pr &&
-                            !hasOpen &&
-                            (gate ? <TeamPullRequest facts={facts} /> : <CreatePullRequest facts={facts} />)}
-                        <BranchPullRequestList key={historyBranch} rows={rows} provider={gitlab} />
-                        {!git?.gone && note && <GitHubGateNote gate={note} />}
-                        {!git?.gone && gate?.kind === 'team' && (
-                            <Text variant="xs" color="secondary" role="note">
-                                {untracked ? `${TEAM_PR_STATUS}. ${TEAM_UPSTREAM}.` : TEAM_PR_STATUS}
-                            </Text>
-                        )}
-                        {!git?.gone && provider === 'GitHub' && !gate && !lookupsOff && (
+                            (status?.isRepository === true || displayRows.length > 0) &&
+                            (linkingFormOpen ? (
+                                <form
+                                    className={styles.linkForm}
+                                    onSubmit={event => {
+                                        event.preventDefault();
+                                        void linkPullRequest(linkUrl).then(ok => {
+                                            if (!ok) return;
+                                            setLinkUrl('');
+                                            setLinkingFormOpen(false);
+                                        });
+                                    }}
+                                >
+                                    <div className={styles.linkRow}>
+                                        <Input
+                                            type="url"
+                                            size="xs"
+                                            variant="bordered"
+                                            value={linkUrl}
+                                            placeholder={m.desktop_git_link_pr_placeholder()}
+                                            aria-label={m.desktop_git_link_pr()}
+                                            onChange={(value: string) => {
+                                                setLinkUrl(value);
+                                                if (linkPullRequestError) clearLinkPullRequestError();
+                                            }}
+                                            onKeyDown={event => {
+                                                if (event.key !== 'Escape') return;
+                                                setLinkingFormOpen(false);
+                                                setLinkUrl('');
+                                                clearLinkPullRequestError();
+                                            }}
+                                        />
+                                        <Button
+                                            type="submit"
+                                            size="xs"
+                                            variant="filled"
+                                            color="secondary"
+                                            isDisabled={linkingPullRequest || linkUrl.trim() === ''}
+                                        >
+                                            {m.common_save()}
+                                        </Button>
+                                    </div>
+                                    {linkPullRequestError && (
+                                        <Text variant="xs" color="danger">
+                                            {linkPullRequestError}
+                                        </Text>
+                                    )}
+                                </form>
+                            ) : (
+                                <Button
+                                    size="xs"
+                                    variant="filling"
+                                    color="secondary"
+                                    className={styles.linkTrigger}
+                                    onPress={() => {
+                                        clearLinkPullRequestError();
+                                        setLinkingFormOpen(true);
+                                    }}
+                                >
+                                    {m.desktop_git_link_pr()}
+                                </Button>
+                            ))}
+                        {!git?.gone && provider === 'GitHub' && (
                             <GitHubAccessCard facts={facts} controller={github}>
                                 {(facts.access === 'no_gh' || facts.access === 'not_signed_in') && (
                                     <GitHubSetup facts={facts} />

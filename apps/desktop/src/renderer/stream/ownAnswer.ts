@@ -6,6 +6,12 @@ export interface OwnAnswerControls {
     selected: boolean;
     /** Hint shown in an empty field. */
     placeholder?: string;
+    /** Accessible name when the field belongs to the whole card. */
+    label?: string;
+    /** The round's note has room for a few lines and puts its attachment action in the bottom corner. */
+    variant?: 'note';
+    /** Focus a field opened by an explicit edit action. */
+    autoFocus?: boolean;
     /** The caret went into the field: its row is the one picked. */
     onFocus: () => void;
     /** The person asked to send what is in the field (Enter). */
@@ -29,6 +35,8 @@ export interface OwnAnswer {
     focus: () => void;
     /** What the row sends, as `run.answer` takes it: the words (Markdown) and the ids of the files uploaded. `undefined` when nothing can be sent. */
     take: () => { answer: string; attachmentIds?: string[] } | undefined;
+    /** Discards the results of a file paste that started before submit or cancel. */
+    invalidatePaste?: () => void;
     /** The answer went through: the words and the files of the field are no more. */
     clear: () => void;
 }

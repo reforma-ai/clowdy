@@ -14,6 +14,7 @@ import {
     renameChat,
     requireChat,
     setChatArchived,
+    setChatAutopilot,
     setChatMode,
     setChatModel,
     titleFrom,
@@ -39,6 +40,7 @@ type ChatCommand =
     | 'chat.promote'
     | 'chat.rename'
     | 'chat.setMode'
+    | 'chat.setAutopilot'
     | 'chat.setModel'
     | 'chat.compact'
     | 'chat.setArchived'
@@ -231,6 +233,8 @@ export const chatHandlers: Pick<Handlers, ChatCommand> = {
 
     'chat.setMode': ({ store }, command) => ({ chat: setChatMode(store, command.chatId, command.mode) }),
 
+    'chat.setAutopilot': ({ store }, command) => ({ chat: setChatAutopilot(store, command.chatId, command.policy) }),
+
     'chat.setModel': ({ store, runs }, command) => {
         if (command.engine) {
             runs.resolveEngine(requireProject(store, requireChat(store, command.chatId).projectId), command.engine);
@@ -404,7 +408,7 @@ export const chatAsyncHandlers: Pick<AsyncHandlers, 'chat.create' | 'chat.fork' 
         return () => ({ chat: makeChat(services, command), ...(warning !== undefined && { warning }) });
     },
 
-    'chat.fork': (services, command) => prepareFork(services, command.chatId, command.itemId),
+    'chat.fork': async (services, command) => (await prepareFork(services, command.chatId, command.itemId)).apply,
 
     'chat.edit': (services, command) =>
         prepareEdit(services, command.chatId, command.itemId, {

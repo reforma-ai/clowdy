@@ -174,8 +174,9 @@ describe('an ACP agent on the preset that asks, through the real runtime', () =>
         listItems(h.store.db, runId, 0).flatMap(item => (item.body.kind === 'approval' ? [item.body] : []));
 
     test('its permission request is a card in the stream, the run waits for the person, and their decision reaches the agent', async () => {
-        const { h, say, texts } = await setup();
+        const { h, chat, say, texts } = await setup();
 
+        h.ok('chat.setMode', { chatId: chat.id, mode: 'default' });
         h.ok('agent.update', { id: 'fake-acp', permission: 'ask' });
 
         const runId = say('perm execute {"title":"Run ls","rawInput":{"command":"ls -la"}}\nsay after');
@@ -200,6 +201,7 @@ describe('an ACP agent on the preset that asks, through the real runtime', () =>
     test('allowing for the rest of the run spares the same request in the next turn, which is another agent process', async () => {
         const { h, chat, say } = await setup();
 
+        h.ok('chat.setMode', { chatId: chat.id, mode: 'default' });
         h.ok('agent.update', { id: 'fake-acp', permission: 'ask' });
 
         const runId = say('perm execute {"rawInput":{"command":"make"}}');
@@ -222,8 +224,9 @@ describe('an ACP agent on the preset that asks, through the real runtime', () =>
     });
 
     test('a Stop with a request waiting ends the run and marks the card cancelled', async () => {
-        const { h, say } = await setup();
+        const { h, chat, say } = await setup();
 
+        h.ok('chat.setMode', { chatId: chat.id, mode: 'default' });
         h.ok('agent.update', { id: 'fake-acp', permission: 'ask' });
 
         const runId = say('perm');

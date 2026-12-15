@@ -67,7 +67,8 @@ export function TaskAttachments({
         }, 700);
         try {
             for (const [index, file] of files.entries()) {
-                await root.transportFor({ projectId: project.id }).uploadTaskAttachment(taskId, file);
+                if (project.source) await project.source.uploadAttachment(taskId, file);
+                else await root.transportFor({ projectId: project.id }).uploadTaskAttachment(taskId, file);
                 progress?.update(index + 1);
             }
         } catch (error) {
@@ -162,6 +163,7 @@ export function TaskAttachments({
 function AttachmentRow({ attachment, onRemove }: { attachment: TaskAttachment; onRemove: () => void }) {
     const root = useRootStore();
     const project = useOptionalProjectState();
+    const source = project?.source;
     const daemonId = project ? root.resolveDaemonId({ projectId: project.id }) : root.resolveDaemonId();
     const transport = root.daemons.transportOf(daemonId);
     const [preview, setPreview] = useState<string>();
@@ -171,19 +173,19 @@ function AttachmentRow({ attachment, onRemove }: { attachment: TaskAttachment; o
         if (!image) return;
         const controller = new AbortController();
         let url: string | undefined;
-        transport
-            .getTaskAttachment(attachment.taskId, attachment.id, controller.signal)
-            .then(blob => {
-                if (controller.signal.aborted) return;
-                url = URL.createObjectURL(blob);
-                setPreview(url);
-            })
-            .catch(() => undefined);
+        const load = source
+            ? source.readAttachment(attachment.taskId, attachment.id)
+            : transport.getTaskAttachment(attachment.taskId, attachment.id, controller.signal);
+        load.then(blob => {
+            if (controller.signal.aborted) return;
+            url = URL.createObjectURL(blob);
+            setPreview(url);
+        }).catch(() => undefined);
         return () => {
             controller.abort();
             if (url) URL.revokeObjectURL(url);
         };
-    }, [transport, attachment.taskId, attachment.id, image]);
+    }, [source, transport, attachment.taskId, attachment.id, image]);
     const openedUrl = useRef<string | undefined>(undefined);
     useEffect(
         () => () => {
@@ -193,9 +195,13 @@ function AttachmentRow({ attachment, onRemove }: { attachment: TaskAttachment; o
     );
     const act = async (action: 'open' | 'download') => {
         try {
+            const read = () =>
+                source
+                    ? source.readAttachment(attachment.taskId, attachment.id)
+                    : transport.getTaskAttachment(attachment.taskId, attachment.id);
             if (action === 'open' && image) {
                 if (!preview) {
-                    const blob = await transport.getTaskAttachment(attachment.taskId, attachment.id);
+                    const blob = await read();
                     if (openedUrl.current) URL.revokeObjectURL(openedUrl.current);
                     openedUrl.current = URL.createObjectURL(blob);
                     setPreview(openedUrl.current);
@@ -210,10 +216,14 @@ function AttachmentRow({ attachment, onRemove }: { attachment: TaskAttachment; o
                     name: attachment.name,
                     action,
                     daemonId,
+                    ...(source?.connection?.id && {
+                        connectionId: source.connection.id,
+                        spaceId: source.target.spaceId,
+                    }),
                 });
                 return;
             }
-            const blob = await transport.getTaskAttachment(attachment.taskId, attachment.id);
+            const blob = await read();
             const url = URL.createObjectURL(blob);
             const link = document.createElement('a');
             link.href = url;

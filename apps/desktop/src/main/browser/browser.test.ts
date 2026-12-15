@@ -193,6 +193,22 @@ describe('browser command boundary', () => {
             expect(() =>
                 parseBrowserCommand({ type: 'bounds', bounds, preview: true, previewFillWidth }, 1000, 800)
             ).toThrow();
+        expect(
+            parseBrowserCommand({ type: 'bounds', bounds, preview: true, previewTabId: 'agent-tab' }, 1000, 800)
+        ).toEqual({ type: 'bounds', bounds, preview: true, previewTabId: 'agent-tab' });
+        expect(() => parseBrowserCommand({ type: 'bounds', bounds, previewTabId: 'agent-tab' }, 1000, 800)).toThrow();
+    });
+
+    it('positions and clears the independent preview without changing the panel bounds', () => {
+        const bounds = { x: 640, y: 60, width: 144, height: 90 };
+        const command = { type: 'previewBounds', bounds, tabId: 'agent-tab', whenUnselected: true };
+        expect(parseBrowserCommand(command, 1000, 800)).toEqual(command);
+        expect(parseBrowserCommand({ type: 'previewBounds', bounds: null }, 1000, 800)).toEqual({
+            type: 'previewBounds',
+            bounds: null,
+        });
+        expect(() => parseBrowserCommand({ ...command, tabId: '' }, 1000, 800)).toThrow();
+        expect(() => parseBrowserCommand({ ...command, bounds: { ...bounds, x: 900 } }, 1000, 800)).toThrow();
     });
 
     it('refuses unrecognized commands', () => {

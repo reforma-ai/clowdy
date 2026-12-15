@@ -1,4 +1,10 @@
-import { BACKEND_PROTOCOL_VERSION, type BackendIdentity, type BackendUser } from '@clowdy/protocol';
+import {
+    BACKEND_PROTOCOL_VERSION,
+    type BackendIdentity,
+    type BackendUser,
+    MAX_ATTACHMENT_BYTES,
+    PROTOCOL_VERSION,
+} from '@clowdy/protocol';
 
 import { CLOUD_BACKEND_CONNECTION_ID, CLOUD_BACKEND_NAME, LOCAL_BACKEND_CONNECTION_ID } from '../../shared/backends';
 import { enrolledDaemonId, parseEnrolledDaemonId } from '../../shared/daemons';
@@ -8,6 +14,7 @@ import { newBackendConnectionId } from './ids';
 import { InteractiveBackendPool } from './interactive';
 import {
     type DaemonCall,
+    daemonCaller,
     ensureLocalWorkerPairing,
     type LocalBackendResult,
     type LocalPairingResult,
@@ -19,6 +26,7 @@ import { type ConnectionStore, type StoredConnection } from './store';
 import { WorkspaceConnection, type WorkspaceConnectionOptions, type WorkspaceSelection } from './workspaceConnection';
 
 import type {
+    BackendBinaryResponse,
     BackendConnection,
     BackendConnectionStatus,
     BackendMethod,
@@ -32,11 +40,14 @@ import type {
     BackendWorkspaceBinding,
     BackendWorkspaceStatus,
 } from '../../shared/backends';
+import type { DaemonAddress } from '../remote/connection';
 import type { BackendCall } from './client';
 
 export const BACKEND_METHODS: readonly BackendMethod[] = ['GET', 'POST', 'PATCH', 'PUT', 'DELETE'];
 const MAX_PATH = 2048;
 const MAX_BODY_BYTES = 2 * 1024 * 1024;
+const MAX_IMPORT_BODY_BYTES = 32 * 1024 * 1024;
+const IMPORT_TIMEOUT_MS = 60_000;
 const MAX_CA = 64 * 1024;
 const LOCAL_NAME = 'This computer';
 const REVOCATION_PENDING_DETAIL = 'This computer is disconnected here but still enrolled on the backend';
@@ -161,7 +172,18 @@ export interface BackendServiceDeps {
     wait?: (ms: number, signal: AbortSignal) => Promise<void>;
     /** Delay before rechecking an unreachable non-SSH backend (default 60s). */
     reconnectIntervalMs?: number;
+    /** Persists discovered remote backend machine IDs for connected SSH hosts. */
+    onSshRemoteMachineIds?: (environmentId: string, bindings: Record<string, string>) => Promise<void> | void;
     log?: (message: string) => void;
+}
+
+interface SshDaemonEntry {
+    environmentId: string;
+    name: string;
+    address: DaemonAddress;
+    daemon: DaemonCall;
+    localMachineId?: string;
+    remoteMachineIds: Record<string, string>;
 }
 
 /** Longest a credential change waits for a workspace's backend session to close. */
@@ -220,6 +242,8 @@ export class BackendService implements BackendsBridge {
     readonly #openBrowser: NonNullable<BackendServiceDeps['openBrowser']>;
     readonly #wait: BackendServiceDeps['wait'];
     readonly #reconnectIntervalMs: number;
+    readonly #onSshRemoteMachineIds?: BackendServiceDeps['onSshRemoteMachineIds'];
+    readonly #sshDaemons = new Map<string, SshDaemonEntry>();
     #signIn: SignInAttempt | undefined;
     /** What the page may show of the waiting sign-in: its code, never its poll secret or state. */
     #pending: BackendSignInPending | null = null;
@@ -251,6 +275,7 @@ export class BackendService implements BackendsBridge {
         openBrowser = () => Promise.reject(new Error("Couldn't open the browser")),
         wait,
         reconnectIntervalMs = RECONNECT_INTERVAL_MS,
+        onSshRemoteMachineIds,
         log = () => undefined,
     }: BackendServiceDeps) {
         this.#tunnels = tunnels;
@@ -279,6 +304,7 @@ export class BackendService implements BackendsBridge {
         this.#openBrowser = openBrowser;
         this.#wait = wait;
         this.#reconnectIntervalMs = reconnectIntervalMs;
+        this.#onSshRemoteMachineIds = onSshRemoteMachineIds;
         this.#log = log;
     }
 
@@ -316,8 +342,225 @@ export class BackendService implements BackendsBridge {
             daemon: options.daemon,
             name: options.name,
         });
+        if (result.kind !== 'failed' && result.machineId) {
+            await this.#grantOwnerSpaces(LOCAL_BACKEND_CONNECTION_ID, { machineId: result.machineId }).catch(
+                () => undefined
+            );
+        }
         if (result.kind === 'paired') this.#emit();
         return result;
+    }
+
+    /** Registers a live SSH tunnel target and enrolls it into the active remote backend when signed in. */
+    async enrollSshDaemon(options: {
+        environmentId: string;
+        name: string;
+        address: DaemonAddress;
+        daemon?: DaemonCall;
+        localMachineId?: string;
+        remoteMachineIds?: Record<string, string>;
+    }): Promise<Record<string, string>> {
+        if (this.#closed) return { ...options.remoteMachineIds };
+        const existing = this.#sshDaemons.get(options.environmentId);
+        const daemon =
+            options.daemon ??
+            daemonCaller({
+                port: Number(new URL(options.address.url).port),
+                token: options.address.token,
+                protocol: PROTOCOL_VERSION,
+            });
+        const entry: SshDaemonEntry = {
+            environmentId: options.environmentId,
+            name: options.name,
+            address: { ...options.address },
+            daemon,
+            localMachineId: options.localMachineId ?? existing?.localMachineId,
+            remoteMachineIds: { ...existing?.remoteMachineIds, ...options.remoteMachineIds },
+        };
+        this.#sshDaemons.set(options.environmentId, entry);
+        this.#refreshMatchingWorkspaces(entry);
+        const remoteId = this.activeRemoteConnectionId();
+        if (remoteId) {
+            await this.#pairSshWithRemote(entry, remoteId).catch(error => {
+                const detail = error instanceof Error ? error.message : String(error);
+                this.#log(`Enrolling SSH machine ${entry.name} into remote backend failed: ${detail}`);
+            });
+        }
+        return { ...entry.remoteMachineIds };
+    }
+
+    updateSshDaemonAddress(environmentId: string, address: DaemonAddress): void {
+        const entry = this.#sshDaemons.get(environmentId);
+        if (!entry) return;
+        entry.address = { ...address };
+        entry.daemon = daemonCaller({
+            port: Number(new URL(address.url).port),
+            token: address.token,
+            protocol: PROTOCOL_VERSION,
+        });
+        this.#refreshMatchingWorkspaces(entry);
+    }
+
+    unregisterSshDaemon(environmentId: string): void {
+        const entry = this.#sshDaemons.get(environmentId);
+        if (!entry) return;
+        this.#sshDaemons.delete(environmentId);
+        this.#refreshMatchingWorkspaces(entry);
+    }
+
+    /** Currently connected primary remote backend (custom self-hosted first, else Clowdy Cloud). */
+    activeRemoteConnectionId(): string | undefined {
+        const custom = this.#store
+            .list()
+            .filter(stored => stored.id !== CLOUD_BACKEND_CONNECTION_ID && !stored.ssh)
+            .find(stored => this.#entry(stored.id).status === 'connected');
+        if (custom) return custom.id;
+        if (this.#cloudStored() && this.#entry(CLOUD_BACKEND_CONNECTION_ID).status === 'connected') {
+            return CLOUD_BACKEND_CONNECTION_ID;
+        }
+        return undefined;
+    }
+
+    #directTargetFor(selection: Readonly<WorkspaceSelection>): DaemonAddress | undefined {
+        for (const entry of this.#sshDaemons.values()) {
+            if (
+                (selection.backendId === this.#local.backendId && entry.localMachineId === selection.machineId) ||
+                entry.remoteMachineIds[selection.backendId] === selection.machineId
+            ) {
+                return entry.address;
+            }
+        }
+        return undefined;
+    }
+
+    #refreshMatchingWorkspaces(entry: SshDaemonEntry): void {
+        for (const [key, workspace] of this.#workspaces) {
+            if (typeof key !== 'string' || !parseEnrolledDaemonId(key)) continue;
+            const backendId = workspace.selection.backendId;
+            const machineId = workspace.selection.machineId;
+            if (
+                (backendId === this.#local.backendId && entry.localMachineId === machineId) ||
+                entry.remoteMachineIds[backendId] === machineId
+            ) {
+                workspace.refreshDirect();
+            }
+        }
+    }
+
+    async #pairSshWithRemote(entry: SshDaemonEntry, remoteId: string): Promise<void> {
+        const resolved = await this.#target(remoteId);
+        if ('failure' in resolved) return;
+        const stored = remoteId === CLOUD_BACKEND_CONNECTION_ID ? this.#cloudStored() : this.#store.get(remoteId);
+        const backendId = this.#entry(remoteId).backendId ?? stored?.backendId;
+        if (!backendId || stored?.ssh) return;
+
+        const state = await entry.daemon('GET', '/v1/backend-worker').catch(() => undefined);
+        const memberships = (
+            state?.body as { memberships?: { backendId?: string; url?: string; machineId?: string }[] } | null
+        )?.memberships;
+        if (!state || state.status !== 200 || !Array.isArray(memberships)) return;
+
+        let machineId = memberships.find(
+            m => m.backendId === backendId && m.url === resolved.target.url && typeof m.machineId === 'string'
+        )?.machineId;
+
+        if (!machineId) {
+            const made = await this.#call(resolved.target, {
+                method: 'POST',
+                path: '/v1/pairings',
+                body: {},
+                lane: 'control',
+            });
+            const code = made.ok ? (made.body as { code?: unknown } | null)?.code : undefined;
+            if (typeof code !== 'string') return;
+            const paired = await entry.daemon('POST', '/v1/backend-worker/pair', {
+                url: resolved.target.url,
+                code,
+                name: entry.name,
+                ...(resolved.target.ca && { ca: resolved.target.ca }),
+            });
+            if (paired.status !== 200) return;
+            const id = (paired.body as { machine?: { id?: unknown } } | null)?.machine?.id;
+            if (typeof id !== 'string') return;
+            machineId = id;
+        }
+
+        const changed = entry.remoteMachineIds[backendId] !== machineId;
+        entry.remoteMachineIds[backendId] = machineId;
+        if (changed) await this.#onSshRemoteMachineIds?.(entry.environmentId, { ...entry.remoteMachineIds });
+        await this.#grantOwnerSpaces(remoteId, { machineId }).catch(() => undefined);
+        this.#refreshMatchingWorkspaces(entry);
+    }
+
+    async #grantOwnerSpaces(connectionId: string, filter?: { machineId?: string; spaceId?: string }): Promise<void> {
+        if (this.#closed) return;
+        const resolved = await this.#target(connectionId);
+        if ('failure' in resolved) return;
+        const stored =
+            connectionId === LOCAL_BACKEND_CONNECTION_ID
+                ? undefined
+                : connectionId === CLOUD_BACKEND_CONNECTION_ID
+                  ? this.#cloudStored()
+                  : this.#store.get(connectionId);
+        const userId =
+            connectionId === LOCAL_BACKEND_CONNECTION_ID
+                ? this.#local.user?.id
+                : (this.#entry(connectionId).user?.id ?? stored?.userId);
+        if (!userId) return;
+
+        const [machinesRes, spacesRes] = await Promise.all([
+            this.#call(resolved.target, {
+                method: 'GET',
+                path: '/v1/machines',
+                timeoutMs: 8000,
+                lane: 'background',
+            }),
+            filter?.spaceId
+                ? Promise.resolve({ ok: true, status: 200, body: [{ id: filter.spaceId }] } satisfies BackendResponse)
+                : this.#call(resolved.target, {
+                      method: 'GET',
+                      path: '/v1/spaces',
+                      timeoutMs: 8000,
+                      lane: 'background',
+                  }),
+        ]);
+        if (!machinesRes.ok || !Array.isArray(machinesRes.body) || !spacesRes.ok || !Array.isArray(spacesRes.body)) {
+            return;
+        }
+
+        const targetSpaces = (spacesRes.body as { id?: unknown }[]).filter(s => typeof s?.id === 'string');
+
+        for (const candidate of machinesRes.body as {
+            id?: unknown;
+            ownerUserId?: unknown;
+            spaceIds?: unknown;
+        }[]) {
+            if (typeof candidate?.id !== 'string') continue;
+            if (candidate.ownerUserId !== userId) continue;
+            if (filter?.machineId && candidate.id !== filter.machineId) continue;
+            const grantedIds = Array.isArray(candidate.spaceIds) ? candidate.spaceIds : [];
+            for (const space of targetSpaces) {
+                if (typeof space.id !== 'string' || grantedIds.includes(space.id)) continue;
+                await this.#call(resolved.target, {
+                    method: 'POST',
+                    path: `/v1/machines/${encodeURIComponent(candidate.id)}/spaces`,
+                    body: { spaceId: space.id, granted: true },
+                    timeoutMs: 8000,
+                    lane: 'background',
+                }).catch(() => undefined);
+            }
+        }
+    }
+
+    async #syncOnConnected(connectionId: string): Promise<void> {
+        if (this.#closed) return;
+        await this.#grantOwnerSpaces(connectionId).catch(() => undefined);
+        const activeRemoteId = this.activeRemoteConnectionId();
+        if (activeRemoteId === connectionId) {
+            for (const entry of this.#sshDaemons.values()) {
+                await this.#pairSshWithRemote(entry, connectionId).catch(() => undefined);
+            }
+        }
     }
 
     /** Removes a machine record from the local backend (best-effort when deleting an SSH connection). */
@@ -562,6 +805,7 @@ export class BackendService implements BackendsBridge {
             const connection = new WorkspaceConnection({
                 selection: selected,
                 requiredOperations,
+                resolveDirect: candidate => this.#directTargetFor(candidate),
                 status: next => {
                     if (
                         this.#closed ||
@@ -1037,10 +1281,20 @@ export class BackendService implements BackendsBridge {
         if (!BACKEND_METHODS.includes(method)) throw new BackendInputError('The request method is not valid');
 
         if (binary !== undefined) {
-            throw new BackendInputError('The attachment upload is not supported');
+            if (
+                typeof binary !== 'object' ||
+                binary === null ||
+                !(binary.bytes instanceof ArrayBuffer) ||
+                typeof binary.mediaType !== 'string' ||
+                binary.bytes.byteLength > MAX_ATTACHMENT_BYTES
+            ) {
+                throw new BackendInputError('The attachment payload is not valid');
+            }
         }
 
-        if (body !== undefined && JSON.stringify(body)?.length > MAX_BODY_BYTES) {
+        const isImport = method === 'POST' && /^\/v1\/spaces\/[^/]+\/import(?:\?|$)/.test(path);
+        const bodyLimit = isImport ? MAX_IMPORT_BODY_BYTES : MAX_BODY_BYTES;
+        if (body !== undefined && JSON.stringify(body)?.length > bodyLimit) {
             throw new BackendInputError('The request body is too large');
         }
 
@@ -1054,11 +1308,47 @@ export class BackendService implements BackendsBridge {
             method,
             path,
             body,
+            ...(isImport && { timeoutMs: IMPORT_TIMEOUT_MS }),
+            ...(binary !== undefined && { binary }),
         });
 
         this.#observe(connectionId, response);
 
+        if (
+            response.ok &&
+            method === 'POST' &&
+            path.split('?')[0] === '/v1/spaces' &&
+            response.body &&
+            typeof (response.body as { id?: unknown }).id === 'string'
+        ) {
+            void this.#grantOwnerSpaces(connectionId, { spaceId: (response.body as { id: string }).id }).catch(
+                () => undefined
+            );
+        }
+
         return response as BackendResponse<T>;
+    }
+
+    async readBinary(request: Omit<BackendRequest, 'body' | 'binary'>): Promise<BackendBinaryResponse> {
+        return this.#concurrent(() => this.#readBinary(request));
+    }
+
+    async #readBinary(request: Omit<BackendRequest, 'body' | 'binary'>): Promise<BackendBinaryResponse> {
+        if (typeof request !== 'object' || request === null) throw new BackendInputError('The request is not valid');
+        const { connectionId, method } = request;
+        const path = checkBackendPath(request.path);
+        if (!BACKEND_METHODS.includes(method)) throw new BackendInputError('The request method is not valid');
+        if (typeof connectionId !== 'string') throw new BackendInputError('The connection is not valid');
+        const resolved = await this.#target(connectionId);
+        if ('failure' in resolved) return resolved.failure as BackendBinaryResponse;
+        const response = await this.#pool.callBinary(resolved.target, {
+            method,
+            path,
+        });
+        if (!response.ok) {
+            this.#observe(connectionId, response);
+        }
+        return response;
     }
 
     // ---- browser sign-in
@@ -1412,6 +1702,7 @@ export class BackendService implements BackendsBridge {
             user: resolvedUser,
         });
         this.#emit();
+        void this.#syncOnConnected(stored.id);
 
         if (previous && previous !== signed.token) {
             await this.#revokeQuietly({ url: stored.url, ca: stored.ca, token: previous }, 'the replaced credential');
@@ -1908,6 +2199,7 @@ export class BackendService implements BackendsBridge {
                         ...(endpoint.networkUrl && { networkUrl: endpoint.networkUrl }),
                         token: credentials.token,
                     };
+                    void this.#syncOnConnected(LOCAL_BACKEND_CONNECTION_ID);
                 } else {
                     this.#local = {
                         status: result.kind === 'unavailable' ? 'unavailable' : 'unreachable',
@@ -2002,6 +2294,7 @@ export class BackendService implements BackendsBridge {
             });
             this.#set(id, { status: 'connected' });
             this.#emit();
+            void this.#syncOnConnected(id);
             await this.#retryRevocation(stored).catch(error =>
                 this.#log(`A pending revocation failed: ${error instanceof Error ? error.message : String(error)}`)
             );

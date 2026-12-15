@@ -1,4 +1,12 @@
-import { ACTIVE_RUN_STATUSES, isTerminalRunStatus, STOPPED_TOOL, STOPPED_TOOL_MESSAGE } from '@clowdy/protocol';
+import {
+    ACTIVE_RUN_STATUSES,
+    autopilotPermissionTier,
+    defaultAutopilotPolicy,
+    isTerminalRunStatus,
+    resolveAutopilotPolicy,
+    STOPPED_TOOL,
+    STOPPED_TOOL_MESSAGE,
+} from '@clowdy/protocol';
 
 import { type ChatOwner, getChatOwner, getRunOwner, LOCAL_OWNER_ACTOR, memberActor } from '../actor';
 import { toAttachment } from '../attachments/service';
@@ -45,11 +53,14 @@ import { canTransition, NEEDS_REASON } from './transitions';
 
 import type {
     ApprovalDecision,
+    AutopilotPolicy,
     BackgroundItem,
+    Chat,
     ChatMode,
     EngineId,
     Project,
     QuestionEntryAnswer,
+    QuestionNoteInput,
     Run,
     RunContext,
     RunStatus,
@@ -75,12 +86,14 @@ export interface QuestionAnswer {
     words: string;
     files: AgentFile[];
     byQuestion?: Record<string, { words: string; files: AgentFile[] }>;
+    note?: { text: string; files: AgentFile[] };
 }
 
 export interface QuestionAnswerInput {
     answer?: string;
     attachmentIds?: readonly string[];
     answers?: Record<string, { answer: string; attachmentIds?: readonly string[] }>;
+    note?: QuestionNoteInput;
 }
 
 /** A run the driver drives: a chat's orchestrator. A native sub-agent is made by `createNative`. */
@@ -315,6 +328,31 @@ export class RunService {
         return chat?.parentChatId ? 'autopilot' : (chat?.mode ?? 'autopilot');
     }
 
+    /**
+     * Effective Autopilot policy of `run`: root chats resolve their saved `autopilotPolicy` (`Off / Safe / Full / Custom`); threads always run autonomously
+     * (falling back to `safe` when the root chat is `off`) and inherit the root chat's `review` and safety boundaries.
+     */
+    policyOf(run: Run): AutopilotPolicy {
+        const chatId = run.chatId ?? getRun(this.store.db, run.rootRunId)?.chatId;
+        const chat = chatId ? getChat(this.store.db, chatId) : undefined;
+        if (!chat) return defaultAutopilotPolicy('safe');
+        if (!chat.parentChatId) return resolveAutopilotPolicy(chat.autopilotPolicy, chat.mode);
+
+        let root: Chat = chat;
+        const seen = new Set<string>([root.id]);
+        while (root.parentChatId && !seen.has(root.parentChatId)) {
+            const parent = getChat(this.store.db, root.parentChatId);
+            if (!parent) break;
+            seen.add(parent.id);
+            root = parent;
+        }
+        const rootPolicy = resolveAutopilotPolicy(root.autopilotPolicy, root.mode);
+        if (rootPolicy.level === 'off') {
+            return { ...defaultAutopilotPolicy('safe'), review: rootPolicy.review };
+        }
+        return rootPolicy;
+    }
+
     async approveSite(run: Run, origin: string, signal: AbortSignal): Promise<boolean> {
         if (!run.chatId || signal.aborted) return false;
         const chatId = run.chatId;
@@ -329,7 +367,14 @@ export class RunService {
         try {
             await previous;
             if (signal.aborted) return false;
-            if (readBrowserSiteAccess(this.store.db) === 'allow' || this.modeOf(run) === 'autopilot') return true;
+            const policy = this.policyOf(run);
+            if (
+                readBrowserSiteAccess(this.store.db) === 'allow' ||
+                (policy.level !== 'off' && autopilotPermissionTier(policy) === 'full') ||
+                policy.review.visual
+            ) {
+                return true;
+            }
             if (this.siteGrants.get(chatId)?.has(origin)) return true;
             const url = new URL(origin);
             const host = url.hostname.toLowerCase();
@@ -565,6 +610,7 @@ export class RunService {
                 kind: 'question',
                 questionId,
                 ...question,
+                acceptsNote: true,
                 durable: true,
                 state: 'preparing',
             });
@@ -640,7 +686,7 @@ export class RunService {
             this.waitForPerson(
                 runId,
                 'Waiting for your answer',
-                () => appendItem(this.store, runId, { kind: 'question', questionId, ...question }),
+                () => appendItem(this.store, runId, { kind: 'question', questionId, ...question, acceptsNote: true }),
                 true
             );
             counted = true;
@@ -781,7 +827,8 @@ export class RunService {
      * Records the user's answer on the question item and wakes the run. The answer is words, files or both, as a message is: the files are uploaded to the
      * run's project and not sent yet, and are claimed as a message's are (`AttachmentsService.claim`), so an unknown, foreign or already sent file is refused
      * and the question stays open. The item keeps the words in `answer` and the files in `attachments`; the agent reads the words and then the list of
-     * where the files are (`messageWithFiles`), on the live path (`ask`) and on the durable one (the prompt of the turn the answer starts).
+     * where the files are (`messageWithFiles`), on the live path (`ask`) and on the durable one (the prompt of the turn the answer starts). A note has
+     * its own text and files, claimable only in the same transaction as the answer.
      */
     answerQuestion(runId: string, questionId: string, input: QuestionAnswerInput): void {
         if (input.answers === undefined) {
@@ -897,10 +944,17 @@ export class RunService {
                 }
             }
 
+            const noteText = input.note?.text.trim() ?? '';
+            const noteIds = input.note?.attachmentIds ?? [];
+            const noteIdsSet = new Set(noteIds);
+            if (allFiles.some(file => noteIdsSet.has(file.id))) throw invalid('A file is listed more than once');
+            const noteFiles = noteIds.length ? this.claimAnswerFiles(run, noteIds) : [];
+
             updateItem(this.store, runId, item.seq, {
                 ...item.body,
                 answer: words,
                 ...(storedAnswers && { answers: storedAnswers }),
+                ...((noteText || noteFiles.length > 0) && { note: { text: noteText, ...attached(noteFiles) } }),
                 ...attached(allFiles),
             });
 
@@ -916,6 +970,9 @@ export class RunService {
                     words,
                     files: allFiles.map(file => this.attachments.agentFile(file)),
                     ...(byQuestion && { byQuestion }),
+                    ...((noteText || noteFiles.length > 0) && {
+                        note: { text: noteText, files: noteFiles.map(file => this.attachments.agentFile(file)) },
+                    }),
                 })
             );
         });

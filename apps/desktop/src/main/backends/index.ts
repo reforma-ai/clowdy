@@ -51,6 +51,8 @@ export interface BackendsOptions {
     openBrowser?: (url: string) => Promise<void>;
     /** Shared known_hosts store; imports any legacy `<dir>/ssh_known_hosts` keys on startup. */
     known?: KnownHosts;
+    /** Persists discovered remote backend machine IDs for connected SSH hosts. */
+    onSshRemoteMachineIds?: (environmentId: string, bindings: Record<string, string>) => Promise<void> | void;
     log?: (message: string) => void;
 }
 
@@ -66,6 +68,7 @@ export async function createBackendService({
     storage,
     openBrowser,
     known,
+    onSshRemoteMachineIds,
     log = () => undefined,
 }: BackendsOptions): Promise<BackendService> {
     const store = new ConnectionStore(dir, log);
@@ -73,45 +76,43 @@ export async function createBackendService({
     await store.load();
 
     const context = currentBackendContext(runtime && { bun: runtime.bun, daemonEntry: runtime.entry }, bundleVersion);
-    // One pairing at a time: two at once each spend a code, and the backend drops the credential of the first while the
-    // daemon may keep that one.
-    let pairing: Promise<void> = Promise.resolve();
     let restartOnStartup = runtime !== undefined && path.basename(runtime.entry) === 'main.ts';
     const startLocal = async (): Promise<LocalBackendResult> => {
         const restart = restartOnStartup;
         restartOnStartup = false;
         const result = await ensureLocalBackend({ ...context, restartOnStartup: restart });
 
-        if (result.kind === 'running') {
-            log(`The local backend ${result.launched ? 'started' : 'is running'} at ${result.endpoint.url}`);
-            pairing = pairing.then(() => pairThisComputer(result)).catch(() => undefined);
-        } else {
+        if (result.kind !== 'running') {
             log(`No local backend: ${result.detail}`);
+
+            return result;
         }
 
-        return result;
-    };
-    const pairThisComputer = async (result: Extract<LocalBackendResult, { kind: 'running' }>): Promise<void> => {
+        log(`The local backend ${result.launched ? 'started' : 'is running'} at ${result.endpoint.url}`);
         const running = await findRunning(daemon).catch(() => undefined);
 
-        if (!running) {
-            log('This computer is not paired with the local backend: no daemon is running');
+        // The task tools need the worker's current address. Keep this retryable until the daemon has paired.
+        if (!running) return { kind: 'failed', detail: 'The daemon is not ready to connect to the local backend' };
 
-            return;
-        }
-
+        const backendCall = (call: Parameters<typeof callBackend>[1]) =>
+            callBackend({ url: result.endpoint.url, token: result.credentials.token }, call);
+        const daemonApi = daemonCaller(running.info);
         const outcome = await ensureLocalWorkerPairing({
             endpoint: result.endpoint,
-            backend: call => callBackend({ url: result.endpoint.url, token: result.credentials.token }, call),
-            daemon: daemonCaller(running.info),
+            backend: backendCall,
+            daemon: daemonApi,
             name: hostname(),
         });
 
-        log(
-            outcome.kind === 'failed'
-                ? `Pairing this computer failed: ${outcome.detail}`
-                : `This computer's pairing: ${outcome.kind}`
-        );
+        if (outcome.kind === 'failed') {
+            log(`Pairing this computer failed: ${outcome.detail}`);
+
+            return outcome;
+        }
+
+        log(`This computer's pairing: ${outcome.kind}`);
+
+        return result;
     };
 
     // This computer's own daemon, for leaving a backend (its worker memberships).
@@ -134,6 +135,7 @@ export async function createBackendService({
         startLocal,
         cloud: { name: CLOUD_BACKEND_NAME, url: cloudBackendUrl() },
         ...(openBrowser && { openBrowser }),
+        ...(onSshRemoteMachineIds && { onSshRemoteMachineIds }),
         log,
     });
 }

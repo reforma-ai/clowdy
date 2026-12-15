@@ -8,7 +8,7 @@ import { OwnAnswerContext, QuestionCard } from '../../stream';
 import { answerBoxOf } from './answerBoxes';
 import { draftOf, dropDraft, messageOf } from './composerDrafts';
 import { filesOf, setFiles } from './composerFiles';
-import { questionAnswerKey, useOwnAnswer, useOwnQuestions } from './useOwnAnswer';
+import { questionAnswerKey, questionNoteKey, useOwnAnswer, useOwnQuestions } from './useOwnAnswer';
 
 import type { Attachment, Chat, Run, StreamItemBody } from '@clowdy/protocol';
 import type { Editor } from '@tiptap/core';
@@ -159,6 +159,18 @@ describe('useOwnAnswer: the own answer of the question a chat waits on', () => {
         expect(messageOf(draftOf(key()))).toBe('');
     });
 
+    it('sends the whole custom answer on Enter after typing in successive edits', async () => {
+        await draw();
+        await write('П');
+        await write('олный ответ');
+
+        await act(async () => {
+            field().dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+        });
+
+        expect(onAnswer).toHaveBeenCalledExactlyOnceWith('Полный ответ');
+    });
+
     it('sends the files alone, and picks the answer when a file is put in it', async () => {
         await draw();
 
@@ -233,18 +245,23 @@ describe('useOwnAnswer: the own answer of the question a chat waits on', () => {
 });
 
 describe('useOwnQuestions: per-question rich inputs for multi-question cards', () => {
-    it('keeps independent rich text and file attachments for each question', async () => {
+    it('keeps each answer and the independent note with their attachments when a submission fails', async () => {
         const multi: Question = {
             kind: 'question',
             questionId: 'q-multi',
             title: 'First?',
             options: [],
+            acceptsNote: true,
             questions: [
                 { id: 'q1', prompt: 'First?', options: [{ id: 'a', label: 'A' }] },
                 { id: 'q2', prompt: 'Second?', options: [{ id: 'b', label: 'B' }] },
             ],
         };
-        const onAnswerQuestions = vi.fn(async () => undefined);
+        let finish!: (accepted: boolean) => void;
+        const firstSubmission = new Promise<boolean>(resolve => {
+            finish = resolve;
+        });
+        const onAnswerQuestions = vi.fn(async () => true).mockImplementationOnce(() => firstSubmission);
 
         function MultiAnswering() {
             const ownQuestions = useOwnQuestions(chat, run, multi);
@@ -255,6 +272,7 @@ describe('useOwnQuestions: per-question rich inputs for multi-question cards', (
                         questionId: multi.questionId,
                         own: ownQuestions.own,
                         forQuestion: ownQuestions.forQuestion,
+                        note: ownQuestions.note,
                         uploading: ownQuestions.uploading,
                     }}
                 >
@@ -277,13 +295,15 @@ describe('useOwnQuestions: per-question rich inputs for multi-question cards', (
             selectedProject: { project: { id: 'p', folders: [{ id: 'f1', path: '/Users/dev/web' }] }, taskList: [] },
         };
 
-        await act(async () => {
-            root.render(
-                <RootStoreProvider value={store as unknown as RootStore}>
-                    <MultiAnswering />
-                </RootStoreProvider>
-            );
-        });
+        const drawMulti = () =>
+            act(async () => {
+                root.render(
+                    <RootStoreProvider value={store as unknown as RootStore}>
+                        <MultiAnswering />
+                    </RootStoreProvider>
+                );
+            });
+        await drawMulti();
 
         const ownBoxes = [...container.querySelectorAll<HTMLElement>('[data-own-answer]')];
         const inputs = [...container.querySelectorAll<HTMLInputElement>('[data-own-answer] input[type="file"]')];
@@ -305,11 +325,57 @@ describe('useOwnQuestions: per-question rich inputs for multi-question cards', (
             inputs[1]!.dispatchEvent(new Event('change', { bubbles: true }));
         });
 
-        await act(async () => button('Next')?.click());
-
-        expect(onAnswerQuestions).toHaveBeenCalledWith({
-            q1: { answer: 'A' },
-            q2: { answer: 'Custom note', attachmentIds: ['a-spec.txt'] },
+        const addNote = [...container.querySelectorAll('button')].find(item => item.textContent === 'Add a note')!;
+        await act(async () => addNote.click());
+        const noteField = () =>
+            container.querySelector<HTMLElement>('[contenteditable][aria-label="Additional note"]')!;
+        let note = noteField();
+        await vi.waitFor(() => expect(document.activeElement).toBe(note));
+        const noteEditor = (note as HTMLElement & { editor: Editor }).editor;
+        await act(() => noteEditor.commands.insertContent('One more'));
+        const noteInput = [...container.querySelectorAll<HTMLInputElement>('input[type="file"]')].at(-1)!;
+        Object.defineProperty(noteInput, 'files', { value: [text('details.txt')], configurable: true });
+        await act(async () => {
+            noteInput.dispatchEvent(new Event('change', { bubbles: true }));
         });
+        await act(() => noteEditor.commands.insertContent(' thought'));
+        const submit = () =>
+            act(async () => {
+                note.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+            });
+        await submit();
+
+        const expectedAnswers = { q1: { answer: 'A' }, q2: { answer: 'Custom note', attachmentIds: ['a-spec.txt'] } };
+        const expectedNote = { text: 'One more thought', attachmentIds: ['a-details.txt'] };
+        expect(onAnswerQuestions).toHaveBeenCalledExactlyOnceWith(expectedAnswers, expectedNote);
+        expect(note.closest('[inert]')).not.toBeNull();
+        expect(editors[1]?.closest('[inert]')).not.toBeNull();
+        await act(async () => {
+            answerBoxOf(chat.id)?.addFiles([text('late-drop.txt')]);
+            answerBoxOf(chat.id)?.pasteFiles([text('late-paste.txt')]);
+            Object.defineProperty(noteInput, 'files', { value: [text('late-pick.txt')], configurable: true });
+            noteInput.dispatchEvent(new Event('change', { bubbles: true }));
+        });
+        await submit();
+
+        await leave();
+        await drawMulti();
+        note = noteField();
+        expect(note.closest('[inert]')).not.toBeNull();
+        await act(async () => answerBoxOf(chat.id)?.addFiles([text('drop-after-returning.txt')]));
+        await submit();
+        expect(onAnswerQuestions).toHaveBeenCalledTimes(1);
+        expect(uploads).toHaveBeenCalledTimes(2);
+
+        const noteKey = questionNoteKey(chat.id, multi.questionId);
+        await act(async () => finish(false));
+        expect(note.closest('[inert]')).toBeNull();
+        expect(messageOf(draftOf(noteKey))).toBe(expectedNote.text);
+        expect(filesOf(noteKey).map(file => file.attachment?.id)).toEqual(expectedNote.attachmentIds);
+        await submit();
+        expect(onAnswerQuestions).toHaveBeenCalledTimes(2);
+        expect(onAnswerQuestions).toHaveBeenLastCalledWith(expectedAnswers, expectedNote);
+        expect(messageOf(draftOf(noteKey))).toBe('');
+        expect(filesOf(noteKey)).toHaveLength(0);
     });
 });

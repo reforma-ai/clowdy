@@ -3,6 +3,7 @@ import type { DelegationSettings } from './commands';
 import type {
     Artifact,
     Chat,
+    ChatId,
     ChatTaskLink,
     DocsFolder,
     Project,
@@ -45,6 +46,8 @@ export type EventData =
     | { type: 'chat.upserted'; chat: Chat }
     /** The chat and `runIds` (its orchestrator and every run below it, with their streams and task links) are gone. */
     | { type: 'chat.deleted'; chatId: string; runIds: string[] }
+    /** Pull requests linked to `chatId` (or discovered from its descendant threads) changed. */
+    | { type: 'chat.pullRequests.changed'; chatId: ChatId }
     /**
      * A task was made or changed. One carrying `archivedAt` is in the archive and a client takes it off the board (a task archived with what is inside it
      * gets one event each); the event of a task that came back has no `archivedAt`.

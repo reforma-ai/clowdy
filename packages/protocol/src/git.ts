@@ -517,7 +517,22 @@ export type GitPullRequestSummary = Pick<
     'number' | 'title' | 'url' | 'state' | 'base' | 'head' | 'updatedAt'
 > & { archived?: true; headCommit?: string; movedPast?: true };
 
-/** All pull requests from a repository's branch, newest first. A stale answer is kept when GitHub cannot be reached. */
+export const BRANCH_PR_ARCHIVE_LIMIT = 10;
+
+export type GitBranchPullRequestView = 'badge' | 'history';
+
+/** The newest open or draft PR, falling back to the newest merge before checking the local branch. */
+export function latestBranchPullRequest(requests: readonly GitPullRequestSummary[]): GitPullRequestSummary | undefined {
+    let active: GitPullRequestSummary | undefined;
+    let merged: GitPullRequestSummary | undefined;
+    for (const pr of requests) {
+        if ((pr.state === 'open' || pr.state === 'draft') && (!active || pr.number > active.number)) active = pr;
+        if (pr.state === 'merged' && (!merged || pr.number > merged.number)) merged = pr;
+    }
+    return active ?? merged;
+}
+
+/** Open and draft pull requests and recent ended ones from a repository's branch, newest first. The last known answer is kept when the provider cannot be reached. */
 export interface GitBranchPullRequests {
     branch: string;
     /** `gitlab` for merge requests of a GitLab host. Absent: GitHub. */
@@ -535,6 +550,83 @@ export interface GitPullRequestArchiveRequest {
     archived: boolean;
     /** The repository whose PR the user saw; a changed origin must not archive another repository's number. */
     repo: GitHubRepo;
+}
+
+export interface ParsedPullRequestUrl {
+    /** Normalized HTTPS URL without query/hash/trailing slash. */
+    url: string;
+    provider: 'github' | 'gitlab';
+    repo: string;
+    number: number;
+}
+
+/** Parses a GitHub PR or GitLab MR HTTPS URL into its normalized URL, repo slug, and number. */
+export function parsePullRequestUrl(raw: string): ParsedPullRequestUrl | undefined {
+    let parsed: URL;
+    try {
+        parsed = new URL(raw.trim());
+    } catch {
+        return undefined;
+    }
+
+    if (parsed.protocol !== 'https:' || !parsed.hostname || parsed.username || parsed.password) {
+        return undefined;
+    }
+
+    const cleanPath = parsed.pathname.replace(/\/+$/, '');
+    const githubMatch = /^\/([^/]+\/[^/]+)\/pull\/(\d+)$/.exec(cleanPath);
+    if (githubMatch) {
+        const number = Number(githubMatch[2]);
+        if (!Number.isSafeInteger(number) || number <= 0) return undefined;
+        return {
+            url: `${parsed.origin}${cleanPath}`,
+            provider: 'github',
+            repo: githubMatch[1]!,
+            number,
+        };
+    }
+
+    const gitlabMatch = /^\/(.+?)\/-\/merge_requests\/(\d+)$/.exec(cleanPath);
+    if (gitlabMatch) {
+        const number = Number(gitlabMatch[2]);
+        if (!Number.isSafeInteger(number) || number <= 0) return undefined;
+        return {
+            url: `${parsed.origin}${cleanPath}`,
+            provider: 'gitlab',
+            repo: gitlabMatch[1]!,
+            number,
+        };
+    }
+
+    return undefined;
+}
+
+export interface ChatPullRequestLink {
+    id: string;
+    projectId: string;
+    chatId: string;
+    repo?: string;
+    number: number;
+    url: string;
+    branch?: string;
+    folderId?: string;
+    sourceChatId?: string;
+    sourceTitle?: string;
+    provider?: 'github' | 'gitlab';
+    createdAt: number;
+    triageCycles?: number;
+    triageFingerprint?: string;
+    triagePausedReason?: string;
+}
+
+export interface ChatPullRequestItem {
+    link: ChatPullRequestLink;
+    pr?: GitPullRequestSummary & {
+        checks?: GitChecks;
+        reviewDecision?: GitReviewDecision;
+        mergeability?: GitMergeability;
+    };
+    stale?: true;
 }
 
 /**

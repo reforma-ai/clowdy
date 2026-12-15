@@ -84,6 +84,17 @@ export const codex: Provider = {
                 effect: on =>
                     on ? {} : { providerData: { 'agents.enabled': false, 'features.multi_agent_v2': false } },
             },
+            {
+                id: 'nativeComputerUse',
+                label: 'Use native computer use',
+                labelMessage: { key: 'daemon_codex_native_computer_use' },
+                description: 'Allow the OpenAI Computer Use plugin in new Codex sessions',
+                descriptionMessage: { key: 'daemon_codex_native_computer_use_desc' },
+                default: false,
+                effect: on => ({
+                    providerData: { 'plugins.unified-computer-use@openai-bundled.enabled': on },
+                }),
+            },
             commitMessageSetting('Codex'),
         ],
         login: 'codex login',

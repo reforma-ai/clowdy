@@ -95,7 +95,7 @@ vi.mock('./RunDetail', () => ({
  * The Agents screen on the fixture project. Chats newest first: c-4 (empty), c-5, c-3, c-6 (Ship the checkout, at rest, with threads),
  * c-1 (Simplify booking, orchestrator r-orch-1), c-2. The threads of c-6, oldest first: c-6a (Fix the price rounding, working, with the finished thread c-6a1),
  * c-6b (finished), c-6c (failed), c-6e (waiting for background work). Native sub-agents live in r-orch-1's session (r-na-01 to r-na-05): cards in its
- * stream, and rows below c-1 once it is opened (with Expand running agents off, as here, they stay out while it is folded; `AgentListWorking.test.tsx` has them). The test build has no MobX observer plugin, so the screen is drawn again by hand after a change, as the observer does in the app.
+ * stream, and rows below c-1 once it is opened (with Show working summary off, as here, they stay out while it is folded; `AgentListWorking.test.tsx` has it on). The test build has no MobX observer plugin, so the screen is drawn again by hand after a change, as the observer does in the app.
  */
 
 const memoryStorage = (): KeyValueStorage => {
@@ -170,11 +170,13 @@ const openProjectSubmenu = async (name: 'Layout' | 'Display') => {
 };
 
 beforeEach(async () => {
+    // Happy DOM has no layout. The visibility test below supplies its own viewport.
+    vi.stubGlobal('IntersectionObserver', undefined);
     undoStack.clear();
     chatListPreferences.setShowUnusedWorktrees(false);
     chatListPreferences.setShowFinishedThreads(true);
-    // These tests read the list as it was before working agents opened their chats by themselves; `AgentListWorking.test.tsx` has the setting on.
-    chatListPreferences.setExpandRunningAgents(false);
+    // These tests read the list without working summary rows; `AgentListWorking.test.tsx` has the setting on.
+    chatListPreferences.setShowWorkingSummary(false);
     container = document.createElement('div');
     document.body.append(container);
     reactRoot = createRoot(container);
@@ -185,6 +187,7 @@ beforeEach(async () => {
 
 afterEach(() => {
     act(() => reactRoot.unmount());
+    vi.unstubAllGlobals();
     for (const id of [FIXTURE_PROJECT_ID, FIXTURE_EMPTY_PROJECT_ID, FIXTURE_PERSONAL_PROJECT_ID]) {
         dropDraft(newChatDraftKey(id));
     }
@@ -192,7 +195,7 @@ afterEach(() => {
     store.dispose();
     chatListPreferences.setShowUnusedWorktrees(false);
     chatListPreferences.setShowFinishedThreads(true);
-    chatListPreferences.setExpandRunningAgents(true);
+    chatListPreferences.setShowWorkingSummary(true);
 });
 
 const drag = async (from: string, to: string, before = false) => {
@@ -2599,6 +2602,51 @@ describe('a chat that works in a worktree', () => {
         }
     });
 
+    it('observes sidebar pull requests only while a branch row is in view', async () => {
+        const data = withFixtureWorkspace(createFixtureData());
+        const chat = data.chats.find(item => item.id === FIXTURE_WORKSPACE_CHAT_ID)!;
+        const { folderId, branch } = chat.workspace!;
+        const transport = new FixtureTransport({ data });
+        const reads = vi.spyOn(transport, 'getGitBranchPullRequests');
+        const observers = new Map<Element, (visible: boolean) => void>();
+        vi.stubGlobal(
+            'IntersectionObserver',
+            class {
+                target?: Element;
+                constructor(private readonly callback: IntersectionObserverCallback) {}
+                observe(target: Element) {
+                    this.target = target;
+                    observers.set(target, isIntersecting => {
+                        this.callback(
+                            [
+                                { target, isIntersecting, boundingClientRect: { height: 30 } },
+                            ] as IntersectionObserverEntry[],
+                            this as unknown as IntersectionObserver
+                        );
+                    });
+                }
+                disconnect() {
+                    if (this.target) observers.delete(this.target);
+                }
+            }
+        );
+        act(() => reactRoot.unmount());
+        store.dispose();
+        reactRoot = createRoot(container);
+        store = new RootStore(transport, { storage: memoryStorage() });
+        await store.load();
+        await draw(() => ui().setChatListLayout('folder'));
+
+        const branchReads = () => reads.mock.calls.filter(([, , name]) => name === branch);
+        expect(branchReads()).toHaveLength(0);
+        const reveal = observers.get(rowOf(chat.id))!;
+        await act(async () => reveal(true));
+        await vi.waitFor(() => expect(branchReads()).toHaveLength(1));
+        await act(async () => reveal(false));
+        await act(async () => branchPullRequestsOf(transport).refreshFolder(FIXTURE_PROJECT_ID, folderId));
+        expect(branchReads()).toHaveLength(1);
+    });
+
     it('shares the automatically selected pull request badge across chats on the actual checked-out branch', async () => {
         const data = withFixtureWorkspace(createFixtureData());
         const first = data.chats.find(chat => chat.id === FIXTURE_WORKSPACE_CHAT_ID)!;
@@ -2644,7 +2692,9 @@ describe('a chat that works in a worktree', () => {
         expect(badge(second.id)?.textContent).toBe('');
         expect(badge(second.id)?.getAttribute('data-pr-state')).toBe('open');
         expect(badge(second.id)?.querySelector('svg')?.getAttribute('width')).toBe('12');
-        expect(reads.mock.calls.filter(([, , name]) => name === branch)).toHaveLength(1);
+        expect(reads.mock.calls.filter(([, , name]) => name === branch)).toEqual([
+            [FIXTURE_PROJECT_ID, folderId, branch, 'badge'],
+        ]);
 
         await draw(() => ui().setGroupByWorktree(true));
         const cardKey = chatWorktreeKey(first)!;
@@ -2689,19 +2739,12 @@ describe('a chat that works in a worktree', () => {
         expect(badge(first.id)?.getAttribute('data-pr-state')).toBe('open');
         expect(badge(second.id)?.getAttribute('data-pr-state')).toBe('open');
 
-        const fact = branchPullRequestsOf(transport).of({ projectId: FIXTURE_PROJECT_ID, folderId, branch });
+        const fact = branchPullRequestsOf(transport).of({ projectId: FIXTURE_PROJECT_ID, folderId, branch }, 'badge');
         await act(async () => {
             fact.accept({
                 ...fact.value!,
                 pullRequests: [pr(8, 'merged'), pr(11, 'open'), pr(12, 'open'), pr(14, 'draft')],
             });
-        });
-        expect(badge(first.id)?.getAttribute('aria-label')).toBe('2 open, 1 draft, open PR #12');
-        expect(badge(first.id)?.getAttribute('data-pr-state')).toBe('open');
-        await press(badge(first.id)!);
-        expect(openUrl).toHaveBeenLastCalledWith('https://github.com/acme/car-rental/pull/12', '_blank', 'noopener');
-        await act(async () => {
-            fact.accept({ ...fact.value!, pullRequests: [pr(8, 'merged'), pr(14, 'draft')] });
         });
         expect(badge(first.id)?.getAttribute('aria-label')).toBe('Draft PR #14');
         expect(badge(first.id)?.getAttribute('data-pr-state')).toBe('draft');
@@ -2766,12 +2809,11 @@ describe('a chat that works in a worktree', () => {
                 }))
         );
         await act(async () => refreshFolderGit(FIXTURE_PROJECT_ID, folderId));
-        const switched = branchPullRequestsOf(transport).of({
-            projectId: FIXTURE_PROJECT_ID,
-            folderId,
-            branch: 'feature/current',
-        });
-        await vi.waitFor(() => expect(switched.value?.pullRequests[0]?.state).toBe('closed'));
+        const switched = branchPullRequestsOf(transport).of(
+            { projectId: FIXTURE_PROJECT_ID, folderId, branch: 'feature/current' },
+            'badge'
+        );
+        await vi.waitFor(() => expect(switched.value?.pullRequests).toEqual([]));
         expect(badge(cardKey)).toBeNull();
         expect(badge(first.id)).toBeNull();
         expect(badge(second.id)).toBeNull();

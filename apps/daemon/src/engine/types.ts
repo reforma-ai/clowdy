@@ -129,6 +129,8 @@ export interface EngineStartOptions {
     systemPrompt?: string;
     /** A session id the engine reported earlier; continue that conversation. */
     resumeSessionId?: string;
+    /** Deliver the current system prompt when resuming a session inherited from another chat. */
+    refreshSystemPrompt?: boolean;
     /**
      * What the conversation said so far, as text. An engine asks for it only when it was given `resumeSessionId` and could not continue that session
      * (the agent lost it, or cannot resume at all), and puts it before the prompt of the session it starts instead, so the agent is not left without
@@ -157,6 +159,8 @@ export interface EngineStartOptions {
     roleContext?: RoleContextChoice;
     /** Where an agent's permission request goes when the agent's preset asks (`ResolvedAgent.permission.answer`); without it a request that must be asked is refused. */
     approve?: Approver;
+    /** Optional per-chat Autopilot permission tier (`safe` prefers `auto` and falls back to `full`, `full` selects `full`). */
+    permissionOverride?: 'safe' | 'full';
     /** Aborted when the run is cancelled or the daemon stops. The session must end promptly. */
     signal: AbortSignal;
 }
@@ -315,6 +319,8 @@ export interface ToolDefinition {
     inputSchema: Record<string, unknown>;
     /** The same schema as zod, for validating the input. */
     schema: z.ZodType;
+    /** Metadata exposed on the MCP tool descriptor. */
+    mcpMeta?: Record<string, unknown>;
     /**
      * Set on a tool that is also a shell command for the agent (`thread_tell` is `clowdy thread tell`): its input is flat, so each field is a flag.
      * `positional` names the fields that may come as plain arguments instead, in their order (`clowdy thread tell <thread> <message>`). Absent on a tool

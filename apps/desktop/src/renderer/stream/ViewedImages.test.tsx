@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { Modal } from '@clowdy/components/Modal';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -565,5 +566,61 @@ describe('viewed image calls', () => {
         expect(imagePathBlob).toHaveBeenCalledTimes(2);
         act(() => root.unmount());
         store.dispose();
+    });
+
+    it('keeps an open lightbox alive and defers blob revocation when another tool groups it away', async () => {
+        decodeImages();
+        const origCreate = Modal.create.bind(Modal);
+        vi.spyOn(Modal, 'create').mockImplementation(options => origCreate({ ...options, animate: false }));
+        vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:viewed-1');
+        const revoke = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});
+        const imagePathBlob = vi.fn(async () => new Blob(['image']));
+        const store = new RootStore(new FixtureTransport());
+        const container = document.createElement('div');
+        document.body.appendChild(container);
+        const root = createRoot(container);
+        const user: StreamItem = { id: 'user', runId: 'run', seq: 0, at: 0, body: { kind: 'user', text: 'Look' } };
+        const img = view(1, 'view_image', '/shot.png');
+        const bash = view(2, 'Bash', '/tmp/run');
+
+        try {
+            await act(async () =>
+                root.render(
+                    <RootStoreProvider value={store}>
+                        <StreamView items={[user, img]} active links={{ imagePathBlob }} />
+                    </RootStoreProvider>
+                )
+            );
+            await act(async () => container.querySelector<HTMLButtonElement>('button')!.click());
+            await act(async () => container.querySelector<HTMLButtonElement>('button[aria-label^="View "]')!.click());
+            await act(async () => new Promise(resolve => setTimeout(resolve, 20)));
+
+            expect(document.body.querySelector('[data-status] img')?.getAttribute('src')).toBe('blob:viewed-1');
+
+            // Another tool call arrives and collapses ViewedImages into ToolGroup.
+            await act(async () =>
+                root.render(
+                    <RootStoreProvider value={store}>
+                        <StreamView items={[user, img, bash]} active links={{ imagePathBlob }} />
+                    </RootStoreProvider>
+                )
+            );
+
+            expect(document.body.querySelector('[data-status] img')?.getAttribute('src')).toBe('blob:viewed-1');
+            expect(revoke).not.toHaveBeenCalledWith('blob:viewed-1');
+
+            await act(async () => {
+                for (const modal of [...Modal.opened]) await modal.close(false, { restoreFocus: false });
+            });
+
+            expect(revoke).toHaveBeenCalledWith('blob:viewed-1');
+        } finally {
+            await act(async () => {
+                for (const modal of [...Modal.opened]) await modal.close(false, { restoreFocus: false });
+                root.unmount();
+            });
+            container.remove();
+            store.dispose();
+        }
     });
 });

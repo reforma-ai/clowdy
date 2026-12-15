@@ -259,7 +259,7 @@ describe('RootStore', () => {
             }),
         });
         await backends.start(bridge, transport).loaded;
-        const root = new RootStore(transport, { storage: memoryStorage(), backends, canonicalLocalSpaces: true });
+        const root = new RootStore(transport, { storage: memoryStorage(), backends });
         await root.load();
         expect(await root.addProject({ name: 'Garden', folders: [] })).toMatchObject({ ok: true });
         expect(command).toHaveBeenCalledWith(

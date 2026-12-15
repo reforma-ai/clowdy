@@ -22,13 +22,14 @@
 }
 
 .recap {
+    min-width: 0;
     color: var(--color-secondary-muted-text);
     font-size: calc(var(--text-sm) * var(--streamdown-font-factor, 1));
     line-height: calc(var(--leading-md) * var(--streamdown-font-factor, 1));
 }
 
 .recap:not(:first-child) {
-    margin-block-start: var(--spacing-sm);
+    margin-block-start: var(--spacing-lg);
 }
 
 .steps {

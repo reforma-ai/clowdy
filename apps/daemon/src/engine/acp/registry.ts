@@ -265,14 +265,15 @@ export class AgentRegistry {
     }
 
     /** Whether a known ACP agent has been verified to forward form elicitation. */
-    questionElicitation(id: string): boolean | undefined {
+    questionElicitation(id: string, permissionMode?: string): boolean | undefined {
         const agent = this.spec(id) ?? this.stored.agents.find(candidate => candidate.id === id);
         return agent === undefined
             ? undefined
             : agent.elicitation === true &&
                   !(
                       id === 'codex' &&
-                      this.permissionPlan(id, this.effectiveOverride(id)).permission.mode === 'agent-full-access'
+                      (permissionMode ?? this.permissionPlan(id, this.effectiveOverride(id)).permission.mode) ===
+                          'agent-full-access'
                   );
     }
 
@@ -331,8 +332,8 @@ export class AgentRegistry {
     }
 
     /** What to start for `id`, or why it cannot be started. Always searches the machine afresh for the program. */
-    async resolve(id: string): Promise<Resolution> {
-        return await this.resolveAs(id, true);
+    async resolve(id: string, permissionOverride?: 'safe' | 'full'): Promise<Resolution> {
+        return await this.resolveAs(id, true, permissionOverride);
     }
 
     isCustom(id: string): boolean {
@@ -562,10 +563,13 @@ export class AgentRegistry {
      */
     private permissionPlan(
         id: string,
-        override: AgentOverride
+        override: AgentOverride,
+        permissionOverride?: 'safe' | 'full'
     ): { permission: ResolvedAgent['permission']; effect: SettingEffect } {
         const support = this.permissionsOf(id);
-        const preset = effectivePreset(support, override, this.globalPermission());
+        const preset =
+            (permissionOverride && overridePreset(support, permissionOverride)) ??
+            effectivePreset(support, override, this.globalPermission());
         const { mode, strictMode, effect, answer } = support.apply(preset);
 
         return {
@@ -602,10 +606,12 @@ export class AgentRegistry {
         return external ?? (managed && managedProgram(this.dataDir, entry.id, managed.binary));
     }
 
-    private async resolveAs(id: string, isolate: boolean): Promise<Resolution> {
+    private async resolveAs(id: string, isolate: boolean, permissionOverride?: 'safe' | 'full'): Promise<Resolution> {
         const entry = this.entries().find(candidate => candidate.id === id);
 
-        return entry ? this.build(entry, isolate) : { ok: false, message: `There is no agent called "${id}"` };
+        return entry
+            ? this.build(entry, isolate, permissionOverride)
+            : { ok: false, message: `There is no agent called "${id}"` };
     }
 
     /**
@@ -643,7 +649,7 @@ export class AgentRegistry {
     }
 
     /** `isolate`: for a run, the agent's own folder is made and named in its environment. A listing and a read pass `false` and touch no disk. */
-    private async build(entry: Entry, isolate: boolean): Promise<Resolution> {
+    private async build(entry: Entry, isolate: boolean, permissionOverride?: 'safe' | 'full'): Promise<Resolution> {
         const override = this.effectiveOverride(entry.id);
 
         if (!this.isEnabled(entry.id)) {
@@ -663,7 +669,7 @@ export class AgentRegistry {
             };
         }
 
-        const permit = this.permissionPlan(entry.id, override);
+        const permit = this.permissionPlan(entry.id, override, permissionOverride);
 
         if (entry.custom) {
             return {
@@ -703,7 +709,7 @@ export class AgentRegistry {
             name: spec.name,
             login: spec.login,
             protocol: spec.protocol ?? 'v1',
-            ...(this.questionElicitation(spec.id) && { elicitation: true }),
+            ...(this.questionElicitation(spec.id, permit.permission.mode) && { elicitation: true }),
             ...(spec.wakesOnBackgroundEnd && { wakesOnBackgroundEnd: true }),
             sessionMeta: folded?.sessionMeta ?? spec.sessionMeta,
             ...(spec.denyNativeTools && { denyNativeTools: spec.denyNativeTools }),
@@ -1073,6 +1079,13 @@ function settingsOf(spec: AgentSpec | undefined, override: AgentOverride): Agent
 /** The person's choice of permission preset, unless the agent no longer offers it (written by hand, or left from a provider that offered more). */
 const chosenPreset = (support: PermissionSupport, override: AgentOverride): PermissionPresetId | undefined =>
     support.presets.some(preset => preset.id === override.permission) ? override.permission : undefined;
+
+const overridePreset = (support: PermissionSupport, override: 'safe' | 'full'): PermissionPresetId | undefined => {
+    const has = (id: PermissionPresetId) => support.presets.some(candidate => candidate.id === id);
+    if (override === 'full') return has('full') ? 'full' : undefined;
+    if (has('auto')) return 'auto';
+    return has('full') ? 'full' : undefined;
+};
 
 /** What an agent runs on: the person's choice for it, else the global choice or its supported fallback. */
 const effectivePreset = (

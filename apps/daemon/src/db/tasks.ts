@@ -18,7 +18,6 @@ interface TaskRow {
     parent_id: string | null;
     refs: string | null;
     created_by: string;
-    external: string | null;
     created_at: number;
     updated_at: number;
     closed_at: number | null;
@@ -46,7 +45,6 @@ const toTask = (row: TaskRow, dependsOn: string[], labelIds: string[], locations
         labelIds: labelIds.length > 0 ? labelIds : undefined,
         assigneeUserId: row.assignee_user_id,
         createdBy: JSON.parse(row.created_by),
-        external: parseJson(row.external),
         createdAt: row.created_at,
         updatedAt: row.updated_at,
         closedAt: row.closed_at,
@@ -198,7 +196,7 @@ export function upsertTask(db: Database, task: Task): void {
         task.parentId ?? null,
         task.references?.length ? JSON.stringify(task.references) : null,
         JSON.stringify(task.createdBy),
-        task.external ? JSON.stringify(task.external) : null,
+        null,
         task.createdAt,
         task.updatedAt,
         task.closedAt ?? null,

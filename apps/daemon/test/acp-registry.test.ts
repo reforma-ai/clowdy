@@ -956,7 +956,7 @@ describe('AgentRegistry', () => {
             });
         });
 
-        test('Codex lists memory and sub-agents next to its commit messages, and turns the first two into config keys in one CODEX_CONFIG', async () => {
+        test('Codex applies memory, sub-agent, and native computer use settings in one session config', async () => {
             program('codex', 'codex-cli 0.166.0');
 
             const reg = registry();
@@ -964,6 +964,7 @@ describe('AgentRegistry', () => {
             expect(await settingsOf(reg, 'codex')).toEqual({
                 memory: false,
                 subagents: true,
+                nativeComputerUse: false,
                 commitMessage: false,
                 promptSuggestions: true,
             });
@@ -973,13 +974,15 @@ describe('AgentRegistry', () => {
                 'features.memories': false,
                 'memories.use_memories': false,
                 'memories.generate_memories': false,
+                'plugins.unified-computer-use@openai-bundled.enabled': false,
             });
 
-            reg.update('codex', { settings: { memory: true, subagents: false } });
+            reg.update('codex', { settings: { memory: true, subagents: false, nativeComputerUse: true } });
 
             expect(await settingsOf(reg, 'codex')).toEqual({
                 memory: true,
                 subagents: false,
+                nativeComputerUse: true,
                 commitMessage: false,
                 promptSuggestions: true,
             });
@@ -989,6 +992,7 @@ describe('AgentRegistry', () => {
                 'memories.generate_memories': true,
                 'agents.enabled': false,
                 'features.multi_agent_v2': false,
+                'plugins.unified-computer-use@openai-bundled.enabled': true,
             });
 
             // The variables the person set for the agent win over the ones its settings made.

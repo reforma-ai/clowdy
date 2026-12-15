@@ -4,11 +4,13 @@ import type {
     Actor,
     BackendActor,
     BackendTask,
+    BackendTaskAttachment,
     BackendTaskBoard,
     BackendTaskClaim,
     BackendTaskComment,
     Run,
     Task,
+    TaskAttachment,
     TaskComment,
     TaskLabel,
     TaskStatus,
@@ -83,6 +85,18 @@ export function mapComment(comment: BackendTaskComment): TaskComment {
         body: comment.body,
         createdAt: comment.createdAt,
         ...(comment.editedAt !== undefined && { editedAt: comment.editedAt }),
+    };
+}
+
+export function mapAttachment(attachment: BackendTaskAttachment): TaskAttachment {
+    return {
+        id: attachment.id,
+        taskId: attachment.taskId,
+        name: attachment.name,
+        mediaType: attachment.mediaType,
+        size: attachment.size,
+        createdAt: attachment.createdAt,
+        createdBy: mapActor(attachment.createdBy),
     };
 }
 

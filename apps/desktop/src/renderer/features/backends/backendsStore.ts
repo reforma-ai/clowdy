@@ -1,11 +1,18 @@
 import * as m from '@clowdy/i18n/messages';
 import { makeAutoObservable, observable, runInAction } from 'mobx';
 
+import { CLOUD_BACKEND_CONNECTION_ID } from '../../../shared/backends';
 import { reasonOf } from '../remote/remoteActions';
 import { isConnected } from './backendsView';
 
 import type { BackendMachineView, BackendTeam, WorkerBackendLink, WorkerBackendState } from '@clowdy/protocol';
-import type { BackendConnection, BackendMethod, BackendRequest, BackendsBridge } from '../../../shared/backends';
+import type {
+    BackendBinaryResponse,
+    BackendConnection,
+    BackendMethod,
+    BackendRequest,
+    BackendsBridge,
+} from '../../../shared/backends';
 import type { Transport } from '../../daemon/transport';
 
 /** What one connected backend told the page: the machines the person may see and the teams they belong to. */
@@ -80,6 +87,14 @@ export class Backends {
     /** The backends that answer: the ones whose machines and Spaces can be read. */
     get connected(): BackendConnection[] {
         return this.connections.filter(isConnected);
+    }
+
+    /** The active collaboration backend: a configured self-hosted server if present, otherwise Clowdy Cloud. */
+    get activeRemote(): BackendConnection | undefined {
+        const custom = this.connections.filter(
+            connection => connection.kind !== 'local' && connection.id !== CLOUD_BACKEND_CONNECTION_ID
+        );
+        return custom.find(isConnected) ?? custom[0] ?? this.connectionOf(CLOUD_BACKEND_CONNECTION_ID);
     }
 
     connectionOf(id: string): BackendConnection | undefined {
@@ -252,6 +267,23 @@ export class Backends {
     /** One request to a backend route, with the connection's credential added by the main process. Answers the body; a refusal throws with its reason. */
     async request<T = unknown>(connectionId: string, method: BackendMethod, path: string, body?: unknown): Promise<T> {
         return this.#request<T>({ connectionId, method, path, ...(body !== undefined && { body }) });
+    }
+
+    async uploadBinary<T = unknown>(
+        connectionId: string,
+        method: BackendMethod,
+        path: string,
+        binary: { bytes: ArrayBuffer; mediaType: string }
+    ): Promise<T> {
+        return this.#request<T>({ connectionId, method, path, binary });
+    }
+
+    async readBinary(connectionId: string, path: string): Promise<{ mediaType: string; bytes: ArrayBuffer }> {
+        const { bridge } = this;
+        if (!bridge?.readBinary) throw new BackendRequestError('Backends are unavailable', 0);
+        const response: BackendBinaryResponse = await bridge.readBinary({ connectionId, method: 'GET', path });
+        if (response.ok) return { mediaType: response.mediaType, bytes: response.bytes };
+        throw new BackendRequestError(response.message ?? REFUSALS[response.error] ?? response.error, response.status);
     }
 
     async #request<T>(request: BackendRequest): Promise<T> {

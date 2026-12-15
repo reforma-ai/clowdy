@@ -16,6 +16,7 @@ import { useState } from 'react';
 import { PathText } from '../../../shared/PathText';
 import { ProjectIcon } from '../../../shared/ProjectIcon';
 import { useRootStore } from '../../../stores';
+import { daemonProjects, useTargetTransport } from '../../../stores/daemonScope';
 import { canOpenPaths, chosenPrograms, openEffects, useOpenApps } from '../../openWith/openApps';
 import { ReadFailed } from '../ReadFailed';
 import { ConfigPathLink } from './ConfigPathLink';
@@ -29,14 +30,28 @@ import type { McpProviderConfig, McpServerEntry, Project } from '@clowdy/protoco
 
 export const McpSection = observer(function McpSection() {
     const root = useRootStore();
+    const transport = useTargetTransport();
+    const projects = daemonProjects(root, transport);
     const [selected, setSelected] = useState('global');
     const [openingKey, setOpeningKey] = useState<string>();
-    const { scope, pending, reload, upsert, toggle, remove, ensureProviderConfig } = useMcp(root.projects);
+    const {
+        scope,
+        pending,
+        authPending,
+        reload,
+        upsert,
+        toggle,
+        remove,
+        probe,
+        signIn,
+        signOut,
+        ensureProviderConfig,
+    } = useMcp(projects);
     const openApps = useOpenApps();
     const chosen = chosenPrograms(openApps);
     const canOpen = canOpenPaths() && Boolean(chosen.editor ?? chosen.fileManager);
 
-    const project = root.projects.find(item => item.id === selected);
+    const project = projects.find(item => item.id === selected);
     const selectedId = project?.id ?? '';
     const active = scope(selectedId);
 
@@ -47,7 +62,7 @@ export const McpSection = observer(function McpSection() {
 
     const options = [
         { id: 'global', name: m.desktop_settings_mcp_global(), count: countOf(''), project: undefined },
-        ...root.projects.map(item => ({
+        ...projects.map(item => ({
             id: item.id,
             name: item.name,
             count: countOf(item.id),
@@ -101,7 +116,7 @@ export const McpSection = observer(function McpSection() {
         if (openingKey === key) return;
         setOpeningKey(key);
         try {
-            const { path } = await root.transport.createMcpProviderConfig({ providerId: 'clowdy' });
+            const { path } = await transport.createMcpProviderConfig({ providerId: 'clowdy' });
             openPath(path);
         } catch (error) {
             toast.error({
@@ -205,10 +220,14 @@ export const McpSection = observer(function McpSection() {
                                     key={server.id}
                                     server={server}
                                     isPending={pending.has(server.id)}
+                                    isAuthPending={authPending.has(server.id)}
                                     canOpen={canOpen}
                                     onToggle={enabled => void toggle(server.id, project?.id, enabled)}
                                     onEdit={() => openServerDialog(server)}
                                     onRemove={() => confirmRemove(server)}
+                                    onSignIn={() => void signIn(server, project?.id)}
+                                    onSignOut={() => void signOut(server, project?.id)}
+                                    onProbe={() => void probe(server, project?.id)}
                                     onOpenSource={server.sourceFile ? () => openPath(server.sourceFile!) : undefined}
                                 />
                             ))}

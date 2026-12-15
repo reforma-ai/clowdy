@@ -1,4 +1,4 @@
-import { ACTIVE_RUN_STATUSES } from '@clowdy/protocol';
+import { ACTIVE_RUN_STATUSES, normalizeAutopilotPolicy } from '@clowdy/protocol';
 
 import { type ActorContext, type ChatOwner, sqlChatOwnerCondition } from '../actor';
 import { clean, parseJson, toJson } from './json';
@@ -6,7 +6,7 @@ import { deleteRuns } from './runs';
 import { EMBEDDED_WORKSPACE, embeddedWorkspace } from './workspaces';
 
 import type { Database } from 'bun:sqlite';
-import type { Chat, ChatLastRun, ChatTaskLink, QueuedMessage, Run } from '@clowdy/protocol';
+import type { AutopilotPolicy, Chat, ChatLastRun, ChatTaskLink, QueuedMessage, Run } from '@clowdy/protocol';
 import type { EmbeddedWorkspaceRow } from './workspaces';
 
 interface ChatRow extends EmbeddedWorkspaceRow {
@@ -15,6 +15,7 @@ interface ChatRow extends EmbeddedWorkspaceRow {
     side_chat: number;
     title: string;
     mode: Chat['mode'];
+    autopilot_policy: string | null;
     engine: string | null;
     model: string | null;
     effort: string | null;
@@ -45,6 +46,7 @@ const toChat = (row: ChatRow): Chat =>
         sideChat: row.side_chat ? true : null,
         title: row.title,
         mode: row.mode,
+        autopilotPolicy: normalizeAutopilotPolicy(parseJson<AutopilotPolicy>(row.autopilot_policy)),
         engine: row.engine,
         model: row.model,
         effort: row.effort,
@@ -136,10 +138,10 @@ export function searchChats(
  */
 export function upsertChat(db: Database, chat: Chat, owner?: ChatOwner): void {
     db.query(`
-        INSERT INTO chats (id, project_id, side_chat, title, mode, engine, model, effort, fast, orchestrator_run_id, parent_chat_id, delegation_role, workflow_run_id, workflow_call, folder_id, workspace_id, source_chat_id, forked_at_seq,
+        INSERT INTO chats (id, project_id, side_chat, title, mode, autopilot_policy, engine, model, effort, fast, orchestrator_run_id, parent_chat_id, delegation_role, workflow_run_id, workflow_call, folder_id, workspace_id, source_chat_id, forked_at_seq,
             archived_at, queue, queue_paused, created_at, updated_at, owner_backend_id, owner_user_id)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-        ON CONFLICT(id) DO UPDATE SET title = excluded.title, mode = excluded.mode, engine = excluded.engine, model = excluded.model, effort = excluded.effort, fast = excluded.fast,
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(id) DO UPDATE SET title = excluded.title, mode = excluded.mode, autopilot_policy = excluded.autopilot_policy, engine = excluded.engine, model = excluded.model, effort = excluded.effort, fast = excluded.fast,
             orchestrator_run_id = excluded.orchestrator_run_id, archived_at = excluded.archived_at, queue = excluded.queue, queue_paused = excluded.queue_paused,
             updated_at = excluded.updated_at
     `).run(
@@ -148,6 +150,7 @@ export function upsertChat(db: Database, chat: Chat, owner?: ChatOwner): void {
         chat.sideChat ? 1 : 0,
         chat.title,
         chat.mode,
+        chat.autopilotPolicy ? toJson(chat.autopilotPolicy) : null,
         chat.engine ?? null,
         chat.model ?? null,
         chat.effort ?? null,

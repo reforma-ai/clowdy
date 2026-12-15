@@ -7,6 +7,7 @@ import { AttentionCircle } from '@clowdy/icons/14';
 import { observer } from 'mobx-react-lite';
 
 import { useRootStore } from '../../../stores';
+import { daemonGitHub, useTargetTransport } from '../../../stores/daemonScope';
 import { InstallActions } from '../providers/InstallActions';
 import { OperationDialog } from '../providers/OperationDialog';
 import providerStyles from '../providers/ProviderCard.module.css';
@@ -122,7 +123,8 @@ export const ToolCard = observer(function ToolCard({
     children,
     rows,
 }: ToolCardProps) {
-    const { github } = useRootStore();
+    const root = useRootStore();
+    const github = daemonGitHub(root, useTargetTransport());
     const operation = useOperation(
         { id: watch?.id ?? `github:${tool.id}`, name: tool.name, maintenance: tool.maintenance },
         watch?.source ??

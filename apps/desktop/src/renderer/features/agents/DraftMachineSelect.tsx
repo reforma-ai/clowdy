@@ -13,6 +13,7 @@ export interface DraftMachineSelectProps {
     ensuring?: boolean;
     disabled?: boolean;
     disabledReason?: string;
+    disableRemoteReason?: string;
     onPick: (choice: DaemonMachineChoice) => void;
 }
 
@@ -26,6 +27,7 @@ export function DraftMachineSelect({
     ensuring = false,
     disabled = false,
     disabledReason,
+    disableRemoteReason,
     onPick,
 }: DraftMachineSelectProps) {
     const selected = choices.find(choice => choice.daemonId === selectedDaemonId) ?? choices[0];
@@ -56,17 +58,25 @@ export function DraftMachineSelect({
                     onSelectionChange={keys => {
                         const chosen =
                             keys === 'all' ? undefined : choices.find(candidate => keys.has(candidate.daemonId));
-                        if (chosen && chosen.online && chosen.status !== 'revoked') onPick(chosen);
+                        if (
+                            chosen &&
+                            chosen.online &&
+                            chosen.status !== 'revoked' &&
+                            (chosen.isLocal || !disableRemoteReason)
+                        ) {
+                            onPick(chosen);
+                        }
                     }}
                 >
                     {choices.map(choice => {
-                        const unavailable = !choice.online || choice.status === 'revoked';
+                        const remoteDisabled = !choice.isLocal ? disableRemoteReason : undefined;
+                        const unavailable = !choice.online || choice.status === 'revoked' || Boolean(remoteDisabled);
                         const description =
                             choice.status === 'revoked'
                                 ? m.desktop_conversation_workspace_access_was_revoked()
                                 : !choice.online
                                   ? m.desktop_conversation_offline()
-                                  : undefined;
+                                  : remoteDisabled;
                         return (
                             <MenuItem
                                 key={choice.daemonId}

@@ -1,6 +1,16 @@
+import { defaultAutopilotPolicy } from '@clowdy/protocol';
 import { describe, expect, it } from 'vitest';
 
-import { readRememberedMode, startingMode, writeRememberedMode } from './chatModeMemory';
+import {
+    readCustomAutopilotPreset,
+    readRememberedAutopilotPolicy,
+    readRememberedMode,
+    startingAutopilotPolicy,
+    startingMode,
+    writeCustomAutopilotPreset,
+    writeRememberedAutopilotPolicy,
+    writeRememberedMode,
+} from './chatModeMemory';
 
 import type { KeyValueStorage } from '../../stores/storage';
 
@@ -53,5 +63,38 @@ describe('chatModeMemory', () => {
         expect(startingMode('default', 'autopilot')).toBe('default');
         expect(startingMode(undefined, 'default')).toBe('default');
         expect(startingMode(undefined, undefined)).toBe('autopilot');
+    });
+
+    it('persists and restores remembered AutopilotPolicy and derives starting policy precedence', () => {
+        const storage = memory();
+        const custom = {
+            ...defaultAutopilotPolicy('full'),
+            level: 'custom' as const,
+            lastActiveLevel: 'custom' as const,
+            review: { code: true, visual: false },
+        };
+
+        expect(readRememberedAutopilotPolicy(storage)).toBeUndefined();
+        expect(readCustomAutopilotPreset(storage)).toBeUndefined();
+        writeRememberedAutopilotPolicy(custom, storage);
+        expect(readRememberedAutopilotPolicy(storage)).toEqual(custom);
+        expect(readCustomAutopilotPreset(storage)).toEqual(custom);
+        expect(readRememberedMode(storage)).toBe('autopilot');
+
+        const standaloneCustom = {
+            ...defaultAutopilotPolicy('custom'),
+            review: { code: false, visual: true },
+        };
+        writeCustomAutopilotPreset(standaloneCustom, storage);
+        expect(
+            startingAutopilotPolicy(undefined, 'custom', undefined, undefined, readCustomAutopilotPreset(storage))
+        ).toEqual(standaloneCustom);
+
+        expect(startingAutopilotPolicy(undefined, 'off', custom)).toEqual(defaultAutopilotPolicy('off'));
+        expect(startingAutopilotPolicy('default', undefined, custom)).toEqual(defaultAutopilotPolicy('off'));
+        expect(startingAutopilotPolicy(undefined, undefined, custom)).toEqual(custom);
+        expect(startingAutopilotPolicy(undefined, undefined, undefined, 'default')).toEqual(
+            defaultAutopilotPolicy('off')
+        );
     });
 });

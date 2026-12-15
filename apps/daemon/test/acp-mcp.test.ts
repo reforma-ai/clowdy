@@ -100,7 +100,7 @@ describe.each(PROTOCOLS)('ACP %s configured MCP servers', protocol => {
         }
     });
 
-    test('gates http/sse servers on agent mcp capabilities', async () => {
+    test('gates http servers on agent mcp capabilities', async () => {
         const mcpServers: McpServerConfig[] = [
             { id: 'm1', name: 'local', transport: 'stdio', enabled: true, command: 'echo' },
             {
@@ -111,16 +111,9 @@ describe.each(PROTOCOLS)('ACP %s configured MCP servers', protocol => {
                 url: 'https://example.com/mcp',
                 headers: { Authorization: 'Bearer tok' },
             },
-            {
-                id: 'm3',
-                name: 'remote-sse',
-                transport: 'sse',
-                enabled: true,
-                url: 'https://example.com/sse',
-            },
         ];
 
-        // Without advertised http/sse capabilities, only stdio servers are passed.
+        // Without advertised http capability, only stdio servers are passed.
         const withoutCaps = rig({ protocol });
         try {
             const { session } = withoutCaps.start('mcp-info', { tools: [dummyTool], mcpServers });
@@ -130,19 +123,15 @@ describe.each(PROTOCOLS)('ACP %s configured MCP servers', protocol => {
             withoutCaps.stop();
         }
 
-        // With advertised http (and sse on v1), supported remote transports are passed too.
+        // With advertised http capability, http servers are passed too.
         const withCaps = rig({
             protocol,
-            agentEnv: { FAKE_ACP_MCP_HTTP: '1', FAKE_ACP_MCP_SSE: '1' },
+            agentEnv: { FAKE_ACP_MCP_HTTP: '1' },
         });
         try {
             const { session } = withCaps.start('mcp-info', { tools: [dummyTool], mcpServers });
             const info = infoFrom(await collect(session));
-            expect(info.servers).toEqual(
-                protocol === 'v1'
-                    ? ['clowdy', 'local', 'remote-http', 'remote-sse']
-                    : ['clowdy', 'local', 'remote-http']
-            );
+            expect(info.servers).toEqual(['clowdy', 'local', 'remote-http']);
             expect(info.mcpServers.find(s => s.name === 'remote-http')).toMatchObject({
                 type: 'http',
                 url: 'https://example.com/mcp',

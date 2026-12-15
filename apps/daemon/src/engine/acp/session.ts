@@ -1,5 +1,6 @@
 import { EngineFailure, errorMessage } from '../../errors';
 import { inheritedEnv } from '../../process/env';
+import { readClaudeCompactWindow } from '../../providers/claude/compact-window';
 import { spawnInOwnGroup } from '../process';
 import { buildAgentEnv, withCli, withRtk } from './env';
 import { classifyThrown, failureEvent } from './failure';
@@ -250,7 +251,7 @@ export class AcpSession implements EngineSession {
      */
     async fork(sessionId: string, ref: string): Promise<EngineFork> {
         const { registry, agentId } = this.deps;
-        const resolution = await registry.resolve(agentId);
+        const resolution = await registry.resolve(agentId, this.options.permissionOverride);
 
         if (!resolution.ok) {
             throw new EngineFailure(resolution.message, false, 'engine_missing');
@@ -477,7 +478,7 @@ export class AcpSession implements EngineSession {
         }
 
         const { registry, agentId } = this.deps;
-        const resolution = await registry.resolve(agentId);
+        const resolution = await registry.resolve(agentId, this.options.permissionOverride);
 
         if (!resolution.ok) {
             yield { type: 'error', message: resolution.message, code: 'engine_missing' };
@@ -698,6 +699,10 @@ export class AcpSession implements EngineSession {
             signal,
             deps,
             systemPromptInEnv: this.systemPromptInEnv,
+            compactWindow:
+                agent.id === 'claude'
+                    ? readClaudeCompactWindow(options.cwd, { ...inheritedEnv(deps.env), ...agent.env })
+                    : undefined,
             openBridge: () => this.access,
             setImageCapability: supported => this.access?.setImageCapability(supported),
             offerTitle: title => this.offerTitle(title),

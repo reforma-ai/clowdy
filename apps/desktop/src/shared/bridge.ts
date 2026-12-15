@@ -87,6 +87,9 @@ export const IPC_CHANNELS = {
     pasteFiles: 'desktop:paste-files',
     /** Renderer to main: local computer hardware and OS specs. */
     computerInfo: 'desktop:computer-info',
+    mcpOAuthBegin: 'desktop:mcp-oauth-begin',
+    mcpOAuthComplete: 'desktop:mcp-oauth-complete',
+    mcpOAuthCancel: 'desktop:mcp-oauth-cancel',
 } as const;
 
 /** Local hardware and OS specs shown in Settings > Connections. */
@@ -276,10 +279,19 @@ export interface DesktopBridge {
         name: string;
         action: 'open' | 'download';
         daemonId?: string;
+        connectionId?: string;
+        spaceId?: string;
     }) => Promise<void>;
     systemAccess?: {
         status: () => Promise<SystemAccessStatus>;
         open: (kind: SystemAccessKind) => Promise<void>;
+    };
+    computerAccess?: {
+        settings: () => Promise<import('./computerAccess').ComputerAccessSettings>;
+        update: (
+            update: import('./computerAccess').ComputerAccessUpdate
+        ) => Promise<import('./computerAccess').ComputerAccessSettings>;
+        onChanged: (listener: (settings: import('./computerAccess').ComputerAccessSettings) => void) => () => void;
     };
     /** Reports sanitized daemon communication state to the process that launched the app. */
     reportCommunication?: (status: {
@@ -323,6 +335,8 @@ export interface DesktopBridge {
         freeze?: () => Promise<string | null>;
         /** The shell draws a page as the compact preview (`bounds` with `preview`), scaled down at the panel's size. An older shell lays the page out again at the preview's size, so the window shows no preview there. */
         compactPreview?: true;
+        /** The shell can render the preview alongside a different tab in the full browser panel. */
+        independentPreview?: true;
         /** Where the app's links open: the main process sends a link to the browser panel or to the system browser by its address. */
         setLinkDestinations: (destinations: LinkDestinations) => Promise<void>;
         /** Where the browser saves downloads. Answers with the folder files go to when the person is not asked. Optional for compatibility with older shells. */
@@ -375,6 +389,16 @@ export interface DesktopBridge {
     speech?: SpeechBridge;
     /** Local hardware and OS specs (model, chip, memory, OS version). */
     computerInfo?: () => Promise<ComputerInfo>;
+    /** Loopback OAuth callback helper for HTTP MCP servers (opens system browser and awaits `127.0.0.1` callback). */
+    mcpOAuth?: {
+        begin: () => Promise<{ sessionId: string; redirectUri: string }>;
+        complete: (input: {
+            sessionId: string;
+            authorizeUrl: string;
+            state: string;
+        }) => Promise<{ state: string; code?: string; error?: string; errorDescription?: string }>;
+        cancel: (sessionId: string) => Promise<void>;
+    };
     /** Asks the person for one or more folders with the system dialog. Resolves an empty list when they cancel. */
     chooseDirectories: () => Promise<string[]>;
     saveMarkdown?: (filename: string, content: string) => Promise<boolean>;

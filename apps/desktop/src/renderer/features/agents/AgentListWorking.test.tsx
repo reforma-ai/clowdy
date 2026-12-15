@@ -109,7 +109,7 @@ const openFilter = async () => {
 
 beforeEach(async () => {
     chatListPreferences.setShowFinishedThreads(true);
-    chatListPreferences.setExpandRunningAgents(true);
+    chatListPreferences.setShowWorkingSummary(true);
     container = document.createElement('div');
     document.body.append(container);
     reactRoot = createRoot(container);
@@ -123,7 +123,7 @@ afterEach(() => {
     container.remove();
     store.dispose();
     chatListPreferences.setShowFinishedThreads(true);
-    chatListPreferences.setExpandRunningAgents(true);
+    chatListPreferences.setShowWorkingSummary(true);
 });
 
 /** The agent icon at the end of a chat's row: some agent works inside it (its sub-agents and its threads, and theirs), and it takes the place of the dot. */
@@ -141,10 +141,10 @@ describe('the agent icon of a chat with agents inside', () => {
         expect(insideOf('c-4')).toBeNull();
     });
 
-    it('is on the row folded or not, with Expand working threads on or off', async () => {
-        await draw(() => chatListPreferences.setExpandRunningAgents(false));
+    it('is on the row folded or not, with Show working summary on or off', async () => {
+        await draw(() => chatListPreferences.setShowWorkingSummary(false));
 
-        expect(shown('c-6a', 'c-6e', 'r-na-03')).toEqual([]);
+        expect(shown('c-6a', 'c-6e', 'r-na-03', '@working:c-1', '@working:c-6')).toEqual([]);
         expect(marks('c-1')).toEqual(['Working']);
         expect(insideOf('c-6')).toBe('2 agents work inside');
 
@@ -207,75 +207,107 @@ describe('the agent icon of a chat with agents inside', () => {
     });
 });
 
-describe('the agents that work, under a folded chat', () => {
-    it('lists the working threads and the working sub-agents, the ones below a sub-agent one level in, and leaves the finished out', () => {
-        expect(shown('c-1', 'r-na-03', 'r-na-02', 'r-na-05', 'r-na-04', 'r-na-01')).toEqual([
+describe('the working summary under a folded chat', () => {
+    it('shows one nested summary row with the active count under a folded chat, instead of expanding working rows', () => {
+        expect(shown('c-1', '@working:c-1', 'r-na-03', 'r-na-02', 'r-na-05', 'r-na-04', 'r-na-01')).toEqual([
             'c-1',
+            '@working:c-1',
+        ]);
+        expect(shown('c-6', '@working:c-6', 'c-6a', 'c-6b', 'c-6c', 'c-6e')).toEqual(['c-6', '@working:c-6']);
+        expect(titleOf('@working:c-1')).toBe('3 working');
+        expect(titleOf('@working:c-6')).toBe('2 working');
+        expect(rowOf('@working:c-1').getAttribute('data-depth')).toBe('1');
+        expect(rowOf('@working:c-6').getAttribute('data-depth')).toBe('1');
+        expect(rowOf('@working:c-1').getAttribute('aria-label')).toBe('Expand Simplify booking (3 working)');
+        expect(foldOf('c-1')?.getAttribute('aria-expanded')).toBe('false');
+    });
+
+    it('shows one provider icon for a single provider and stacks icons with overlap when multiple providers work', () => {
+        expect(
+            [...rowOf('@working:c-1').querySelectorAll('[data-provider]')].map(el => el.getAttribute('data-provider'))
+        ).toEqual(['claude']);
+        // c-6 has c-6a (claude) and c-6e (codex) active inside it.
+        expect(
+            [...rowOf('@working:c-6').querySelectorAll('[data-provider]')].map(el => el.getAttribute('data-provider'))
+        ).toEqual(['claude', 'codex']);
+    });
+
+    it('expands the parent chat and hides the summary row when clicked, keeping the current selection', async () => {
+        await press(rowOf('@working:c-1'));
+        await draw();
+
+        expect(ui().expandedChats).toContain('c-1');
+        expect(isSelected('c-4')).toBe(true);
+        expect(shown('@working:c-1')).toEqual([]);
+        expect(shown('c-1', 'r-na-01', 'r-na-04', 'r-na-03', 'r-na-02', 'r-na-05')).toEqual([
+            'c-1',
+            'r-na-01',
+            'r-na-04',
             'r-na-03',
             'r-na-02',
             'r-na-05',
         ]);
-        expect(shown('c-6', 'c-6a', 'c-6b', 'c-6c', 'c-6e')).toEqual(['c-6', 'c-6a', 'c-6e']);
         expect(rowOf('r-na-03').getAttribute('data-depth')).toBe('1');
         expect(rowOf('r-na-05').getAttribute('data-depth')).toBe('2');
-        expect(foldOf('c-1')?.getAttribute('aria-expanded')).toBe('false');
     });
 
-    it('names a sub-agent by what it was asked to do, as a thread is by its title, never by its type or the daemon’s name', () => {
+    it('names a sub-agent by what it was asked to do when expanded, and falls back to its type when empty', async () => {
+        await draw(() => ui().toggleChatExpanded('c-1'));
+
         expect(titleOf('r-na-03')).toBe('Update the booking form');
         expect(titleOf('r-na-02')).toBe('Find where the price is computed');
         expect(rowOf('r-na-03').querySelector('[title]')?.getAttribute('title')).toBe('Update the booking form');
         expect(rowOf('r-na-03').textContent).not.toContain('General agent');
         expect(rowOf('r-na-03').textContent).not.toContain('general-purpose');
-    });
 
-    it('names a sub-agent that was given no purpose by its type', async () => {
-        await draw(() => {
-            ui().toggleChatExpanded('c-1');
-            runInAction(() => project().runs.set('r-na-03', { ...project().runs.get('r-na-03')!, summary: '' }));
-        });
+        await draw(() =>
+            runInAction(() => project().runs.set('r-na-03', { ...project().runs.get('r-na-03')!, summary: '' }))
+        );
 
         expect(titleOf('r-na-03')).toBe('General agent');
     });
 
-    it('distinguishes a working sub-agent from one waiting for background work', () => {
+    it('distinguishes a working sub-agent from one waiting for background work once expanded', async () => {
+        await draw(() => ui().toggleChatExpanded('c-1'));
+
         expect(rowOf('r-na-03').querySelector('[role="img"]')?.getAttribute('aria-label')).toBe('Working');
         expect(rowOf('r-na-05').querySelector('[aria-label="Waiting for background work"] svg')).not.toBeNull();
     });
 
-    it('lists only what waits for the person with the setting off, which is how the list was', async () => {
-        await draw(() => chatListPreferences.setExpandRunningAgents(false));
-
-        expect(shown('c-1', 'r-na-03', 'r-na-02', 'r-na-05', 'c-6a', 'c-6e')).toEqual(['c-1']);
-
+    it('updates the summary count when an agent finishes or waits for the person, and hides when none remain hidden', async () => {
         const run = project().runs.get('r-na-05')!;
 
         await draw(() => project().runs.set(run.id, { ...run, status: 'waiting_user' }));
 
-        // The one that asks, with the sub-agent it sits below.
-        expect(shown('c-1', 'r-na-03', 'r-na-02', 'r-na-05')).toEqual(['c-1', 'r-na-02', 'r-na-05']);
+        // r-na-02 and r-na-05 surface because r-na-05 waits for the person; r-na-03 stays hidden behind the fold.
+        expect(shown('c-1', '@working:c-1', 'r-na-03', 'r-na-02', 'r-na-05')).toEqual([
+            'c-1',
+            '@working:c-1',
+            'r-na-02',
+            'r-na-05',
+        ]);
+        expect(titleOf('@working:c-1')).toBe('1 working');
+
+        // When r-na-03 also finishes, no hidden active agent remains under c-1.
+        const r3 = project().runs.get('r-na-03')!;
+
+        await draw(() => project().runs.set(r3.id, { ...r3, status: 'succeeded', finishedAt: Date.now() }));
+
+        expect(shown('@working:c-1')).toEqual([]);
     });
 
-    it('lists a sub-agent when it starts and drops it from a folded chat when it ends', async () => {
-        const run = project().runs.get('r-na-03')!;
+    it('hides the summary row with the setting off while keeping the parent’s working ring', async () => {
+        await draw(() => chatListPreferences.setShowWorkingSummary(false));
 
-        await draw(() => project().runs.set(run.id, { ...run, status: 'succeeded', finishedAt: Date.now() }));
-
-        expect(shown('c-1', 'r-na-03', 'r-na-02')).toEqual(['c-1', 'r-na-02']);
-
-        await draw(() =>
-            project().runs.set(run.id, { ...run, id: 'r-na-new', status: 'running', createdAt: Date.now() })
-        );
-
-        expect(shown('r-na-new')).toEqual(['r-na-new']);
+        expect(shown('c-1', '@working:c-1', 'r-na-03', 'c-6', '@working:c-6', 'c-6a')).toEqual(['c-6', 'c-1']);
+        expect(rowOf('c-6').querySelector('[aria-label="2 agents work inside"]')).not.toBeNull();
     });
 
-    it('lists the same rows in a list that is not grouped by folder', async () => {
+    it('lists the same summary rows in a list that is not grouped by folder', async () => {
         await draw(() => ui().setGroupByFolder(false));
 
         expect(rowKeys().some(candidate => candidate?.startsWith('@folder:'))).toBe(false);
-        expect(shown('c-1', 'r-na-03', 'r-na-02', 'r-na-05')).toEqual(['c-1', 'r-na-03', 'r-na-02', 'r-na-05']);
-        expect(rowOf('r-na-05').getAttribute('data-depth')).toBe('2');
+        expect(shown('c-1', '@working:c-1', 'r-na-03')).toEqual(['c-1', '@working:c-1']);
     });
 
     it('is a chat with a fold when only sub-agents are below it, and has none when nothing is', () => {
@@ -386,13 +418,14 @@ describe('finished sub-agents', () => {
                 });
         });
 
-        // The chat is folded: they add no row to it.
+        // The chat is folded: only the summary row shows under c-1, not the 300 finished ones.
         expect(rows()).toBe(before);
         expect(rowOf('c-1').querySelector('button[aria-label^="Expand"]')).not.toBeNull();
 
         await draw(() => ui().toggleChatExpanded('c-1'));
 
-        expect(rows()).toBe(before + 300 + 2);
+        // Expanding removes `@working:c-1` (-1) and reveals the 5 existing sub-agents plus the 300 finished ones.
+        expect(rows()).toBe(before - 1 + 5 + 300);
         expect(rowKeys().filter(candidate => candidate?.startsWith('r-many-'))).toHaveLength(300);
         // The oldest of them first, before the other sub-agents.
         expect(rowKeys().slice(rowKeys().indexOf('c-1') + 1, rowKeys().indexOf('c-1') + 3)).toEqual([
@@ -435,35 +468,36 @@ describe('the active threads filter', () => {
 
         expect(chatListPreferences.showFinishedThreads).toBe(false);
         expect(menuItem('Show completed threads').getAttribute('aria-checked')).toBe('false');
-        expect(menuItem('Expand working threads')).toBeTruthy();
+        expect(menuItem('Show working summary')).toBeTruthy();
     });
 
-    it('turns active rows off and on without closing the display submenu', async () => {
+    it('turns the working summary row off and on without closing the display submenu', async () => {
         await openFilter();
 
         expect(menuItem('Show completed threads').getAttribute('role')).toBe('menuitemcheckbox');
-        expect(menuItem('Expand working threads').getAttribute('aria-checked')).toBe('true');
+        expect(menuItem('Show working summary').getAttribute('aria-checked')).toBe('true');
 
-        await press(menuItem('Expand working threads'));
+        await press(menuItem('Show working summary'));
         await draw();
 
-        expect(chatListPreferences.expandRunningAgents).toBe(false);
-        expect(shown('r-na-03', 'r-na-02', 'c-6a')).toEqual([]);
+        expect(chatListPreferences.showWorkingSummary).toBe(false);
+        expect(shown('@working:c-1', '@working:c-6', 'r-na-03', 'r-na-02', 'c-6a')).toEqual([]);
         // The other setting and layout are unchanged.
         expect(chatListPreferences.showFinishedThreads).toBe(true);
         expect(ui().groupByFolder).toBe(true);
-        expect(menuItem('Expand working threads')).toBeTruthy();
+        expect(menuItem('Show working summary')).toBeTruthy();
 
-        await press(menuItem('Expand working threads'));
+        await press(menuItem('Show working summary'));
         await draw();
 
-        expect(chatListPreferences.expandRunningAgents).toBe(true);
-        expect(shown('r-na-03', 'r-na-02', 'c-6a')).toEqual(['c-6a', 'r-na-03', 'r-na-02']);
+        expect(chatListPreferences.showWorkingSummary).toBe(true);
+        expect(shown('@working:c-1', '@working:c-6')).toEqual(['@working:c-6', '@working:c-1']);
     });
 });
 
 describe('a sub-agent’s row', () => {
     it('opens the sub-agent’s page and is the selected row, and its chat’s row is not', async () => {
+        await draw(() => ui().toggleChatExpanded('c-1'));
         await press(rowOf('r-na-02'));
         await draw();
 
@@ -475,6 +509,7 @@ describe('a sub-agent’s row', () => {
     });
 
     it('opens the chat again from the chat’s row, and walks back and forward through both', async () => {
+        await draw(() => ui().toggleChatExpanded('c-1'));
         await press(rowOf('r-na-02'));
         await draw();
         await press(rowOf('c-1'));
@@ -495,6 +530,7 @@ describe('a sub-agent’s row', () => {
     });
 
     it('has no Archive, no `⋯` menu, no rename, no drag and no context menu', async () => {
+        await draw(() => ui().toggleChatExpanded('c-1'));
         expect(buttonIn('r-na-03', 'Archive')).toBeNull();
         expect(buttonIn('r-na-03', 'Chat actions')).toBeNull();
         expect(rowOf('r-na-03').querySelector('[draggable="true"]')).toBeNull();
@@ -673,15 +709,15 @@ describe('a sub-agent’s row', () => {
         await draw();
 
         expect(ui().expandedChats).toEqual([]);
-        // Once, among the ones that work, under the folded chat.
-        expect(shown('r-na-03', 'r-na-02', 'r-na-04', 'r-na-01')).toEqual(['r-na-04', 'r-na-03', 'r-na-02']);
+        // Under the folded chat, the open finished sub-agent and the working summary row show, while hidden working sub-agents stay folded.
+        expect(shown('@working:c-1', 'r-na-03', 'r-na-02', 'r-na-04', 'r-na-01')).toEqual(['@working:c-1', 'r-na-04']);
         expect(isSelected('r-na-04')).toBe(true);
         expect(isSelected('c-1')).toBe(false);
 
         // The person opens the chat: the others come in, and the sub-agent is still the open one.
         await draw(() => ui().toggleChatExpanded('c-1'));
 
-        expect(shown('r-na-01', 'r-na-04', 'r-na-03')).toEqual(['r-na-01', 'r-na-04', 'r-na-03']);
+        expect(shown('@working:c-1', 'r-na-01', 'r-na-04', 'r-na-03')).toEqual(['r-na-01', 'r-na-04', 'r-na-03']);
         expect(isSelected('r-na-04')).toBe(true);
 
         // The person folds the chat: the page stays, and the sub-agent keeps its row.
@@ -691,16 +727,18 @@ describe('a sub-agent’s row', () => {
         expect(isSelected('r-na-04')).toBe(true);
     });
 
-    it('leaves a chat folded when a sub-agent that is listed already is opened: the person did not ask for the rest', async () => {
-        await press(rowOf('r-na-03'));
+    it('leaves a chat folded when a sub-agent that is already surfaced is opened', async () => {
+        await draw(() => ui().openRun('r-na-04'));
+        await press(rowOf('r-na-04'));
         await draw();
 
-        expect(isSelected('r-na-03')).toBe(true);
+        expect(isSelected('r-na-04')).toBe(true);
         expect(ui().expandedChats).toEqual([]);
-        expect(shown('r-na-01', 'r-na-04')).toEqual([]);
+        expect(shown('r-na-01', 'r-na-03')).toEqual([]);
     });
 
     it('opens its page from the end of its row too, where the dot is', async () => {
+        await draw(() => ui().toggleChatExpanded('c-1'));
         await press(rowOf('r-na-03').querySelector<HTMLElement>('[role="img"]')!);
         await draw();
 
@@ -709,8 +747,10 @@ describe('a sub-agent’s row', () => {
     });
 
     it('keeps the row of the open sub-agent when it ends, and unfolds nothing for it', async () => {
+        await draw(() => ui().toggleChatExpanded('c-1'));
         await press(rowOf('r-na-03'));
         await draw();
+        await draw(() => ui().toggleChatExpanded('c-1'));
 
         const run = project().runs.get('r-na-03')!;
 
@@ -822,18 +862,34 @@ describe('the keyboard on the list', () => {
     });
 
     it('opens a sub-agent, a finished one too, from its focused row with Enter', async () => {
+        await draw(() => ui().toggleChatExpanded('c-1'));
         await key(rowOf('r-na-03'), 'Enter');
         await draw();
 
         expect(ui().runId).toBe('r-na-03');
         expect(isSelected('r-na-03')).toBe(true);
 
-        await draw(() => ui().toggleChatExpanded('c-1'));
         await key(rowOf('r-na-01'), 'Enter');
         await draw();
 
         expect(ui().runId).toBe('r-na-01');
         expect(isSelected('r-na-01')).toBe(true);
         expect(isSelected('r-na-03')).toBe(false);
+    });
+
+    it('expands the parent chat from the working summary row with Enter or ArrowRight', async () => {
+        rowOf('@working:c-1').focus();
+        await key(rowOf('@working:c-1'), 'ArrowRight');
+        await draw();
+
+        expect(ui().expandedChats).toContain('c-1');
+        expect(shown('@working:c-1')).toEqual([]);
+
+        await draw(() => ui().toggleChatExpanded('c-1'));
+        rowOf('@working:c-1').focus();
+        await press(rowOf('@working:c-1'));
+        await draw();
+
+        expect(ui().expandedChats).toContain('c-1');
     });
 });

@@ -10,10 +10,12 @@ import { ToolBridge } from '../src/engine/acp/bridge';
 import { runMcpBridge } from '../src/engine/acp/mcp-stdio';
 import { deferredAnswer, withResultFiles, withResultImage } from '../src/engine/tool-result';
 import { browserTools, computerCleanupTool } from '../src/runs/browser-tools';
+import { askUserTool } from '../src/runs/run-tools';
 import { tool, until } from './acp-helpers';
 
 import type { Run } from '@clowdy/protocol';
 import type { BrowserConnection } from '../src/browser/broker';
+import type { ToolDeps } from '../src/runs/tool-kit';
 
 const bridge = new ToolBridge();
 
@@ -695,7 +697,7 @@ describe('the MCP server an agent starts', () => {
 
     test("answers initialize, ping and tools/list with the session's tools", async () => {
         const access = bridge.register(
-            [tool('task_list', async () => 'ok'), tool('task_get', async () => 'ok')],
+            [tool('task_list', async () => 'ok'), askUserTool({} as ToolDeps, { id: 'run' } as Run)],
             new AbortController().signal
         );
         const mcp = pipe(access);
@@ -719,11 +721,11 @@ describe('the MCP server an agent starts', () => {
             serverInfo: { name: 'clowdy' },
         });
         expect(ping.result).toEqual({});
-        expect(list.result.tools.map((entry: { name: string }) => entry.name)).toEqual(['task_list', 'task_get']);
-        expect(list.result.tools[0]).toMatchObject({
-            description: 'The task_list tool',
-            inputSchema: { type: 'object' },
-        });
+        expect(list.result.tools).toMatchObject([
+            { name: 'task_list', description: 'The task_list tool', inputSchema: { type: 'object' } },
+            { name: 'ask_user', _meta: { 'anthropic/alwaysLoad': true } },
+        ]);
+        expect(list.result.tools[0]).not.toHaveProperty('_meta');
     });
 
     test('runs a call in the daemon: a result is text, a throw is an error result, an unknown tool says so', async () => {

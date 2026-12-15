@@ -44,6 +44,7 @@ export function TabStrip({ children, end, afterTabs, className, 'aria-label': la
 
 export interface TabProps {
     label: string;
+    'aria-description'?: string;
     /** Optional description shown when hovering over the tab name. */
     tooltip?: string;
     /** Before the label, 14px. */
@@ -57,13 +58,14 @@ export interface TabProps {
     closeLabel: string;
     className?: string;
     onSelect: () => void;
-    /** From the close button and from a click with the middle button anywhere on the tab. */
-    onClose: () => void;
+    /** Enables the close button and middle-click to close. */
+    onClose?: () => void;
 }
 
 /** One tab of a `TabStrip`: its label selects it, and an opened or chosen one scrolls into view. */
 export const Tab = observer(function Tab({
     label,
+    'aria-description': description,
     tooltip,
     icon,
     active,
@@ -87,6 +89,7 @@ export const Tab = observer(function Tab({
             ref={tab}
             className={cn(styles.tab, className)}
             data-active={active || undefined}
+            data-closable={!!onClose || undefined}
             data-dirty={dirty || undefined}
             data-deleted={deleted || undefined}
             onMouseDown={event => {
@@ -97,7 +100,7 @@ export const Tab = observer(function Tab({
             }}
             onAuxClick={event => {
                 if (event.button === 1) {
-                    onClose();
+                    onClose?.();
                 }
             }}
         >
@@ -106,6 +109,7 @@ export const Tab = observer(function Tab({
                     type="button"
                     role="tab"
                     aria-selected={Boolean(active)}
+                    aria-description={description}
                     className={styles.name}
                     onClick={onSelect}
                 >
@@ -115,17 +119,19 @@ export const Tab = observer(function Tab({
                     <Text truncate>{label}</Text>
                 </button>
             </Tooltip>
-            <Button
-                variant="filling"
-                color="secondary"
-                size="xs"
-                iconOnly
-                className={styles.close}
-                aria-label={closeLabel}
-                onPress={onClose}
-            >
-                <Close />
-            </Button>
+            {onClose && (
+                <Button
+                    variant="filling"
+                    color="secondary"
+                    size="xs"
+                    iconOnly
+                    className={styles.close}
+                    aria-label={closeLabel}
+                    onPress={onClose}
+                >
+                    <Close />
+                </Button>
+            )}
             {dirty && <span className={styles.dirtyDot} role="img" aria-label={m.common_unsaved_changes()} />}
         </div>
     );

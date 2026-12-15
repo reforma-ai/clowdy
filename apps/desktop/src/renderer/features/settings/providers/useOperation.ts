@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 
 import { useRootStore } from '../../../stores';
+import { daemonAgentsState, useTargetTransport } from '../../../stores/daemonScope';
 import { acceptOperation, currentOperation, dropOperation, operationWatch, showOperation } from './operationWatch';
 
 import type { AgentMaintenance } from '@clowdy/protocol';
@@ -26,20 +27,31 @@ interface Operation {
  */
 export function useOperation(subject: Subject & { maintenance?: AgentMaintenance }, source?: WatchSource) {
     const root = useRootStore();
+    const transport = useTargetTransport();
+    const scope = transport ?? root;
     const [showUpdate, setShowUpdate] = useState(false);
     const [operation, setOperation] = useState<Operation>();
     const operationId = useRef(0);
     const starting = useRef(false);
-    const watched = currentOperation(root, subject.id);
+    const watched = currentOperation(root, subject.id, scope);
     const subjectRef = useRef(subject);
     subjectRef.current = subject;
     // Until the daemon has taken the command the card knows nothing of the operation: what it holds is the last one's, which the window must not show.
     const fresh = !operation || operation.accepted;
     const maintenance = fresh ? subject.maintenance : undefined;
+    const resolvedSource: WatchSource =
+        source ??
+        (() => {
+            const state = daemonAgentsState(root, transport);
+            return {
+                subject: state.agents.find(agent => agent.id === subject.id),
+                ready: state.status === 'ready',
+            };
+        });
 
     useEffect(() => {
         return () => {
-            const watch = currentOperation(root, subject.id);
+            const watch = currentOperation(root, subject.id, scope);
             if (watch) {
                 watch.notify = undefined;
                 watch.onAccepted = undefined;
@@ -47,7 +59,7 @@ export function useOperation(subject: Subject & { maintenance?: AgentMaintenance
                 showOperation(watch, subjectRef.current, false);
             }
         };
-    }, [root, subject.id]);
+    }, [root, scope, subject.id]);
 
     const attach = (watch: ReturnType<typeof operationWatch>) => {
         watch.onAccepted = () =>
@@ -63,12 +75,12 @@ export function useOperation(subject: Subject & { maintenance?: AgentMaintenance
     };
     const begin = (action: Action, accepted: boolean) => {
         const id = ++operationId.current;
-        const watch = operationWatch(root, subject, action);
+        const watch = operationWatch(root, subject, action, scope);
         attach(watch);
         setOperation({ id, action, accepted, watching: true });
         setShowUpdate(true);
         showOperation(watch, subject, true);
-        if (accepted && !watch.accepted) acceptOperation(root, subject.id, watch, source);
+        if (accepted && !watch.accepted) acceptOperation(root, subject.id, watch, resolvedSource, scope);
         return { id, watch };
     };
 
@@ -84,18 +96,22 @@ export function useOperation(subject: Subject & { maintenance?: AgentMaintenance
         watched,
         /** Starts an operation: the window opens at once, `send` sends the command (true: the daemon took it), and the watch follows it to its end. */
         async start(action: Action, send: () => Promise<boolean>) {
-            if (starting.current || subject.maintenance?.state === 'running' || currentOperation(root, subject.id))
+            if (
+                starting.current ||
+                subject.maintenance?.state === 'running' ||
+                currentOperation(root, subject.id, scope)
+            )
                 return;
             starting.current = true;
             const { watch } = begin(action, false);
             const taken = await send();
             starting.current = false;
-            if (taken) acceptOperation(root, subject.id, watch, source);
-            else dropOperation(root, subject.id, watch);
+            if (taken) acceptOperation(root, subject.id, watch, resolvedSource, scope);
+            else dropOperation(root, subject.id, watch, scope);
         },
         /** Opens the window of the operation that runs, or the last one's. */
         open() {
-            const watch = currentOperation(root, subject.id);
+            const watch = currentOperation(root, subject.id, scope);
             if (watch) {
                 attach(watch);
                 setOperation({
@@ -111,7 +127,7 @@ export function useOperation(subject: Subject & { maintenance?: AgentMaintenance
         },
         changeOpen(visible: boolean) {
             setShowUpdate(visible);
-            const watch = currentOperation(root, subject.id);
+            const watch = currentOperation(root, subject.id, scope);
             if (watch) showOperation(watch, subject, visible);
         },
     };

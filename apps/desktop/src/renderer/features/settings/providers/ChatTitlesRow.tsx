@@ -9,6 +9,7 @@ import { useState } from 'react';
 
 import { displayError, i18nDaemon } from '../../../shared/i18nDaemon';
 import { useRootStore } from '../../../stores';
+import { daemonCommand, daemonRefreshAgents, useTargetTransport } from '../../../stores/daemonScope';
 import { isUsableProvider } from './providerView';
 
 import type { AgentInfo } from '@clowdy/protocol';
@@ -32,6 +33,7 @@ function problemOf(agent: AgentInfo): string | undefined {
  */
 export function ChatTitlesRow({ agents, isDisabled }: { agents: readonly AgentInfo[]; isDisabled?: boolean }) {
     const root = useRootStore();
+    const transport = useTargetTransport();
     const [saving, setSaving] = useState(false);
     const selected = chatTitleAgent(agents);
     const options = [
@@ -49,9 +51,9 @@ export function ChatTitlesRow({ agents, isDisabled }: { agents: readonly AgentIn
     async function choose(provider: string | null) {
         setSaving(true);
 
-        const result = await root.command({ type: 'agents.setChatTitleProvider', provider });
+        const result = await daemonCommand(root, transport, { type: 'agents.setChatTitleProvider', provider });
 
-        if (result.ok) await root.refreshAgents();
+        if (result.ok) await daemonRefreshAgents(root, transport);
         else toast.error({ message: displayError(result.error) });
 
         setSaving(false);

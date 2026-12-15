@@ -26,6 +26,7 @@
     flex-direction: column;
     align-items: center;
     gap: var(--spacing-xs);
+    max-width: 28rem;
 }
 
 .cloudActions {
@@ -87,24 +88,42 @@
     min-width: 0;
 }
 
-.cloudAccountBar {
+.cloudAccountTitleRow {
+    display: flex;
+    align-items: center;
+    gap: var(--spacing-md);
+    min-width: 0;
+}
+
+.cloudAccountActions {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    justify-content: space-between;
-    gap: var(--spacing-md);
+    justify-content: flex-end;
+    gap: var(--spacing-sm);
+    flex-shrink: 0;
 }
 
-.cloudAccountLeft {
+.selfHostedHeroForm {
     display: flex;
-    flex-wrap: wrap;
+    flex-direction: column;
     align-items: center;
     gap: var(--spacing-md);
+    width: 100%;
+    max-width: 26rem;
 }
 
-.selfHostedLink {
+.selfHostedInputRow {
     display: flex;
-    justify-content: center;
+    align-items: flex-start;
+    gap: var(--spacing-sm);
+    width: 100%;
+}
+
+.selfHostedUrlField {
+    flex: 1;
+    min-width: 0;
+    text-align: left;
 }
 
 /* Keep names and statuses readable when the settings pane is narrow. */
@@ -382,4 +401,32 @@
     flex: 1 1 16rem;
     min-width: 0;
     overflow-wrap: anywhere;
+}
+
+.syncSpacesList {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+
+.syncSpaceRow {
+    display: flex;
+    align-items: center;
+    gap: var(--spacing-md);
+    padding: var(--spacing-md) var(--spacing-lg);
+}
+
+.syncSpaceIcon {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+}
+
+.syncSpaceInfo {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    flex: 1;
+    min-width: 0;
 }

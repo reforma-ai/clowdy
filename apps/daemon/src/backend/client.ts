@@ -3,7 +3,7 @@ import { BACKEND_PROTOCOL_VERSION, messageDescriptorSchema } from '@clowdy/proto
 import { CommandError } from '../errors';
 import { WorkerStore } from './worker/store';
 
-import type { ErrorCode } from '@clowdy/protocol';
+import type { BackendTaskAttachment, ErrorCode } from '@clowdy/protocol';
 
 /** A daemon project whose tasks live on a collaboration backend Space, reached with this machine's membership there. */
 export interface BackendTaskLink {
@@ -101,6 +101,28 @@ export class BackendTaskClient {
     }
 
     async request<T>(method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE', path: string, body?: unknown): Promise<T> {
+        return this.#send<T>(method, path, {
+            contentType: 'application/json',
+            payload: body === undefined ? undefined : JSON.stringify(body),
+        });
+    }
+
+    async uploadAttachment(
+        taskRef: string,
+        input: { name: string; mediaType: string; bytes: Uint8Array }
+    ): Promise<BackendTaskAttachment> {
+        const query = new URLSearchParams({ name: input.name });
+        return this.#send<BackendTaskAttachment>('POST', `/tasks/${encodeURIComponent(taskRef)}/attachments?${query}`, {
+            contentType: input.mediaType || 'application/octet-stream',
+            payload: Buffer.from(input.bytes),
+        });
+    }
+
+    async #send<T>(
+        method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE',
+        path: string,
+        options: { contentType: string; payload: string | Uint8Array | undefined }
+    ): Promise<T> {
         let response: Response;
         try {
             response = await fetch(`${this.link.url}/v1/spaces/${encodeURIComponent(this.link.spaceId)}${path}`, {
@@ -109,12 +131,12 @@ export class BackendTaskClient {
                 headers: {
                     authorization: `Bearer ${this.link.token}`,
                     'x-clowdy-backend-protocol': String(BACKEND_PROTOCOL_VERSION),
-                    'content-type': 'application/json',
+                    'content-type': options.contentType,
                     ...(this.execution.chatId && { 'x-clowdy-chat': this.execution.chatId }),
                     ...(this.execution.runId && { 'x-clowdy-run': this.execution.runId }),
                     ...(this.execution.ownerUserId && { 'x-clowdy-chat-owner': this.execution.ownerUserId }),
                 },
-                body: body === undefined ? undefined : JSON.stringify(body),
+                body: options.payload as BodyInit | undefined,
                 signal: AbortSignal.timeout(15_000),
                 ...(this.link.ca && { tls: { ca: this.link.ca } }),
             });

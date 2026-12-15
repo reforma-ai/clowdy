@@ -5,7 +5,9 @@ import { FixtureTransport } from '../../daemon/fixtureTransport';
 import {
     currentPullRequestAttribution,
     SourceControlPreferences,
+    saveGitAutoSync,
     savePullRequestAttribution,
+    syncGitAutoSync,
 } from './sourceControlPreferences';
 
 const KEY = 'clowdy:pull-request-attribution';
@@ -64,5 +66,19 @@ describe('source control preferences', () => {
         prefs.setAutoSync(false);
         expect(new SourceControlPreferences(window.localStorage).autoSync).toBe(false);
         expect(new SourceControlPreferences(window.localStorage).smartMode).toBe(false);
+    });
+
+    it('migrates legacy auto-sync opt-out once and saves daemon-backed updates', async () => {
+        localStorage.setItem('clowdy:push-after-commit-and-merge', 'false');
+        const transport = new FixtureTransport();
+        const prefs = new SourceControlPreferences(window.localStorage);
+
+        await expect(syncGitAutoSync(transport, prefs)).resolves.toBe(false);
+        await expect(transport.getGitAutoSync()).resolves.toEqual({ enabled: false });
+        expect(prefs.autoSync).toBe(false);
+
+        await expect(saveGitAutoSync(transport, true, prefs)).resolves.toBe(true);
+        await expect(transport.getGitAutoSync()).resolves.toEqual({ enabled: true });
+        expect(prefs.autoSync).toBe(true);
     });
 });

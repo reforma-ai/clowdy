@@ -2,9 +2,9 @@ import { createHash } from 'node:crypto';
 import { Agent as HttpAgent, request as httpRequest } from 'node:http';
 import { Agent as HttpsAgent, request as httpsRequest } from 'node:https';
 import { getLocale } from '@clowdy/i18n';
-import { BACKEND_PROTOCOL_VERSION } from '@clowdy/protocol';
+import { BACKEND_PROTOCOL_VERSION, MAX_ATTACHMENT_BYTES } from '@clowdy/protocol';
 
-import type { BackendMethod, BackendResponse } from '../../shared/backends';
+import type { BackendBinaryResponse, BackendMethod, BackendResponse } from '../../shared/backends';
 
 export const BACKEND_TIMEOUT_MS = 15_000;
 export const MAX_RESPONSE_BYTES = 8 * 1024 * 1024;
@@ -67,6 +67,7 @@ export interface BackendCall {
     path: string;
     body?: unknown;
     binary?: { bytes: ArrayBuffer; mediaType: string };
+    rawBinary?: boolean;
     /** The whole call, the wait for a socket included. */
     timeoutMs?: number;
     /** For a pooled call; by default `read` for GET and `control` for the rest. */
@@ -76,12 +77,13 @@ export interface BackendCall {
 /** A pooled call refused at once because its lane's queue is full: the backend is slow, not necessarily gone. */
 export const BACKEND_BUSY = 'busy';
 
-const unreachable = (message: string): BackendResponse<never> => ({
-    ok: false,
-    status: 0,
-    error: 'unreachable',
-    message,
-});
+const unreachable = (message: string) =>
+    ({
+        ok: false,
+        status: 0,
+        error: 'unreachable',
+        message,
+    }) as const;
 
 /** Node's own message for an aborted request, so a call aborted while it waits reads like one aborted in flight. */
 const ABORTED = 'The operation was aborted';
@@ -110,7 +112,7 @@ function deadline(signal: AbortSignal | undefined, timeoutMs: number): AbortSign
 
 interface Exchange {
     result: Promise<{
-        response: BackendResponse;
+        response: BackendResponse | BackendBinaryResponse;
         /** Failed on a kept-alive socket before any answer: the server had closed it and nothing reached the backend. */
         stale: boolean;
     }>;
@@ -129,13 +131,14 @@ function exchange(
     payload: string | Buffer | undefined,
     agent: HttpAgent | false,
     signal: AbortSignal,
-    mediaType = 'application/json'
+    mediaType = 'application/json',
+    rawBinary = false
 ): Exchange {
     const secure = target.protocol === 'https:';
     let answered = false;
-    let settle!: (value: { response: BackendResponse; stale: boolean }) => void;
+    let settle!: (value: { response: BackendResponse | BackendBinaryResponse; stale: boolean }) => void;
     let release!: () => void;
-    const result = new Promise<{ response: BackendResponse; stale: boolean }>(resolve => {
+    const result = new Promise<{ response: BackendResponse | BackendBinaryResponse; stale: boolean }>(resolve => {
         let settled = false;
 
         settle = value => {
@@ -148,8 +151,9 @@ function exchange(
     const released = new Promise<void>(resolve => {
         release = resolve;
     });
-    const finish = (response: BackendResponse, stale = false) => settle({ response, stale });
+    const finish = (response: BackendResponse | BackendBinaryResponse, stale = false) => settle({ response, stale });
     const send = secure ? httpsRequest : httpRequest;
+    const maxBytes = rawBinary ? MAX_ATTACHMENT_BYTES : MAX_RESPONSE_BYTES;
     const req = send(
         {
             protocol: target.protocol,
@@ -162,7 +166,7 @@ function exchange(
                 ...(target.pathname.startsWith('/auth/') ? { 'Accept-Language': getLocale() } : {}),
                 ...(token !== undefined && { authorization: `Bearer ${token}` }),
                 'x-clowdy-backend-protocol': String(BACKEND_PROTOCOL_VERSION),
-                accept: 'application/json',
+                accept: rawBinary ? '*/*' : 'application/json',
                 ...(payload !== undefined && {
                     'content-type': mediaType,
                     'content-length': Buffer.byteLength(payload),
@@ -180,7 +184,7 @@ function exchange(
             response.on('data', (chunk: Buffer) => {
                 size += chunk.length;
 
-                if (size > MAX_RESPONSE_BYTES) {
+                if (size > maxBytes) {
                     finish(unreachable('The backend answer is too large'));
                     req.destroy();
 
@@ -190,7 +194,14 @@ function exchange(
                 chunks.push(chunk);
             });
             response.on('end', () => {
-                const parsed = parse(Buffer.concat(chunks).toString('utf8'));
+                const raw = Buffer.concat(chunks);
+                if (rawBinary && status >= 200 && status < 300) {
+                    const bytes = raw.buffer.slice(raw.byteOffset, raw.byteOffset + raw.byteLength);
+                    const contentType = String(response.headers['content-type'] ?? 'application/octet-stream');
+                    finish({ ok: true, status, mediaType: contentType.split(';')[0]!.trim(), bytes });
+                    return;
+                }
+                const parsed = parse(raw.toString('utf8'));
 
                 if (status >= 300 && status < 400) {
                     finish({ ok: false, status, error: 'redirect', message: 'The backend redirected the request' });
@@ -260,9 +271,38 @@ export async function callBackend(target: BackendTarget, call: BackendCall): Pro
     const signal = deadline(target.signal, call.timeoutMs ?? BACKEND_TIMEOUT_MS);
 
     return (
-        await exchange(url, target, call.method, payloadOf(call, url.pathname), false, signal, call.binary?.mediaType)
-            .result
-    ).response;
+        await exchange(
+            url,
+            target,
+            call.method,
+            payloadOf(call, url.pathname),
+            false,
+            signal,
+            call.binary?.mediaType,
+            false
+        ).result
+    ).response as BackendResponse;
+}
+
+export async function callBackendBinary(target: BackendTarget, call: BackendCall): Promise<BackendBinaryResponse> {
+    const url = address(target.url, call.path);
+
+    if (!url) return unreachable('The backend address is not valid');
+
+    const signal = deadline(target.signal, call.timeoutMs ?? BACKEND_TIMEOUT_MS);
+
+    return (
+        await exchange(
+            url,
+            target,
+            call.method,
+            payloadOf(call, url.pathname),
+            false,
+            signal,
+            call.binary?.mediaType,
+            true
+        ).result
+    ).response as BackendBinaryResponse;
 }
 
 interface Waiter {
@@ -307,6 +347,25 @@ class Lane {
     }
 
     async call(url: URL, target: BackendTarget, call: BackendCall, signal: AbortSignal): Promise<BackendResponse> {
+        return (await this.#call(url, target, call, signal, false)) as BackendResponse;
+    }
+
+    async callBinary(
+        url: URL,
+        target: BackendTarget,
+        call: BackendCall,
+        signal: AbortSignal
+    ): Promise<BackendBinaryResponse> {
+        return (await this.#call(url, target, { ...call, rawBinary: true }, signal, true)) as BackendBinaryResponse;
+    }
+
+    async #call(
+        url: URL,
+        target: BackendTarget,
+        call: BackendCall,
+        signal: AbortSignal,
+        rawBinary: boolean
+    ): Promise<BackendResponse | BackendBinaryResponse> {
         const admitted = await this.#admit(signal);
 
         if (admitted !== true) return admitted;
@@ -315,7 +374,16 @@ class Lane {
 
         try {
             const payload = payloadOf(call, url.pathname);
-            let attempt = exchange(url, target, call.method, payload, this.#agent, signal, call.binary?.mediaType);
+            let attempt = exchange(
+                url,
+                target,
+                call.method,
+                payload,
+                this.#agent,
+                signal,
+                call.binary?.mediaType,
+                rawBinary
+            );
             let outcome = await attempt.result;
 
             held = attempt.released;
@@ -324,7 +392,16 @@ class Lane {
             // never sent again, whatever happened to it.
             if (outcome.stale && call.method === 'GET' && !signal.aborted) {
                 await attempt.released;
-                attempt = exchange(url, target, call.method, payload, this.#agent, signal, call.binary?.mediaType);
+                attempt = exchange(
+                    url,
+                    target,
+                    call.method,
+                    payload,
+                    this.#agent,
+                    signal,
+                    call.binary?.mediaType,
+                    rawBinary
+                );
                 outcome = await attempt.result;
                 held = attempt.released;
             }
@@ -460,6 +537,25 @@ export class BackendPool {
         const lane = call.lane ?? (call.method === 'GET' ? 'read' : 'control');
 
         return this.#scope(target.scope, url, target.ca, target.token).lanes[lane].call(url, target, call, signal);
+    }
+
+    async callBinary(target: BackendTarget, call: BackendCall): Promise<BackendBinaryResponse> {
+        if (target.scope === undefined) return callBackendBinary(target, call);
+        if (this.#closed) return unreachable('Backend connections are shutting down');
+
+        const url = address(target.url, call.path);
+
+        if (!url) return unreachable('The backend address is not valid');
+
+        const signal = deadline(target.signal, call.timeoutMs ?? BACKEND_TIMEOUT_MS);
+        const lane = call.lane ?? 'read';
+
+        return this.#scope(target.scope, url, target.ca, target.token).lanes[lane].callBinary(
+            url,
+            target,
+            call,
+            signal
+        );
     }
 
     #scope(id: string, url: URL, ca: string | null | undefined, token: string | undefined): Scope {

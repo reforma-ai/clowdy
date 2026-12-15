@@ -1,0 +1,156 @@
+.root {
+    display: flex;
+    flex-direction: column;
+    gap: var(--spacing-lg);
+    width: 20.5rem;
+    outline: none;
+}
+
+.section {
+    display: flex;
+    flex-direction: column;
+    gap: var(--spacing-md);
+}
+
+.toggleRow {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--spacing-md);
+}
+
+.rowHeading {
+    display: flex;
+    flex-direction: column;
+    gap: var(--spacing-2);
+    min-width: 0;
+}
+
+.toggleRow[data-inactive],
+.formGrid[data-inactive] {
+    opacity: 0.5;
+}
+
+.toggleLabelGroup {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--spacing-xs);
+    min-width: 0;
+}
+
+.configureBtn {
+    --clowdy-button-color: var(--color-secondary-muted-text);
+    --clowdy-button-color--hover: var(--color-text);
+}
+
+.formGrid {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    align-items: center;
+    gap: var(--spacing-md) var(--spacing-lg);
+}
+
+.fieldLabel {
+    white-space: nowrap;
+}
+
+.submenuPopover {
+    min-width: max(var(--trigger-width, 0px), 14.5rem);
+    width: max-content;
+    max-width: min(calc(100vw - var(--spacing-16)), 20rem);
+}
+
+.triageTrigger {
+    --clowdy-button-padding-inline: var(--spacing-8);
+    text-align: left;
+}
+
+.triageTriggerContent {
+    width: 100%;
+    justify-content: space-between;
+    gap: var(--spacing-6);
+    min-width: 0;
+}
+
+.selectText {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.selectChevron {
+    flex-shrink: 0;
+    opacity: var(--opacity-inactive);
+    fill: currentColor;
+    transition: transform var(--transition-duration-fast) var(--ease-in-out);
+}
+
+.triageTrigger[aria-expanded='true'] .selectChevron,
+.triageTrigger[data-pressed] .selectChevron {
+    transform: rotate(180deg);
+}
+
+.checkBox {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: var(--spacing-16);
+    height: var(--spacing-16);
+    border-radius: calc(var(--radius-xs) * var(--squircle-radius-factor));
+    corner-shape: superellipse(var(--squircle-value));
+    border: 1px solid var(--color-secondary-muted-border);
+    background: var(--color-secondary-muted-light);
+    color: var(--color-primary-content);
+    transition:
+        background-color var(--transition-duration-fast) var(--ease-in-out),
+        border-color var(--transition-duration-fast) var(--ease-in-out);
+}
+
+.checkBox[data-checked] {
+    border-color: var(--color-primary);
+    background: var(--color-primary);
+}
+
+.sliderSection {
+    display: flex;
+    flex-direction: column;
+    gap: var(--spacing-xs);
+}
+
+.stops {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+}
+
+.stopLabel {
+    padding: 0 var(--spacing-4);
+    border: 0;
+    background: transparent;
+    color: var(--color-secondary-muted-text);
+    font: inherit;
+    font-size: var(--text-xs);
+    line-height: var(--spacing-18);
+    cursor: pointer;
+    white-space: nowrap;
+    transition: color var(--transition-duration-fast) var(--ease);
+}
+
+.stopLabel:first-child {
+    padding-inline-start: 0;
+}
+
+.stopLabel:last-child {
+    padding-inline-end: 0;
+}
+
+.stopLabel:hover,
+.stopLabel[data-selected] {
+    color: var(--color-text);
+}
+
+.stopLabel[data-selected] {
+    font-weight: 500;
+}

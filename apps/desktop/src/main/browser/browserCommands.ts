@@ -107,12 +107,31 @@ export function parseBrowserCommand(value: unknown, width: number, height: numbe
             if (typeof input.space === 'string' && input.space.length > 0 && input.space.length <= 128)
                 return { type: 'space', space: input.space };
             break;
+        case 'previewBounds':
         case 'bounds': {
+            const previewOnly = input.type === 'previewBounds';
+            if (previewOnly && input.bounds === null) return { type: 'previewBounds', bounds: null };
+            if (
+                previewOnly &&
+                (typeof input.tabId !== 'string' ||
+                    !/^[\w-]{1,128}$/.test(input.tabId) ||
+                    (input.fillWidth !== undefined && input.fillWidth !== true) ||
+                    (input.whenUnselected !== undefined && input.whenUnselected !== true))
+            )
+                break;
             // Only a page that is on screen can be a preview; anything but `true` is not a flag.
             if (input.preview !== undefined && (input.preview !== true || input.bounds === null)) break;
             if (
                 input.previewFillWidth !== undefined &&
                 (input.previewFillWidth !== true || input.preview !== true || input.bounds === null)
+            )
+                break;
+            if (
+                input.previewTabId !== undefined &&
+                (input.preview !== true ||
+                    input.bounds === null ||
+                    typeof input.previewTabId !== 'string' ||
+                    !/^[\w-]{1,128}$/.test(input.previewTabId))
             )
                 break;
             if (input.bounds === null) return { type: 'bounds', bounds: null };
@@ -127,13 +146,24 @@ export function parseBrowserCommand(value: unknown, width: number, height: numbe
                 (h as number) > 0 &&
                 (x as number) + (w as number) <= width &&
                 (y as number) + (h as number) <= height
-            )
+            ) {
+                const area = { x: x as number, y: y as number, width: w as number, height: h as number };
+                if (previewOnly)
+                    return {
+                        type: 'previewBounds',
+                        bounds: area,
+                        tabId: input.tabId as string,
+                        ...(input.fillWidth === true && { fillWidth: true as const }),
+                        ...(input.whenUnselected === true && { whenUnselected: true as const }),
+                    };
                 return {
                     type: 'bounds',
-                    bounds: { x: x as number, y: y as number, width: w as number, height: h as number },
+                    bounds: area,
                     ...(input.preview === true && { preview: true as const }),
                     ...(input.previewFillWidth === true && { previewFillWidth: true as const }),
+                    ...(typeof input.previewTabId === 'string' && { previewTabId: input.previewTabId }),
                 };
+            }
             break;
         }
     }

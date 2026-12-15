@@ -22,11 +22,15 @@ export function useTaskAttachments(taskId: TaskId) {
     );
     const [result, setResult] = useState<{ taskId: TaskId; attachments: TaskAttachment[]; error?: string }>();
     const [attempt, setAttempt] = useState(0);
+    const source = project.source;
     useEffect(() => {
         let current = true;
         const timer = setTimeout(() => {
-            transport.getTaskDetail(taskId).then(
-                detail => current && setResult({ taskId, attachments: detail.attachments ?? [] }),
+            const load = source
+                ? source.attachments(taskId)
+                : transport.getTaskDetail(taskId).then(detail => detail.attachments ?? []);
+            load.then(
+                attachments => current && setResult({ taskId, attachments }),
                 error =>
                     current &&
                     setResult(previous => ({
@@ -40,7 +44,7 @@ export function useTaskAttachments(taskId: TaskId) {
             current = false;
             clearTimeout(timer);
         };
-    }, [transport, taskId, revision, attempt]);
+    }, [source, transport, taskId, revision, attempt]);
     return {
         attachments: result?.taskId === taskId ? result.attachments : [],
         error: result?.taskId === taskId ? result.error : undefined,

@@ -4,23 +4,25 @@ import { use, useMemo } from 'react';
 
 import { CancelledAnswerContext, OwnAnswerContext } from './ownAnswerContext';
 import styles from './QuestionCard.module.css';
-import { AnsweredQuestion, CancelledQuestionOptions, QuestionPanel, QuestionProse } from './QuestionPanel';
+import {
+    AnsweredQuestion,
+    CancelledQuestionOptions,
+    QuestionPanel,
+    type QuestionPanelProps,
+    QuestionProse,
+} from './QuestionPanel';
 import { askQuestionCopy, normalizeQuestions, questionBadgeLabel } from './questionModel';
 
 import type { StreamItemBody } from '@clowdy/protocol';
 
 type QuestionBody = Extract<StreamItemBody, { kind: 'question' }>;
 
-export interface QuestionCardProps {
+export interface QuestionCardProps extends Pick<QuestionPanelProps, 'onAnswer' | 'onAnswerQuestions'> {
     question: QuestionBody;
     /** The stream item this question is, for the reading position the stream keeps. */
     itemId?: string;
     /** When the question was asked. */
     at: number;
-    /** Called with the chosen option or the person's own words and files (single question). Without it or `onAnswerQuestions` the question is read-only. */
-    onAnswer?: (answer: string, attachmentIds?: string[]) => void | Promise<void>;
-    /** Called with per-question answers keyed by sub-question id (multi-question). */
-    onAnswerQuestions?: (answers: Record<string, { answer: string; attachmentIds?: string[] }>) => void | Promise<void>;
 }
 
 /**
@@ -69,6 +71,7 @@ export function QuestionCard({ question, itemId, onAnswer, onAnswerQuestions }: 
                           ? m.desktop_conversation_question_expired()
                           : m.desktop_conversation_question_withdrawn()}
                 </Text>
+                {state !== 'preparing' && cancelledAnswer?.(question.questionId)}
             </div>
         );
     }

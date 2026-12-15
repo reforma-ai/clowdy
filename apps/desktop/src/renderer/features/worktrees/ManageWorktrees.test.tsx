@@ -275,33 +275,17 @@ describe('Manage worktrees', () => {
         expect(groups()).toHaveLength(3);
     });
 
-    it('clears cleanup selection after creating a worktree', async () => {
-        vi.spyOn(Element.prototype, 'getClientRects').mockReturnValue([{}] as unknown as DOMRectList);
-        vi.spyOn(Element.prototype, 'getBoundingClientRect').mockReturnValue({
-            x: 0,
-            y: 0,
-            top: 0,
-            left: 0,
-            right: 640,
-            bottom: 480,
-            width: 640,
-            height: 480,
-            toJSON: () => ({}),
-        });
+    it('hides New worktree while in tidy up mode and restores it on exit', async () => {
         await open();
+        expect(textButton(group('car-rental-api'), 'New worktree')).toBeDefined();
+
         await click(textButton(dialog()!, 'Tidy up')!);
         expect(document.querySelector('input[aria-label^="Remove "]')).not.toBeNull();
-        await click(textButton(group('car-rental-api'), 'New worktree')!);
-        await settle();
-        const input = document.querySelector<HTMLInputElement>('input[aria-label="Worktree name"]')!;
-        act(() => {
-            Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, 'new-tree');
-            input.dispatchEvent(new Event('input', { bubbles: true }));
-        });
-        await click(textButton(input.closest('form')!, 'Create worktree')!);
-        await settle();
+        expect(textButton(dialog()!, 'New worktree')).toBeUndefined();
+
+        await click(textButton(dialog()!, 'Exit tidy up')!);
         expect(document.querySelector('input[aria-label^="Remove "]')).toBeNull();
-        expect(textButton(dialog()!, 'Tidy up')).toBeDefined();
+        expect(textButton(group('car-rental-api'), 'New worktree')).toBeDefined();
     });
 
     it('shows worktrees for all project repositories in one window', async () => {

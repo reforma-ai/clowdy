@@ -1,18 +1,19 @@
 import { MAX_GIT_CHECKS } from '@clowdy/protocol';
 
 import { unavailable } from '../errors';
+import { readRecentBranchPullRequests, summarizeHistory } from '../git/branchPullRequestHistory';
 import { asObject, asString, choosePullRequest, readPullRequest } from '../git/pullRequestRollup';
 import { failureWords, GITLAB_WORDS } from './glab';
 import { hostnameOf } from './hosts';
 
-import type { GitHubAccess, GitHubRepo } from '@clowdy/protocol';
+import type { GitBranchPullRequestView, GitHubAccess, GitHubRepo, GitPullRequestSummary } from '@clowdy/protocol';
 import type { Json } from '../git/pullRequestRollup';
 import type { ApiAnswer, Glab } from './glab';
 import type { GitLabHosts } from './hosts';
 
 /** How many merge requests of one branch are read for its status: the newest count. */
 const MERGE_REQUESTS_READ = 20;
-/** A page of a branch's whole history. */
+/** A page of a branch's history. */
 const HISTORY_PAGE = 100;
 /** A history longer than this many pages is not read to its end: the read fails rather than run on. */
 const MAX_HISTORY_PAGES = 50;
@@ -207,30 +208,39 @@ export class GitLabMergeRequests {
         };
     }
 
-    /** Every merge request of the branch, page by page; nothing when the login is no good. A partial read fails, so it never replaces the history kept. */
-    async history(repo: GitHubRepo, branch: string): Promise<unknown[] | undefined> {
+    /** Recent ended and all open merge requests of the branch; nothing when the login is no good. */
+    history(
+        repo: GitHubRepo,
+        branch: string,
+        view: GitBranchPullRequestView
+    ): Promise<GitPullRequestSummary[] | undefined> {
         const id = projectId(repo);
-        const nodes: unknown[] = [];
+        const pageSize = view === 'badge' ? 1 : HISTORY_PAGE;
 
-        for (let page = 1; page <= MAX_HISTORY_PAGES; page++) {
+        return readRecentBranchPullRequests(view, async (state, cursor) => {
+            const page = cursor === undefined ? 1 : Number(cursor);
+            if (page > MAX_HISTORY_PAGES) throw unavailable(GITLAB_WORDS.unreadable);
+
+            const gitlabState = state === 'open' ? 'opened' : state;
             const answer = await this.#api(repo, [
-                `projects/${id}/merge_requests?source_branch=${encodeURIComponent(branch)}&state=all&order_by=created_at&sort=desc&per_page=${HISTORY_PAGE}&page=${page}`,
+                `projects/${id}/merge_requests?source_branch=${encodeURIComponent(branch)}&state=${gitlabState}&order_by=created_at&sort=desc&per_page=${pageSize}&page=${page}`,
             ]);
 
             if (answer === undefined) return undefined;
             if (!Array.isArray(answer)) throw unavailable(GITLAB_WORDS.unreadable);
 
-            for (const mr of answer) {
+            const nodes = answer.map(mr => {
                 const node = nodeOf(mr);
 
                 if (!node) throw unavailable(GITLAB_WORDS.unreadable);
-                nodes.push(node);
-            }
+                return node;
+            });
 
-            if (answer.length < HISTORY_PAGE) return nodes;
-        }
-
-        throw unavailable(GITLAB_WORDS.unreadable);
+            return {
+                rows: summarizeHistory(nodes, repo, branch),
+                next: answer.length < pageSize ? undefined : String(page + 1),
+            };
+        });
     }
 
     /** The merge request with its mergeability, approvals and the jobs of its head pipeline. Approvals a server does not give (an old or a restricted one) are left out. */
@@ -261,6 +271,30 @@ export class GitLabMergeRequests {
         if (!node) throw unavailable(GITLAB_WORDS.unreadable);
 
         return node;
+    }
+
+    /** Reads merge request triage details (checks, mergeability, approvals, and user notes). */
+    async triageDetail(repo: GitHubRepo, iid: number): Promise<{ detail: Json; notes: unknown } | undefined> {
+        const id = projectId(repo);
+        const detail = await this.#detail(repo, iid, {});
+        if (!detail) return undefined;
+        const notes = await this.#api(repo, [`projects/${id}/merge_requests/${iid}/notes?per_page=20`], {
+            optional: true,
+        });
+        return { detail, notes: notes ?? [] };
+    }
+
+    /** Merges an open, clean merge request without bypassing repository protection rules. */
+    async merge(repo: GitHubRepo, iid: number): Promise<void> {
+        const id = projectId(repo);
+        const answer: ApiAnswer = await this.glab.api(hostnameOf(repo), [
+            '-X',
+            'PUT',
+            `projects/${id}/merge_requests/${iid}/merge`,
+        ]);
+        if (answer.ok) return;
+        if (answer.status === 401) this.forgetLogin(repo);
+        throw unavailable(failureWords(answer, "Couldn't merge the merge request") ?? GITLAB_WORDS.noAnswer);
     }
 
     /**

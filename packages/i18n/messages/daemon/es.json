@@ -150,6 +150,8 @@
     "daemon_claude_artifacts_desc": "Permite que Claude Code publique páginas como informes o paneles en tu cuenta de claude.ai. Son privadas hasta que las compartas, y Claude puede publicarlas sin pedirte permiso. Debes iniciar sesión en claude.ai en este dispositivo.",
     "daemon_claude_prompt_suggestions_desc": "Claude Code usa sus propias sugerencias para anticipar tu próximo mensaje",
     "daemon_codex_memory_desc": "Permite que Codex consulte su memoria y guarde nueva información durante las ejecuciones",
+    "daemon_codex_native_computer_use": "Usar el control nativo del equipo",
+    "daemon_codex_native_computer_use_desc": "Permitir el complemento de OpenAI para controlar el equipo en nuevas sesiones de Codex",
     "daemon_codex_subagents_desc": "Permite que Codex inicie subagentes durante una ejecución. En Off solo puede delegar a través de Clowdy.",
     "daemon_claude_permission_ask": "Pide permiso antes de cada cambio y comando",
     "daemon_claude_permission_edits": "Edita archivos por su cuenta y pide permiso antes de ejecutar comandos o realizar cualquier otra acción",

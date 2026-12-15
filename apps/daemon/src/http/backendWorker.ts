@@ -22,6 +22,12 @@ const pairBody = z.object({
         .optional(),
 });
 const linkBody = z.object({ backendId: z.string().min(1).max(200), spaceId: z.string().min(1).max(200) });
+const mapFolderBody = z.object({
+    backendId: z.string().min(1).max(200),
+    spaceId: z.string().min(1).max(200),
+    folderId: z.string().min(1).max(200),
+    rootPath: z.string().min(1).max(4096),
+});
 
 /** The routes under `/v1/backend-worker`, described in `packages/protocol/src/backendWorker.ts`. Credentials never leave the daemon. */
 export function backendWorkerRoutes(context: RouteContext): Route[] {
@@ -46,6 +52,19 @@ export function backendWorkerRoutes(context: RouteContext): Route[] {
 
     const routes: Route[] = [
         { method: 'GET', pattern: /^\/v1\/backend-worker$/, handle: () => json(state()) },
+        {
+            method: 'POST',
+            pattern: /^\/v1\/backend-worker\/map-folder$/,
+            handle: async request => {
+                const body = await readJson(request, mapFolderBody);
+                try {
+                    workerStore().mapFolder(body.backendId, body.spaceId, body.folderId, body.rootPath);
+                } catch (error) {
+                    throw invalid(error instanceof Error ? error.message : 'Could not map folder');
+                }
+                return json({ ok: true });
+            },
+        },
         {
             method: 'POST',
             pattern: /^\/v1\/backend-worker\/pair$/,
@@ -86,15 +105,6 @@ export function backendWorkerRoutes(context: RouteContext): Route[] {
                 const link: WorkerBackendLink = { projectId, ...body };
 
                 return json(link);
-            },
-        },
-        {
-            method: 'DELETE',
-            pattern: /^\/v1\/backend-worker\/links\/([^/]+)$/,
-            handle: (_request, _url, [projectId]) => {
-                workerStore().unlink(projectId);
-
-                return json({ ok: true });
             },
         },
     ];

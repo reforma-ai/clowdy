@@ -2,11 +2,13 @@ import { afterAll, afterEach, describe, expect, test } from 'bun:test';
 import { createHash } from 'node:crypto';
 import { chmodSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { delimiter, dirname, join } from 'node:path';
-import { BLOCKED_LABEL_COLOR, TASK_LABEL_COLORS } from '@clowdy/protocol';
+import { BLOCKED_LABEL_COLOR, defaultAutopilotPolicy, TASK_LABEL_COLORS } from '@clowdy/protocol';
 
 import { flagsOf } from '../src/cli/args';
 import { EXAMPLES } from '../src/cli/clowdy';
+import { parseGitCommitInvocation } from '../src/cli/git-wrapper';
 import { CLI_ENTRY, installShim } from '../src/cli/shim';
+import { writeGitAutoSync } from '../src/db/appSettings';
 import { getChat } from '../src/db/chats';
 import { listItems } from '../src/db/items';
 import { listLabels } from '../src/db/taskLabels';
@@ -1593,10 +1595,13 @@ describe("clowdy in an agent's shell, against a daemon", () => {
             'board_post',
             'chat_field',
             'chat_find',
+            'chat_pr_link',
+            'chat_pr_unlink',
             'chat_read',
             'chat_search',
             'chat_tell',
             'computer_cleanup',
+            'git_post_commit',
             'git_pr_attribution',
             'lock_acquire',
             'lock_release',
@@ -1648,6 +1653,121 @@ describe("clowdy in an agent's shell, against a daemon", () => {
                 }).toEqual({ line, unknown: [] });
             }
         }
+    });
+
+    test('git wrapper triggers post-commit sync in project repo when enabled and skips when disabled, merge-checkout, or outside project', async () => {
+        const { h, chat, parent } = await setup();
+        const bare = tempDir();
+        const repoDir = h.daemon.services.runs.projectOf(parent).folders[0]!.path;
+        git(bare, 'init', '--bare');
+        git(repoDir, 'remote', 'add', 'origin', bare);
+        git(repoDir, 'push', '-u', 'origin', 'HEAD');
+
+        const shim = installShim(tempDir());
+        const bridge = new ToolBridge();
+        bridges.push(bridge);
+        const access = bridge.register(
+            toolsFor(toolDeps(h.daemon.services), parent, h.daemon.services.runs.modeOf(parent)),
+            new AbortController().signal
+        );
+        const env = {
+            PATH: `${shim.dir}${delimiter}${process.env.PATH}`,
+            CLOWDY_CLI: shim.command,
+            CLOWDY_CLI_URL: access.cli?.url,
+            CLOWDY_CLI_AUTH: access.cli?.auth,
+        };
+
+        const shimGit = join(shim.dir, 'git');
+        git(repoDir, 'config', 'user.email', 'test@clowdy.app');
+        git(repoDir, 'config', 'user.name', 'Test');
+        git(repoDir, 'config', 'commit.gpgsign', 'false');
+
+        // Outside-project /tmp repo commit should succeed quietly without pushing to project's origin.
+        const outside = tempDir();
+        const outsideBare = tempDir();
+        git(outsideBare, 'init', '--bare');
+        git(outside, 'init');
+        git(outside, 'config', 'user.email', 'test@clowdy.app');
+        git(outside, 'config', 'user.name', 'Test');
+        git(outside, 'config', 'commit.gpgsign', 'false');
+        git(outside, 'remote', 'add', 'origin', outsideBare);
+        writeFileSync(join(outside, 'a.txt'), 'hi\n');
+        git(outside, 'add', 'a.txt');
+        const outsideCommit = await run([shimGit, 'commit', '-m', 'outside commit'], { cwd: outside, env });
+        expect(outsideCommit.code).toBe(0);
+        expect(outsideCommit.stdout).not.toContain('[clowdy] Synced');
+        expect(() => git(outsideBare, 'rev-parse', '--verify', 'HEAD')).toThrow();
+
+        const branch = git(repoDir, 'branch', '--show-current');
+        // Commit inside project repo with auto-sync enabled pushes immediately.
+        writeFileSync(join(repoDir, 'synced.txt'), 'one\n');
+        git(repoDir, 'add', 'synced.txt');
+        const syncedCommit = await run([shimGit, 'commit', '-m', 'synced commit'], { cwd: repoDir, env });
+        expect(syncedCommit.code).toBe(0);
+        expect(syncedCommit.stdout).toContain('[clowdy] Synced');
+        const localHead = git(repoDir, 'rev-parse', 'HEAD');
+        expect(git(bare, 'rev-parse', branch)).toBe(localHead);
+
+        // Disable gitAutoSync: commit stays local.
+        writeGitAutoSync(h.daemon.services.store.db, false);
+        writeFileSync(join(repoDir, 'local.txt'), 'two\n');
+        git(repoDir, 'add', 'local.txt');
+        const localCommit = await run([shimGit, 'commit', '-m', 'local commit'], { cwd: repoDir, env });
+        expect(localCommit.code).toBe(0);
+        expect(localCommit.stdout).not.toContain('[clowdy] Synced');
+        expect(git(bare, 'rev-parse', branch)).toBe(localHead);
+
+        // Re-enable gitAutoSync, but set delivery to merge-checkout: commit stays local.
+        writeGitAutoSync(h.daemon.services.store.db, true);
+        h.ok('chat.setAutopilot', {
+            chatId: chat.id,
+            policy: {
+                ...defaultAutopilotPolicy('safe'),
+                delivery: {
+                    mode: 'merge-checkout',
+                    triage: { enabled: false, comments: 'bots', autoReply: false, mergeWhenReady: false },
+                },
+            },
+        });
+        writeFileSync(join(repoDir, 'merge.txt'), 'three\n');
+        git(repoDir, 'add', 'merge.txt');
+        const mergeModeCommit = await run([shimGit, 'commit', '-m', 'merge mode commit'], { cwd: repoDir, env });
+        expect(mergeModeCommit.code).toBe(0);
+        expect(mergeModeCommit.stdout).not.toContain('[clowdy] Synced');
+        expect(git(bare, 'rev-parse', branch)).toBe(localHead);
+    });
+
+    test('parseGitCommitInvocation handles -C, --work-tree, --git-dir, dry-run flags, and non-commit subcommands', () => {
+        expect(parseGitCommitInvocation(['log', '--grep=commit'], '/repo')).toEqual({
+            isCommit: false,
+            skip: false,
+            cwd: '/repo',
+        });
+        expect(parseGitCommitInvocation(['-C', 'apps/cli', 'commit', '-m', 'fix a & b'], '/repo')).toEqual({
+            isCommit: true,
+            skip: false,
+            cwd: '/repo/apps/cli',
+        });
+        expect(parseGitCommitInvocation(['--work-tree=/tmp/wt', 'commit', '-m', 'ok'], '/repo')).toEqual({
+            isCommit: true,
+            skip: false,
+            cwd: '/tmp/wt',
+        });
+        expect(parseGitCommitInvocation(['--git-dir=/tmp/other/.git', 'commit', '-m', 'ok'], '/repo')).toEqual({
+            isCommit: true,
+            skip: true,
+            cwd: '/repo',
+        });
+        expect(parseGitCommitInvocation(['commit', '--short'], '/repo')).toEqual({
+            isCommit: true,
+            skip: true,
+            cwd: '/repo',
+        });
+        expect(parseGitCommitInvocation(['commit', '--porcelain'], '/repo')).toEqual({
+            isCommit: true,
+            skip: true,
+            cwd: '/repo',
+        });
     });
 });
 

@@ -578,7 +578,7 @@ test('real processes: two backends, two workers, restarts of each, and access is
         reader.releaseLock();
         return { child, info: JSON.parse(new TextDecoder().decode(value).trim()) };
     }
-    async function run(entry: string, env: Record<string, string>, ...args: string[]) {
+    async function runText(entry: string, env: Record<string, string>, ...args: string[]) {
         const child = Bun.spawn([process.execPath, entry, ...args], {
             env: { ...process.env, ...env },
             stdout: 'pipe',
@@ -590,7 +590,11 @@ test('real processes: two backends, two workers, restarts of each, and access is
             child.exited,
         ]);
         if (code !== 0) throw new Error(`${args[0]} failed: ${stderr}`);
-        return stdout.trim() ? JSON.parse(stdout) : null;
+        return stdout.trim();
+    }
+    async function run(entry: string, env: Record<string, string>, ...args: string[]) {
+        const stdout = await runText(entry, env, ...args);
+        return stdout ? JSON.parse(stdout) : null;
     }
     async function startBackendProcess(dir: string, port = '0') {
         const launched = await launch(main, { CLOWDY_BACKEND_DATA_DIR: dir, CLOWDY_BACKEND_PORT: port });
@@ -613,6 +617,7 @@ test('real processes: two backends, two workers, restarts of each, and access is
         workerCli,
         { CLOWDY_DATA_DIR: laptopDir },
         'pair',
+        '--json',
         one.info.url,
         await pairing(one.call, aliceOne.token),
         'Laptop'
@@ -621,6 +626,7 @@ test('real processes: two backends, two workers, restarts of each, and access is
         workerCli,
         { CLOWDY_DATA_DIR: laptopDir },
         'pair',
+        '--json',
         two.info.url,
         await pairing(two.call, aliceTwo.token),
         'Laptop'
@@ -629,11 +635,12 @@ test('real processes: two backends, two workers, restarts of each, and access is
         workerCli,
         { CLOWDY_DATA_DIR: serverDir },
         'pair',
+        '--json',
         one.info.url,
         await pairing(one.call, bob.credential.token),
         'Server'
     );
-    const memberships = await run(workerCli, { CLOWDY_DATA_DIR: laptopDir }, 'memberships');
+    const memberships = await run(workerCli, { CLOWDY_DATA_DIR: laptopDir }, 'memberships', '--json');
     expect(memberships).toHaveLength(2);
     expect(JSON.stringify(memberships)).not.toContain(aliceOne.token);
     const workerEnv = (dir: string) => ({
@@ -719,6 +726,20 @@ test('real processes: two backends, two workers, restarts of each, and access is
     } finally {
         receipts.close();
     }
+
+    const humanDir = directory('clowdy-proc-human-');
+    expect(await runText(workerCli, { CLOWDY_DATA_DIR: humanDir }, 'memberships')).toBe('Not paired with any backend');
+    expect(
+        await runText(
+            workerCli,
+            { CLOWDY_DATA_DIR: humanDir },
+            'pair',
+            one.info.url,
+            await pairing(one.call, aliceOne.token),
+            'HumanBox'
+        )
+    ).toBe(`Paired HumanBox with ${one.info.url}`);
+    expect(await runText(workerCli, { CLOWDY_DATA_DIR: humanDir }, 'memberships')).toContain(one.info.url);
 }, 60_000);
 
 test('pairing after removal keeps identity within an account and separates different accounts', async () => {

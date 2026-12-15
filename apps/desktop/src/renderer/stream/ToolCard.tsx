@@ -44,6 +44,7 @@ import { Fragment, use, useCallback, useEffect, useState } from 'react';
 import { usePlaceTransport } from '../daemon/usePlaceTransport';
 import { i18nDaemon } from '../shared/i18nDaemon';
 import { NativeSurface } from '../shared/NativeSurface';
+import { useRevokeBlobUrl } from './blobUrlRetention';
 import { browserNavigationUrl, isVisualAction } from './browserTool';
 import { type ClowdyActivity, type ClowdyCommand, clowdyActivity, clowdyCommand } from './clowdyActivity';
 import { parseOutput } from './clowdyActivity/output';
@@ -306,6 +307,7 @@ export function ToolImage({
 }) {
     const transport = usePlaceTransport();
     const { machineContentUnavailable } = use(StreamLinksContext);
+    const revokeBlobUrl = useRevokeBlobUrl();
     const [src, setSrc] = useState<string>();
     const [failed, setFailed] = useState(false);
     const [attempt, setAttempt] = useState(0);
@@ -347,9 +349,9 @@ export function ToolImage({
         return () => {
             cancelled = true;
             request.cancel();
-            if (url) URL.revokeObjectURL(url);
+            if (url) revokeBlobUrl(url);
         };
-    }, [transport, machineContentUnavailable, item.runId, item.id, image.id, image.mimeType, attempt]);
+    }, [transport, machineContentUnavailable, item.runId, item.id, image.id, image.mimeType, attempt, revokeBlobUrl]);
 
     const sourceKey = JSON.stringify([item.runId, item.id, image.id, index]);
     useEffect(() => {

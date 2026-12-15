@@ -49,37 +49,37 @@ describe('the Agents list preferences', () => {
         const preferences = new ChatListPreferences(undefined);
 
         preferences.setShowFinishedThreads(false);
-        preferences.setExpandRunningAgents(false);
+        preferences.setShowWorkingSummary(false);
 
         expect(preferences.showFinishedThreads).toBe(false);
-        expect(preferences.expandRunningAgents).toBe(false);
+        expect(preferences.showWorkingSummary).toBe(false);
     });
 
-    it('lists the agents that work under a folded chat by default', () => {
-        expect(new ChatListPreferences(memory()).expandRunningAgents).toBe(true);
+    it('shows the working summary under folded chats by default', () => {
+        expect(new ChatListPreferences(memory()).showWorkingSummary).toBe(true);
     });
 
-    it('remembers whether working agents are listed, apart from the finished ones', () => {
+    it('remembers whether the working summary is shown, apart from finished threads', () => {
         const storage = memory();
 
-        new ChatListPreferences(storage).setExpandRunningAgents(false);
+        new ChatListPreferences(storage).setShowWorkingSummary(false);
 
         const later = new ChatListPreferences(storage);
 
-        expect(later.expandRunningAgents).toBe(false);
+        expect(later.showWorkingSummary).toBe(false);
         expect(later.showFinishedThreads).toBe(true);
 
-        later.setExpandRunningAgents(true);
+        later.setShowWorkingSummary(true);
 
-        expect(new ChatListPreferences(storage).expandRunningAgents).toBe(true);
+        expect(new ChatListPreferences(storage).showWorkingSummary).toBe(true);
     });
 
-    it('reads anything it did not write for the working agents as the default too', () => {
+    it('reads anything it did not write for the working summary as the default too', () => {
         const storage = memory();
 
-        storage.setItem('clowdy:expand-running-agents', '"no"');
+        storage.setItem('clowdy:show-working-summary', '"no"');
 
-        expect(new ChatListPreferences(storage).expandRunningAgents).toBe(true);
+        expect(new ChatListPreferences(storage).showWorkingSummary).toBe(true);
     });
     it('hides unused worktrees by default and remembers the setting', () => {
         const storage = memory();

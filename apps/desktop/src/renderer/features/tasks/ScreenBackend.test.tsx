@@ -102,8 +102,6 @@ describe('Tasks screen of a linked Space', () => {
 
         expect(archive).toBeDefined();
         expect(remove!.getAttribute('aria-disabled')).not.toBe('true');
-        expect(project().source?.supports('external')).toBe(false);
-        expect(project().source?.whyNot('external')).toBe('Linear sync is not available for tasks of a shared Space');
     });
 
     it('names comment authors and offers the comment actions only on the own ones', async () => {
@@ -213,23 +211,8 @@ describe('Tasks screen of a linked Space', () => {
     });
 });
 
-describe('Tasks screen of an unlinked project', () => {
-    it('still uses the daemon and keeps its archive', async () => {
-        await mountLinked(false);
-
-        expect(project().taskList.some(task => task.key.startsWith('CAR-'))).toBe(true);
-        expect(buttonNamed('More task actions')).toBeDefined();
-
-        const [first] = project().taskList;
-
-        await page.store.command({ type: 'task.update', taskId: first.id, title: 'Renamed' });
-
-        expect(sent.map(input => input.type)).toEqual(['task.update']);
-    });
-});
-
 describe('A link that arrives after the window started', () => {
-    it('switches the board to the backend and back when it is removed', async () => {
+    it('switches the board to the backend', async () => {
         await mountLinked(false);
 
         const stop = page.store.watchLinks();
@@ -240,11 +223,6 @@ describe('A link that arrives after the window started', () => {
         };
         await wait();
         expect(project().taskList.map(task => task.key)).toEqual(['WEB-1', 'WEB-2', 'WEB-3']);
-
-        backends.worker = { memberships: [], links: [] };
-        await wait();
-        expect(project().taskList.some(task => task.key.startsWith('CAR-'))).toBe(true);
-        expect(project().source).toBeUndefined();
 
         stop();
     });

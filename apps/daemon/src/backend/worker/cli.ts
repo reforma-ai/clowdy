@@ -14,15 +14,14 @@ import type { EventEmitter } from 'node:events';
  * a running daemon picks up a change within seconds.
  *
  *   remote [--url <url>] [--name <name>] [--ca <pem file>] [--json]
- *   pair <url> <code> [name] [--ca <pem file>]
- *   memberships
+ *   pair <url> <code> [name] [--ca <pem file>] [--json]
+ *   memberships [--json]
  *   leave <backendId>
  *   link <projectId> <backendId> <spaceId>
- *   unlink <projectId>
  *   map-folder <backendId> <spaceId> <folderId> <absolute path>   (an existing checkout stands for a Space folder)
  */
 const USAGE =
-    'Expected remote [--url <url>] [--name <name>] [--ca <pem>] [--json], pair <url> <code> [name] [--ca <pem>], memberships, leave <backend>, link <project> <backend> <space>, unlink <project>, map-folder <backend> <space> <folder> <path>';
+    'Expected remote [--url <url>] [--name <name>] [--ca <pem>] [--json], pair <url> <code> [name] [--ca <pem>] [--json], memberships [--json], leave <backend>, link <project> <backend> <space>, map-folder <backend> <space> <folder> <path>';
 
 function takeFlag(args: string[], flag: string): boolean {
     const index = args.indexOf(flag);
@@ -85,29 +84,31 @@ try {
             }
             break;
         }
-        case 'pair':
-            console.log(
-                JSON.stringify(await pairWithBackend(store, { url: rest[0], code: rest[1], name: rest[2], ca }))
-            );
+        case 'pair': {
+            const result = await pairWithBackend(store, { url: rest[0], code: rest[1], name: rest[2], ca });
+            if (jsonOutput) console.log(JSON.stringify(result));
+            else console.log(`Paired ${result.machine.name} with ${rest[0]}`);
             break;
-        case 'memberships':
+        }
+        case 'memberships': {
             // Credentials stay in the store: the list shows where this machine belongs, not how it signs in.
-            console.log(
-                JSON.stringify(
-                    store
-                        .memberships()
-                        .map(({ backendId, url, machineId }) => ({ backendId, url, machineId, key: store.machineKey }))
-                )
-            );
+            const list = store
+                .memberships()
+                .map(({ backendId, url, machineId }) => ({ backendId, url, machineId, key: store.machineKey }));
+            if (jsonOutput) console.log(JSON.stringify(list));
+            else if (list.length === 0) console.log('Not paired with any backend');
+            else {
+                for (const item of list) {
+                    console.log(`${item.url} (${item.backendId}, machine ${item.machineId})`);
+                }
+            }
             break;
+        }
         case 'leave':
             store.removeMembership(rest[0]);
             break;
         case 'link':
             store.link(rest[0], rest[1], rest[2]);
-            break;
-        case 'unlink':
-            store.unlink(rest[0]);
             break;
         case 'map-folder':
             if (!rest[3] || !isAbsolute(rest[3]))

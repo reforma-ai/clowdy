@@ -175,14 +175,21 @@ it('gives the main process the link destinations while a space is open, and send
     ]);
 });
 
-it('opens the panel for repeat requests and ignores requests from another chat', async () => {
-    const view = await mount({ enabled: true, compactPreview: true });
+it('opens the panel for repeat requests when compact preview is unavailable and ignores other chats', async () => {
+    const view = await mount({ enabled: true });
     view.handlers.control!('cht_other');
     expect(view.openSidePanelTab).not.toHaveBeenCalled();
     view.handlers.control!('cht_1');
     view.handlers.control!('cht_1');
     expect(view.openSidePanelTab).toHaveBeenCalledTimes(2);
     expect(view.openSidePanelTab).toHaveBeenLastCalledWith('browser');
+    await view.unmount();
+});
+
+it('leaves the side panel closed on agent control requests when compact preview is enabled', async () => {
+    const view = await mount({ enabled: true, compactPreview: true });
+    view.handlers.control!('cht_1');
+    expect(view.openSidePanelTab).not.toHaveBeenCalled();
     await view.unmount();
 });
 

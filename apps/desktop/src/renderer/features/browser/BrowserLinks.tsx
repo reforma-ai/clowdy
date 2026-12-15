@@ -39,10 +39,11 @@ export function BrowserLinks() {
             { fireImmediately: true }
         );
         const stopChat = reaction(
-            () =>
-                root.selectedProjectId && !root.selectedProject?.backendOnly
-                    ? root.ui.forProject(root.selectedProjectId).chatId
-                    : null,
+            () => {
+                if (!root.selectedProjectId || root.selectedProject?.backendOnly) return null;
+                const projectUi = root.ui.forProject(root.selectedProjectId);
+                return projectUi.draft ? null : projectUi.chatId;
+            },
             chatId => void browser.setActiveChat?.(chatId),
             { fireImmediately: true }
         );
@@ -91,13 +92,10 @@ export function BrowserLinks() {
         });
         const offControl = browser.onControlRequested?.(chatId => {
             const projectId = root.selectedProjectId;
-            if (
-                root.browserSettings.enabled &&
-                !root.backendOnlySelected &&
-                projectId &&
-                root.ui.forProject(projectId).chatId === chatId
-            )
-                root.ui.forProject(projectId).openSidePanelTab('browser');
+            if (!browser.compactPreview && root.browserSettings.enabled && !root.backendOnlySelected && projectId) {
+                const projectUi = root.ui.forProject(projectId);
+                if (!projectUi.draft && projectUi.chatId === chatId) projectUi.openSidePanelTab('browser');
+            }
         });
         return () => {
             stop();

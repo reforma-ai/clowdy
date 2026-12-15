@@ -57,8 +57,28 @@
     cursor: default;
 }
 
-.track[aria-disabled='true'] .fill::after {
+.track[aria-disabled='true'] .fill::after,
+.track[data-inactive] .fill::after {
     animation: none;
+    opacity: 0;
+}
+
+.track[data-inactive] {
+    background: var(--color-secondary-muted-light);
+}
+
+.track[data-inactive] .fill {
+    background: var(--color-secondary-muted-border-hover);
+    box-shadow: none;
+}
+
+.track[data-inactive] .point::before {
+    background: var(--color-secondary-muted-text);
+    opacity: 0.45;
+}
+
+.track[data-inactive] .thumb {
+    border-color: var(--color-secondary-muted-border-hover);
 }
 
 /* From the start of the track to the thumb's centre. */

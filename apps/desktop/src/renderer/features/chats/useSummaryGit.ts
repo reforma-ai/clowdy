@@ -4,7 +4,7 @@ import { useProjectState } from '../../stores';
 import { chatFolder } from '../agents/agentTree';
 import { pullRequestRows } from '../changes/BranchPullRequestList';
 import { useBranchPullRequests } from '../changes/branchPullRequests';
-import { type GitHubGate, gitHubLookupBlock } from '../changes/gitHubIdentityGate';
+import { mergeChatPullRequestRows, useChatPullRequests } from '../changes/chatPullRequests';
 import { useGitFacts } from '../changes/useGitFacts';
 import { chatPlace, isPlaceReady, type Place } from '../sidePanel/currentPlace';
 
@@ -24,14 +24,12 @@ export interface SummaryGit {
     facts: PlaceFacts | undefined;
     /** The branch the place has checked out, when it is on one. */
     branch: string | undefined;
-    /** The branch's full pull request history, including archived rows. */
+    /** The branch's active and recent pull requests, including archived rows. */
     pullRequests: SummaryPullRequest[];
     /** The branch's pull request history has not answered yet and has no kept answer. */
     pullRequestsReading: boolean;
     /** No history could be read and there is no kept answer. */
     pullRequestsError: boolean;
-    /** Why the pull requests are not read with this computer's GitHub account now, when they are not. */
-    lookupBlock?: Extract<GitHubGate, { kind: 'blocked' }>;
 }
 
 /**
@@ -47,10 +45,8 @@ export function useSummaryGit(chat: Chat): SummaryGit {
     const facts = useGitFacts(project.id, place);
     const status = facts?.status.value;
     const branch = status?.isRepository === true && status.head.kind === 'branch' ? status.head.name : undefined;
-    // The folder's pull requests are not asked of `gh` while a chat of it uses another GitHub identity, or is not known yet: the block says why.
-    const lookupBlock = gitHubLookupBlock(project.id, place.folder.id);
     const history: BranchPullRequestFact | undefined = useBranchPullRequests(
-        branch && !lookupBlock ? { projectId: project.id, folderId: place.folder.id, branch } : undefined
+        branch ? { projectId: project.id, folderId: place.folder.id, branch } : undefined
     );
     const current = branch !== undefined && facts?.pr?.head === branch ? facts.pr : undefined;
     const repo = facts?.repo;
@@ -73,7 +69,13 @@ export function useSummaryGit(chat: Chat): SummaryGit {
         if (history && before.history === history && before.generation !== generation) void history.refresh(true);
     }, [history, generation]);
 
-    const rows = pullRequestRows(history?.pullRequests ?? [], history?.stale ?? false, current, currentStale);
+    const branchRows = pullRequestRows(history?.pullRequests ?? [], history?.stale ?? false, current, currentStale);
+    const { items: linkedPullRequests } = useChatPullRequests({
+        projectId: project.id,
+        chatId: chat.id,
+        refreshKey: facts?.generation,
+    });
+    const rows = mergeChatPullRequestRows(branchRows, linkedPullRequests);
 
     return {
         place,
@@ -83,7 +85,6 @@ export function useSummaryGit(chat: Chat): SummaryGit {
         pullRequests: rows,
         pullRequestsReading: history !== undefined && history.value === undefined && history.error === undefined,
         pullRequestsError: history !== undefined && history.value === undefined && history.error !== undefined,
-        ...(lookupBlock && { lookupBlock }),
     };
 }
 

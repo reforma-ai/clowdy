@@ -57,7 +57,8 @@ afterEach(() => {
     watcher.initialBounds = null;
 });
 
-it('shows agent control in the address bar and restores pause controls when paused', async () => {
+it('protects the tab while the agent is working and restores its close control when paused', async () => {
+    const favicon = 'data:image/png;base64,iVBORw0KGgo=';
     const state: BrowserState = {
         selectedId: 'one',
         tabs: [
@@ -65,11 +66,21 @@ it('shows agent control in the address bar and restores pause controls when paus
                 id: 'one',
                 title: 'Example',
                 url: 'https://example.test',
+                favicon,
                 loading: false,
                 canGoBack: false,
                 canGoForward: false,
                 error: null,
                 control: { phase: 'active', callTitle: 'Inspect the form' },
+            },
+            {
+                id: 'two',
+                title: 'Other page',
+                url: 'https://other.test',
+                loading: false,
+                canGoBack: false,
+                canGoForward: false,
+                error: null,
             },
         ],
     };
@@ -101,14 +112,38 @@ it('shows agent control in the address bar and restores pause controls when paus
         expect(status.closest('button')).toBeNull();
         await act(async () => status.click());
         expect(command).not.toHaveBeenCalledWith({ type: 'agentPause' });
+
+        await act(async () => update({ ...state, selectedId: 'two' }));
+        const tab = container.querySelector<HTMLButtonElement>('[role="tab"][aria-description="Agent working"]')!;
+        const closeButton = (title: string) => container.querySelector(`button[aria-label="Close ${title}"]`);
+        expect(tab.textContent).toBe('Example');
+        expect(tab.getAttribute('aria-selected')).toBe('false');
+        expect(tab.querySelector('svg')).not.toBeNull();
+        expect(tab.querySelector('img')).toBeNull();
+        expect(closeButton('Example')).toBeNull();
+        expect(closeButton('Other page')).not.toBeNull();
+        await act(async () => {
+            tab.dispatchEvent(new MouseEvent('auxclick', { bubbles: true, button: 1 }));
+            tab.click();
+        });
+        expect(command).not.toHaveBeenCalledWith({ type: 'close', id: 'one' });
+        expect(command).toHaveBeenCalledWith({ type: 'select', id: 'one' });
+
         await act(async () =>
             update({
                 ...state,
-                tabs: [{ ...state.tabs[0], control: { phase: 'paused', callTitle: 'Inspect the form' } }],
+                tabs: [
+                    { ...state.tabs[0], control: { phase: 'paused', callTitle: 'Inspect the form' } },
+                    state.tabs[1],
+                ],
             })
         );
         expect(container.querySelector('[role="status"]')?.textContent).toBe('Paused');
         expect([...container.querySelectorAll('button')].map(button => button.textContent)).toContain('Resume');
+        expect(tab.querySelector('img')?.getAttribute('src')).toBe(favicon);
+        expect(closeButton('Example')).not.toBeNull();
+        await act(async () => void tab.dispatchEvent(new MouseEvent('auxclick', { bubbles: true, button: 1 })));
+        expect(command).toHaveBeenCalledWith({ type: 'close', id: 'one' });
     } finally {
         await act(async () => root.unmount());
         container.remove();

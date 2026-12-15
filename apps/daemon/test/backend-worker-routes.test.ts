@@ -53,7 +53,7 @@ async function setup() {
     return { store, url, harness, code, call };
 }
 
-test('pair, state, link, unlink and leave', async () => {
+test('pair, state, link, and leave', async () => {
     const { store, url, harness, code, call } = await setup();
     const project = harness.personal;
 
@@ -79,8 +79,7 @@ test('pair, state, link, unlink and leave', async () => {
         { projectId: project.id, backendId: store.backendId, spaceId: 'space-2' },
     ]);
 
-    expect((await call('DELETE', `/links/${project.id}`)).status).toBe(200);
-    expect(((await (await call('GET', '')).json()) as WorkerBackendState).links).toEqual([]);
+    expect((await call('DELETE', `/links/${project.id}`)).status).toBe(405);
 
     await call('PUT', `/links/${project.id}`, { backendId: store.backendId, spaceId: 'space-1' });
     expect((await call('DELETE', `/memberships/${encodeURIComponent(store.backendId)}`)).status).toBe(200);
@@ -177,4 +176,24 @@ test('a worker database drops legacy chat link and outbox tables at startup', ()
     const worker = new WorkerStore(dir);
     expect(worker.db.query("SELECT 1 FROM sqlite_master WHERE type='table' AND name='chat_links'").get()).toBeNull();
     worker.close();
+});
+
+test('maps folders and cleans up project_links on project.delete', async () => {
+    const { store, url, code, call, harness } = await setup();
+    const project = harness.openRepo();
+
+    await call('POST', '/pair', { url, code: await code() });
+    await call('PUT', `/links/${project.id}`, { backendId: store.backendId, spaceId: 'spc_export' });
+
+    const mapped = await call('POST', '/map-folder', {
+        backendId: store.backendId,
+        spaceId: 'spc_export',
+        folderId: 'fld_1',
+        rootPath: project.path,
+    });
+    expect(mapped.status).toBe(200);
+    expect(workerStoreFor(harness.config.dataDir).folderLinks(store.backendId, 'spc_export')).toHaveLength(1);
+
+    harness.ok('project.delete', { projectId: project.id });
+    expect(workerStoreFor(harness.config.dataDir).linkOf(project.id)).toBeUndefined();
 });

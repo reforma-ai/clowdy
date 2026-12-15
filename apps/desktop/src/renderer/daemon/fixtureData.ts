@@ -649,6 +649,15 @@ function fixtureAgents(now: number): AgentInfo[] {
                     default: true,
                 },
                 {
+                    id: 'nativeComputerUse',
+                    label: 'Use native computer use',
+                    labelMessage: { key: 'daemon_codex_native_computer_use' },
+                    description: 'Allow the OpenAI Computer Use plugin in new Codex sessions',
+                    descriptionMessage: { key: 'daemon_codex_native_computer_use_desc' },
+                    value: false,
+                    default: false,
+                },
+                {
                     id: COMMIT_MESSAGE_SETTING_ID,
                     label: 'Commit messages',
                     description: 'Send the changed files to Codex to write commit messages',
@@ -2394,7 +2403,6 @@ export function createFixtureData(now = Date.now()): FixtureData {
         }),
         task(30, 'Admin: fleet table', 'backlog', {
             createdBy: { kind: 'provider', provider: 'linear' },
-            external: { provider: 'linear', externalId: 'ENG-412', url: 'https://linear.app/example/issue/ENG-412' },
         }),
         // A tree of tasks, as `task create --parent` makes it: Payments holds four tasks and one of them holds two, over most of the workflow, and the canceled
         // one is left out of the roll-up. Refund flow carries a checklist in its description, Card checkout the comments.
@@ -3112,6 +3120,7 @@ export function createFixtureData(now = Date.now()): FixtureData {
             9,
             {
                 kind: 'question',
+                acceptsNote: true,
                 questionId: 'q-store',
                 title: 'Where should bookings be stored?',
                 options: [

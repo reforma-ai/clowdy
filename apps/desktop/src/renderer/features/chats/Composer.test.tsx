@@ -1207,22 +1207,39 @@ describe('Composer', () => {
 
             expect(button('Autopilot')!.disabled).toBe(false);
 
-            await act(async () => button('Autopilot')!.click());
+            await act(async () => {
+                button('Autopilot')!.dispatchEvent(
+                    new MouseEvent('click', { bubbles: true, cancelable: true, metaKey: true })
+                );
+            });
 
-            expect(sent).toEqual([{ type: 'chat.setMode', chatId: chat.id, mode: 'default' }]);
+            expect(sent).toEqual([
+                {
+                    type: 'chat.setAutopilot',
+                    chatId: chat.id,
+                    policy: expect.objectContaining({ level: 'off', lastActiveLevel: 'safe' }),
+                },
+            ]);
         });
 
-        it('says when a change of Autopilot applies, only while the orchestrator works', async () => {
+        it('updates Autopilot while running without spamming toasts', async () => {
             const info = vi.spyOn(toast, 'info').mockReturnValue('toast-key');
 
             try {
                 await mount(accepted, runWith('running'));
-                await act(async () => button('Autopilot')!.click());
-                expect(info).toHaveBeenCalledWith({ message: 'Autopilot turns off from the next message' });
+                await act(async () => {
+                    button('Autopilot')!.dispatchEvent(
+                        new MouseEvent('click', { bubbles: true, cancelable: true, metaKey: true })
+                    );
+                });
+                expect(info).not.toHaveBeenCalled();
 
-                info.mockClear();
-                await mount(accepted, runWith('succeeded'));
                 await act(async () => button('Autopilot')!.click());
+
+                const fullButton = [
+                    ...document.body.querySelectorAll<HTMLButtonElement>('[role="dialog"] button'),
+                ].find(btn => btn.textContent === 'Full')!;
+                await act(async () => fullButton.click());
                 expect(info).not.toHaveBeenCalled();
             } finally {
                 info.mockRestore();

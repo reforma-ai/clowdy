@@ -14,6 +14,7 @@ import {
     isTerminalSize,
     MAX_TERMINAL_INPUT_BYTES,
     PROTOCOL_HEADER,
+    PROTOCOL_VERSION,
     TERMINAL_SUBPROTOCOL,
     tokenFromTerminalProtocols,
 } from '@clowdy/protocol';
@@ -37,6 +38,8 @@ export interface WorkspaceConnectionOptions {
     selection: WorkspaceSelection;
     requiredOperations?: readonly string[];
     resolve: (selection: Readonly<WorkspaceSelection>) => Promise<BackendTarget | undefined>;
+    /** Optional live direct loopback SSH tunnel to the same machine's daemon (preferred over backend relay). */
+    resolveDirect?: (selection: Readonly<WorkspaceSelection>) => DaemonAddress | undefined;
     status?: (status: WorkspaceConnectionStatus) => void;
 }
 
@@ -47,6 +50,8 @@ const OFFLINE_RETRY_BASE_MS = 1_000;
 const OFFLINE_RETRY_MAX_MS = 30_000;
 
 const isLoopbackHost = (host: string) => host === 'localhost' || host === '[::1]' || /^127(\.\d{1,3}){3}$/.test(host);
+const sameDirect = (a: DaemonAddress | undefined, b: DaemonAddress | undefined): boolean =>
+    a?.url === b?.url && a?.token === b?.token;
 
 function parseValidBackendUrl(rawUrl: string): URL | undefined {
     try {
@@ -119,6 +124,7 @@ export class WorkspaceConnection {
     #server?: Server;
     #address?: DaemonAddress;
     #target?: BackendTarget;
+    #direct?: DaemonAddress;
     #timer?: ReturnType<typeof setTimeout>;
     #offlineAttempts = 0;
     #stopped = false;
@@ -134,6 +140,10 @@ export class WorkspaceConnection {
 
     get operations(): readonly string[] {
         return [...this.#operations];
+    }
+
+    get selection(): Readonly<WorkspaceSelection> {
+        return this.#selection;
     }
 
     get address(): DaemonAddress | undefined {
@@ -187,6 +197,40 @@ export class WorkspaceConnection {
         return this.#openOnce();
     }
 
+    /** Re-evaluates direct SSH tunnel preference when a tunnel opens, changes port, or closes. */
+    refreshDirect(): void {
+        if (this.#stopped || this.#status === 'revoked') return;
+        if (this.#target) void this.#revalidate();
+        else void this.reconnect();
+    }
+
+    async #probeDirect(direct: DaemonAddress | undefined): Promise<DaemonAddress | undefined> {
+        if (!direct?.token || this.#stopped) return undefined;
+        const url = parseValidBackendUrl(direct.url);
+        if (!url || !isLoopbackHost(url.hostname)) return undefined;
+        const ok = await new Promise<boolean>(resolve => {
+            const req = httpRequest(
+                url,
+                {
+                    method: 'GET',
+                    path: '/v1/health',
+                    headers: {
+                        authorization: `Bearer ${direct.token}`,
+                        [PROTOCOL_HEADER]: String(PROTOCOL_VERSION),
+                    },
+                    signal: AbortSignal.any([this.#abort.signal, AbortSignal.timeout(4000)]),
+                },
+                res => {
+                    res.resume();
+                    resolve((res.statusCode ?? 0) >= 200 && (res.statusCode ?? 0) < 300);
+                }
+            );
+            req.on('error', () => resolve(false));
+            req.end();
+        });
+        return ok ? { url: direct.url, token: direct.token } : undefined;
+    }
+
     #openOnce(): Promise<void> {
         this.#opening ??= this.#open().finally(() => {
             this.#opening = undefined;
@@ -228,7 +272,10 @@ export class WorkspaceConnection {
                 this.#lose('revoked');
                 return;
             }
+            const nextDirect = await this.#probeDirect(this.options.resolveDirect?.(this.#selection));
+            if (this.#stopped) return;
             this.#target = { ...target };
+            this.#direct = nextDirect;
             this.#operations = new Set(BACKEND_WORKSPACE_LIVE_OPERATIONS);
             this.#offlineAttempts = 0;
             this.#set('connected');
@@ -297,8 +344,11 @@ export class WorkspaceConnection {
                 this.#lose([401, 403, 404].includes(result.status) ? 'revoked' : 'offline');
                 return;
             }
-            if (active !== target) {
+            const nextDirect = await this.#probeDirect(this.options.resolveDirect?.(this.#selection));
+            if (this.#stopped || this.#target !== target) return;
+            if (active !== target || !sameDirect(this.#direct, nextDirect)) {
                 this.#target = active;
+                this.#direct = nextDirect;
                 for (const stream of this.#streams) stream.abort();
             }
             this.#schedule();
@@ -309,6 +359,7 @@ export class WorkspaceConnection {
 
     #lose(status: 'offline' | 'revoked'): void {
         this.#target = undefined;
+        this.#direct = undefined;
         this.#operations = new Set();
         for (const stream of this.#streams) stream.abort();
         this.#set(status);
@@ -415,9 +466,12 @@ export class WorkspaceConnection {
         this.#streams.add(controller);
         const abort = () => controller.abort();
         res.once('close', abort);
+        const direct = this.#direct;
         const headers: Record<string, string> = {
-            authorization: `Bearer ${target.token}`,
-            'x-clowdy-backend-protocol': String(BACKEND_PROTOCOL_VERSION),
+            authorization: `Bearer ${direct ? direct.token : target.token}`,
+            ...(direct
+                ? { [PROTOCOL_HEADER]: String(PROTOCOL_VERSION) }
+                : { 'x-clowdy-backend-protocol': String(BACKEND_PROTOCOL_VERSION) }),
         };
         for (const name of ['if-match', 'if-none-match', 'last-event-id', 'content-type']) {
             const value = req.headers[name];
@@ -425,15 +479,15 @@ export class WorkspaceConnection {
         }
         if (bodyKind === 'json') headers['content-type'] = 'application/json';
         else if (bodyKind === 'bytes' && !headers['content-type']) headers['content-type'] = 'application/octet-stream';
-        const url = new URL(target.url);
+        const url = new URL(direct ? direct.url : target.url);
         const send = url.protocol === 'https:' ? httpsRequest : httpRequest;
         const upstream = send(
             url,
             {
                 method: route.method,
-                path: this.#tunnelPath(route.target.slice(4)),
+                path: direct ? route.target : this.#tunnelPath(route.target.slice(4)),
                 headers,
-                ca: target.ca ?? undefined,
+                ca: direct ? undefined : (target.ca ?? undefined),
                 signal: controller.signal,
             },
             answer => {
@@ -447,6 +501,7 @@ export class WorkspaceConnection {
                     answer.statusCode === 403 ||
                     (route.operation === 'health' && answer.statusCode === 404)
                 ) {
+                    if (direct && this.#direct === direct) this.#direct = undefined;
                     void this.#revalidate();
                 }
                 if (transport === 'http') res.setTimeout(Math.max(60_000, deadlineMs + 5000), () => res.destroy());
@@ -458,6 +513,7 @@ export class WorkspaceConnection {
         deadline.unref();
         upstream.on('error', (error: NodeJS.ErrnoException) => {
             if (!this.#stopped && this.#target === target && error?.code === 'ECONNREFUSED') {
+                if (direct && this.#direct === direct) this.#direct = undefined;
                 void this.#revalidate();
             }
             if (res.headersSent) res.destroy();
@@ -517,17 +573,22 @@ export class WorkspaceConnection {
                 : route.operation === 'fs-watch-socket'
                   ? [FS_WATCH_SUBPROTOCOL]
                   : TERMINAL_SUBPROTOCOL;
+        const direct = this.#direct;
         const abort = new AbortController();
         this.#streams.add(abort);
         const upstream = new WebSocket(
-            new URL(this.#tunnelPath(route.target.slice(4)), target.url).toString().replace(/^http/, 'ws'),
+            new URL(direct ? route.target : this.#tunnelPath(route.target.slice(4)), direct ? direct.url : target.url)
+                .toString()
+                .replace(/^http/, 'ws'),
             protocols,
             {
                 headers: {
-                    authorization: `Bearer ${target.token}`,
-                    'x-clowdy-backend-protocol': String(BACKEND_PROTOCOL_VERSION),
+                    authorization: `Bearer ${direct ? direct.token : target.token}`,
+                    ...(direct
+                        ? { [PROTOCOL_HEADER]: String(PROTOCOL_VERSION) }
+                        : { 'x-clowdy-backend-protocol': String(BACKEND_PROTOCOL_VERSION) }),
                 },
-                ca: target.ca ?? undefined,
+                ca: direct ? undefined : (target.ca ?? undefined),
                 maxPayload: 4 * 1024 * 1024 + 32 * 1024,
                 perMessageDeflate: false,
                 handshakeTimeout: 15_000,
@@ -549,6 +610,7 @@ export class WorkspaceConnection {
         socket.once('close', close);
         upstream.on('error', (error: NodeJS.ErrnoException) => {
             if (!this.#stopped && this.#target === target && error?.code === 'ECONNREFUSED') {
+                if (direct && this.#direct === direct) this.#direct = undefined;
                 void this.#revalidate();
             }
             close();
@@ -635,6 +697,7 @@ export class WorkspaceConnection {
         clearTimeout(this.#timer);
         for (const stream of this.#streams) stream.abort();
         this.#target = undefined;
+        this.#direct = undefined;
         this.#operations = new Set();
         this.#address = undefined;
         this.#server?.closeAllConnections();

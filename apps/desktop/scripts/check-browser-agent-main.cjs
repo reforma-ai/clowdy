@@ -526,7 +526,8 @@ app.whenReady().then(async () => {
     const interruptEvents = await page.executeJavaScript('window.interruptEvents');
     const userMove = interruptEvents.findIndex(event => event[0] === 'pointermove' && event[1] === 500);
     assert(
-        sawZeroDelta && interruptError === 'The user paused the browser. Ask in chat before continuing.',
+        sawZeroDelta &&
+            interruptError === 'The user interacted with this tab. Read the current page before continuing.',
         'zero-delta user movement did not interrupt drag'
     );
     assert(

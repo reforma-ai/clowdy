@@ -43,3 +43,11 @@ export interface WorkerBackendLinkRequest {
     backendId: BackendId;
     spaceId: string;
 }
+
+/** Body of `POST /v1/backend-worker/map-folder`. */
+export interface WorkerMapFolderRequest {
+    backendId: BackendId;
+    spaceId: string;
+    folderId: string;
+    rootPath: string;
+}

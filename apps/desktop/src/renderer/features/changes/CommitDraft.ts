@@ -5,7 +5,6 @@ import { makeAutoObservable, observable, runInAction } from 'mobx';
 import { type Transport, TransportError } from '../../daemon/transport';
 import { branchOf, commitBlock, syncBlock } from './changesActions';
 import { placeRef } from './gitFacts';
-import { gateReason, gitHubGateOf } from './gitHubIdentityGate';
 import { sourceControlPreferences } from './sourceControlPreferences';
 
 import type { GitChangedFile, GitCommitResult, GitSyncProgress } from '@clowdy/protocol';
@@ -213,10 +212,7 @@ export class CommitDraft {
 
     /** Why Commit and sync is unavailable, for the button and menu entry. */
     get syncBlock(): string | undefined {
-        // Sync pulls as well as pushes: a chat on a GitHub identity other than this computer's own Git commits locally only.
-        const { key } = this.model.facts;
-        const gate = gitHubGateOf(key.projectId, placeRef(key));
-        return (gate && gateReason(gate)) ?? syncBlock(this.model.facts.status.value);
+        return syncBlock(this.model.facts.status.value);
     }
 
     get canCommitAndSync(): boolean {

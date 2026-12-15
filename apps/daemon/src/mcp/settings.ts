@@ -75,7 +75,7 @@ function normalizeServer(input: McpServerInput, id: string, enabled: boolean): M
 
     const url = input.url?.trim();
     if (!url) {
-        throw invalid('URL is required for HTTP and SSE servers');
+        throw invalid('URL is required for HTTP servers');
     }
     const headers = cleanStringMap(input.headers);
     return {
@@ -110,6 +110,10 @@ function parseEntry(
     }
 
     const rawTransport = raw.type ?? raw.transport;
+    if (typeof rawTransport === 'string' && rawTransport === 'sse') {
+        warnings.push(`Ignored unsupported legacy "sse" transport for "${trimmedName}" in ${sourceLabel}`);
+        return undefined;
+    }
     const transport: McpTransport = isTransport(rawTransport)
         ? rawTransport
         : typeof raw.url === 'string' && typeof raw.command !== 'string'

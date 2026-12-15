@@ -10,6 +10,7 @@ import {
 import { toast } from '@clowdy/components/Toast';
 import * as m from '@clowdy/i18n/messages';
 import { Clip, CollapseAll, ExpandAll } from '@clowdy/icons/14';
+import { chatModeForAutopilotLevel, resolveAutopilotPolicy } from '@clowdy/protocol';
 import {
     type DragEvent,
     type MouseEvent,
@@ -25,6 +26,7 @@ import { useOptionalPlaceTransport } from '../../daemon/usePlaceTransport';
 import { ATTACHMENT_DRAG_TYPE } from '../../shared/attachmentDrag';
 import { Unavailable } from '../../shared/Unavailable';
 import { useAgents, useProjectState, useRootStore } from '../../stores';
+import { isQuestionPending } from '../../stream/questionDrafts';
 import { folderById } from '../agents/agentTree';
 import { chatPlace } from '../sidePanel/currentPlace';
 import { AutopilotToggle } from './AutopilotToggle';
@@ -46,7 +48,12 @@ import { ComposerField } from './ComposerField';
 import { ComposerQueue } from './ComposerQueue';
 import { ComposerSendSlot } from './ComposerSendSlot';
 import { ContextRing } from './ContextRing';
-import { readRememberedMode, startingMode, writeRememberedMode } from './chatModeMemory';
+import {
+    readRememberedAutopilotPolicy,
+    readRememberedMode,
+    startingAutopilotPolicy,
+    writeRememberedAutopilotPolicy,
+} from './chatModeMemory';
 import { isRunActive, isRunBusy } from './chatRun';
 import { perform } from './commands';
 import {
@@ -62,15 +69,18 @@ import {
     useAnnotations,
 } from './composerAnnotations';
 import { useRegisterComposer, useRegisterDraftSender } from './composerBridge';
+import { setComposerCollapsed, useComposerCollapsed } from './composerCollapse';
 import { createDocBox, shownDoc } from './composerDocBox';
 import {
     draftOf,
     dropDraft,
     isDoc,
     messageOf,
+    moveDraftToNote,
     newChatDraftKey,
     quotedMessage,
     replyPrefix,
+    restoreQuestionDraft,
     saveDraft,
     syncDraft,
     withQuoteLast,
@@ -113,6 +123,8 @@ import { useStopRun } from './useStopRun';
 
 import type {
     Attachment,
+    AutopilotLevel,
+    AutopilotPolicy,
     Chat,
     ChatId,
     ChatMode,
@@ -223,6 +235,8 @@ function withReplyDoc(doc: ComposerDoc, quote?: string): ComposerDoc {
     };
 }
 
+const PERSONAL_GIT_CONTEXT = { isRepository: false, hasRemote: false, isWorktree: false } as const;
+
 export interface EditMode {
     /** The key of the session's words and files (`editDraftKey`): `composerDrafts` and `composerFiles` keep both under it, apart from the chat's own. */
     draftKey: string;
@@ -273,7 +287,7 @@ export interface ComposerProps {
         around?: (create: () => Promise<CommandResult>) => Promise<CommandResult>;
         waiting?: string;
         onStarted: (chatId: ChatId, draftKey?: string) => unknown;
-        defaults?: { engine?: string; mode?: ChatMode };
+        defaults?: { engine?: string; mode?: ChatMode; autopilotLevel?: AutopilotLevel };
         initialModel?: import('./modelSelection').ModelChoice;
         onModelPick?: (choice: import('./modelSelection').ModelChoice) => void;
     };
@@ -292,8 +306,10 @@ export interface ComposerProps {
     controls?: ReactNode;
     /** Called when a valid new message is sent from this composer. */
     onSendMessage?: () => void;
-    /** The box is out of the way while a question of the orchestrator waits: it is answered in the stream. It is only hidden, not taken apart: the words, the files and the queue are all there when the question is answered. */
+    /** The box is out of the way while a question of the orchestrator waits and is answered in the stream. */
     hidden?: boolean;
+    /** The open round that can take the words already written in this box. */
+    questionNote?: { questionId: string; draftKey: string; focus: (questionId: string) => void };
     /** Context is already visible in the persistent summary column. */
     hideContextRing?: boolean;
     /** Hide the model picker and the line below the composer for a side chat. */
@@ -320,6 +336,7 @@ export function Composer({
     controls,
     onSendMessage,
     hidden,
+    questionNote,
     hideContextRing = false,
     simplified = false,
     ref,
@@ -330,7 +347,9 @@ export function Composer({
     const field = useRef<RichInputHandle>(null);
     const box = useRef<HTMLDivElement>(null);
     const fieldBox = useRef<HTMLDivElement>(null);
-    const [collapsed, setCollapsed] = useState(false);
+    // The words and the files of a message box live under one key: the chat's id, the new-chat page of this project, or the edit session of a message.
+    const key = editMode?.draftKey ?? chat?.id ?? start?.draftKey ?? newChatDraftKey(start?.projectId);
+    const collapsed = useComposerCollapsed(key);
     const [canCollapse, setCanCollapse] = useState(false);
     useEffect(() => {
         const container = fieldBox.current;
@@ -356,7 +375,7 @@ export function Composer({
             }
             const long = contentHeight >= longFrom;
             setCanCollapse(long);
-            if (!long) setCollapsed(false);
+            if (!long) setComposerCollapsed(key, false);
         };
         const resize = new ResizeObserver(measure);
         const mutation = new MutationObserver(measure);
@@ -367,9 +386,7 @@ export function Composer({
             resize.disconnect();
             mutation.disconnect();
         };
-    }, []);
-    // The words and the files of a message box live under one key: the chat's id, the new-chat page of this project, or the edit session of a message.
-    const key = editMode?.draftKey ?? chat?.id ?? start?.draftKey ?? newChatDraftKey(start?.projectId);
+    }, [key]);
     const activeKey = useRef<string | undefined>(key);
     const keyEpoch = useRef(0);
     useLayoutEffect(() => {
@@ -402,13 +419,20 @@ export function Composer({
     const unresolved = Boolean(start?.journal?.get()?.operation || start?.journal?.get()?.firstMessage);
     const discarding = Boolean(start?.journal?.get()?.deleting);
     const draftLocked = Boolean(start && (inFlight || checking || unresolved || discarding));
-    // The mode a new chat starts in: what was picked on this page for this project, else the initial mode or the last pick.
-    const [rememberedMode, setRememberedMode] = useState(readRememberedMode);
-    const [pickedMode, setPickedMode] = useState<{ projectId: ProjectId | undefined; mode: ChatMode }>();
-    const draftMode =
-        pickedMode && pickedMode.projectId === start?.projectId
-            ? pickedMode.mode
-            : startingMode(start?.defaults?.mode, rememberedMode);
+    // The mode a new chat starts in: what was picked on this page for this project, else the initial level/mode or the last pick.
+    const [rememberedPolicy, setRememberedPolicy] = useState(readRememberedAutopilotPolicy);
+    const [rememberedMode] = useState(readRememberedMode);
+    const [pickedPolicy, setPickedPolicy] = useState<{ projectId: ProjectId | undefined; policy: AutopilotPolicy }>();
+    const draftPolicy =
+        pickedPolicy && pickedPolicy.projectId === start?.projectId
+            ? pickedPolicy.policy
+            : startingAutopilotPolicy(
+                  start?.defaults?.mode,
+                  start?.defaults?.autopilotLevel,
+                  rememberedPolicy,
+                  rememberedMode
+              );
+    const draftMode = chatModeForAutopilotLevel(draftPolicy.level);
     // The chat a first message made, when sending the message then failed. It belongs to the project, the folder and the place in it (`where`: its worktree is fixed from
     // the start) it was made for: the page of another project, folder or place (the same composer, drawn again) starts its own chat, and a model picked there is not picked for this one.
     const where = JSON.stringify(start?.workspace ?? null);
@@ -463,7 +487,7 @@ export function Composer({
                 }))
         );
     }, [start?.journal?.key]);
-    const { folders } = useProjectState().project;
+    const { folders, personal } = useProjectState().project;
     // Where the message is read: the chat's folder and its worktree, or the folder of the new chat and the worktree it chose when that exists (a new worktree is made by the first
     // message, so there is none to name before). The `@` menu lists that place's files and documents, and a path in the message is the one the agent reads from its working directory there.
     const place = target
@@ -496,6 +520,19 @@ export function Composer({
     const picker = useRef<HTMLInputElement>(null);
     const existingPending = chat && !editMode ? existingState(key).pending : undefined;
     const annotations = useAnnotations(key);
+    const noteDraftKey = questionNote?.draftKey;
+    const noteQuestionId = questionNote?.questionId;
+    const focusNote = questionNote?.focus;
+    useLayoutEffect(() => {
+        if (!noteDraftKey || checking || inFlight || isQuestionPending(noteQuestionId)) return;
+        const state = existingState(key);
+        if (state.pending || state.pendingQueueEdit || replyQuoteOf(key) || annotationsOf(key).length) return;
+        const wasTyping = fieldBox.current?.contains(document.activeElement);
+        if (!moveDraftToNote(key, noteDraftKey)) return;
+        setShown({ key, doc: draftOf(key) });
+        if (wasTyping && noteQuestionId) focusNote?.(noteQuestionId);
+    }, [key, noteDraftKey, noteQuestionId, focusNote, checking, inFlight, setShown]);
+
     const authoritativeKey = !editMode && (chat?.id === key || /^@new-chat:[^:]+:[0-9a-f-]{36}$/i.test(key));
     const refreshComments = (draftKey: string) => refreshAnnotationDraft(transport, project.project.id, draftKey);
     useEffect(() => {
@@ -674,14 +711,9 @@ export function Composer({
         ref,
         () => ({
             acceptQuestionDraft: questionKey => {
-                if (messageOf(draftOf(key)) || filesOf(key).length || replyQuoteOf(key) || annotationsOf(key).length)
+                if (replyQuoteOf(key) || annotationsOf(key).length || !restoreQuestionDraft(questionKey, key))
                     return false;
-                const doc = draftOf(questionKey);
-                if (!setFiles(key, filesOf(questionKey))) return false;
-                saveDraft(key, doc);
-                takeFiles(questionKey);
-                dropDraft(questionKey);
-                setShown({ key, doc });
+                setShown({ key, doc: draftOf(key) });
                 return true;
             },
             // While a question waits, the box under the chat is its answer's: the files go there, not into the message that is hidden.
@@ -1120,6 +1152,7 @@ export function Composer({
                               ...(start.folderId && { folderId: start.folderId }),
                               ...(start.workspace && { workspace: branchPrefix.withPrefix(start.workspace) }),
                               mode: draftMode,
+                              autopilotPolicy: draftPolicy,
                               ...(choice && {
                                   engine: choice.engine,
                                   ...(choice.model && { model: choice.model }),
@@ -1719,6 +1752,7 @@ export function Composer({
                                 renderMention={MentionChip}
                                 serializeMention={serializeMention}
                                 autoFocus={!hidden && !draftLocked}
+                                revealSelection={collapsed}
                                 className={styles.field}
                                 minHeight={minLines ? minLines * LINE_HEIGHT : undefined}
                                 aria-label={
@@ -1749,6 +1783,7 @@ export function Composer({
                                 color="secondary"
                                 size="xs"
                                 iconOnly
+                                preventFocusOnPress
                                 aria-label={
                                     collapsed
                                         ? m.desktop_conversation_expand_composer()
@@ -1760,7 +1795,7 @@ export function Composer({
                                         ? m.desktop_conversation_expand_composer()
                                         : m.desktop_conversation_collapse_composer()
                                 }
-                                onPress={() => setCollapsed(value => !value)}
+                                onPress={() => setComposerCollapsed(key, !collapsed)}
                             >
                                 {collapsed ? <CollapseAll /> : <ExpandAll />}
                             </Button>
@@ -1887,25 +1922,33 @@ export function Composer({
                         // A thread has no mode to pick: it always runs in autopilot and has no tool to ask the person.
                         chat?.parentChatId ? undefined : (
                             <AutopilotToggle
-                                mode={target?.mode ?? draftMode}
+                                policy={
+                                    target ? resolveAutopilotPolicy(target.autopilotPolicy, target.mode) : draftPolicy
+                                }
                                 // While the orchestrator works the mode still changes, from its next message on.
                                 appliesLater={running}
                                 // A chat made by a first message that failed keeps the mode it was made with.
                                 isDisabled={!chat && made !== undefined}
+                                projectId={target?.projectId ?? start?.projectId}
+                                place={place}
+                                isWorktree={
+                                    !target &&
+                                    (start?.workspace?.mode === 'new' || start?.workspace?.mode === 'existing')
+                                }
+                                gitContext={personal ? PERSONAL_GIT_CONTEXT : undefined}
+                                onConfigureRole={() => root.ui.openSettings('delegation')}
                                 onChange={picked => {
                                     if (chat) {
-                                        void perform(root, { type: 'chat.setMode', chatId: chat.id, mode: picked });
-
-                                        // The change is accepted while the orchestrator works, but its open session keeps the old mode: say when it applies.
-                                        if (running)
-                                            toast.info({
-                                                message: `Autopilot turns ${picked === 'autopilot' ? 'on' : 'off'} from the next message`,
-                                            });
-                                    } else setPickedMode({ projectId: start?.projectId, mode: picked });
+                                        void perform(root, {
+                                            type: 'chat.setAutopilot',
+                                            chatId: chat.id,
+                                            policy: picked,
+                                        });
+                                    } else setPickedPolicy({ projectId: start?.projectId, policy: picked });
 
                                     // Every pick is remembered, as the model's is, for the next new chat that has no mode of its project's.
-                                    setRememberedMode(picked);
-                                    writeRememberedMode(picked);
+                                    setRememberedPolicy(picked);
+                                    writeRememberedAutopilotPolicy(picked);
                                 }}
                             />
                         )

@@ -38,7 +38,7 @@ import type {
 import type { MailLocale } from './locale';
 
 /** Versioned upgrades from v9 onward preserve private recoverable copies; unknown versions are refused. */
-export const SCHEMA_VERSION = 28;
+export const SCHEMA_VERSION = 29;
 const id = () => crypto.randomUUID();
 export const digest = (token: string) => createHash('sha256').update(token).digest('hex');
 export type BackendErrorCode =
@@ -172,6 +172,7 @@ function addAccountLocales(db: Database): void {
 
 /** A new database, deliberately unrelated to the execution daemon's database. */
 export class BackendStore {
+    readonly directory: string;
     readonly db: Database;
     readonly backendId: string;
     readonly access: BackendAccess;
@@ -198,6 +199,7 @@ export class BackendStore {
     }
 
     constructor(directory: string) {
+        this.directory = directory;
         mkdirSync(directory, { recursive: true, mode: 0o700 });
         chmodSync(directory, 0o700);
         this.db = new Database(join(directory, 'backend.sqlite'), { create: true });
@@ -234,6 +236,7 @@ export class BackendStore {
         else if (
             existing &&
             version !== SCHEMA_VERSION &&
+            version !== 28 &&
             version !== 27 &&
             version !== 26 &&
             version !== 25 &&
@@ -630,6 +633,26 @@ export class BackendStore {
                         JSON.stringify({ from: 27, to: 28, backup: basename(backup) }),
                     ]);
                     this.db.exec('PRAGMA user_version=28');
+                })
+                .immediate();
+            this.upgradeBackup ??= backup;
+        }
+        if (existing && (this.db.query('PRAGMA user_version').get() as { user_version: number }).user_version === 28) {
+            const backup = join(directory, `backend.v28-${Date.now()}-${randomBytes(4).toString('hex')}.sqlite`);
+            this.db.run('VACUUM INTO ?', [backup]);
+            chmodSync(backup, 0o600);
+            this.db
+                .transaction(() => {
+                    if ((this.db.query('PRAGMA user_version').get() as { user_version: number }).user_version !== 28)
+                        return;
+                    this.db.exec(TASK_SCHEMA);
+                    this.db.run('INSERT INTO audit_events (at,actor,action,detail) VALUES (?,?,?,?)', [
+                        Date.now(),
+                        JSON.stringify({ kind: 'system' }),
+                        'backend.upgraded',
+                        JSON.stringify({ from: 28, to: 29, backup: basename(backup) }),
+                    ]);
+                    this.db.exec('PRAGMA user_version=29');
                 })
                 .immediate();
             this.upgradeBackup ??= backup;

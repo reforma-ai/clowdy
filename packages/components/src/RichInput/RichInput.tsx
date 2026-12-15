@@ -83,6 +83,8 @@ export type RichInputProps = {
     /** Markdown input rules: bold/italic/code, lists (`- ` / `1. `) and quotes (`> `). Default true. */
     markdown?: boolean;
     autoFocus?: boolean;
+    /** Reveal the selection head when the surrounding layout becomes compact. */
+    revealSelection?: boolean;
     minHeight?: number;
     maxHeight?: number;
     /** Enter submits. Default false — Enter starts a new paragraph; Cmd/Ctrl+Enter submits when `onSubmit` is set. */
@@ -329,10 +331,10 @@ const FOREIGN_TEXT_ENTRY = [
 
 type MountedEditor = {
     isDestroyed: boolean;
-    view: { dom: Element };
+    view: { dom: HTMLElement };
 };
 
-function mountedEditorDom(editor: MountedEditor | null): Element | null {
+function mountedEditorDom(editor: MountedEditor | null): HTMLElement | null {
     if (!editor || editor.isDestroyed) {
         return null;
     }
@@ -406,6 +408,7 @@ export const RichInput = observer(function RichInput({
     disabled,
     markdown = true,
     autoFocus,
+    revealSelection,
     minHeight = 24,
     maxHeight,
     submitOnEnter = false,
@@ -758,6 +761,18 @@ export const RichInput = observer(function RichInput({
         }
         setYieldRoot(mountedEditorDom(editor));
     }, [editor]);
+
+    useLayoutEffect(() => {
+        if (!revealSelection || !editor) return;
+        const dom = mountedEditorDom(editor);
+        if (!dom || dom.clientHeight === 0 || dom.scrollHeight <= dom.clientHeight) return;
+
+        const caret = editor.view.coordsAtPos(editor.state.selection.head);
+        const top = dom.getBoundingClientRect().top + dom.clientTop;
+        const bottom = top + dom.clientHeight;
+        if (caret.top < top) dom.scrollTop -= Math.ceil(top - caret.top);
+        else if (caret.bottom > bottom) dom.scrollTop += Math.ceil(caret.bottom - bottom);
+    }, [editor, revealSelection]);
 
     useEffect(() => {
         editor?.setEditable(!disabled);

@@ -367,7 +367,7 @@ describe('QuestionPanel', () => {
                 questions: [
                     {
                         id: 'platform',
-                        prompt: 'Where should it run?',
+                        prompt: 'Where should it run (browser or desktop)?',
                         options: [
                             { id: 'web', label: 'Browser', description: 'No install', recommended: true },
                             { id: 'desktop', label: 'Desktop' },
@@ -393,6 +393,7 @@ describe('QuestionPanel', () => {
 
             expect(container.querySelectorAll('h4').length).toBe(2);
             const firstTitle = container.querySelector('h4')!;
+            expect(firstTitle.textContent).toBe('Where should it run (browser or desktop)?');
             const q1Badge = [...container.querySelectorAll<HTMLElement>('[class*="proseNumber"]')][0]!;
             expect(q1Badge.textContent).toBe('Q1');
             expect(q1Badge.hasAttribute('data-active')).toBe(true);

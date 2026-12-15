@@ -28,7 +28,12 @@ import { BackendTasks } from './tasks';
 import { TunnelSocketBridge, type TunnelSocketMode } from './workspace/socket';
 import { BackendDaemonTunnel } from './workspace/tunnel';
 
-import type { BackendPrincipal, BackendServerMessage, BackendWorkerMessage } from '@clowdy/protocol';
+import type {
+    BackendPrincipal,
+    BackendServerMessage,
+    BackendSpaceImport,
+    BackendWorkerMessage,
+} from '@clowdy/protocol';
 import type { Server, ServerWebSocket } from 'bun';
 import type { TeamGitHubIssuer } from './github';
 import type { BackendMailer } from './mail';
@@ -49,10 +54,15 @@ const STATUS = {
 
 type Body = Record<string, unknown>;
 const MAX_JSON_BODY = 256 * 1024;
+const MAX_IMPORT_JSON_BODY = 32 * 1024 * 1024;
+const isSpaceImportRoute = (method: string, pathname: string) =>
+    method === 'POST' && /^\/v1\/spaces\/[^/]+\/import$/.test(pathname);
+const isTaskAttachmentUploadRoute = (method: string, pathname: string) =>
+    method === 'POST' && /^\/v1\/spaces\/[^/]+\/tasks\/[^/]+\/attachments$/.test(pathname);
 
-/** The body as text, refused at the limit while it streams in rather than after it is all in memory. */
-async function readText(request: Request, limit: number): Promise<string> {
-    if (Number(request.headers.get('content-length') ?? 0) > limit) throw new BackendError('too_large');
+/** The body as raw bytes, refused at the limit while it streams in rather than after it is all in memory. */
+async function readBytes(request: Request, limit: number): Promise<Uint8Array> {
+    if (Number(request.headers.get('content-length')) > limit) throw new BackendError('too_large');
     const chunks: Uint8Array[] = [];
     let total = 0;
     if (request.body)
@@ -61,7 +71,12 @@ async function readText(request: Request, limit: number): Promise<string> {
             if (total > limit) throw new BackendError('too_large');
             chunks.push(chunk);
         }
-    return Buffer.concat(chunks).toString();
+    return Buffer.concat(chunks);
+}
+
+/** The body as text, refused at the limit while it streams in rather than after it is all in memory. */
+async function readText(request: Request, limit: number): Promise<string> {
+    return Buffer.from(await readBytes(request, limit)).toString();
 }
 type Route = (context: {
     actor: BackendPrincipal;
@@ -599,6 +614,34 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
             ({ actor, params: [space], body }) => tasks.createFolder(actor, space, body),
         ],
         [
+            'PATCH',
+            /^\/v1\/spaces\/([^/]+)\/folders\/([^/]+)$/,
+            ({ actor, params: [space, folder], body }) => tasks.updateFolder(actor, space, folder, body),
+        ],
+        [
+            'DELETE',
+            /^\/v1\/spaces\/([^/]+)\/folders\/([^/]+)$/,
+            ({ actor, params: [space, folder] }) => tasks.deleteFolder(actor, space, folder),
+        ],
+        [
+            'POST',
+            /^\/v1\/spaces\/([^/]+)\/tasks\/([^/]+)\/attachments\/([^/]+)\/attach$/,
+            ({ actor, params: [space, task, attachment], execution }) =>
+                tasks.attachAttachment(actor, space, task, attachment, execution),
+        ],
+        [
+            'DELETE',
+            /^\/v1\/spaces\/([^/]+)\/tasks\/([^/]+)\/attachments\/([^/]+)$/,
+            ({ actor, params: [space, task, attachment], execution }) =>
+                tasks.detachAttachment(actor, space, task, attachment, execution),
+        ],
+        [
+            'POST',
+            /^\/v1\/spaces\/([^/]+)\/import$/,
+            ({ actor, params: [space], body }) =>
+                tasks.importSpace(actor, space, body as unknown as BackendSpaceImport),
+        ],
+        [
             'GET',
             /^\/v1\/spaces\/([^/]+)\/chats\/([^/]+)\/tasks$/,
             ({ actor, params: [space, chat] }) => tasks.linkedTasks(actor, space, chat),
@@ -735,8 +778,8 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
         ],
     ];
 
-    const readBody = async (request: Request): Promise<Body> => {
-        const text = await readText(request, MAX_JSON_BODY);
+    const readBody = async (request: Request, limit = MAX_JSON_BODY): Promise<Body> => {
+        const text = await readText(request, limit);
         if (!text) return {};
         let body: unknown;
         try {
@@ -754,26 +797,62 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
         credentialId: string | null = null
     ): Promise<Response> => {
         const url = new URL(request.url);
+        const bearer = request.headers.get('authorization')?.match(/^Bearer (.+)$/i)?.[1];
+        if (bearer) {
+            actor = store.authenticate(bearer);
+            credentialId = store.credentialId(bearer);
+        }
+        const executionHeaders = (): BackendExecution => ({
+            chatId: header(request, 'x-clowdy-chat'),
+            runId: header(request, 'x-clowdy-run'),
+            ownerUserId: header(request, 'x-clowdy-chat-owner'),
+        });
+        const uploadAttachmentMatch = /^\/v1\/spaces\/([^/]+)\/tasks\/([^/]+)\/attachments$/.exec(url.pathname);
+        if (uploadAttachmentMatch && request.method === 'POST') {
+            const spaceId = decode(uploadAttachmentMatch[1]!);
+            const taskRef = decode(uploadAttachmentMatch[2]!);
+            const execution = executionHeaders();
+            const bytes = await readBytes(request, MAX_ATTACHMENT_BYTES);
+            const attachment = tasks.uploadAttachment(
+                actor,
+                spaceId,
+                taskRef,
+                {
+                    name: url.searchParams.get('name'),
+                    mediaType: request.headers.get('content-type'),
+                    bytes,
+                },
+                execution
+            );
+            return Response.json(attachment);
+        }
+        const readAttachmentMatch = /^\/v1\/spaces\/([^/]+)\/tasks\/([^/]+)\/attachments\/([^/]+)$/.exec(url.pathname);
+        if (readAttachmentMatch && request.method === 'GET') {
+            const spaceId = decode(readAttachmentMatch[1]!);
+            const taskRef = decode(readAttachmentMatch[2]!);
+            const attachmentId = decode(readAttachmentMatch[3]!);
+            const { record, filePath } = tasks.readAttachment(actor, spaceId, taskRef, attachmentId);
+            return new Response(Bun.file(filePath), {
+                headers: {
+                    'content-type': record.mediaType,
+                    'x-content-type-options': 'nosniff',
+                    'cache-control': 'no-store',
+                },
+            });
+        }
         for (const [method, pattern, route] of routes) {
             const match = pattern.exec(url.pathname);
             if (!match || method !== request.method) continue;
-            const body = method === 'POST' || method === 'PATCH' || method === 'PUT' ? await readBody(request) : {};
-            const bearer = request.headers.get('authorization')?.match(/^Bearer (.+)$/i)?.[1];
-            if (bearer) {
-                actor = store.authenticate(bearer);
-                credentialId = store.credentialId(bearer);
-            }
+            const limit = isSpaceImportRoute(request.method, url.pathname) ? MAX_IMPORT_JSON_BODY : MAX_JSON_BODY;
+            const body =
+                method === 'POST' || method === 'PATCH' || method === 'PUT' ? await readBody(request, limit) : {};
             let params: string[];
             try {
                 params = match.slice(1).map(decodeURIComponent);
             } catch {
                 throw new BackendError('invalid', 'The path is not valid');
             }
-            const execution: BackendExecution = {
-                chatId: header(request, 'x-clowdy-chat'),
-                runId: header(request, 'x-clowdy-run'),
-                ownerUserId: header(request, 'x-clowdy-chat-owner'),
-            };
+            const execution = executionHeaders();
             return Response.json(
                 await route({ actor, credentialId, params, body, query: url.searchParams, execution })
             );
@@ -811,7 +890,12 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
             port,
             ...(tls && { tls }),
             maxRequestBodySize:
-                Math.max(MAX_BACKEND_WORKSPACE_WRITE_BYTES, MAX_BACKEND_TUNNEL_UPLOAD_BYTES, MAX_ATTACHMENT_BYTES) +
+                Math.max(
+                    MAX_BACKEND_WORKSPACE_WRITE_BYTES,
+                    MAX_BACKEND_TUNNEL_UPLOAD_BYTES,
+                    MAX_ATTACHMENT_BYTES,
+                    MAX_IMPORT_JSON_BODY
+                ) +
                 64 * 1024,
             websocket: {
                 maxPayloadLength: 4 * 1024 * 1024 + 32 * 1024,
@@ -859,7 +943,12 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
                     const largeBodyRoute =
                         /^\/v1\/machines\/[^/]+\/daemon\/v1\//.test(ratePath) ||
                         (request.method === 'POST' && /^\/v1\/machines\/[^/]+\/spaces\/[^/]+\/ensure$/.test(ratePath));
-                    if (!largeBodyRoute && Number(request.headers.get('content-length') ?? 0) > MAX_JSON_BODY)
+                    const routeLimit = isSpaceImportRoute(request.method, ratePath)
+                        ? MAX_IMPORT_JSON_BODY
+                        : isTaskAttachmentUploadRoute(request.method, ratePath)
+                          ? MAX_ATTACHMENT_BYTES
+                          : MAX_JSON_BODY;
+                    if (!largeBodyRoute && Number(request.headers.get('content-length') ?? 0) > routeLimit)
                         throw new BackendError('too_large');
                     const credentialRoute =
                         (request.method === 'POST' &&
@@ -1048,10 +1137,20 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
                             typeof parsedRaw !== 'object' ||
                             parsedRaw === null ||
                             Array.isArray(parsedRaw) ||
-                            Object.keys(parsedRaw).some(key => key !== 'gitIdentities')
+                            Object.keys(parsedRaw).some(key => key !== 'gitIdentities' && key !== 'folderIds')
                         )
                             throw new BackendError('invalid');
                         const parsedBody = parsedRaw as Record<string, unknown>;
+                        const requestedFolderIds = parsedBody.folderIds;
+                        let folderIdFilter: Set<string> | undefined;
+                        if (requestedFolderIds !== undefined) {
+                            if (
+                                !Array.isArray(requestedFolderIds) ||
+                                requestedFolderIds.some(id => typeof id !== 'string' || !id)
+                            )
+                                throw new BackendError('invalid');
+                            folderIdFilter = new Set(requestedFolderIds);
+                        }
                         const gitIdentities = parsedBody.gitIdentities as
                             | Record<string, 'team' | 'personal'>
                             | undefined;
@@ -1080,7 +1179,7 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
                             if (!currentSpace) throw new BackendError('not_found');
                             if (currentSpace.archivedAt !== null)
                                 throw new BackendError('conflict', 'Space is archived');
-                            const folders = (
+                            const allFolders = (
                                 store.db
                                     .query(
                                         'SELECT id, name, gitUrl FROM space_folders WHERE spaceId=? ORDER BY createdAt, id'
@@ -1091,6 +1190,16 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
                                 name: row.name,
                                 git: row.gitUrl ? { url: row.gitUrl } : null,
                             }));
+                            if (folderIdFilter) {
+                                const knownIds = new Set(allFolders.map(folder => folder.id));
+                                for (const requestedId of folderIdFilter) {
+                                    if (!knownIds.has(requestedId))
+                                        throw new BackendError('not_found', 'Space folder not found');
+                                }
+                            }
+                            const folders = folderIdFilter
+                                ? allFolders.filter(folder => folderIdFilter.has(folder.id))
+                                : allFolders;
                             const folderIds = new Set(folders.map(folder => folder.id));
                             const scopedIdentities = gitIdentities
                                 ? Object.fromEntries(

@@ -3,9 +3,11 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
+import { enrolledDaemonId } from '../../../../shared/daemons';
 import { FIXTURE_EMPTY_PROJECT_ID, FIXTURE_PROJECT_ID } from '../../../daemon/fixtureData';
 import { FixtureTransport } from '../../../daemon/fixtureTransport';
 import { overrideTransport } from '../../../daemon/testing';
+import { PlaceTransportProvider } from '../../../daemon/usePlaceTransport';
 import { RootStore, RootStoreProvider } from '../../../stores';
 import { SkillsSection } from './SkillsSection';
 
@@ -166,4 +168,67 @@ it('shows skill paths for multiple project folders and reloads after folders cha
     expect(requests).toBe(2);
     expect(container.textContent).toContain('Folder: /work/first');
     expect(container.textContent).toContain('Folder: /work/second');
+});
+
+it('loads and toggles skills through a bound remote transport', async () => {
+    const localBase = new FixtureTransport();
+    const localGetSkills = vi.fn((projectId?: string) => localBase.getSkills(projectId));
+    const localCommand = vi.fn((input: Parameters<Transport['command']>[0]) => localBase.command(input));
+    const localTransport = overrideTransport(localBase, { getSkills: localGetSkills, command: localCommand });
+
+    const remoteBase = new FixtureTransport();
+    const remoteGetSkills = vi.fn(async (projectId?: string) => {
+        const catalog = await remoteBase.getSkills(projectId);
+        return {
+            ...catalog,
+            entries: catalog.entries.map(entry =>
+                entry.name === 'user:sql-review' ? { ...entry, name: 'user:remote-skill' } : entry
+            ),
+        };
+    });
+    const remoteCommand = vi.fn((input: Parameters<Transport['command']>[0]) => remoteBase.command(input));
+    const remoteTransport = overrideTransport(remoteBase, { getSkills: remoteGetSkills, command: remoteCommand });
+
+    store = new RootStore(localTransport, {
+        storage: { getItem: () => null, setItem: () => {} },
+        ensureWorkspace: async ({ connectionId, machineId }) => ({
+            daemonId: enrolledDaemonId(connectionId, machineId),
+            url: 'http://127.0.0.1:4555',
+            token: 'tok',
+            status: 'connected',
+        }),
+        createEnrolledTransport: () => remoteTransport,
+    });
+    await store.load();
+    const peer = await store.openEnrolledDaemon({
+        connectionId: 'conn_1',
+        machineId: 'mach_1',
+        backendId: 'bk_1',
+    });
+    localGetSkills.mockClear();
+    localCommand.mockClear();
+
+    await act(async () =>
+        reactRoot.render(
+            <RootStoreProvider value={store}>
+                <PlaceTransportProvider value={peer.gatedTransport}>
+                    <SkillsSection />
+                </PlaceTransportProvider>
+            </RootStoreProvider>
+        )
+    );
+    await flush();
+
+    expect(container.textContent).toContain('user:remote-skill');
+    expect(remoteGetSkills).toHaveBeenCalled();
+    expect(localGetSkills).not.toHaveBeenCalled();
+
+    const toggle = container.querySelector<HTMLInputElement>('input[aria-label="Enable system skills"]')!;
+    await act(async () => {
+        toggle.click();
+    });
+    await flush();
+
+    expect(remoteCommand).toHaveBeenCalledWith({ type: 'skills.setEnabled', name: 'clowdy:*', enabled: false });
+    expect(localCommand).not.toHaveBeenCalled();
 });

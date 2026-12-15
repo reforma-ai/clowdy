@@ -4,9 +4,9 @@ import {
     linkProjectToBackend,
     pairThisComputer,
     prepareLocalSpace,
+    prepareRemoteSpace,
     selectAuthorizedSpace,
     unpairMachine,
-    useThisComputerOnly,
 } from './backendActions';
 import { Backends } from './backendsStore';
 import {
@@ -186,17 +186,7 @@ describe('linking a Space to a backend Space', () => {
     });
 });
 
-describe('leaving a link and a machine', () => {
-    it('removes the link and nothing on the backend', async () => {
-        await start({}, { memberships: [], links: [{ projectId: 'p1', backendId: 'backend_team', spaceId: 's1' }] });
-
-        await useThisComputerOnly(store, 'p1');
-
-        expect(daemon.unlinkProjectFromBackend).toHaveBeenCalledWith('p1');
-        expect(store.linkOf('p1')).toBeUndefined();
-        expect(bridge.request).not.toHaveBeenCalled();
-    });
-
+describe('leaving a machine', () => {
     it("forgets the membership when the unpaired machine is this computer's own", async () => {
         await start(
             { 'DELETE /v1/machines/machine_me': ok({ ok: true }) },
@@ -301,5 +291,32 @@ describe('canonical task backend choice', () => {
         ).toMatchObject({ ok: false });
         expect(daemon.linkProjectToBackend).not.toHaveBeenCalled();
         expect(bridge.request.mock.calls.every(([request]) => request.method === 'GET')).toBe(true);
+    });
+
+    it('provisions a remote Space and grants this computer plus other owned machines', async () => {
+        await start({
+            'GET /v1/teams': ok([
+                { id: 'personal', name: 'Personal', role: 'admin' },
+                { id: 'org', name: 'Acme', role: 'owner' },
+            ]),
+            'POST /v1/spaces': ok({ id: 'remote_space', name: 'Cloud Space', teamId: 'personal' }),
+            'GET /v1/machines': ok([
+                machine({ id: 'machine_me', name: 'Mac', ownerUserId: 'user_max' }),
+                machine({ id: 'machine_linux', name: 'Linux', ownerUserId: 'user_max' }),
+                machine({ id: 'machine_other', name: 'Bob', ownerUserId: 'user_bob' }),
+            ]),
+            'POST /v1/machines/machine_me/spaces': ok({}),
+            'POST /v1/machines/machine_linux/spaces': ok({}),
+        });
+
+        expect(await prepareRemoteSpace(store, TEAM_BACKEND, 'Cloud Space')).toEqual({
+            backendId: TEAM_BACKEND.backendId,
+            spaceId: 'remote_space',
+        });
+
+        const grants = bridge.request.mock.calls
+            .filter(([req]) => req.method === 'POST' && req.path.includes('/machines/') && req.path.endsWith('/spaces'))
+            .map(([req]) => req.path);
+        expect(grants).toEqual(['/v1/machines/machine_me/spaces', '/v1/machines/machine_linux/spaces']);
     });
 });

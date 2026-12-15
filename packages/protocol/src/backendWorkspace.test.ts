@@ -44,18 +44,36 @@ describe('workspace route boundary', () => {
             ownerOnly: true,
         });
 
+        for (const ownerTarget of [
+            ['GET', '/v1/github', 'http'],
+            ['GET', '/v1/gitlab', 'http'],
+            ['POST', '/v1/agents/codex/sign-in-terminal', 'http'],
+            ['GET', '/v1/skills/briefback', 'http'],
+            ['GET', '/v1/mcp', 'http'],
+            ['POST', '/v1/mcp/probe', 'http'],
+            ['POST', '/v1/mcp/oauth/start', 'http'],
+            ['POST', '/v1/mcp/oauth/finish', 'http'],
+            ['POST', '/v1/mcp/oauth/sign-out', 'http'],
+            ['GET', '/v1/git-auto-sync', 'http'],
+            ['GET', '/v1/pull-request-attribution', 'http'],
+        ] as const) {
+            expect(classifyBackendWorkspaceRoute(ownerTarget[0], ownerTarget[1], ownerTarget[2])).toEqual({
+                operation: expect.any(String),
+                transport: ownerTarget[2],
+                method: ownerTarget[0],
+                target: ownerTarget[1],
+                ownerOnly: true,
+            });
+        }
+
         for (const denied of [
             ['GET', '/v1/power', 'http'],
             ['POST', '/v1/shutdown', 'http'],
             ['GET', '/v1/database', 'http'],
             ['POST', '/v1/backend-worker/pair', 'http'],
             ['GET', '/v1/browser/control', 'websocket'],
-            ['GET', '/v1/github', 'http'],
-            ['GET', '/v1/gitlab', 'http'],
-            ['POST', '/v1/agents/codex/sign-in-terminal', 'http'],
             ['GET', '/v1/browser-settings', 'http'],
             ['GET', '/v1/archive-retention', 'http'],
-            ['GET', '/v1/skills/briefback', 'http'],
             ['GET', '/v1/spaces/spc_1/chats/cht_1/binding', 'http'],
             ['POST', '/v1/spaces/spc_1/chats/cht_1/git/commit', 'http'],
             ['POST', '/v1/spaces/spc_1/chats/cht_1/worktree/removal-preview', 'http'],
@@ -363,8 +381,19 @@ describe('ordinary workspace command admission', () => {
         expect(classifyBackendWorkspaceRoute('POST', '/v1/commands', 'http')?.operation).toBe('workspace-command');
         expect(JSON.parse(parseBackendWorkspaceBody('workspace-command', raw)!)).toEqual(JSON.parse(raw));
     });
+    test('passes the round note and its files to the enrolled workspace daemon', () => {
+        const command = {
+            requestId: 'request-1',
+            type: 'run.answerWithNote',
+            runId: 'run_1',
+            questionId: 'question_1',
+            answer: 'Admins only',
+            note: { text: 'Roll out to staging', attachmentIds: ['att_1'] },
+        };
+        expect(JSON.parse(parseBackendWorkspaceBody('workspace-command', JSON.stringify(command))!)).toEqual(command);
+    });
     test.each([
-        { type: 'agent.add', id: 'other', name: 'Other', command: 'sh', args: [] },
+        { type: 'settings.setWorktreeStart', value: 'new' },
         { type: 'project.add', backend: { backendId: 'b', spaceId: 's' }, name: 'Linked' },
         { type: 'task.update', taskId: 'task_1', assigneeUserId: 'another' },
         { type: 'chat.delete', chatId: 'chat_1', removeWorkspace: true },
@@ -559,6 +588,31 @@ test('ownerOnly gate marks remote Git routes and privileged commands cleanly', (
             JSON.stringify({ requestId: '5', type: 'chat.create', projectId: 'p1', folderId: 'f1' })
         )
     ).toBe(false);
+    expect(
+        isOwnerOnlyWorkspaceCommand(
+            JSON.stringify({ requestId: '6', type: 'agent.maintain', id: 'claude', action: 'install' })
+        )
+    ).toBe(true);
+    expect(
+        isOwnerOnlyWorkspaceCommand(
+            JSON.stringify({
+                requestId: '7',
+                type: 'agent.add',
+                id: 'other',
+                name: 'Other',
+                command: 'sh',
+                args: [],
+            })
+        )
+    ).toBe(true);
+    expect(
+        isOwnerOnlyWorkspaceCommand(JSON.stringify({ requestId: '8', type: 'mcp.setEnabled', id: 'm1', enabled: true }))
+    ).toBe(true);
+    expect(
+        isOwnerOnlyWorkspaceCommand(
+            JSON.stringify({ requestId: '9', type: 'skills.setEnabled', name: 'user:test', enabled: true })
+        )
+    ).toBe(true);
 });
 
 test('managed servers validate native projectId/folderId/name bodies strictly', () => {

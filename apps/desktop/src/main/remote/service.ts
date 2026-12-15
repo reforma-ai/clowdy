@@ -40,7 +40,9 @@ export interface RemoteServiceDeps extends Omit<ConnectionDeps, 'timings'> {
     timings?: Partial<ConnectionTimings>;
     /** Called when an active connection's daemon address changes. */
     daemonChanged?: (environmentId: string, address: DaemonAddress) => void;
-    /** Pairs a connected SSH daemon into the local backend through its reverse tunnel. */
+    /** Called when an SSH tunnel closes so dependent workspace proxies can fall back or stop. */
+    daemonDisconnected?: (environmentId: string) => void;
+    /** Pairs a connected SSH daemon into the local and remote backends through its tunnel. */
     pairDaemon?: (environment: RemoteEnvironment, address: DaemonAddress) => Promise<{ machineId?: string } | void>;
     /** Cleans up an enrolled machine on the local backend when its SSH entry is removed. */
     onMachineRemoved?: (machineId: string) => Promise<void> | void;
@@ -138,14 +140,21 @@ export class RemoteService implements RemoteActions {
                     'Direct connections have been retired. Enroll the machine through a backend'
                 );
             const rawInput = typeof input === 'object' && input !== null ? (input as Record<string, unknown>) : input;
-            const nextInput =
-                before?.autoConnect === false &&
-                typeof rawInput === 'object' &&
-                rawInput !== null &&
-                (rawInput as { autoConnect?: unknown }).autoConnect === undefined
-                    ? { ...rawInput, autoConnect: false }
-                    : input;
-            const saved = await store.save(nextInput);
+            const preserved: Record<string, unknown> =
+                typeof rawInput === 'object' && rawInput !== null
+                    ? {
+                          ...rawInput,
+                          ...(before?.autoConnect === false &&
+                              (rawInput as { autoConnect?: unknown }).autoConnect === undefined && {
+                                  autoConnect: false,
+                              }),
+                          ...(before?.remoteMachineIds &&
+                              (rawInput as { remoteMachineIds?: unknown }).remoteMachineIds === undefined && {
+                                  remoteMachineIds: before.remoteMachineIds,
+                              }),
+                      }
+                    : (rawInput as Record<string, unknown>);
+            const saved = await store.save(preserved);
 
             if (before && connectionKey(before) !== connectionKey(saved)) {
                 if (before.host !== saved.host || before.port !== saved.port) await known.removeEnvironment(saved.id);
@@ -621,6 +630,12 @@ export class RemoteService implements RemoteActions {
             });
     }
 
+    /** Records persisted remote backend machine IDs for an SSH environment. */
+    setRemoteMachineIds(environmentId: string, nextIds: Record<string, string>): Promise<void> {
+        if (this.#disposed || !this.#deps.store.get(environmentId)) return Promise.resolve();
+        return this.#deps.store.setRemoteMachineIds(environmentId, nextIds);
+    }
+
     /** Stops the connection for `id`. */
     async #end(id: string): Promise<void> {
         const connection = this.#connections.get(id);
@@ -628,6 +643,7 @@ export class RemoteService implements RemoteActions {
         this.#connections.delete(id);
         this.#statuses.delete(id);
         this.#pairedSignatures.delete(id);
+        this.#deps.daemonDisconnected?.(id);
         await connection?.stop();
     }
 

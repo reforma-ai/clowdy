@@ -1,6 +1,7 @@
 import { statSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import {
+    autopilotPermissionTier,
     deniedClaudeTools,
     deniedToolNames,
     isTerminalRunStatus,
@@ -14,6 +15,7 @@ import {
     getDelegationSnapshot,
     readBrowserEnabled,
     readClowdyWorkflowsEnabled,
+    readGitAutoSync,
     readRoleCatalog,
 } from '../db/appSettings';
 import { getAttachment } from '../db/attachments';
@@ -48,6 +50,7 @@ import {
     backgroundStoppedMessage,
     CONTINUE_MESSAGE,
     computerUsePrompt,
+    FORKED_THREAD_ASSIGNMENT,
     lostBackgroundMessage,
     PULL_REQUEST_ATTRIBUTION_TURN,
     skillAvailable,
@@ -778,6 +781,7 @@ export class RunDriver {
         const { runs, config } = this.deps;
         const project = runs.projectOf(run);
         const mode = runs.modeOf(run);
+        const policy = runs.policyOf(run);
         const cwd = workingFolder(project, ownChat, work.cwd);
         const workspace = promptWorkspace(project, ownChat, cwd);
 
@@ -817,7 +821,9 @@ export class RunDriver {
                     cwd,
                     chat && { ...chat, ...(workspace && { workspace }) },
                     terminalsDir,
-                    config.systemSkillsDir
+                    config.systemSkillsDir,
+                    policy,
+                    readGitAutoSync(this.deps.store.db)
                 ),
                 !readClowdyWorkflowsEnabled(this.deps.store.db) &&
                     'Clowdy workflows are disabled. Do not start workflows or follow instructions recommending them. Existing workflows may still be inspected or cancelled. Use enabled delegation mechanisms or work directly.',
@@ -863,12 +869,12 @@ export class RunDriver {
 
     /**
      * Asks the agent of a chat's orchestrator to copy its session through the rewind point `ref` (`AgentEngine.fork`) and gives the copy's session id. The copy
-     * is opened as a turn of that run opens its session (the same folder, other folders, tools, and a system prompt as for a chat that is no thread, which is
-     * what the fork's chat will be), because an agent keeps its sessions by folder and a later turn of the copy resumes it there. The run's own session is not
+     * is opened with the source run's folder and session settings, because an agent keeps its sessions by folder and a later turn of the copy resumes it
+     * there. The resumed turn gets the new chat's instructions and tools. The run's own session is not
      * touched, so the run may be working. It takes no slot and writes nothing: the caller makes the fork's chat once this answers. Rejects with an
-     * `EngineFailure` when the agent cannot fork or the fork fails; the daemon's stop cancels it.
+     * `EngineFailure` when the agent cannot fork or the fork fails. Stopping the daemon or the calling tool cancels it.
      */
-    async forkSession(runId: string, ref: string): Promise<string> {
+    async forkSession(runId: string, ref: string, signal?: AbortSignal): Promise<string> {
         const { store, runs, engines } = this.deps;
         const run = runs.require(runId);
         const engine = engines.get(run.engine);
@@ -884,11 +890,13 @@ export class RunDriver {
 
         const gitDir = await this.worktreeGitDir(run);
         const ownChat = run.chatId ? getChat(store.db, run.chatId) : undefined;
+        const policy = runs.policyOf(run);
         const { sessionId } = await engine.fork({
             ...this.surroundings(run, getRunWork(store.db, runId), ownChat, {}, gitDir),
+            ...(policy.level !== 'off' && { permissionOverride: autopilotPermissionTier(policy) }),
             sessionId: run.sessionId,
             ref,
-            signal: this.stopping.signal,
+            signal: signal ? AbortSignal.any([signal, this.stopping.signal]) : this.stopping.signal,
         });
 
         return sessionId;
@@ -990,24 +998,32 @@ export class RunDriver {
         const prompt = [
             // The answer is read as it would be had the agent waited for it: the words, then the list of the files that came with them (`messageWithFiles`).
             ...pendingAnswers.map(question => {
+                const note = question.note
+                    ? `\n\nAdditional comment:\n${messageWithFiles(
+                          question.note.text,
+                          (question.note.attachments ?? []).map(file => this.deps.attachments.agentFile(file))
+                      )}`
+                    : '';
                 if (question.questions && question.questions.length > 1 && question.answers) {
                     const blocks = question.questions.map(q => {
                         const entry = question.answers?.[q.id];
                         const qFiles = (entry?.attachments ?? []).map(file => this.deps.attachments.agentFile(file));
                         return `Question: ${[q.prompt, q.description].filter(Boolean).join('\n\n')}\nAnswer: ${messageWithFiles(entry?.answer ?? '', qFiles)}`;
                     });
-                    return `The previous turn was stopped to ask questions.\n\n${blocks.join('\n\n')}\n\nUse these answers in the current work.`;
+                    return `The previous turn was stopped to ask questions.\n\n${blocks.join('\n\n')}${note}\n\nUse these answers in the current work.`;
                 }
                 const files = (question.attachments ?? []).map(file => this.deps.attachments.agentFile(file));
 
-                return `The previous turn was stopped to ask a question. The question was: ${[question.title, question.description].filter(Boolean).join('\n\n')}\n\nThe user's answer: ${messageWithFiles(question.answer ?? '', files)}\n\nUse this answer in the current work.`;
+                return `The previous turn was stopped to ask a question. The question was: ${[question.title, question.description].filter(Boolean).join('\n\n')}\n\nThe user's answer: ${messageWithFiles(question.answer ?? '', files)}${note}\n\nUse this answer in the current work.`;
             }),
             composed.prompt,
         ].join('\n\n');
         const { lost } = composed;
         const promptAttachments = [
             ...(work.nextAttachments ?? []),
-            ...pendingAnswers.flatMap(question => (question.attachments ?? []).map(file => file.id)),
+            ...pendingAnswers.flatMap(question =>
+                [...(question.attachments ?? []), ...(question.note?.attachments ?? [])].map(file => file.id)
+            ),
         ];
 
         const turnAbort = new AbortController();
@@ -1038,6 +1054,7 @@ export class RunDriver {
         // The message this turn sends is in the stream already; the record leaves it out, as the agent gets it in the prompt.
         const incoming = [prompt];
 
+        const policy = runs.policyOf(run);
         const session = engine.start({
             ...surroundings,
             ...(run.sessionId?.startsWith('clowdy-promoted:') && {
@@ -1048,6 +1065,11 @@ export class RunDriver {
             promptSuggestions:
                 run.role === 'orchestrator' && run.chatId !== undefined && !this.isCompactCommand(run.engine, prompt),
             resumeSessionId: run.sessionId?.startsWith('clowdy-promoted:') ? undefined : run.sessionId,
+            // Adapters without a system-prompt channel need the child's instructions with its first assignment on the inherited session.
+            refreshSystemPrompt:
+                ownChat?.parentChatId !== undefined &&
+                ownChat.forkedFrom !== undefined &&
+                work.nextPrompt?.startsWith(FORKED_THREAD_ASSIGNMENT) === true,
             reconstruct: run.sessionId?.startsWith('clowdy-promoted:') || undefined,
             ...(run.sessionId && {
                 history: () =>
@@ -1061,7 +1083,11 @@ export class RunDriver {
             effort: run.effort,
             fast: run.fast,
             title: sessionTitle(store, run, prompt, () => this.deps.chatTitles.settled(run)),
-            approve: (request, approvalSignal) => runs.askApproval(runId, request, approvalSignal),
+            ...(policy.level !== 'off' && { permissionOverride: autopilotPermissionTier(policy) }),
+            approve:
+                policy.level !== 'off' && autopilotPermissionTier(policy) === 'safe'
+                    ? undefined
+                    : (request, approvalSignal) => runs.askApproval(runId, request, approvalSignal),
             signal: ended,
         });
         let closing: Promise<void> | undefined;

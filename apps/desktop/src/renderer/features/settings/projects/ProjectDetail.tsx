@@ -10,7 +10,7 @@ import { useRef, useState } from 'react';
 
 import { ProjectIcon } from '../../../shared/ProjectIcon';
 import { useProjectIcon, useRootStore } from '../../../stores';
-import { SpaceBackendSection } from '../../backends';
+import { SpaceBackendSection, SpaceSyncRow } from '../../backends';
 import { LinkedPreferences } from '../../backends/LinkedPreferences';
 import { useDraftField } from '../useDraftField';
 import { SpaceAiMembers } from './AiMembersSection';
@@ -40,10 +40,13 @@ export interface ProjectDetailProps {
 export function ProjectDetail({ project, info, infoFailed }: ProjectDetailProps) {
     return (
         <>
-            {!project.personal && (
+            {project.personal ? (
+                <SpaceBackendSection projectId={project.id} projectName={project.name} />
+            ) : (
                 <SettingsLayout.Section title="Space">
-                    <SettingsLayout.Card>
+                    <SettingsLayout.Card divided>
                         <NameRow project={project} />
+                        <SpaceSyncRow projectId={project.id} projectName={project.name} />
                     </SettingsLayout.Card>
                 </SettingsLayout.Section>
             )}
@@ -51,8 +54,6 @@ export function ProjectDetail({ project, info, infoFailed }: ProjectDetailProps)
             <ProjectFolders project={project} info={info} infoFailed={infoFailed} />
 
             <SpaceAiMembers project={project} />
-
-            {!project.personal && <SpaceBackendSection projectId={project.id} projectName={project.name} />}
 
             <LinkedPreferences projectId={project.id} />
 

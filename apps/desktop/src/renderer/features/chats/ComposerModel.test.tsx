@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
 import { emptyComposerDoc } from '@clowdy/components/RichInput';
+import { defaultAutopilotPolicy } from '@clowdy/protocol';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -441,6 +442,7 @@ describe('on the new-chat page', () => {
                 type: 'chat.create',
                 projectId: 'p',
                 mode: 'autopilot',
+                autopilotPolicy: defaultAutopilotPolicy('safe'),
                 engine: 'codex',
                 model: 'gpt-6.2-sol',
                 effort: 'ultra',
@@ -459,6 +461,7 @@ describe('on the new-chat page', () => {
             type: 'chat.create',
             projectId: 'p',
             mode: 'autopilot',
+            autopilotPolicy: defaultAutopilotPolicy('safe'),
             engine: 'claude',
             model: 'opus',
             effort: 'high',
@@ -476,6 +479,7 @@ describe('on the new-chat page', () => {
             type: 'chat.create',
             projectId: 'p',
             mode: 'autopilot',
+            autopilotPolicy: defaultAutopilotPolicy('safe'),
             engine: 'claude',
             model: 'claude-haiku-4-5-20251001',
         });
@@ -507,6 +511,7 @@ describe('on the new-chat page', () => {
             type: 'chat.create',
             projectId: 'p',
             mode: 'autopilot',
+            autopilotPolicy: defaultAutopilotPolicy('safe'),
             engine: 'claude',
             model: 'fable',
             effort: 'low',
@@ -526,6 +531,7 @@ describe('on the new-chat page', () => {
             type: 'chat.create',
             projectId: 'p',
             mode: 'autopilot',
+            autopilotPolicy: defaultAutopilotPolicy('safe'),
             engine: 'codex',
             model: 'gpt-6-luna',
             effort: 'max',
@@ -589,7 +595,13 @@ describe('on the new-chat page', () => {
         type('Build the thing');
         await pressEnter();
 
-        expect(sent[0]).toEqual({ type: 'chat.create', projectId: 'p', mode: 'autopilot', engine: 'claude' });
+        expect(sent[0]).toEqual({
+            type: 'chat.create',
+            projectId: 'p',
+            mode: 'autopilot',
+            autopilotPolicy: defaultAutopilotPolicy('safe'),
+            engine: 'claude',
+        });
     });
 
     it('has a strip with a tab for each provider that is on, in the order Claude Code, Codex, Cursor, on the provider that is held', async () => {
@@ -635,6 +647,7 @@ describe('on the new-chat page', () => {
             type: 'chat.create',
             projectId: 'p',
             mode: 'autopilot',
+            autopilotPolicy: defaultAutopilotPolicy('safe'),
             engine: 'claude',
             model: 'opus',
             effort: 'high',
@@ -663,6 +676,7 @@ describe('on the new-chat page', () => {
             type: 'chat.create',
             projectId: 'p',
             mode: 'autopilot',
+            autopilotPolicy: defaultAutopilotPolicy('safe'),
             engine: 'cursor',
             model: 'gemini-4-carbon',
             effort: 'high',

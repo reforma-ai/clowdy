@@ -12,10 +12,13 @@ import { useEffect, useRef, useState } from 'react';
 
 import { displayError, i18nDaemon } from '../../shared/i18nDaemon';
 import { useAgents, useRootStore } from '../../stores';
+import { daemonCommand, useTargetTransport } from '../../stores/daemonScope';
 import {
     currentPullRequestAttribution,
+    saveGitAutoSync,
     savePullRequestAttribution,
     sourceControlPreferences,
+    syncGitAutoSync,
 } from '../changes/sourceControlPreferences';
 import { GitHubSection } from './github/GitHubSection';
 import { GitLabSection } from './gitlab/GitLabSection';
@@ -25,13 +28,19 @@ import type { CommitMessageProvider } from '@clowdy/protocol';
 
 export const SourceControlPage = observer(function SourceControlPage() {
     const root = useRootStore();
+    const transport = useTargetTransport();
     const { agents, status, refresh } = useAgents();
     const [saving, setSaving] = useState(false);
     const [attribution, setAttribution] = useState<boolean>();
     const [attributionError, setAttributionError] = useState(false);
+    const isLocalDaemon = transport === root.transport;
+    const [remoteAutoSync, setRemoteAutoSync] = useState<boolean>();
     const [savingAttribution, setSavingAttribution] = useState(false);
+    const [savingAutoSync, setSavingAutoSync] = useState(false);
     const attributionEpoch = useRef(0);
     const savingAttributionRef = useRef(false);
+    const autoSyncEpoch = useRef(0);
+    const savingAutoSyncRef = useRef(false);
     const selected = commitMessageAgent(agents);
     const options = [
         { id: '$off', label: 'Off', provider: null },
@@ -44,10 +53,12 @@ export const SourceControlPage = observer(function SourceControlPage() {
 
     useEffect(() => {
         let active = true;
+        setAttribution(undefined);
+        setAttributionError(false);
         const load = () => {
             if (savingAttributionRef.current) return;
             const epoch = attributionEpoch.current;
-            void currentPullRequestAttribution(root.transport).then(
+            void currentPullRequestAttribution(transport).then(
                 enabled => {
                     if (active && !savingAttributionRef.current && epoch === attributionEpoch.current) {
                         setAttribution(enabled);
@@ -59,21 +70,37 @@ export const SourceControlPage = observer(function SourceControlPage() {
                         setAttributionError(true);
                 }
             );
+            if (!savingAutoSyncRef.current) {
+                const syncEpoch = autoSyncEpoch.current;
+                if (isLocalDaemon) {
+                    void syncGitAutoSync(transport).catch(() => undefined);
+                } else {
+                    void transport.getGitAutoSync().then(
+                        ({ enabled }) => {
+                            if (active && !savingAutoSyncRef.current && syncEpoch === autoSyncEpoch.current) {
+                                setRemoteAutoSync(enabled);
+                            }
+                        },
+                        () => undefined
+                    );
+                }
+            }
         };
+        if (!isLocalDaemon) setRemoteAutoSync(undefined);
         load();
         window.addEventListener('focus', load);
         return () => {
             active = false;
             window.removeEventListener('focus', load);
         };
-    }, [root.transport]);
+    }, [isLocalDaemon, transport]);
 
     async function selectAttribution(enabled: boolean) {
         const epoch = ++attributionEpoch.current;
         savingAttributionRef.current = true;
         setSavingAttribution(true);
         try {
-            const saved = await savePullRequestAttribution(root.transport, enabled);
+            const saved = await savePullRequestAttribution(transport, enabled);
             if (epoch === attributionEpoch.current) {
                 setAttribution(saved);
                 setAttributionError(false);
@@ -89,9 +116,43 @@ export const SourceControlPage = observer(function SourceControlPage() {
         }
     }
 
+    async function toggleAutoSync(enabled: boolean) {
+        const previous = isLocalDaemon ? sourceControlPreferences.autoSync : (remoteAutoSync ?? true);
+        const epoch = ++autoSyncEpoch.current;
+        savingAutoSyncRef.current = true;
+        setSavingAutoSync(true);
+        if (isLocalDaemon) {
+            sourceControlPreferences.applyAutoSync(enabled);
+        } else {
+            setRemoteAutoSync(enabled);
+        }
+        try {
+            if (isLocalDaemon) {
+                await saveGitAutoSync(transport, enabled);
+            } else {
+                const saved = await transport.setGitAutoSync(enabled);
+                if (epoch === autoSyncEpoch.current) setRemoteAutoSync(saved.enabled);
+            }
+        } catch {
+            if (epoch === autoSyncEpoch.current) {
+                if (isLocalDaemon) {
+                    sourceControlPreferences.applyAutoSync(previous);
+                } else {
+                    setRemoteAutoSync(previous);
+                }
+                toast.error({ message: m.desktop_settings_auto_sync_save_failed() });
+            }
+        } finally {
+            if (epoch === autoSyncEpoch.current) {
+                savingAutoSyncRef.current = false;
+                setSavingAutoSync(false);
+            }
+        }
+    }
+
     async function selectProvider(provider: CommitMessageProvider | null) {
         setSaving(true);
-        const result = await root.command({ type: 'agents.setCommitMessageProvider', provider });
+        const result = await daemonCommand(root, transport, { type: 'agents.setCommitMessageProvider', provider });
 
         if (result.ok) await refresh();
         else toast.error({ message: displayError(result.error) });
@@ -195,8 +256,9 @@ export const SourceControlPage = observer(function SourceControlPage() {
                     >
                         <Switch
                             size="sm"
-                            isSelected={sourceControlPreferences.autoSync}
-                            onChange={enabled => sourceControlPreferences.setAutoSync(enabled)}
+                            isDisabled={savingAutoSync || (!isLocalDaemon && remoteAutoSync === undefined)}
+                            isSelected={isLocalDaemon ? sourceControlPreferences.autoSync : (remoteAutoSync ?? false)}
+                            onChange={enabled => void toggleAutoSync(enabled)}
                         />
                     </SettingsLayout.Row>
                     <SettingsLayout.Row

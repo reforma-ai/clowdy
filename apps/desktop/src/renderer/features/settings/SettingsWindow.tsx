@@ -2,7 +2,7 @@ import { SettingsLayout, type SettingsNavItem } from '@clowdy/components/Setting
 import * as m from '@clowdy/i18n/messages';
 import {
     Book,
-    Cloud,
+    Desktop,
     Devices,
     Folder,
     Globe,
@@ -21,11 +21,12 @@ import { observer } from 'mobx-react-lite';
 import { useState } from 'react';
 
 import { type SettingsPage, useRootStore } from '../../stores';
-import { BackendsPage, MachinesPage } from '../backends';
+import { MachinesPage } from '../backends';
 import { BrowserSettings } from '../browser/BrowserSettings';
 import { AboutPage } from './AboutPage';
 import { AppearancePage } from './AppearancePage';
 import { ChatPage } from './ChatPage';
+import { ComputerUsePage } from './ComputerUsePage';
 import { DelegationPage } from './DelegationPage';
 import { DictationPage } from './DictationPage';
 import { FilesPage } from './FilesPage';
@@ -33,6 +34,7 @@ import { McpSection } from './mcp';
 import { NotificationsPage } from './NotificationsPage';
 import { AddProjectButton, ProjectsPage } from './projects';
 import { ProvidersPage } from './providers';
+import { MACHINE_SCOPED_SETTINGS_PAGES, MachineHeaderSelect, SettingsDaemonScope } from './SettingsDaemonScope';
 import { ShortcutsPage } from './ShortcutsPage';
 import { SourceControlPage } from './SourceControlPage';
 import { SystemAccessPage } from './SystemAccessPage';
@@ -43,7 +45,11 @@ import type { ReactNode } from 'react';
 
 interface PageView extends SettingsNavItem {
     id: SettingsPage;
-    render: (slots: { headerTarget: HTMLElement | null; footerTarget: HTMLElement | null }) => ReactNode;
+    render: (slots: {
+        headerTarget: HTMLElement | null;
+        footerTarget: HTMLElement | null;
+        openSystemAccess: () => void;
+    }) => ReactNode;
 }
 
 /** The pages, top to bottom, with the group each is under in the sidebar. */
@@ -79,7 +85,7 @@ const PAGES: readonly PageView[] = [
             return m.desktop_general();
         },
         icon: <Microphone size={14} />,
-        render: () => <DictationPage />,
+        render: ({ openSystemAccess }) => <DictationPage openSystemAccess={openSystemAccess} />,
     },
     {
         id: 'notifications',
@@ -113,6 +119,17 @@ const PAGES: readonly PageView[] = [
         },
         icon: <Globe />,
         render: () => <BrowserSettings />,
+    },
+    {
+        id: 'computer-use',
+        get label() {
+            return m.desktop_computer_use();
+        },
+        get group() {
+            return m.desktop_general();
+        },
+        icon: <Desktop />,
+        render: ({ openSystemAccess }) => <ComputerUsePage openSystemAccess={openSystemAccess} />,
     },
     {
         id: 'source-control',
@@ -153,15 +170,6 @@ const PAGES: readonly PageView[] = [
         },
         icon: <WorktreeFolder />,
         render: slots => <WorktreesPage {...slots} />,
-    },
-    {
-        id: 'backends',
-        label: 'Clowdy Cloud',
-        get group() {
-            return m.desktop_workspace();
-        },
-        icon: <Cloud />,
-        render: () => <BackendsPage />,
     },
     {
         id: 'machines',
@@ -244,6 +252,7 @@ function NotificationsSettings() {
 /** The main action of a page, drawn at the end of the title's line. */
 function headerAction(page: SettingsPage, showAddSpace: boolean): ReactNode {
     if (page === 'projects' && showAddSpace) return <AddProjectButton />;
+    if (MACHINE_SCOPED_SETTINGS_PAGES.has(page)) return <MachineHeaderSelect />;
 
     return undefined;
 }
@@ -257,6 +266,7 @@ export const SettingsWindow = observer(function SettingsWindow() {
     const { ui, navigationProjects: projects, projects: localProjects, sharedSpaces } = useRootStore();
     const [headerTarget, setHeaderTarget] = useState<HTMLDivElement | null>(null);
     const [footerTarget, setFooterTarget] = useState<HTMLDivElement | null>(null);
+    const slots = { headerTarget, footerTarget, openSystemAccess: () => ui.showSettingsPage('system-access') };
     const page = PAGES.find(candidate => candidate.id === ui.settingsPage) ?? PAGES[0]!;
     const project =
         page.id === 'projects' && ui.settingsProjectId
@@ -285,7 +295,11 @@ export const SettingsWindow = observer(function SettingsWindow() {
                 }
                 footer={page.id === 'worktrees' && <div ref={setFooterTarget} />}
             >
-                {page.render({ headerTarget, footerTarget })}
+                {MACHINE_SCOPED_SETTINGS_PAGES.has(page.id) ? (
+                    <SettingsDaemonScope>{page.render(slots)}</SettingsDaemonScope>
+                ) : (
+                    page.render(slots)
+                )}
             </SettingsLayout.Content>
         </SettingsLayout>
     );

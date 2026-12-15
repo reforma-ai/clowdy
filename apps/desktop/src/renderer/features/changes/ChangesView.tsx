@@ -17,7 +17,6 @@ import { CHANGES_READING_MIN_WIDTH, CHANGES_SIDEBAR_MIN_WIDTH } from './layout';
 import { placeChangesOf } from './PlaceChanges';
 import { changesSidebarLayout } from './sidebarLayout';
 import { useBoxWidth } from './useBoxWidth';
-import { IssuingChatContext, useChatGitHubIdentity } from './useChatGitHubIdentity';
 import { useGitFacts } from './useGitFacts';
 
 import type { Chat, ProjectId } from '@clowdy/protocol';
@@ -104,7 +103,6 @@ export function ChangesView(props: ChangesViewProps) {
 }
 
 const NativeChangesView = observer(function NativeChangesView({ projectId, place, chat }: ChangesViewProps) {
-    const gitHubIdentity = useChatGitHubIdentity(projectId, chat?.id, place);
     const transport = usePlaceTransport();
     const facts = useGitFacts(projectId, place);
     const model = useMemo(() => (facts ? placeChangesOf(transport, facts) : undefined), [transport, facts]);
@@ -156,54 +154,47 @@ const NativeChangesView = observer(function NativeChangesView({ projectId, place
     const { open } = changesSidebarLayout;
     const toggle = () => changesSidebarLayout.toggle();
 
-    // The actions of the tab are the open chat's: each move to GitHub is gated by that chat's own identity.
     return (
-        <IssuingChatContext value={chatId}>
-            <div ref={boxRef} className={styles.root}>
-                <Show when={sized}>
-                    <ResizablePanelGroup
-                        orientation="horizontal"
-                        // Only the person's own drag is kept: a window that is resized, or a width the range had to correct, changes the layout too.
-                        onLayoutChanged={(_layout, meta) => {
-                            if (!meta.isUserInteraction) return;
+        <div ref={boxRef} className={styles.root}>
+            <Show when={sized}>
+                <ResizablePanelGroup
+                    orientation="horizontal"
+                    // Only the person's own drag is kept: a window that is resized, or a width the range had to correct, changes the layout too.
+                    onLayoutChanged={(_layout, meta) => {
+                        if (!meta.isUserInteraction) return;
 
-                            // After the layout has landed: a key press announces its change a step before the panel's size shows it.
-                            requestAnimationFrame(() => {
-                                if (sidebar.current) changesSidebarLayout.setWidth(sidebar.current.getSize().inPixels);
-                            });
-                        }}
-                    >
-                        <ResizablePanel
-                            id={`${id}-reading`}
-                            className={styles.reading}
-                            minSize={CHANGES_READING_MIN_WIDTH}
-                        >
-                            <ChangesToolbar
+                        // After the layout has landed: a key press announces its change a step before the panel's size shows it.
+                        requestAnimationFrame(() => {
+                            if (sidebar.current) changesSidebarLayout.setWidth(sidebar.current.getSize().inPixels);
+                        });
+                    }}
+                >
+                    <ResizablePanel id={`${id}-reading`} className={styles.reading} minSize={CHANGES_READING_MIN_WIDTH}>
+                        <ChangesToolbar
+                            model={model}
+                            end={
+                                <>
+                                    <SidebarToggle open={open} onPress={toggle} />
+                                    {!open && <ClosePanelButton />}
+                                </>
+                            }
+                        />
+                        <ChangesList ref={list} model={model} place={place} />
+                    </ResizablePanel>
+
+                    <Show when={open}>
+                        <Sidebar panelRef={sidebar} width={changesSidebarLayout.width}>
+                            <ChangesSidebar
                                 model={model}
-                                end={
-                                    <>
-                                        <SidebarToggle open={open} onPress={toggle} />
-                                        {!open && <ClosePanelButton />}
-                                    </>
-                                }
+                                place={place}
+                                projectId={projectId}
+                                chatId={chat?.id}
+                                toggle={<ClosePanelButton />}
                             />
-                            <ChangesList ref={list} model={model} place={place} />
-                        </ResizablePanel>
-
-                        <Show when={open}>
-                            <Sidebar panelRef={sidebar} width={changesSidebarLayout.width}>
-                                <ChangesSidebar
-                                    model={model}
-                                    place={place}
-                                    projectId={projectId}
-                                    gitHubIdentity={gitHubIdentity}
-                                    toggle={<ClosePanelButton />}
-                                />
-                            </Sidebar>
-                        </Show>
-                    </ResizablePanelGroup>
-                </Show>
-            </div>
-        </IssuingChatContext>
+                        </Sidebar>
+                    </Show>
+                </ResizablePanelGroup>
+            </Show>
+        </div>
     );
 });

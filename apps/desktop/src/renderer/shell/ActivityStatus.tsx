@@ -238,7 +238,7 @@ export function ActivityStatus() {
             <Chip
                 shape="pill"
                 size="sm"
-                tone={counts && counts.working > 0 ? 'success' : 'neutral'}
+                tone={counts?.attention ? 'accent' : counts?.working ? 'success' : 'neutral'}
                 className={styles.badge}
                 aria-label={m.desktop_settings_activity_badge({ status: label })}
                 icon={

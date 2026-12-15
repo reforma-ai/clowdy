@@ -316,7 +316,7 @@ export function WorktreeGroup({
     selection,
     ...actions
 }: Omit<WorktreeRowProps, 'worktree' | 'setupAction'> & {
-    onCreate: () => void;
+    onCreate?: () => void;
     onSetup?: () => void;
     scrollToFolder: boolean;
 }) {
@@ -376,12 +376,14 @@ export function WorktreeGroup({
                             )}
                         </For>
                     </ul>
-                    <SettingsLayout.ListActions>
-                        <Button color="contrast" size="sm" onPress={onCreate}>
-                            <Plus aria-hidden="true" />
-                            {m.desktop_workspace_new_worktree()}
-                        </Button>
-                    </SettingsLayout.ListActions>
+                    {onCreate && (
+                        <SettingsLayout.ListActions>
+                            <Button color="contrast" size="sm" onPress={onCreate}>
+                                <Plus aria-hidden="true" />
+                                {m.desktop_workspace_new_worktree()}
+                            </Button>
+                        </SettingsLayout.ListActions>
+                    )}
                 </>
             )}
         </section>

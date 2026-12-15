@@ -229,6 +229,10 @@ describe('commandOf, flagsOf, summaryOf, commandText and helpOf', () => {
         ).find((tool: ToolDefinition) => tool.name === 'thread_spawn') as unknown as CliTool;
 
         expect(flagsOf(real)).toEqual(expect.arrayContaining(['worktree', 'no-worktree', 'cwd']));
+        expect(parseCommand(real, ['--prompt', 'x', '--fork-from', 'latest']).arguments).toEqual({
+            prompt: 'x',
+            forkFrom: 'latest',
+        });
         expect(parseCommand(real, ['--prompt', 'x', '--worktree']).arguments).toEqual({ prompt: 'x', worktree: true });
         expect(parseCommand(real, ['--prompt', 'x', '--no-worktree']).arguments).toEqual({
             prompt: 'x',

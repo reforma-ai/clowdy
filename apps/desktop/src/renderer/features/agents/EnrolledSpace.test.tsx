@@ -13,12 +13,12 @@ import { PlaceTransportProvider, useOptionalPlaceTransport } from '../../daemon/
 import { ProjectProvider, ProjectUiProvider, RootStore, RootStoreProvider } from '../../stores';
 import { Backends } from '../backends/backendsStore';
 import { fixtureBackends } from '../backends/fixtureBackends';
-import { WindowGitHubPolicy } from '../changes/gitHubPolicy';
 import { named } from '../settings/accessibleName';
 import { addFolders } from '../settings/projects/projectActions';
 import { useProjectsInfo } from '../settings/projects/useProjectsInfo';
 import { SettingsWindow } from '../settings/SettingsWindow';
 import { DraftChat } from './DraftChat';
+import { DraftFolderSelect } from './DraftFolderSelect';
 import { DraftMachineSelect } from './DraftMachineSelect';
 import { WorktreeCardHeader } from './WorktreeCardHeader';
 
@@ -83,7 +83,7 @@ describe('Enrolled machines in one Space', () => {
         vi.restoreAllMocks();
     });
 
-    function createMultiMachineSetup(opts?: { prelinked?: boolean; canonicalLocalSpaces?: boolean }) {
+    function createMultiMachineSetup(opts?: { prelinked?: boolean }) {
         const connection: BackendConnection = {
             id: 'team',
             kind: 'remote',
@@ -149,7 +149,6 @@ describe('Enrolled machines in one Space', () => {
         });
 
         const root = new RootStore(localTransport, {
-            ...(opts?.canonicalLocalSpaces && { canonicalLocalSpaces: true }),
             backends,
             ensureWorkspace: async ({ connectionId, machineId }): Promise<BackendWorkspaceBinding> => ({
                 daemonId: `enrolled:${connectionId}:${machineId}`,
@@ -431,59 +430,7 @@ describe('Enrolled machines in one Space', () => {
         root.dispose();
     });
 
-    it('WindowGitHubPolicy gates enrolled peer projects using allProjectIds and spaceTargetFor', async () => {
-        const { root, backends, bridge } = createMultiMachineSetup();
-        await backends.start(bridge).loaded;
-        await backends.refreshDirectory(backends.connectionOf('team')!);
-        runInAction(() => {
-            backends.worker = {
-                memberships: [
-                    {
-                        backendId: 'backend_team',
-                        machineId: 'machine_mac',
-                        url: 'https://backend.example:8443',
-                        pinnedCa: false,
-                    },
-                ],
-                links: [{ projectId: FIXTURE_PROJECT_ID, backendId: 'backend_team', spaceId: 'space_site' }],
-            };
-        });
-        await root.load();
-        root.selectProject(FIXTURE_PROJECT_ID, { instant: true });
-        await vi.waitFor(() => expect(root.projectState('prj_remote')?.status).toBe('ready'));
-
-        expect(root.allProjectIds()).toContain('prj_remote');
-        expect(root.spaceTargetFor({ projectId: 'prj_remote' })).toMatchObject({
-            backendId: 'backend_team',
-            spaceId: 'space_site',
-            machineId: 'machine_build',
-        });
-
-        const policy = new WindowGitHubPolicy(backends, {
-            projectIds: () => root.allProjectIds(),
-            project: projectId => {
-                const state = root.projectState(projectId);
-                return (
-                    state && {
-                        folders: state.project.folders,
-                        chats: state.chats,
-                        space: root.spaceTargetFor({ projectId }),
-                        transport: root.transportFor({ projectId }),
-                        spaceForChat: chatId => root.spaceTargetFor({ projectId, chatId }),
-                    }
-                );
-            },
-        });
-
-        // Enrolled peer project is explicitly bound to its Space + peer machineId, so gateForChat produces a real gate (not un-gated undefined).
-        const gate = policy.gateForChat('prj_remote', 'cht_remote_1');
-        expect(gate).toBeDefined();
-        expect(gate?.kind).toBe('blocked');
-
-        root.dispose();
-    });
-
-    it('WindowGitHubPolicy gates unloaded enrolled peer projects even when workerStatus is ready', async () => {
+    it('resolves allProjectIds and spaceTargetFor for enrolled peer projects even when unloaded', async () => {
         const { root, backends, bridge } = createMultiMachineSetup();
         await backends.start(bridge).loaded;
         await backends.refreshDirectory(backends.connectionOf('team')!);
@@ -507,22 +454,18 @@ describe('Enrolled machines in one Space', () => {
             machineId: 'machine_build',
             backendId: 'backend_team',
         });
-        // Ensure prj_remote is known in peer.projects / allProjectIds() but its ProjectState is unloaded.
         const peer = root.enrolled.get('enrolled:team:machine_build')!;
         runInAction(() => {
             peer.states.delete('prj_remote');
         });
         expect(root.allProjectIds()).toContain('prj_remote');
+        expect(root.spaceTargetFor({ projectId: 'prj_remote' })).toMatchObject({
+            backendId: 'backend_team',
+            spaceId: 'space_site',
+            machineId: 'machine_build',
+        });
         expect(root.projectState('prj_remote')).toBeUndefined();
         expect(root.projectById('prj_remote')?.id).toBe('prj_remote');
-
-        const policy = new WindowGitHubPolicy(backends, {
-            projectIds: () => root.allProjectIds(),
-            project: projectId => root.policyProject(projectId),
-        });
-
-        expect(policy.projectGate('prj_remote')?.kind).toBe('blocked');
-        expect(policy.gateForChat('prj_remote', 'cht_remote_1')?.kind).toBe('blocked');
         root.dispose();
     });
 
@@ -588,7 +531,7 @@ describe('Enrolled machines in one Space', () => {
     });
 
     it('creates a Space directly on an online remote machine and adds remote folders via projectById', async () => {
-        const { root, backends, bridge, remoteWrapped } = createMultiMachineSetup({ canonicalLocalSpaces: true });
+        const { root, backends, bridge, remoteWrapped } = createMultiMachineSetup();
         await backends.start(bridge).loaded;
         await backends.refreshDirectory(backends.connectionOf('team')!);
         await root.load();
@@ -653,6 +596,269 @@ describe('Enrolled machines in one Space', () => {
             projectId: 'prj_remote_new',
             folders: [{ id: 'fld_remote_new' }, { path: '/srv/gpu-data' }],
         });
+        root.dispose();
+    });
+
+    it('forwards selected folderIds on ensureEnrolledSpace and disables non-git folders/remotes in selectors', async () => {
+        const ensureBodies: unknown[] = [];
+        const { root, backends, bridge } = createMultiMachineSetup();
+        const origRequest = bridge.request.bind(bridge);
+        vi.spyOn(bridge, 'request').mockImplementation(async req => {
+            if (req.method === 'POST' && req.path === '/v1/machines/machine_build/spaces/space_site/ensure') {
+                ensureBodies.push(req.body);
+            }
+            return origRequest(req);
+        });
+
+        await backends.start(bridge).loaded;
+        await backends.refreshDirectory(backends.connectionOf('team')!);
+        await root.load();
+
+        await root.ensureEnrolledSpace({
+            connectionId: 'team',
+            machineId: 'machine_build',
+            backendId: 'backend_team',
+            spaceId: 'space_site',
+            folderIds: ['bf_only'],
+        });
+        expect(ensureBodies).toEqual([{ folderIds: ['bf_only'] }]);
+
+        const host = document.createElement('div');
+        document.body.append(host);
+        const uiRoot = createRoot(host);
+        const onPickMachine = vi.fn();
+        const onPickFolder = vi.fn();
+        act(() => {
+            uiRoot.render(
+                <>
+                    <DraftMachineSelect
+                        choices={[
+                            {
+                                daemonId: 'local',
+                                name: 'This computer',
+                                isLocal: true,
+                                online: true,
+                                linked: true,
+                                status: 'connected',
+                            },
+                            {
+                                daemonId: 'enrolled:team:machine_build',
+                                name: 'Build box',
+                                isLocal: false,
+                                online: true,
+                                linked: true,
+                                status: 'connected',
+                                connectionId: 'team',
+                                machineId: 'machine_build',
+                                backendId: 'backend_team',
+                                spaceId: 'space_site',
+                            },
+                        ]}
+                        selectedDaemonId="local"
+                        disableRemoteReason="Needs a folder with a git remote"
+                        onPick={onPickMachine}
+                    />
+                    <DraftFolderSelect
+                        folders={[
+                            { id: 'f_git', path: '/work/app' },
+                            { id: 'f_notes', path: '/work/notes' },
+                        ]}
+                        selectedId="f_git"
+                        missing={new Set()}
+                        remoteNoGitIds={new Set(['f_notes'])}
+                        isRemoteMachine
+                        onPick={onPickFolder}
+                    />
+                </>
+            );
+        });
+
+        const machineTrigger = host.querySelector('[aria-label="Machine: This computer"]') as HTMLButtonElement;
+        act(() => machineTrigger.click());
+        expect(document.body.textContent).toContain('Needs a folder with a git remote');
+
+        const folderTrigger = host.querySelector('[aria-label="Folder: app"]') as HTMLButtonElement;
+        act(() => folderTrigger.click());
+        expect(document.body.textContent).toContain('No git remote, runs on this computer only');
+
+        act(() => uiRoot.unmount());
+        host.remove();
+        root.dispose();
+    });
+
+    it('never exposes a remote machine’s Personal project in extraEnrolledProjects or navigationProjects', async () => {
+        const { root, backends, bridge, remoteWrapped } = createMultiMachineSetup();
+        const remotePersonal: Project = {
+            id: 'prj_remote_personal',
+            name: 'Personal',
+            personal: true,
+            folders: [{ id: 'fld_remote_personal', path: '/home/build/Clowdy/Personal' }],
+            taskPrefix: 'PER',
+            settings: {},
+            createdAt: 1,
+            position: 0,
+        };
+        const baseSnapshot = await remoteWrapped.getRootSnapshot();
+        vi.spyOn(remoteWrapped, 'getRootSnapshot').mockResolvedValue({
+            ...baseSnapshot,
+            projects: [remotePersonal, ...baseSnapshot.projects],
+        });
+
+        await backends.start(bridge).loaded;
+        await backends.refreshDirectory(backends.connectionOf('team')!);
+        runInAction(() => {
+            backends.worker = {
+                memberships: [],
+                links: [{ projectId: FIXTURE_PROJECT_ID, backendId: 'backend_team', spaceId: 'space_site' }],
+            };
+        });
+        await root.load();
+        root.selectProject(FIXTURE_PROJECT_ID, { instant: true });
+        await vi.waitFor(() => expect(root.enrolled.has('enrolled:team:machine_build')).toBe(true));
+
+        expect(root.extraEnrolledProjects.some(p => p.id === 'prj_remote_personal')).toBe(false);
+        expect(root.navigationProjects.some(p => p.id === 'prj_remote_personal')).toBe(false);
+        root.dispose();
+    });
+
+    it('lists remote machines in a local Space and keeps them disabled with a sync explanation', async () => {
+        const localConn: BackendConnection = {
+            id: 'local',
+            kind: 'local',
+            name: 'This computer',
+            url: 'http://127.0.0.1:45555',
+            backendId: 'backend_local',
+            user: { id: 'user_local', name: 'Local' },
+            ca: null,
+            status: 'connected',
+        };
+        const cloudConn: BackendConnection = {
+            id: 'cloud',
+            kind: 'remote',
+            name: 'Clowdy Cloud',
+            url: 'https://cloud.clowdy.app',
+            backendId: 'backend_cloud',
+            user: { id: 'user_max', name: 'Max' },
+            ca: null,
+            status: 'connected',
+        };
+        const cloudBox: BackendMachineView = {
+            id: 'machine_cloud',
+            name: 'Mac Mini',
+            ownerUserId: 'user_max',
+            platform: 'darwin',
+            arch: 'arm64',
+            teamId: null,
+            restricted: false,
+            capabilities: null,
+            online: true,
+            lastSeenAt: Date.now(),
+            workspace: { access: 'owner' },
+        };
+        const sshOnCloud: BackendMachineView = {
+            id: 'machine_ssh_cloud',
+            name: 'Docker 1',
+            ownerUserId: 'user_max',
+            platform: 'linux',
+            arch: 'x64',
+            teamId: null,
+            restricted: false,
+            capabilities: null,
+            online: true,
+            lastSeenAt: Date.now(),
+            workspace: { access: 'owner' },
+        };
+        const sshOnLocal: BackendMachineView = {
+            id: 'machine_ssh_local',
+            name: 'Docker 1',
+            ownerUserId: 'user_local',
+            platform: 'linux',
+            arch: 'x64',
+            teamId: null,
+            restricted: false,
+            capabilities: null,
+            online: true,
+            lastSeenAt: Date.now(),
+            workspace: { access: 'owner' },
+        };
+        const sshOnlyLocal: BackendMachineView = {
+            id: 'machine_ssh_only',
+            name: 'Homelab SSH',
+            ownerUserId: 'user_local',
+            platform: 'linux',
+            arch: 'x64',
+            teamId: null,
+            restricted: false,
+            capabilities: null,
+            online: true,
+            lastSeenAt: Date.now(),
+            workspace: { access: 'owner' },
+        };
+        const bridge: BackendsBridge = {
+            ...fixtureBackends(),
+            list: async () => [localConn, cloudConn],
+            request: (async ({ connectionId, method, path }) => {
+                if (method === 'GET' && path === '/v1/machines') {
+                    return {
+                        ok: true,
+                        status: 200,
+                        body: connectionId === 'cloud' ? [cloudBox, sshOnCloud] : [sshOnLocal, sshOnlyLocal],
+                    };
+                }
+                if (method === 'GET' && path === '/v1/teams') {
+                    return { ok: true, status: 200, body: [] };
+                }
+                return { ok: false, status: 404, error: { code: 'not_found', message: 'Not found' } };
+            }) as BackendsBridge['request'],
+        };
+
+        const backends = new Backends();
+        const root = new RootStore(localTransport, { backends });
+        await backends.start(bridge).loaded;
+        await backends.refreshDirectory(backends.connectionOf('local')!);
+        await backends.refreshDirectory(backends.connectionOf('cloud')!);
+        runInAction(() => {
+            backends.worker = {
+                memberships: [{ backendId: 'backend_local', url: localConn.url, machineId: 'm_me', pinnedCa: false }],
+                links: [{ projectId: FIXTURE_PROJECT_ID, backendId: 'backend_local', spaceId: 's_local' }],
+            };
+        });
+        await root.load();
+
+        const choices = root.spaceMachineChoices(FIXTURE_PROJECT_ID);
+        expect(choices.map(c => c.name)).toEqual(['This computer', 'Mac Mini', 'Docker 1', 'Homelab SSH']);
+
+        const host = document.createElement('div');
+        document.body.append(host);
+        const uiRoot = createRoot(host);
+        const onPick = vi.fn();
+        act(() => {
+            uiRoot.render(
+                <DraftMachineSelect
+                    choices={choices}
+                    selectedDaemonId="local"
+                    disableRemoteReason="Sync this Space with Clowdy Cloud in Space settings so remote devices can track tasks"
+                    onPick={onPick}
+                />
+            );
+        });
+
+        const trigger = host.querySelector('[aria-label="Machine: This computer"]') as HTMLButtonElement;
+        act(() => trigger.click());
+        expect(document.body.textContent).toContain('Mac Mini');
+        expect(document.body.textContent).toContain('Docker 1');
+        expect(document.body.textContent).toContain('Homelab SSH');
+        expect(document.body.textContent).toContain(
+            'Sync this Space with Clowdy Cloud in Space settings so remote devices can track tasks'
+        );
+
+        const macMiniItem = [...document.body.querySelectorAll('[role="menuitemradio"]')].find(el =>
+            el.textContent?.includes('Mac Mini')
+        );
+        expect(macMiniItem?.getAttribute('aria-disabled')).toBe('true');
+
+        act(() => uiRoot.unmount());
+        host.remove();
         root.dispose();
     });
 });

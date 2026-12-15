@@ -1,7 +1,12 @@
 import { assertMachineOwner, LOCAL_OWNER_ACTOR } from '../actor';
 import { setRunArchived } from '../domain/runArchive';
 
-import type { Handlers } from './context';
+import type { CommandOf, Handlers, Services } from './context';
+
+function answerQuestion({ runs }: Services, command: CommandOf<'run.answer' | 'run.answerWithNote'>) {
+    runs.answerQuestion(command.runId, command.questionId, command);
+    return { runId: command.runId };
+}
 
 export const runHandlers: Pick<
     Handlers,
@@ -11,6 +16,7 @@ export const runHandlers: Pick<
     | 'run.stopAgents'
     | 'run.stopBackground'
     | 'run.answer'
+    | 'run.answerWithNote'
     | 'run.decide'
 > = {
     /** Stopping a chat's orchestrator holds its queue: what the person wrote for the stopped work waits until they send it. */
@@ -43,15 +49,8 @@ export const runHandlers: Pick<
     /** One background command stops and everything else goes on, the run and its queue included (`RunService.stopBackground`). */
     'run.stopBackground': ({ runs }, command) => ({ stopped: runs.stopBackground(command.runId, command.itemId) }),
 
-    'run.answer': ({ runs }, command) => {
-        runs.answerQuestion(command.runId, command.questionId, {
-            answer: command.answer,
-            attachmentIds: command.attachmentIds,
-            answers: command.answers,
-        });
-
-        return { runId: command.runId };
-    },
+    'run.answer': answerQuestion,
+    'run.answerWithNote': answerQuestion,
 
     /** Decides an approval of the run (`RunService.decide`); the agent's request goes on as the decision says. */
     'run.decide': ({ runs, actor = LOCAL_OWNER_ACTOR }, command) => {

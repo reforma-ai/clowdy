@@ -4,13 +4,16 @@ import { COMMIT_MESSAGE_SETTING_ID } from '@clowdy/protocol';
 import { useEffect } from 'react';
 
 import { useRootStore } from '../../../stores';
+import { daemonModels, useTargetTransport } from '../../../stores/daemonScope';
 import styles from './Capabilities.module.css';
 
 import type { AgentInfo } from '@clowdy/protocol';
 
 /** Read capabilities when the card becomes available, using the daemon's cached result. */
 export function Capabilities({ agent, canRead }: { agent: AgentInfo; canRead: boolean }) {
-    const list = useRootStore().models.of(agent.id);
+    const root = useRootStore();
+    const transport = useTargetTransport();
+    const list = daemonModels(root, transport).of(agent.id);
     const identity = JSON.stringify([
         agent.path,
         agent.version,

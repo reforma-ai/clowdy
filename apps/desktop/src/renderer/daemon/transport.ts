@@ -11,6 +11,8 @@ import type {
     BrowserSettings,
     BrowserSiteAccess,
     ChatId,
+    ChatPullRequestItem,
+    ChatPullRequestLink,
     ChatWorkspaceRemoval,
     ClowdyEvent,
     Command,
@@ -28,6 +30,7 @@ import type {
     GitBranchMergeRequest,
     GitBranchMergeResult,
     GitBranchPullRequests,
+    GitBranchPullRequestView,
     GitChanges,
     GitCloneEvent,
     GitCloneRequest,
@@ -491,13 +494,22 @@ export interface Transport {
     getGitBranchPullRequests: (
         projectId: ProjectId,
         folderId: FolderId,
-        branch: string
+        branch: string,
+        view?: GitBranchPullRequestView
     ) => Promise<GitBranchPullRequests>;
     /** Archives or restores a terminal pull request locally in Clowdy, returning the branch history. */
     setGitPullRequestArchived: (
         projectId: ProjectId,
         request: GitPullRequestArchiveRequest
     ) => Promise<GitBranchPullRequests>;
+    getChatPullRequests: (projectId: ProjectId, chatId: ChatId) => Promise<{ items: ChatPullRequestItem[] }>;
+    linkChatPullRequest: (
+        projectId: ProjectId,
+        chatId: ChatId,
+        url: string,
+        branch?: string
+    ) => Promise<{ link: ChatPullRequestLink }>;
+    unlinkChatPullRequest: (projectId: ProjectId, chatId: ChatId, url: string) => Promise<{ removed: boolean }>;
     /**
      * Whether the chat's worktree may be removed together with the chat, which is what `chat.delete`'s `removeWorkspace` asks for: Clowdy made it, no other chat uses it, nothing in it
      * is uncommitted and its work is merged into its base. Read when the delete dialog opens, never pushed: a tree changes in a terminal or by an agent, and the daemon checks again
@@ -604,6 +616,20 @@ export interface Transport {
         projectId?: ProjectId;
         folderId?: string;
     }) => Promise<{ path: string }>;
+    /** Probes an HTTP MCP server to check if OAuth authorization is required. */
+    probeMcp: (input: import('@clowdy/protocol').McpProbeInput) => Promise<import('@clowdy/protocol').McpAuthResult>;
+    /** Starts an OAuth 2.1 DCR + PKCE flow for an HTTP MCP server on the target daemon. */
+    startMcpOAuth: (
+        input: import('@clowdy/protocol').McpOAuthStartInput
+    ) => Promise<import('@clowdy/protocol').McpOAuthStartResult>;
+    /** Completes an OAuth 2.1 code exchange on the target daemon and stores tokens in SecretBox. */
+    finishMcpOAuth: (
+        input: import('@clowdy/protocol').McpOAuthFinishInput
+    ) => Promise<import('@clowdy/protocol').McpAuthResult>;
+    /** Clears stored OAuth tokens for an MCP server on the target daemon. */
+    signOutMcp: (
+        input: import('@clowdy/protocol').McpOAuthSignOutInput
+    ) => Promise<import('@clowdy/protocol').McpAuthResult>;
     getBriefbackStatus: () => Promise<import('@clowdy/protocol').BriefbackStatus>;
     checkBriefbackUpdate: (fingerprint: string) => Promise<import('@clowdy/protocol').BriefbackUpdateStatus>;
     installBriefback: (fingerprint: string) => Promise<import('@clowdy/protocol').BriefbackStatus>;
@@ -615,6 +641,8 @@ export interface Transport {
     /** Turns the built-in browser on or off for the whole daemon. `revision` is the one the last read gave; a stale one is refused. */
     setBrowserEnabled: (enabled: boolean, revision: string) => Promise<BrowserSettings>;
     setSleepMode: (sleepMode: SleepMode) => Promise<PowerSettings>;
+    getGitAutoSync: () => Promise<{ enabled: boolean }>;
+    setGitAutoSync: (enabled: boolean, migrate?: boolean) => Promise<{ enabled: boolean }>;
     getPullRequestAttribution: () => Promise<{ enabled: boolean }>;
     setPullRequestAttribution: (enabled: boolean, migrate?: boolean) => Promise<{ enabled: boolean }>;
     /** When the daemon deletes archived chats for good: the choice in force, 30 days while the person chose nothing. */
@@ -631,8 +659,6 @@ export interface Transport {
     leaveBackendWorker: (backendId: string) => Promise<void>;
     /** Makes a local project work on a backend Space: its tasks live there. */
     linkProjectToBackend: (projectId: string, request: WorkerBackendLinkRequest) => Promise<WorkerBackendLink>;
-    /** Takes the project back to local tasks. Nothing is moved or deleted on the backend. */
-    unlinkProjectFromBackend: (projectId: string) => Promise<void>;
     /** The size of the daemon's database (file, WAL, free pages) and what a compaction needs. Read from file sizes and page counts, never by a scan. */
     getDatabaseInfo: () => Promise<DatabaseInfo>;
     /** Rewrites the daemon's database once. The daemon answers nothing while it runs and replies when it is over; refused (`TransportError` 409) while agents are at work or the disk is too full. */

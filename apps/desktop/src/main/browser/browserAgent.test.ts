@@ -1363,7 +1363,7 @@ it.each([
         outcome: 'acknowledges',
         cancel: (pending: Promise<void>) => pending,
         settle: (resolve: () => void, _reject: (error: Error) => void) => resolve(),
-        error: BROWSER_ERROR.paused,
+        error: BROWSER_ERROR.userIntervened,
         remainsAttached: true,
     },
     {
@@ -1637,7 +1637,7 @@ it.each(['secure', 'unsupported', 'ambiguous', 'interrupted'] as const)(
             await waitForActionEvent(started, pending);
             view.onAgentInput?.(contents as unknown as WebContents);
             finishSelection();
-            await expect(pending).rejects.toThrow(BROWSER_ERROR.paused);
+            await expect(pending).rejects.toThrow(BROWSER_ERROR.userIntervened);
             expect(focus).toHaveBeenCalledOnce();
             expect(selections).toBe(2);
         } else {
@@ -1735,10 +1735,11 @@ it.each([
     await waitForActionEvent(focusStarted, pending);
     view.onAgentInput?.(contents as unknown as WebContents);
     finishFocus();
-    await expect(pending).rejects.toThrow(BROWSER_ERROR.paused);
+    await expect(pending).rejects.toThrow(BROWSER_ERROR.userIntervened);
     expect(input).toEqual([]);
     expect(objectGroups.size).toBe(0);
     expect(attached).toBe(true);
+    expect(view.agentState?.('tab')).toEqual({ phase: 'active' });
     agent.end('l');
 });
 
@@ -2495,4 +2496,43 @@ it('captures the part of a scaled-down page that a clip names in the page', asyn
     await agent.execute(request({ type: 'screenshot', clip: { x: 100, y: 40, width: 200, height: 80 } }), view);
     expect(contents.capturePage).toHaveBeenLastCalledWith({ x: 50, y: 20, width: 100, height: 40 });
     agent.end('l');
+});
+
+it('waits for the preview to become visible after announcing control before navigating', async () => {
+    const { view, contents } = sizedTab();
+    const loadURL = vi.spyOn(contents, 'loadURL');
+    let visible = false;
+    let notify = () => {};
+    (view as unknown as { agentVisible: () => boolean }).agentVisible = () => visible;
+    (view as unknown as { agentChanged: () => void }).agentChanged = () => {
+        setTimeout(() => {
+            visible = true;
+            notify();
+        }, 0);
+    };
+    (view as unknown as { waitForAgentVisible: () => Promise<boolean> }).waitForAgentVisible = () =>
+        new Promise<boolean>(resolve => {
+            if (visible) resolve(true);
+            else notify = () => resolve(visible);
+        });
+    const agent = new BrowserAgent(() => {});
+    const result = await agent.execute(request({ type: 'open', url: 'https://example.test' }), view);
+    expect(result.url).toBe('https://example.test');
+    expect(loadURL).toHaveBeenCalledWith('https://example.test');
+    agent.end('l');
+});
+
+it('releases the new lease and debugger when the tab stays invisible on open', async () => {
+    const { view, contents } = sizedTab();
+    const loadURL = vi.spyOn(contents, 'loadURL');
+    (view as unknown as { agentVisible: () => boolean }).agentVisible = () => false;
+    (view as unknown as { waitForAgentVisible: () => Promise<boolean> }).waitForAgentVisible = async () => false;
+    const agent = new BrowserAgent(() => {});
+    await expect(agent.execute(request({ type: 'open', url: 'https://example.test' }), view)).rejects.toThrow(
+        BROWSER_ERROR.tabHidden
+    );
+    expect(loadURL).not.toHaveBeenCalled();
+    expect(agent.viewForLease('l')).toBeUndefined();
+    expect(view.agentState?.('tab')).toBeUndefined();
+    expect(contents.debugger.isAttached()).toBe(false);
 });

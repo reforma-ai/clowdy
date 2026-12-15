@@ -36,11 +36,11 @@ function brief(value: unknown): string {
 }
 
 /** What the person answered a question: their words and the names of the files that came with them, as a message of theirs is told. */
-function answerOf(body: { answer?: string; attachments?: { name: string }[] }): string {
+function answerOf(body: { answer?: string; attachments?: { name: string }[] }, prefix = ' They answered: '): string {
     const files = body.attachments?.map(file => file.name).join(', ');
     const answer = [body.answer && clip(body.answer), files && `[files: ${files}]`].filter(Boolean).join(' ');
 
-    return answer ? ` They answered: ${answer}` : '';
+    return answer ? `${prefix}${answer}` : '';
 }
 
 /** One item as a line of the record, or nothing for an item that adds none. */
@@ -72,6 +72,9 @@ function entryOf(item: StreamItem): string | undefined {
         case 'note':
             return `Clowdy: ${clip(body.text)}`;
         case 'question': {
+            const note = body.note
+                ? answerOf({ answer: body.note.text, attachments: body.note.attachments }, '\nAdditional comment: ')
+                : '';
             if (body.questions && body.questions.length > 1) {
                 const prompts = body.questions
                     .map(q => clip([q.prompt, q.description].filter(Boolean).join('\n\n')))
@@ -88,7 +91,7 @@ function entryOf(item: StreamItem): string | undefined {
                         return `${clip([q.prompt, q.description].filter(Boolean).join('\n\n'))}${entry ? answerOf(entry) : ''}`;
                     })
                     .join('\n');
-                return `You asked the user:\n${pairs}${body.abandoned ? ' The user stopped that work; do not resume it unless asked.' : ''}`;
+                return `You asked the user:\n${pairs}${note}${body.abandoned ? ' The user stopped that work; do not resume it unless asked.' : ''}`;
             }
             if (body.state === 'dismissed') {
                 return `You asked the user: ${clip([body.title, body.description].filter(Boolean).join('\n\n'))} The user cancelled the question without an answer.`;
@@ -96,7 +99,7 @@ function entryOf(item: StreamItem): string | undefined {
             if (body.state === 'cancelled' || body.state === 'expired' || body.state === 'preparing') {
                 return `You tried to ask the user: ${clip([body.title, body.description].filter(Boolean).join('\n\n'))} The question was withdrawn without an answer.`;
             }
-            return `You asked the user: ${clip([body.title, body.description].filter(Boolean).join('\n\n'))}${answerOf(body)}${body.abandoned ? ' The user stopped that work; do not resume it unless asked.' : ''}`;
+            return `You asked the user: ${clip([body.title, body.description].filter(Boolean).join('\n\n'))}${answerOf(body)}${note}${body.abandoned ? ' The user stopped that work; do not resume it unless asked.' : ''}`;
         }
         case 'error':
             return `Error: ${clip(body.text)}`;

@@ -35,11 +35,11 @@ export interface Watched {
 /** What a watch reads while it waits for the end: the subject, and whether the app knows it. A provider's is `root.agents`. */
 export type WatchSource = () => { subject: Watched | undefined; ready: boolean };
 
-const watches = new WeakMap<RootStore, Map<string, Watch>>();
+const watches = new WeakMap<object, Map<string, Watch>>();
 
-function entries(root: RootStore) {
-    let map = watches.get(root);
-    if (!map) watches.set(root, (map = new Map()));
+function entries(scope: object) {
+    let map = watches.get(scope);
+    if (!map) watches.set(scope, (map = new Map()));
     return map;
 }
 
@@ -57,13 +57,18 @@ function progress(watch: Watch, agent: Pick<Subject, 'name'>) {
     }
 }
 
-export function operationWatch(root: RootStore, agent: Subject, action: Action): Watch {
-    const map = entries(root);
+export function operationWatch(
+    root: RootStore,
+    agent: Subject,
+    action: Action,
+    scope: object = root.transport ?? root
+): Watch {
+    const map = entries(scope);
     const current = map.get(agent.id);
     if (current) return current;
     const watch: Watch = { action, accepted: false, visible: true };
     map.set(agent.id, watch);
-    watch.unregister = root.onDispose(() => stopOperation(root, agent.id, watch));
+    watch.unregister = root.onDispose(() => stopOperation(root, agent.id, watch, scope));
     return watch;
 }
 
@@ -72,22 +77,22 @@ export function showOperation(watch: Watch, agent: Pick<Subject, 'name'>, visibl
     progress(watch, agent);
 }
 
-export function stopOperation(root: RootStore, id: string, watch: Watch) {
-    if (entries(root).get(id) !== watch) return;
+export function stopOperation(root: RootStore, id: string, watch: Watch, scope: object = root.transport ?? root) {
+    if (entries(scope).get(id) !== watch) return;
     watch.dispose?.();
     watch.unregister?.();
     watch.notify = undefined;
     watch.onAccepted = undefined;
     watch.onDropped = undefined;
     if (watch.progress) watch.progress.close();
-    entries(root).delete(id);
+    entries(scope).delete(id);
 }
 
 /** Ends a watch that has no result to report, and tells the card that shows its window, which may not be the one that sent the command. */
-export function dropOperation(root: RootStore, id: string, watch: Watch) {
-    if (entries(root).get(id) !== watch) return;
+export function dropOperation(root: RootStore, id: string, watch: Watch, scope: object = root.transport ?? root) {
+    if (entries(scope).get(id) !== watch) return;
     const dropped = watch.onDropped;
-    stopOperation(root, id, watch);
+    stopOperation(root, id, watch, scope);
     dropped?.();
 }
 
@@ -98,9 +103,10 @@ export function acceptOperation(
     source: WatchSource = () => ({
         subject: root.agents.find(agent => agent.id === id),
         ready: root.agentsStatus === 'ready',
-    })
+    }),
+    scope: object = root.transport ?? root
 ) {
-    if (entries(root).get(id) !== watch || watch.accepted) return;
+    if (entries(scope).get(id) !== watch || watch.accepted) return;
     watch.accepted = true;
     watch.onAccepted?.();
     const check = ({ subject: agent, ready }: ReturnType<WatchSource>) => {
@@ -108,7 +114,7 @@ export function acceptOperation(
         const result = agent.maintenance;
         // The daemon starts an operation's record before it answers the command and keeps it after the end, so none left means the daemon was replaced meanwhile: the watch must not block the card for good.
         if (!result) {
-            dropOperation(root, id, watch);
+            dropOperation(root, id, watch, scope);
             toast.error({
                 title: agent.name,
                 message:
@@ -120,7 +126,7 @@ export function acceptOperation(
         }
         if (result.action !== watch.action || result.state === 'running') return;
         const notify = watch.notify;
-        stopOperation(root, id, watch);
+        stopOperation(root, id, watch, scope);
         if (result.state === 'failed') {
             if (!watch.visible) toast.error({ title: agent.name, message: result.message });
             notify?.(false);
@@ -140,6 +146,6 @@ export function acceptOperation(
     check(source());
 }
 
-export function currentOperation(root: RootStore, id: string) {
-    return entries(root).get(id);
+export function currentOperation(root: RootStore, id: string, scope: object = root.transport ?? root) {
+    return entries(scope).get(id);
 }

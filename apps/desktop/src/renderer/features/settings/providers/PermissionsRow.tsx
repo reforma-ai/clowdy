@@ -11,6 +11,7 @@ import { useState } from 'react';
 
 import { displayError, i18nDaemon } from '../../../shared/i18nDaemon';
 import { useRootStore } from '../../../stores';
+import { daemonCommand, daemonRefreshAgents, useTargetTransport } from '../../../stores/daemonScope';
 import styles from './ProviderSettings.module.css';
 
 import type { AgentInfo, GlobalPermissionPresetId } from '@clowdy/protocol';
@@ -51,6 +52,7 @@ const CHOICES = GLOBAL_PERMISSION_PRESETS.filter(id => id !== 'ask').map(id => (
  */
 export function PermissionsRow({ agents, isDisabled }: { agents: readonly AgentInfo[]; isDisabled?: boolean }) {
     const root = useRootStore();
+    const transport = useTargetTransport();
     const [saving, setSaving] = useState(false);
     // The daemon sends the same `global` on every agent, so the first that has permissions says it.
     const selected = agents.find(agent => agent.permissions)?.permissions?.global;
@@ -88,9 +90,9 @@ export function PermissionsRow({ agents, isDisabled }: { agents: readonly AgentI
     async function choose(preset: GlobalPermissionPresetId) {
         setSaving(true);
 
-        const result = await root.command({ type: 'agents.setPermission', preset });
+        const result = await daemonCommand(root, transport, { type: 'agents.setPermission', preset });
 
-        if (result.ok) await root.refreshAgents();
+        if (result.ok) await daemonRefreshAgents(root, transport);
         else toast.error({ message: displayError(result.error) });
 
         setSaving(false);

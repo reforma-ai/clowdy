@@ -142,8 +142,8 @@ function mr(iid: number, fields: Record<string, unknown> = {}): Record<string, u
 
 const LIST = (project: string, branch = 'feature') =>
     `projects/${project}/merge_requests?source_branch=${branch}&state=all&order_by=created_at&sort=desc&per_page=20`;
-const PAGE = (project: string, page: number) =>
-    `projects/${project}/merge_requests?source_branch=feature&state=all&order_by=created_at&sort=desc&per_page=100&page=${page}`;
+const PAGE = (project: string, page: number, state = 'all', size = 100) =>
+    `projects/${project}/merge_requests?source_branch=feature&state=${state}&order_by=created_at&sort=desc&per_page=${size}&page=${page}`;
 const NESTED = 'acme%2Fplatform%2Fapp';
 
 withStandIns('GitLab merge request of a branch', () => {
@@ -276,19 +276,25 @@ withStandIns('GitLab merge request of a branch', () => {
 });
 
 withStandIns('GitLab merge request history of a branch', () => {
-    test('reads every page, leaves out forks, and keeps the history for when GitLab cannot be read', async () => {
+    test('skips older archive pages, keeps the eligible merge and serves that history while offline', async () => {
         const gitlab = new GitLabStandIn();
         const { place } = repoOn('git@gitlab.com:acme/platform/app.git');
         const store = new Store(openDatabase(join(tempDir('gitlab-history-db'), 'db.sqlite')));
 
         stops.push(() => store.db.close());
         gitlab.signIn('gitlab.com');
+        gitlab.reply('gitlab.com', PAGE(NESTED, 1, 'opened', 1), []);
+        gitlab.reply('gitlab.com', PAGE(NESTED, 1, 'merged', 1), [mr(100, { state: 'merged' })]);
+        const badge = await gitlab.pullRequests.readHistory(store, place, 'feature', 'badge');
+        expect([badge.stale, badge.pullRequests.map(pr => pr.number)]).toEqual([undefined, [100]]);
+
         gitlab.reply(
             'gitlab.com',
             PAGE(NESTED, 1),
             Array.from({ length: 100 }, (_, index) => mr(200 - index, { state: 'closed' }))
         );
-        gitlab.reply('gitlab.com', PAGE(NESTED, 2), [mr(100, { state: 'merged' }), mr(99, { source_project_id: 5 })]);
+        gitlab.reply('gitlab.com', PAGE(NESTED, 1, 'opened'), [mr(99, { source_project_id: 5 })]);
+        gitlab.reply('gitlab.com', PAGE(NESTED, 1, 'merged'), [mr(100, { state: 'merged' })]);
 
         const history = await gitlab.pullRequests.readHistory(store, place, 'feature');
 
@@ -299,7 +305,7 @@ withStandIns('GitLab merge request history of a branch', () => {
             history.pullRequests.length,
             history.pullRequests[0]?.number,
             history.pullRequests.at(-1)?.number,
-        ]).toEqual(['gitlab', 'ready', undefined, 101, 200, 100]);
+        ]).toEqual(['gitlab', 'ready', undefined, 11, 200, 100]);
 
         // Signed out since: the kept history is what shows, marked stale.
         gitlab.reply('gitlab.com', 'user', { message: '401 Unauthorized' }, 401);
@@ -318,7 +324,7 @@ withStandIns('GitLab merge request history of a branch', () => {
             'gitlab',
             'not_signed_in',
             true,
-            101,
+            11,
         ]);
     });
 });

@@ -48,7 +48,9 @@ function CloudSignInStep({
     onSignedIn: (cloud: BackendConnection) => Promise<void> | void;
 }) {
     const titleId = useModalTitleId();
-    const cloud = store.connectionOf(CLOUD_BACKEND_CONNECTION_ID);
+    const cloud = store.activeRemote;
+    const isCloud = cloud?.id === CLOUD_BACKEND_CONNECTION_ID;
+    const targetId = cloud?.id ?? CLOUD_BACKEND_CONNECTION_ID;
     const [signingIn, setSigningIn] = useState(false);
     const [failure, setFailure] = useState<string | Error>('');
     const waitingRef = useRef(false);
@@ -71,7 +73,7 @@ function CloudSignInStep({
         setFailure('');
 
         try {
-            const result = await bridge.signIn({ connectionId: CLOUD_BACKEND_CONNECTION_ID });
+            const result = await bridge.signIn({ connectionId: targetId });
             waitingRef.current = false;
             if (cancelledRef.current || result.status !== 'connected') return;
             await onSignedIn(result);
@@ -96,14 +98,16 @@ function CloudSignInStep({
     return (
         <CloudSignInHero
             titleId={embedded ? undefined : titleId}
-            title={m.desktop_connections_sign_in_to_clowdy_cloud()}
+            title={
+                isCloud || !cloud
+                    ? m.desktop_connections_sign_in_to_clowdy_cloud()
+                    : m.desktop_connections_sign_in_to_v0({ v0: cloud.name })
+            }
             description={description}
             signingIn={signingIn}
             disabled={!bridge || !cloud}
-            verificationCode={
-                pending?.connectionId === CLOUD_BACKEND_CONNECTION_ID ? pending.verificationCode : undefined
-            }
-            loopback={pending?.connectionId === CLOUD_BACKEND_CONNECTION_ID ? pending.loopback : undefined}
+            verificationCode={pending?.connectionId === targetId ? pending.verificationCode : undefined}
+            loopback={pending?.connectionId === targetId ? pending.loopback : undefined}
             failure={failure ? reasonOf(failure) : ''}
             signInLabel={m.desktop_connections_sign_in_with_browser()}
             onSignIn={() => void startSignIn()}
@@ -133,9 +137,46 @@ export function openRemoteControlDialog(props: RemoteControlDialogProps): void {
     });
 }
 
+function CloudSignInDialogFlow({
+    store,
+    description,
+    onSignedIn,
+}: {
+    store: Backends;
+    description: string;
+    onSignedIn?: (cloud: BackendConnection) => Promise<void> | void;
+}) {
+    const { modal } = useModalContext();
+
+    return (
+        <CloudSignInStep
+            store={store}
+            description={description}
+            onSignedIn={async cloud => {
+                await onSignedIn?.(cloud);
+                modal.cancel();
+            }}
+        />
+    );
+}
+
+/** Opens the Clowdy Cloud sign-in dialog and invokes `onSignedIn` once connected, without turning on remote access. */
+export function openCloudSignInDialog(props: {
+    store: Backends;
+    description: string;
+    onSignedIn?: (cloud: BackendConnection) => Promise<void> | void;
+}): void {
+    openFormDialog({
+        width: 440,
+        layer: 'confirm',
+        ariaLabel: m.desktop_connections_sign_in_to_clowdy_cloud(),
+        component: <CloudSignInDialogFlow {...props} />,
+    });
+}
+
 const RemoteControlFlow = observer(function RemoteControlFlow({ store, initialPairing }: RemoteControlDialogProps) {
     const { modal } = useModalContext();
-    const cloud = store.connectionOf(CLOUD_BACKEND_CONNECTION_ID);
+    const cloud = store.activeRemote;
 
     const [step, setStep] = useState<Step>(() => (initialPairing ? 'code' : 'signin'));
     const [machineId, setMachineId] = useState<string | undefined>(initialPairing?.machineId);
@@ -298,7 +339,7 @@ const ConnectMachineFlow = observer(function ConnectMachineFlow({
 }: ConnectMachineDialogProps) {
     const { modal } = useModalContext();
     const formId = useId();
-    const cloud = store.connectionOf(CLOUD_BACKEND_CONNECTION_ID);
+    const cloud = store.activeRemote;
     const hasPairing = Boolean(store.bridge && cloud);
     const hasSsh = Boolean(sshBridge);
     const defaultTab: ConnectTab =
@@ -402,38 +443,33 @@ const ConnectMachineFlow = observer(function ConnectMachineFlow({
         void submitCode(code);
     };
 
+    const showSshForm = activeTab === 'ssh' && (!hasPairing || cloudConnected);
     const showCodeForm = cloudConnected && (activeTab === 'desktop' || (activeTab === 'linux' && useCodeOnLinux));
-    const actions: ReactNode =
-        activeTab === 'ssh' ? (
-            <>
-                <Button
-                    variant="bordered"
-                    color="secondary"
-                    isDisabled={sshForm.isPending}
-                    onPress={() => modal.cancel()}
-                >
-                    {m.common_cancel()}
-                </Button>
-                <Button type="submit" form={formId} color="contrast" isPending={sshForm.isPending}>
-                    {m.desktop_connections_connect()}
-                </Button>
-            </>
-        ) : showCodeForm ? (
-            <>
-                <Button variant="bordered" color="secondary" isDisabled={connecting} onPress={() => modal.cancel()}>
-                    {m.common_cancel()}
-                </Button>
-                <Button
-                    type="submit"
-                    form={formId}
-                    color="contrast"
-                    isDisabled={code.trim().length < 8}
-                    isPending={connecting}
-                >
-                    {m.desktop_connections_connect()}
-                </Button>
-            </>
-        ) : undefined;
+    const actions: ReactNode = showSshForm ? (
+        <>
+            <Button variant="bordered" color="secondary" isDisabled={sshForm.isPending} onPress={() => modal.cancel()}>
+                {m.common_cancel()}
+            </Button>
+            <Button type="submit" form={formId} color="contrast" isPending={sshForm.isPending}>
+                {m.desktop_connections_connect()}
+            </Button>
+        </>
+    ) : showCodeForm ? (
+        <>
+            <Button variant="bordered" color="secondary" isDisabled={connecting} onPress={() => modal.cancel()}>
+                {m.common_cancel()}
+            </Button>
+            <Button
+                type="submit"
+                form={formId}
+                color="contrast"
+                isDisabled={code.trim().length < 8}
+                isPending={connecting}
+            >
+                {m.desktop_connections_connect()}
+            </Button>
+        </>
+    ) : undefined;
 
     const codeField = (
         <div className={styles.codeSection}>
@@ -520,7 +556,7 @@ const ConnectMachineFlow = observer(function ConnectMachineFlow({
                         <Text variant="sm" color="secondary">
                             {m.desktop_pairing_guide_ssh_description()} <SetupGuide />
                         </Text>
-                        <EnvironmentFormFields form={sshForm} />
+                        {showSshForm ? <EnvironmentFormFields form={sshForm} /> : signInGate}
                     </>
                 ) : activeTab === 'desktop' ? (
                     <>
@@ -610,10 +646,10 @@ const ConnectMachineFlow = observer(function ConnectMachineFlow({
                                                         variant="filling"
                                                         color="secondary"
                                                         size="xs"
-                                                        icon={<Refresh />}
                                                         isPending={creatingDirect}
                                                         onPress={() => void generateDirect()}
                                                     >
+                                                        <Refresh />
                                                         {m.desktop_pairing_guide_regenerate()}
                                                     </Button>
                                                 </div>

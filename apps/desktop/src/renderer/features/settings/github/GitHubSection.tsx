@@ -4,6 +4,7 @@ import { observer } from 'mobx-react-lite';
 import { useEffect } from 'react';
 
 import { useRootStore } from '../../../stores';
+import { daemonGitHub, useTargetTransport } from '../../../stores/daemonScope';
 import { ReadFailed } from '../ReadFailed';
 import { GitHubAppConnection } from './GitHubAppConnection';
 import { GitHubCard } from './GitHubCard';
@@ -18,7 +19,9 @@ import { useGitHubCommands } from './useGitHubCommands';
  * or the Changes tab use. The page reads the setup when it opens, when the window gets the focus back (a program installed in a terminal shows up) and when the daemon says it changed.
  */
 export const GitHubSection = observer(function GitHubSection() {
-    const { github, transport } = useRootStore();
+    const root = useRootStore();
+    const transport = useTargetTransport();
+    const github = daemonGitHub(root, transport);
     const commands = useGitHubCommands();
     const { setup, status, error } = github;
 

@@ -33,6 +33,14 @@ export function actionResultText(tool: string, result: unknown): string | undefi
             return JSON.stringify(fields(value, ['threadId', 'runId', 'title', 'state', 'worktree']));
         case 'workflow_run':
             return JSON.stringify(fields(value, ['runId', 'state']));
+        case 'git_post_commit':
+            if (value.synced === true && typeof value.branch === 'string') {
+                return `[clowdy] Synced ${value.branch} to origin`;
+            }
+            if (typeof value.error === 'string') {
+                return `[clowdy] Commit created locally; auto-push failed: ${value.error}`;
+            }
+            return '';
         default:
             return undefined;
     }

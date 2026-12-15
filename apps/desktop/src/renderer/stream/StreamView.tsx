@@ -3,6 +3,7 @@ import { Button } from '@clowdy/components/Button';
 import { Chip } from '@clowdy/components/Chip';
 import { ContentColumn } from '@clowdy/components/ContentColumn';
 import { useStickToBottom } from '@clowdy/components/hooks';
+import { LightboxHost } from '@clowdy/components/Lightbox';
 import { Marker, MarkerContent } from '@clowdy/components/Marker';
 import { Show } from '@clowdy/components/Show';
 import { getLocale } from '@clowdy/i18n';
@@ -21,6 +22,7 @@ import {
 } from 'react';
 
 import { useOptionalProjectState } from '../stores/hooks';
+import { RevokeBlobUrlContext } from './blobUrlRetention';
 import { COMPACT_TOOL } from './compaction';
 import { ForkDivider, type ForkOrigin } from './ForkDivider';
 import { IdleNotice } from './IdleNotice';
@@ -118,12 +120,9 @@ export interface StreamViewProps {
     waitingNotice?: string;
     waitingUntil?: number;
     /** The person answered a `question` item, with the files that go with the answer when it has any. */
-    onAnswer?: (questionId: string, answer: string, attachmentIds?: string[]) => void | Promise<void>;
+    onAnswer?: StreamRowContext['onAnswer'];
     /** The person answered a multi-question `question` item, keyed by sub-question id. */
-    onAnswerQuestions?: (
-        questionId: string,
-        answers: Record<string, { answer: string; attachmentIds?: string[] }>
-    ) => void | Promise<void>;
+    onAnswerQuestions?: StreamRowContext['onAnswerQuestions'];
     /** The person decided an `approval` item that is `open`. A card is read-only without it, and so is one that is not open. */
     onDecide?: (approvalId: string, decision: ApprovalDecision) => void | Promise<void>;
     /** Shown while there are no items. */
@@ -394,9 +393,10 @@ export const StreamView = observer(function StreamView({
     }, [items, revealMessage, onMessageRevealed]);
     const imageAttachments = useMemo(
         () =>
-            items.flatMap(item =>
-                item.body.kind === 'user' || item.body.kind === 'question' ? (item.body.attachments ?? []) : []
-            ),
+            items.flatMap(({ body }) => {
+                if (body.kind === 'question') return [...(body.attachments ?? []), ...(body.note?.attachments ?? [])];
+                return body.kind === 'user' ? (body.attachments ?? []) : [];
+            }),
         [items]
     );
     const lastWithActions = messageActions ? blocks.findLast(hasMessageActions)?.item.id : undefined;
@@ -449,6 +449,38 @@ export const StreamView = observer(function StreamView({
     );
 
     const divider = forkedFrom && <ForkDivider title={forkedFrom.title} onOpen={forkedFrom.onOpen} />;
+    const retainedUrlsRef = useRef(new Set<string>());
+    const pendingRevokeRef = useRef(new Set<string>());
+    const unmountedRef = useRef(false);
+
+    useEffect(() => {
+        unmountedRef.current = false;
+        return () => {
+            unmountedRef.current = true;
+            retainedUrlsRef.current.clear();
+            for (const url of pendingRevokeRef.current) URL.revokeObjectURL(url);
+            pendingRevokeRef.current.clear();
+        };
+    }, []);
+
+    const revokeBlobUrl = useCallback((url: string) => {
+        if (!unmountedRef.current && retainedUrlsRef.current.has(url)) {
+            pendingRevokeRef.current.add(url);
+            return;
+        }
+        URL.revokeObjectURL(url);
+    }, []);
+
+    const onOpenImagesChange = useCallback((srcs: readonly string[]) => {
+        const retained = new Set(srcs);
+        retainedUrlsRef.current = retained;
+        for (const url of pendingRevokeRef.current) {
+            if (!retained.has(url)) {
+                pendingRevokeRef.current.delete(url);
+                URL.revokeObjectURL(url);
+            }
+        }
+    }, []);
 
     /** The divider of a fork goes after the block that holds its fork point: the answer itself, or the fold the point is inside. */
     const endsHistory = (block: StreamBlock) =>
@@ -458,141 +490,149 @@ export const StreamView = observer(function StreamView({
     return (
         <StreamLinksContext value={links}>
             <ImageAttachmentsContext value={imageAttachments}>
-                <div
-                    className={styles.root}
-                    data-composer-overlay={inset > 0 || undefined}
-                    data-question-open={questionOpen || undefined}
-                    style={
-                        {
-                            '--composer-inset': `${inset}px`,
-                            '--composer-surface-inset': `${surfaceInset}px`,
-                        } as CSSProperties
-                    }
-                >
-                    <div ref={scrollRef} className={styles.scroll} data-swipe-root="">
-                        <ContentColumn ref={contentRef} className={styles.content}>
-                            {history && (
-                                <>
-                                    <Marker variant="separator">
-                                        <MarkerContent>
-                                            <Button
-                                                variant="inline"
-                                                isPending={history.loading}
-                                                spinnerPlacement="start"
-                                                onPress={() => {
-                                                    if (scroller.current)
-                                                        olderPosition.current = captureScrollPosition(
-                                                            scroller.current,
-                                                            surfaceInset
-                                                        );
-                                                    void history.load();
-                                                }}
-                                            >
-                                                {m.desktop_load_older_messages()}
-                                            </Button>
-                                        </MarkerContent>
-                                    </Marker>
-                                    {history.error && (
-                                        <Alert>
-                                            <AlertDescription>{history.error}</AlertDescription>
-                                        </Alert>
+                <RevokeBlobUrlContext value={revokeBlobUrl}>
+                    <LightboxHost onOpenImagesChange={onOpenImagesChange}>
+                        <div
+                            className={styles.root}
+                            data-composer-overlay={inset > 0 || undefined}
+                            data-question-open={questionOpen || undefined}
+                            style={
+                                {
+                                    '--composer-inset': `${inset}px`,
+                                    '--composer-surface-inset': `${surfaceInset}px`,
+                                } as CSSProperties
+                            }
+                        >
+                            <div ref={scrollRef} className={styles.scroll} data-swipe-root="">
+                                <ContentColumn ref={contentRef} className={styles.content}>
+                                    {history && (
+                                        <>
+                                            <Marker variant="separator">
+                                                <MarkerContent>
+                                                    <Button
+                                                        variant="inline"
+                                                        isPending={history.loading}
+                                                        spinnerPlacement="start"
+                                                        onPress={() => {
+                                                            if (scroller.current)
+                                                                olderPosition.current = captureScrollPosition(
+                                                                    scroller.current,
+                                                                    surfaceInset
+                                                                );
+                                                            void history.load();
+                                                        }}
+                                                    >
+                                                        {m.desktop_load_older_messages()}
+                                                    </Button>
+                                                </MarkerContent>
+                                            </Marker>
+                                            {history.error && (
+                                                <Alert>
+                                                    <AlertDescription>{history.error}</AlertDescription>
+                                                </Alert>
+                                            )}
+                                        </>
                                     )}
-                                </>
-                            )}
-                            {hidden && (
-                                <Marker variant="separator">
-                                    <MarkerContent>
-                                        <Button variant="inline" onPress={() => setExpandedBoundary(boundary)}>
-                                            {m.desktop_show_older_messages()}
-                                        </Button>
-                                    </MarkerContent>
-                                </Marker>
-                            )}
-                            {items.length === 0 && emptyState}
-                            {blocks.map(block => {
-                                switch (block.kind) {
-                                    case 'worked':
-                                        return (
-                                            <Fragment key={block.key}>
-                                                <WorkedRow
-                                                    block={block}
-                                                    context={rowContext}
-                                                    reveal={block.items.some(item => item.id === revealMessage)}
-                                                />
-                                                {endsHistory(block) && divider}
-                                            </Fragment>
-                                        );
-                                    case 'tools':
-                                        return (
-                                            <Fragment key={block.key}>
-                                                <ToolGroup items={block.items} live={block === liveToolGroup} />
-                                                {endsHistory(block) && divider}
-                                            </Fragment>
-                                        );
-                                    case 'imageViews':
-                                        return (
-                                            <Fragment key={block.key}>
-                                                <ViewedImages items={block.items} />
-                                                {endsHistory(block) && divider}
-                                            </Fragment>
-                                        );
-                                    case 'item':
-                                        return (
-                                            <Fragment key={block.item.id}>
-                                                <StreamRow
-                                                    item={block.item}
-                                                    animateEntry={entranceIds?.includes(block.item.id)}
-                                                    answer={block.answer}
-                                                    show={
-                                                        messageActions && hasMessageActions(block)
-                                                            ? block.item.id === lastWithActions
-                                                                ? 'always'
-                                                                : 'hover'
-                                                            : undefined
-                                                    }
-                                                    context={rowContext}
-                                                />
-                                                {endsHistory(block) && divider}
-                                            </Fragment>
-                                        );
-                                }
-                            })}
-                            {showWorking && <WorkingLine text={typeof working === 'string' ? working : undefined} />}
-                            {idleNoticeAfter !== undefined && !active && lastItem && !endsWithCompaction && (
-                                <IdleNotice since={lastItem.at} after={idleNoticeAfter} />
-                            )}
-                            {waitingNotice && <WaitingNotice message={waitingNotice} until={waitingUntil} />}
-                            {inset > 0 && !questionOpen && <div className={styles.clearance} aria-hidden="true" />}
-                        </ContentColumn>
-                    </div>
+                                    {hidden && (
+                                        <Marker variant="separator">
+                                            <MarkerContent>
+                                                <Button variant="inline" onPress={() => setExpandedBoundary(boundary)}>
+                                                    {m.desktop_show_older_messages()}
+                                                </Button>
+                                            </MarkerContent>
+                                        </Marker>
+                                    )}
+                                    {items.length === 0 && emptyState}
+                                    {blocks.map(block => {
+                                        switch (block.kind) {
+                                            case 'worked':
+                                                return (
+                                                    <Fragment key={block.key}>
+                                                        <WorkedRow
+                                                            block={block}
+                                                            context={rowContext}
+                                                            reveal={block.items.some(item => item.id === revealMessage)}
+                                                        />
+                                                        {endsHistory(block) && divider}
+                                                    </Fragment>
+                                                );
+                                            case 'tools':
+                                                return (
+                                                    <Fragment key={block.key}>
+                                                        <ToolGroup items={block.items} live={block === liveToolGroup} />
+                                                        {endsHistory(block) && divider}
+                                                    </Fragment>
+                                                );
+                                            case 'imageViews':
+                                                return (
+                                                    <Fragment key={block.key}>
+                                                        <ViewedImages items={block.items} />
+                                                        {endsHistory(block) && divider}
+                                                    </Fragment>
+                                                );
+                                            case 'item':
+                                                return (
+                                                    <Fragment key={block.item.id}>
+                                                        <StreamRow
+                                                            item={block.item}
+                                                            animateEntry={entranceIds?.includes(block.item.id)}
+                                                            answer={block.answer}
+                                                            show={
+                                                                messageActions && hasMessageActions(block)
+                                                                    ? block.item.id === lastWithActions
+                                                                        ? 'always'
+                                                                        : 'hover'
+                                                                    : undefined
+                                                            }
+                                                            context={rowContext}
+                                                        />
+                                                        {endsHistory(block) && divider}
+                                                    </Fragment>
+                                                );
+                                        }
+                                    })}
+                                    {showWorking && (
+                                        <WorkingLine text={typeof working === 'string' ? working : undefined} />
+                                    )}
+                                    {idleNoticeAfter !== undefined && !active && lastItem && !endsWithCompaction && (
+                                        <IdleNotice since={lastItem.at} after={idleNoticeAfter} />
+                                    )}
+                                    {waitingNotice && <WaitingNotice message={waitingNotice} until={waitingUntil} />}
+                                    {inset > 0 && !questionOpen && (
+                                        <div className={styles.clearance} aria-hidden="true" />
+                                    )}
+                                </ContentColumn>
+                            </div>
 
-                    <TurnRail marks={marks} scroller={scroller} />
+                            <TurnRail marks={marks} scroller={scroller} />
 
-                    <Show when={messageActions?.onQuote}>
-                        {onQuote => (
-                            <SelectionReply
-                                scope={scroller}
-                                onReply={onQuote}
-                                onSideChat={messageActions?.onSideChat}
-                            />
-                        )}
-                    </Show>
+                            <Show when={messageActions?.onQuote}>
+                                {onQuote => (
+                                    <SelectionReply
+                                        scope={scroller}
+                                        onReply={onQuote}
+                                        onSideChat={messageActions?.onSideChat}
+                                    />
+                                )}
+                            </Show>
 
-                    <Button
-                        variant="bordered"
-                        color="secondary"
-                        size="sm"
-                        iconOnly
-                        rounded
-                        className={styles.toLatest}
-                        data-hidden={isAtBottom || hasOpenQuestion || undefined}
-                        tooltip={m.desktop_conversation_scroll_to_latest_messages()}
-                        aria-label={m.desktop_conversation_scroll_to_latest_messages()}
-                        onPress={() => scrollToBottom()}
-                    >
-                        <ArrowDown />
-                    </Button>
-                </div>
+                            <Button
+                                variant="bordered"
+                                color="secondary"
+                                size="sm"
+                                iconOnly
+                                rounded
+                                className={styles.toLatest}
+                                data-hidden={isAtBottom || hasOpenQuestion || undefined}
+                                tooltip={m.desktop_conversation_scroll_to_latest_messages()}
+                                aria-label={m.desktop_conversation_scroll_to_latest_messages()}
+                                onPress={() => scrollToBottom()}
+                            >
+                                <ArrowDown />
+                            </Button>
+                        </div>
+                    </LightboxHost>
+                </RevokeBlobUrlContext>
             </ImageAttachmentsContext>
         </StreamLinksContext>
     );

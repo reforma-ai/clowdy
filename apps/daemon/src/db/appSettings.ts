@@ -117,6 +117,25 @@ export function writePullRequestAttribution(db: Database, enabled: boolean, migr
     return readPullRequestAttribution(db);
 }
 
+/** Whether commits and branch actions sync with origin automatically by default (`true` until changed). */
+export function readGitAutoSync(db: Database): boolean {
+    const value = db
+        .query<{ value: string }, []>("SELECT value FROM app_settings WHERE key = 'gitAutoSync'")
+        .get()?.value;
+    if (value === undefined) return true;
+    if (value !== 'true' && value !== 'false') throw invalid('Git auto-sync setting could not be read');
+    return value === 'true';
+}
+
+export function writeGitAutoSync(db: Database, enabled: boolean, migrate = false): boolean {
+    db.query(
+        migrate
+            ? "INSERT INTO app_settings (key, value) VALUES ('gitAutoSync', ?) ON CONFLICT(key) DO NOTHING"
+            : "INSERT INTO app_settings (key, value) VALUES ('gitAutoSync', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value"
+    ).run(String(enabled));
+    return readGitAutoSync(db);
+}
+
 export function readWorktreeStart(db: Database): import('@clowdy/protocol').WorktreeStart {
     const value = db
         .query<{ value: string }, []>("SELECT value FROM app_settings WHERE key = 'worktreeStart'")
