@@ -3817,6 +3817,8 @@
     "desktop_autopilot_triage_bots_short": "Bots",
     "desktop_autopilot_triage_humans_short": "Humans",
     "desktop_autopilot_auto_reply": "Auto-reply",
+    "desktop_autopilot_triage_all": "All",
+    "desktop_autopilot_triage_all_auto_reply": "All, auto-reply",
     "desktop_autopilot_hint_off": "Asks before acting, no auto-review or delivery",
     "desktop_autopilot_hint_safe": "Autonomous within workspace, blocks destructive actions",
     "desktop_autopilot_hint_full": "Full tool, site, and delivery permissions",

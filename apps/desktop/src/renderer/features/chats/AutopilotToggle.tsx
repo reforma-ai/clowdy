@@ -95,9 +95,11 @@ export function AutopilotToggle({
             </Button>
             <Popover
                 placement="top end"
-                spacing="none"
+                spacing="xl"
                 isNonModal
-                shouldCloseOnInteractOutside={element => !element.closest('[data-autopilot-submenu]')}
+                shouldCloseOnInteractOutside={element =>
+                    !element.closest('[data-autopilot-submenu]') && !element.closest('[role="listbox"]')
+                }
             >
                 <AutopilotPopover
                     policy={policy}

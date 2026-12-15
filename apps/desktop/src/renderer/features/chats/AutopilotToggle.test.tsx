@@ -42,7 +42,9 @@ const draw = (
     );
 
 function clickMenuItem(label: string) {
-    const items = [...document.body.querySelectorAll<HTMLElement>('[role="menuitem"], [role="menuitemcheckbox"]')];
+    const items = [
+        ...document.body.querySelectorAll<HTMLElement>('[role="menuitem"], [role="menuitemcheckbox"], [role="option"]'),
+    ];
     const match = items.find(item => item.textContent?.includes(label));
     if (!match) {
         throw new Error(`Menu item "${label}" not found among: ${items.map(i => i.textContent).join(' | ')}`);
@@ -155,11 +157,21 @@ describe('AutopilotToggle', () => {
     }
 
     function clickButton(label: string) {
-        const button = document.body.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`);
+        const button =
+            document.body.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`) ??
+            document.body.querySelector<HTMLButtonElement>(`button[aria-labelledby]`);
         if (!button) {
             throw new Error(`Button "${label}" not found`);
         }
         return act(async () => {
+            button.dispatchEvent(
+                new PointerEvent('pointerdown', { bubbles: true, pointerType: 'mouse', button: 0, isPrimary: true })
+            );
+            button.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, button: 0 }));
+            button.dispatchEvent(
+                new PointerEvent('pointerup', { bubbles: true, pointerType: 'mouse', button: 0, isPrimary: true })
+            );
+            button.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, cancelable: true, button: 0 }));
             button.click();
         });
     }
@@ -201,17 +213,17 @@ describe('AutopilotToggle', () => {
 
         await act(async () => pill().click());
         await clickButton('Deliver');
-        const menus = [...document.body.querySelectorAll('[role="menu"]')];
-        const deliveryMenu = menus.at(-1)!;
-        expect(deliveryMenu.closest('[aria-hidden="true"]')).toBeNull();
-        expect(deliveryMenu.textContent).toContain('Merge into feat/v2');
-        expect(deliveryMenu.textContent).toContain('Create PR');
-        expect(deliveryMenu.textContent).toContain('Create and merge PR');
-        expect(deliveryMenu.textContent).not.toContain('Push');
+        const listboxes = [...document.body.querySelectorAll('[role="listbox"]')];
+        const deliveryList = listboxes.at(-1)!;
+        expect(deliveryList.closest('[aria-hidden="true"]')).toBeNull();
+        expect(deliveryList.textContent).toContain('Merge into feat/v2');
+        expect(deliveryList.textContent).toContain('Create PR');
+        expect(deliveryList.textContent).toContain('Create and merge PR');
+        expect(deliveryList.textContent).not.toContain('Push');
 
         // Pressing Escape closes only the submenu while keeping the outer Autopilot popover open.
         await act(async () => {
-            deliveryMenu.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+            deliveryList.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
         });
         expect(document.body.querySelector('[role="dialog"]')).not.toBeNull();
     });
@@ -314,9 +326,12 @@ describe('AutopilotToggle', () => {
             })
         );
 
+        await act(async () => {
+            triageMenu.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+        });
         await clickButton('Deliver');
-        const deliveryMenu = [...document.body.querySelectorAll('[role="menu"]')].at(-1)!;
-        expect(deliveryMenu.textContent).not.toContain('Merge into');
+        const deliveryList = [...document.body.querySelectorAll('[role="listbox"]')].at(-1)!;
+        expect(deliveryList.textContent).not.toContain('Merge into');
         await clickMenuItem('Create and merge PR');
         expect(onChange).toHaveBeenLastCalledWith(
             expect.objectContaining({
@@ -326,6 +341,13 @@ describe('AutopilotToggle', () => {
                     triage: expect.objectContaining({ mergeWhenReady: true }),
                 }),
             })
+        );
+
+        await draw(defaultAutopilotPolicy('full'), onChange, {
+            gitContext: { isRepository: true, hasRemote: true, isWorktree: false },
+        });
+        expect(document.body.querySelector<HTMLButtonElement>('button[aria-label="Triage"]')?.textContent).toBe(
+            'All, auto-reply'
         );
     });
 
@@ -349,12 +371,12 @@ describe('AutopilotToggle', () => {
         expect(popover.textContent).not.toContain('Create PR');
 
         await clickButton('Deliver');
-        const deliveryMenu = [...document.body.querySelectorAll('[role="menu"]')].at(-1)!;
-        expect(deliveryMenu.textContent).toContain('Merge into main');
-        expect(deliveryMenu.textContent).not.toContain('Push');
-        expect(deliveryMenu.textContent).not.toContain('Create PR');
+        const deliveryList = [...document.body.querySelectorAll('[role="listbox"]')].at(-1)!;
+        expect(deliveryList.textContent).toContain('Merge into main');
+        expect(deliveryList.textContent).not.toContain('Push');
+        expect(deliveryList.textContent).not.toContain('Create PR');
         await act(async () => {
-            deliveryMenu.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+            deliveryList.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
         });
 
         await clickCheckbox('Review code');
@@ -432,9 +454,9 @@ describe('AutopilotToggle', () => {
 
         expect(getGitStatus).toHaveBeenCalledTimes(1);
         await clickButton('Deliver');
-        const deliveryMenu = [...document.body.querySelectorAll('[role="menu"]')].at(-1)!;
-        expect(deliveryMenu.textContent).toContain('Merge into next');
-        expect(deliveryMenu.textContent).not.toContain('Push');
+        const deliveryList = [...document.body.querySelectorAll('[role="listbox"]')].at(-1)!;
+        expect(deliveryList.textContent).toContain('Merge into next');
+        expect(deliveryList.textContent).not.toContain('Push');
     });
 
     it('explains what Autopilot does on keyboard focus and when a change applies on the next message', async () => {

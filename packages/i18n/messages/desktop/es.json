@@ -3825,6 +3825,8 @@
     "desktop_autopilot_triage_bots_short": "Bots",
     "desktop_autopilot_triage_humans_short": "Personas",
     "desktop_autopilot_auto_reply": "Respuesta automática",
+    "desktop_autopilot_triage_all": "Todo",
+    "desktop_autopilot_triage_all_auto_reply": "Todo, respuesta automática",
     "desktop_autopilot_hint_off": "Pregunta antes de actuar, sin revisión ni entrega automáticas",
     "desktop_autopilot_hint_safe": "Autónomo en el entorno, bloquea acciones destructivas",
     "desktop_autopilot_hint_full": "Acceso completo a herramientas, sitios y entrega",

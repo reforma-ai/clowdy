@@ -3940,6 +3940,8 @@
     "desktop_autopilot_triage_bots_short": "Боты",
     "desktop_autopilot_triage_humans_short": "Люди",
     "desktop_autopilot_auto_reply": "Автоответ",
+    "desktop_autopilot_triage_all": "Все",
+    "desktop_autopilot_triage_all_auto_reply": "Все, автоответ",
     "desktop_autopilot_hint_off": "Спрашивает перед действиями, без авто-ревью и доставки",
     "desktop_autopilot_hint_safe": "Автономен в воркспейсе, без разрушительных действий",
     "desktop_autopilot_hint_full": "Полный доступ к инструментам, сайтам и доставке",
