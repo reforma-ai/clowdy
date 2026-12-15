@@ -63,7 +63,7 @@ const missingQuestionAnswer = { message: 'Either answer or answers is required' 
 
 const chatMode = z.enum(['autopilot', 'default']);
 export const autopilotLevelSchema = z.enum(['off', 'safe', 'full']);
-export const autopilotDeliveryModeSchema = z.enum(['keep', 'push', 'merge-checkout', 'pr']);
+export const autopilotDeliveryModeSchema = z.enum(['keep', 'merge-checkout', 'pr']);
 export const autopilotTriageCommentsSchema = z.enum(['bots', 'all']);
 export const autopilotPolicySchema = z
     .object({

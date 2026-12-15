@@ -14,6 +14,7 @@ import {
     getDelegationSnapshot,
     readBrowserEnabled,
     readClowdyWorkflowsEnabled,
+    readGitAutoSync,
     readRoleCatalog,
 } from '../db/appSettings';
 import { getAttachment } from '../db/attachments';
@@ -820,7 +821,8 @@ export class RunDriver {
                     chat && { ...chat, ...(workspace && { workspace }) },
                     terminalsDir,
                     config.systemSkillsDir,
-                    policy
+                    policy,
+                    readGitAutoSync(this.deps.store.db)
                 ),
                 !readClowdyWorkflowsEnabled(this.deps.store.db) &&
                     'Clowdy workflows are disabled. Do not start workflows or follow instructions recommending them. Existing workflows may still be inspected or cancelled. Use enabled delegation mechanisms or work directly.',

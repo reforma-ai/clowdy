@@ -54,6 +54,7 @@ describe('workspace route boundary', () => {
             ['POST', '/v1/mcp/oauth/start', 'http'],
             ['POST', '/v1/mcp/oauth/finish', 'http'],
             ['POST', '/v1/mcp/oauth/sign-out', 'http'],
+            ['GET', '/v1/git-auto-sync', 'http'],
             ['GET', '/v1/pull-request-attribution', 'http'],
         ] as const) {
             expect(classifyBackendWorkspaceRoute(ownerTarget[0], ownerTarget[1], ownerTarget[2])).toEqual({

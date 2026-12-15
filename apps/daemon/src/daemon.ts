@@ -216,6 +216,7 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
             tokens: githubApp,
             directory: join(config.dataDir, 'github-git'),
         });
+        let gitRemote: GitRemote | undefined;
         const driver = new RunDriver({
             store,
             gitNetwork,
@@ -230,6 +231,7 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
                     {
                         store,
                         browser,
+                        gitRemote,
                         runs,
                         threads,
                         workflows,
@@ -335,7 +337,7 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
                 });
             }
         };
-        const gitRemote = new GitRemote({ store, environment: gitEnvironment, network: gitNetwork });
+        gitRemote = new GitRemote({ store, environment: gitEnvironment, network: gitNetwork });
         const gitPublish = new NativeGitPublish({
             store,
             pullRequests: nativePullRequests,

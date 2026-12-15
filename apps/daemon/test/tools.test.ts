@@ -168,6 +168,7 @@ describe('the tool vocabulary', () => {
 
         expect(names(orchestrator)).toEqual([
             'git_pr_attribution',
+            'git_post_commit',
             ...sharedShellTools,
             'task_assignees',
             'task_get',
@@ -199,6 +200,7 @@ describe('the tool vocabulary', () => {
 
         expect(asking.toolsOf(asking.orchestrator).map(tool => tool.name)).toEqual([
             'git_pr_attribution',
+            'git_post_commit',
             ...sharedShellTools,
             'task_assignees',
             'task_get',
@@ -285,9 +287,21 @@ describe('the tool vocabulary', () => {
             'chat_pr_unlink',
         ];
 
-        expect(shell()).toEqual(['git_pr_attribution', ...sharedShellTools, ...taskTools, ...chatTools]);
-        expect(shell('cli')).toEqual(['git_pr_attribution', ...sharedShellTools, ...taskTools, ...chatTools]);
-        expect(shell('mcp')).toEqual(['git_pr_attribution', ...sharedShellTools, ...chatTools]);
+        expect(shell()).toEqual([
+            'git_pr_attribution',
+            'git_post_commit',
+            ...sharedShellTools,
+            ...taskTools,
+            ...chatTools,
+        ]);
+        expect(shell('cli')).toEqual([
+            'git_pr_attribution',
+            'git_post_commit',
+            ...sharedShellTools,
+            ...taskTools,
+            ...chatTools,
+        ]);
+        expect(shell('mcp')).toEqual(['git_pr_attribution', 'git_post_commit', ...sharedShellTools, ...chatTools]);
         expect(tools('mcp').map(tool => tool.name)).toEqual(tools('cli').map(tool => tool.name));
         expect(tools('mcp').find(tool => tool.name === 'task_get')?.cli).toBeUndefined();
 
@@ -315,12 +329,14 @@ describe('the tool vocabulary', () => {
             expect(viaMcp.server).toBeDefined();
             expect(viaShell.cli && (await listed(viaShell.cli.url, viaShell.cli.auth, '/cli/tools'))).toEqual([
                 'git_pr_attribution',
+                'git_post_commit',
                 ...sharedShellTools,
                 ...taskTools,
                 ...chatTools,
             ]);
             expect(viaMcp.cli && (await listed(viaMcp.cli.url, viaMcp.cli.auth, '/cli/tools'))).toEqual([
                 'git_pr_attribution',
+                'git_post_commit',
                 ...sharedShellTools,
                 ...chatTools,
             ]);

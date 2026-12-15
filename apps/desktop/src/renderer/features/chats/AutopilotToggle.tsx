@@ -25,8 +25,8 @@ export interface AutopilotToggleProps {
 }
 
 /**
- * The two-zone split control under the message box: left toggles Off <-> the chat's last configured Autopilot policy,
- * right shows `Off` / `Safe` / `Full` with a chevron and opens the `Review` & `Delivery` configuration popover.
+ * Compact two-zone split pill under the composer: left icon toggles Off <-> the chat's last configured Autopilot preset,
+ * right shows `Off` / `Safe` / `Full` with a chevron to open the Autopilot configuration popover.
  */
 export function AutopilotToggle({
     policy,
@@ -70,14 +70,9 @@ export function AutopilotToggle({
                 isDisabled={isDisabled}
                 onPress={() => onChange(toggleAutopilotPolicy(policy))}
             >
-                <span className={styles.name}>
-                    <Autopilot aria-hidden="true" className={styles.icon} />
-                    {name}
-                </span>
+                <Autopilot aria-hidden="true" className={styles.icon} />
             </Button>
-
             <span aria-hidden="true" className={styles.divider} />
-
             <PopoverTrigger>
                 <Button
                     size="sm"
@@ -89,9 +84,14 @@ export function AutopilotToggle({
                     isDisabled={isDisabled}
                 >
                     <span className={styles.value}>{statusLabel}</span>
-                    <ChevronDown size={12} aria-hidden="true" className={styles.chevron} />
+                    <ChevronDown size={10} aria-hidden="true" className={styles.chevron} />
                 </Button>
-                <Popover placement="top end" spacing="sm">
+                <Popover
+                    placement="top end"
+                    spacing="none"
+                    isNonModal
+                    shouldCloseOnInteractOutside={element => !element.closest('[data-autopilot-submenu]')}
+                >
                     <AutopilotPopover
                         policy={policy}
                         onChange={onChange}

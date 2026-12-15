@@ -6,12 +6,14 @@ import { browserStorage, type KeyValueStorage, readStored, removeStored, writeSt
 import type { Transport } from '../../daemon/transport';
 
 type AttributionTransport = Pick<Transport, 'getPullRequestAttribution' | 'setPullRequestAttribution'>;
+type AutoSyncTransport = Pick<Transport, 'getGitAutoSync' | 'setGitAutoSync'>;
 
 const COLLAPSE_DIFFS_KEY = 'clowdy:collapse-diffs-by-default';
 // Keep the saved preference from the earlier Push after commit and merge setting.
 const HIDE_VIEWED_KEY = 'clowdy:hide-viewed-by-default';
 const WRAP_LINES_KEY = 'clowdy:wrap-lines-by-default';
 const AUTO_SYNC_KEY = 'clowdy:push-after-commit-and-merge';
+const AUTO_SYNC_MIGRATED_KEY = 'clowdy:git-auto-sync-migrated';
 const SMART_MODE_KEY = 'clowdy:smart-mode';
 const PR_ATTRIBUTION_KEY = 'clowdy:pull-request-attribution';
 
@@ -51,6 +53,11 @@ export class SourceControlPreferences {
     }
 
     setAutoSync(enabled: boolean): void {
+        this.applyAutoSync(enabled);
+        removeStored(this.#storage, AUTO_SYNC_MIGRATED_KEY);
+    }
+
+    applyAutoSync(enabled: boolean): void {
         this.autoSync = enabled;
         writeStored(this.#storage, AUTO_SYNC_KEY, enabled);
     }
@@ -85,5 +92,50 @@ export async function currentPullRequestAttribution(transport: AttributionTransp
 export async function savePullRequestAttribution(transport: AttributionTransport, enabled: boolean): Promise<boolean> {
     const result = await transport.setPullRequestAttribution(enabled);
     clearLegacyPullRequestAttribution();
+    return result.enabled;
+}
+
+export async function syncGitAutoSync(
+    transport: AutoSyncTransport,
+    preferences: SourceControlPreferences = sourceControlPreferences
+): Promise<boolean> {
+    const storage = browserStorage();
+    const migrated = storage?.getItem(AUTO_SYNC_MIGRATED_KEY) === '1';
+    const stored = readStored(storage, AUTO_SYNC_KEY);
+    if (!migrated && typeof stored === 'boolean') {
+        const result = await transport.setGitAutoSync(stored, true);
+        try {
+            storage?.setItem(AUTO_SYNC_MIGRATED_KEY, '1');
+        } catch {
+            // Private browsing or full quota leaves the marker unset; migration is idempotent.
+        }
+        preferences.applyAutoSync(result.enabled);
+        return result.enabled;
+    }
+    const result = await transport.getGitAutoSync();
+    if (!migrated) {
+        try {
+            storage?.setItem(AUTO_SYNC_MIGRATED_KEY, '1');
+        } catch {
+            // Ignore storage write errors.
+        }
+    }
+    preferences.applyAutoSync(result.enabled);
+    return result.enabled;
+}
+
+export async function saveGitAutoSync(
+    transport: AutoSyncTransport,
+    enabled: boolean,
+    preferences: SourceControlPreferences = sourceControlPreferences
+): Promise<boolean> {
+    const result = await transport.setGitAutoSync(enabled);
+    const storage = browserStorage();
+    try {
+        storage?.setItem(AUTO_SYNC_MIGRATED_KEY, '1');
+    } catch {
+        // Ignore storage write errors.
+    }
+    preferences.applyAutoSync(result.enabled);
     return result.enabled;
 }

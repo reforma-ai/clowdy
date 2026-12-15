@@ -1,5 +1,5 @@
 import { afterAll, afterEach, describe, expect, test } from 'bun:test';
-import { defaultAutopilotPolicy } from '@clowdy/protocol';
+import { defaultAutopilotPolicy, normalizeAutopilotPolicy } from '@clowdy/protocol';
 
 import { workerStoreFor } from '../src/backend/client';
 import { getChat } from '../src/db/chats';
@@ -757,6 +757,27 @@ describe('granular Autopilot policies', () => {
         expect(fullPrompt).toContain('Visual review enabled');
         expect(fullPrompt).toContain('Open PR');
         expect(fullPrompt).toContain('merge when ready: enabled');
+
+        const localOnlyPrompt = systemPrompt(
+            'autopilot',
+            project,
+            '/tmp/demo',
+            undefined,
+            undefined,
+            undefined,
+            defaultAutopilotPolicy('safe'),
+            false
+        );
+        expect(localOnlyPrompt).toContain('do not push');
+
+        const legacyPolicy = {
+            ...defaultAutopilotPolicy('safe'),
+            delivery: {
+                ...defaultAutopilotPolicy('safe').delivery,
+                mode: 'push' as unknown as 'keep',
+            },
+        };
+        expect(normalizeAutopilotPolicy(legacyPolicy)?.delivery.mode).toBe('keep');
     });
 
     test('Safe runs without askApproval while Full and Off pass expected permission options', async () => {

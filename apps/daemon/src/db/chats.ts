@@ -1,4 +1,4 @@
-import { ACTIVE_RUN_STATUSES } from '@clowdy/protocol';
+import { ACTIVE_RUN_STATUSES, normalizeAutopilotPolicy } from '@clowdy/protocol';
 
 import { type ActorContext, type ChatOwner, sqlChatOwnerCondition } from '../actor';
 import { clean, parseJson, toJson } from './json';
@@ -46,7 +46,7 @@ const toChat = (row: ChatRow): Chat =>
         sideChat: row.side_chat ? true : null,
         title: row.title,
         mode: row.mode,
-        autopilotPolicy: parseJson<AutopilotPolicy>(row.autopilot_policy),
+        autopilotPolicy: normalizeAutopilotPolicy(parseJson<AutopilotPolicy>(row.autopilot_policy)),
         engine: row.engine,
         model: row.model,
         effort: row.effort,

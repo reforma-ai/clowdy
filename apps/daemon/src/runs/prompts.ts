@@ -180,11 +180,13 @@ function projectFacts(project: Project, cwd: string, worktreeOf?: string): strin
     ].join('\n');
 }
 
-function autopilotPolicyLines(policy: AutopilotPolicy | undefined, mode: ChatMode): string[] {
+function autopilotPolicyLines(policy: AutopilotPolicy | undefined, mode: ChatMode, autoSync = true): string[] {
     if (mode === 'default' || policy?.level === 'off') {
         return [
             'Use clowdy MCP ask_user for significant decisions, even with workflow templates. If deferred, load it via tool search. Use chat only if discovery or the call fails or the user requests text. Never use native CLI question tools. Decide routine matters.',
-            'Autopilot is Off: do not run unrequested review loops, push, open pull requests, or merge on your own. A user request to push or merge is a one-time action for that change only, never permission for later turns.',
+            autoSync
+                ? 'Autopilot is Off: do not run unrequested review loops, open pull requests, or merge on your own. Commits automatically push to origin via Sync after commit settings unless skipped; a user request to push or merge manually is a one-time action for that change only.'
+                : 'Autopilot is Off: do not run unrequested review loops, push, open pull requests, or merge on your own. A user request to push or merge is a one-time action for that change only, never permission for later turns.',
         ];
     }
 
@@ -210,12 +212,9 @@ function autopilotPolicyLines(policy: AutopilotPolicy | undefined, mode: ChatMod
         switch (policy.delivery.mode) {
             case 'keep':
                 lines.push(
-                    'Delivery policy — Keep here: commit verified work normally on the current branch/worktree; do not push, merge into another branch, or open a pull request unless the user explicitly asks.'
-                );
-                break;
-            case 'push':
-                lines.push(
-                    'Delivery policy — Push: commit verified work and push the current branch to its remote; do not open a pull request or merge unless the user explicitly asks.'
+                    autoSync
+                        ? 'Delivery policy — Keep here: commit verified work on the current branch/worktree (commits automatically push to origin via Sync after commit settings); do not merge into another branch or open a pull request unless the user explicitly asks.'
+                        : 'Delivery policy — Keep here: commit verified work locally on the current branch/worktree; do not push, merge into another branch, or open a pull request unless the user explicitly asks.'
                 );
                 break;
             case 'merge-checkout':
@@ -253,7 +252,8 @@ export function systemPrompt(
     chat?: PromptChat,
     terminalsDir?: string,
     skillsDir?: string,
-    policy?: AutopilotPolicy
+    policy?: AutopilotPolicy,
+    autoSync = true
 ): string {
     return [
         !chat?.worker &&
@@ -267,7 +267,7 @@ export function systemPrompt(
             'Start clear work requests in the same turn, including requests phrased as feedback. Do not end with a promise to act: use tools and carry out the authorized work unless a real decision or blocker prevents progress. Respect requests for discussion or planning only.',
         chat?.parent && threadIntro(chat.parent, skillAvailable(skillsDir, THREAD_SKILL)),
         // A thread is told nothing of asking: it has no tool for it, so it decides within its brief and reports to its parent. A worker is told in `workerIntro`.
-        ...(!chat?.parent && !chat?.worker ? autopilotPolicyLines(policy, mode) : []),
+        ...(!chat?.parent && !chat?.worker ? autopilotPolicyLines(policy, mode, autoSync) : []),
         ...(chat?.parent && !chat?.worker && policy
             ? [
                   policy.review.visual

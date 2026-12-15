@@ -2618,8 +2618,18 @@ export class FixtureTransport implements Transport {
         this.#browserRevision = crypto.randomUUID();
         return { siteAccess: this.#browserSiteAccess, enabled, revision: this.#browserRevision };
     }
+    #gitAutoSync: boolean | undefined;
     #pullRequestAttribution: boolean | undefined;
     #pullRequestAttributionConflict = false;
+
+    async getGitAutoSync(): Promise<{ enabled: boolean }> {
+        return { enabled: this.#gitAutoSync ?? true };
+    }
+
+    async setGitAutoSync(enabled: boolean, migrate = false): Promise<{ enabled: boolean }> {
+        if (!migrate || this.#gitAutoSync === undefined) this.#gitAutoSync = enabled;
+        return this.getGitAutoSync();
+    }
 
     async getPullRequestAttribution(): Promise<{ enabled: boolean }> {
         if (this.#pullRequestAttributionConflict) {

@@ -641,6 +641,8 @@ export interface Transport {
     /** Turns the built-in browser on or off for the whole daemon. `revision` is the one the last read gave; a stale one is refused. */
     setBrowserEnabled: (enabled: boolean, revision: string) => Promise<BrowserSettings>;
     setSleepMode: (sleepMode: SleepMode) => Promise<PowerSettings>;
+    getGitAutoSync: () => Promise<{ enabled: boolean }>;
+    setGitAutoSync: (enabled: boolean, migrate?: boolean) => Promise<{ enabled: boolean }>;
     getPullRequestAttribution: () => Promise<{ enabled: boolean }>;
     setPullRequestAttribution: (enabled: boolean, migrate?: boolean) => Promise<{ enabled: boolean }>;
     /** When the daemon deletes archived chats for good: the choice in force, 30 days while the person chose nothing. */

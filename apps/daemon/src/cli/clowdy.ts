@@ -13,6 +13,7 @@ import { isatty } from 'node:tty';
 import { actionResultText } from './action-result';
 import { commandOf, commandText, helpOf, parseCommand, STDIN, summaryOf, UsageError } from './args';
 import { discardComputerCapture, pruneComputerCaptures, saveComputerCapture } from './computer-captures';
+import { parseGitCommitInvocation } from './git-wrapper';
 import { resolveTaskFilePaths, taskFilesText } from './task-files';
 
 import type { CliTool } from './args';
@@ -258,6 +259,29 @@ export async function runCli(argv: readonly string[], io: CliIo): Promise<number
         return EXIT.done;
     }
 
+    if (argv[0] === 'git-post-commit') {
+        const parsed = parseGitCommitInvocation(argv.slice(1), process.cwd(), io.env);
+        if (!parsed.isCommit || parsed.skip) {
+            return EXIT.done;
+        }
+        try {
+            const response = await io.fetch(`${base}/call`, {
+                method: 'POST',
+                headers,
+                body: JSON.stringify({ name: 'git_post_commit', arguments: { cwd: parsed.cwd } }),
+                timeout: false,
+            });
+            if (!response.ok) return EXIT.done;
+            const answer = (await response.json()) as { isError: boolean; text: string };
+            if (answer.isError) return EXIT.done;
+            const receipt = actionResultText('git_post_commit', JSON.parse(answer.text));
+            if (receipt) await io.stdout(receipt);
+        } catch {
+            // Post-commit sync never turns a succeeded local commit into a failure.
+        }
+        return EXIT.done;
+    }
+
     if (group === 'with-lock') {
         if (isHelp(command)) {
             await io.stdout(
@@ -425,16 +449,17 @@ export async function runCli(argv: readonly string[], io: CliIo): Promise<number
         path =>
             `\nScreenshot saved to ${path}; read it with an image tool and run clowdy computer cleanup --path <path> when finished`
     );
-    await io.stdout(
-        json
-            ? JSON.stringify({
-                  ok: true,
-                  result,
-                  ...(imagePaths.length > 0 && { imagePath: imagePaths[0] }),
-                  ...(imagePaths.length > 1 && { imagePaths }),
-              })
-            : `${receipt ?? taskFilesText(tool.name, result) ?? answer.text}${imageNotes.join('')}`
-    );
+    const formatted = json
+        ? JSON.stringify({
+              ok: true,
+              result,
+              ...(imagePaths.length > 0 && { imagePath: imagePaths[0] }),
+              ...(imagePaths.length > 1 && { imagePaths }),
+          })
+        : `${receipt ?? taskFilesText(tool.name, result) ?? answer.text}${imageNotes.join('')}`;
+    if (formatted !== '') {
+        await io.stdout(formatted);
+    }
 
     return EXIT.done;
 }

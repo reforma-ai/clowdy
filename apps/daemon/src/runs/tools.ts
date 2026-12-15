@@ -3,17 +3,17 @@ import { z } from 'zod';
 
 import { getChatOwner, getRunOwner } from '../actor';
 import { BackendTaskClient, backendLinkOf, workerStoreFor } from '../backend/client';
-import { getDelegationSnapshot, readBrowserEnabled, readPullRequestAttribution } from '../db/appSettings';
+import { getDelegationSnapshot, readBrowserEnabled } from '../db/appSettings';
 import { getChat } from '../db/chats';
 import { backendTaskTools } from './backend-task-tools';
 import { browserTools, computerCleanupTool } from './browser-tools';
 import { chatContactTools, chatPullRequestTools, chatReadTool } from './chat-tools';
 import { coordinationTools } from './coordination-tools';
+import { gitTools } from './git-tools';
 import { computerSkillAvailable } from './prompts';
 import { askUserTool } from './run-tools';
 import { orchestratorTaskTools } from './task-tools';
 import { threadTools } from './thread-tools';
-import { defineTool } from './tool-kit';
 import { workerTools } from './worker-tools';
 import { workflowTools } from './workflow-tools';
 import { worktreeTools } from './worktree-tools';
@@ -76,13 +76,7 @@ function allTools(deps: ToolDeps, run: Run, mode: ChatMode, taskChannel: TaskCha
     const tasks = link ? linkedTaskTools(deps, run, link) : orchestratorTaskTools(deps, run);
 
     return [
-        defineTool(
-            'git_pr_attribution',
-            'Reads the current Clowdy attribution preference for commits and pull requests',
-            z.object({}),
-            () => ({ enabled: readPullRequestAttribution(deps.store.db) }),
-            { cli: {} }
-        ),
+        ...gitTools(deps, run),
         ...coordinationTools(deps.store, run),
         ...(run.chatId ? [computerCleanupTool()] : []),
         ...(deps.browser && run.chatId

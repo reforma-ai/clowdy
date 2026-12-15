@@ -1,4 +1,4 @@
-/* Quiet text-only pill when Off; soft unified tint when active (Safe/Full). Hover deepens only gently without harsh splits. */
+/* Quiet compact pill when Off; soft unified tint when active (Safe/Full). */
 .group {
     display: inline-flex;
     align-items: center;
@@ -16,7 +16,7 @@
 }
 
 .group[data-level='full'] {
-    background-color: var(--color-warning-muted-light);
+    background-color: var(--color-primary-muted-light);
 }
 
 .divider {
@@ -40,7 +40,7 @@
 }
 
 .group[data-level='full'] .divider {
-    background-color: var(--color-warning-muted-border);
+    background-color: var(--color-primary-muted-border);
 }
 
 .toggle,
@@ -76,10 +76,8 @@
     gap: var(--spacing-xxs);
 }
 
-.name {
-    display: inline-flex;
-    align-items: center;
-    gap: var(--spacing-xs);
+.icon {
+    color: var(--color-secondary-muted-text);
 }
 
 .icon [stroke] {
@@ -87,16 +85,24 @@
     stroke: currentColor;
 }
 
-.value {
+.group[data-level='safe'] .icon {
     color: var(--color-success-text);
 }
 
-.group[data-level='off'] .value {
+.group[data-level='full'] .icon {
+    color: var(--color-primary);
+}
+
+.value {
     color: inherit;
 }
 
+.group[data-level='safe'] .value {
+    color: var(--color-success-text);
+}
+
 .group[data-level='full'] .value {
-    color: var(--color-warning-text);
+    color: var(--color-primary-text);
 }
 
 .chevron {

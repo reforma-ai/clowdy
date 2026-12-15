@@ -9,7 +9,7 @@ import { keyOf, readSharedSpaces, type SharedSpace } from '../features/backends/
 import { portableGitUrl, syncLocalSpaceFolders } from '../features/backends/spaceSync';
 import { BackendTaskSource, isTaskCommand } from '../features/backends/taskSource';
 import { keepEqual } from '../features/changes/keepEqual';
-import { currentPullRequestAttribution } from '../features/changes/sourceControlPreferences';
+import { currentPullRequestAttribution, syncGitAutoSync } from '../features/changes/sourceControlPreferences';
 import { branchPrefix } from '../features/chats/branchPrefix';
 import { isSideChat, sideChatsOf } from '../features/sideChats/sideChatsStore';
 import { panelPlace, placeKey } from '../features/sidePanel/currentPlace';
@@ -1255,6 +1255,7 @@ export class RootStore {
             const snapshot = await this.transport.getRootSnapshot();
             // An old opt-out is imported before this window starts a chat; a failed import is retried by the PR controls.
             await currentPullRequestAttribution(this.transport).catch(() => undefined);
+            await syncGitAutoSync(this.transport).catch(() => undefined);
 
             homeFolder.set(snapshot.home);
             homeFolder.setFor(this.transport, snapshot.home);

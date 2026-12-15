@@ -22,7 +22,7 @@ export type ChatMode = 'autopilot' | 'default';
 export type AutopilotLevel = 'off' | 'safe' | 'full';
 
 /** Where an Autopilot chat delivers verified work when finishing. */
-export type AutopilotDeliveryMode = 'keep' | 'push' | 'merge-checkout' | 'pr';
+export type AutopilotDeliveryMode = 'keep' | 'merge-checkout' | 'pr';
 
 /** Which pull request review comments trigger triage in `Open PR` delivery mode. */
 export type AutopilotTriageComments = 'bots' | 'all';
@@ -108,6 +108,13 @@ export function resolveAutopilotPolicy(policy: AutopilotPolicy | undefined, mode
     }
 
     return policy;
+}
+
+export function normalizeAutopilotPolicy(policy: AutopilotPolicy | undefined): AutopilotPolicy | undefined {
+    if (!policy) return undefined;
+    // Migrate legacy 'push' delivery mode to 'keep' (pushing on commit is controlled by gitAutoSync).
+    const mode = (policy.delivery.mode as string) === 'push' ? 'keep' : policy.delivery.mode;
+    return mode === policy.delivery.mode ? policy : { ...policy, delivery: { ...policy.delivery, mode } };
 }
 
 export function toggleAutopilotPolicy(policy: AutopilotPolicy): AutopilotPolicy {
