@@ -1,6 +1,6 @@
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { BROWSER_DISABLED_MESSAGE, mainFolder } from '@clowdy/protocol';
+import { BROWSER_DISABLED_MESSAGE, mainFolder, resolveAutopilotTriage } from '@clowdy/protocol';
 
 import { spellReference } from '../domain/taskReferences';
 import { CLOWDY_TAG_PREFIX, clowdyTagged } from '../engine/tags';
@@ -182,8 +182,13 @@ function projectFacts(project: Project, cwd: string, worktreeOf?: string): strin
 
 function autopilotPolicyLines(policy: AutopilotPolicy | undefined, mode: ChatMode, autoSync = true): string[] {
     if (mode === 'default' || policy?.level === 'off') {
+        const grillEnabled = policy?.grill !== false;
         return [
-            'Use clowdy MCP ask_user for significant decisions, even with workflow templates. If deferred, load it via tool search. Use chat only if discovery or the call fails or the user requests text. Never use native CLI question tools. Decide routine matters.',
+            ...(grillEnabled
+                ? [
+                      'Use clowdy MCP ask_user for significant decisions, even with workflow templates. If deferred, load it via tool search. Use chat only if discovery or the call fails or the user requests text. Never use native CLI question tools. Decide routine matters.',
+                  ]
+                : []),
             autoSync
                 ? 'Autopilot is Off: do not run unrequested review loops, open pull requests, or merge on your own. Commits automatically push to origin via Sync after commit settings unless skipped; a user request to push or merge manually is a one-time action for that change only.'
                 : 'Autopilot is Off: do not run unrequested review loops, push, open pull requests, or merge on your own. A user request to push or merge is a one-time action for that change only, never permission for later turns.',
@@ -191,10 +196,15 @@ function autopilotPolicyLines(policy: AutopilotPolicy | undefined, mode: ChatMod
     }
 
     const level = policy?.level ?? 'safe';
+    const grill = Boolean(policy?.grill);
     const lines: string[] = [
         level === 'full'
-            ? 'Autopilot Full mode: decide within the request and continue independently with full tool and delivery authority below. Consult an advisor sub-agent when useful; report choices and assumptions (note assumptions on tasks). Stop only for what only the user can provide, and say what.'
-            : 'Autopilot Safe mode: decide within the request and continue without asking questions. Consult an advisor sub-agent when useful, including for a grill; report choices and assumptions (note assumptions on tasks). Never force-push, rewrite shared history, or merge into protected release branches. Stop only for what only the user can provide, and say what.',
+            ? grill
+                ? 'Autopilot Full mode with Grill: use clowdy MCP ask_user (load via tool search if deferred; never native CLI question tools) to clarify open requirements or trade-offs before implementing, then continue independently with full tool and delivery authority below.'
+                : 'Autopilot Full mode: decide within the request and continue independently with full tool and delivery authority below. Consult an advisor sub-agent when useful; report choices and assumptions (note assumptions on tasks). Stop only for what only the user can provide, and say what.'
+            : grill
+              ? 'Autopilot Safe mode with Grill: use clowdy MCP ask_user (load via tool search if deferred; never native CLI question tools) to clarify open requirements or trade-offs before implementing, then proceed autonomously within the safety bounds below. Never force-push, rewrite shared history, or merge into protected release branches.'
+              : 'Autopilot Safe mode: decide within the request and continue without asking questions. Consult an advisor sub-agent when useful, including for a grill; report choices and assumptions (note assumptions on tasks). Never force-push, rewrite shared history, or merge into protected release branches. Stop only for what only the user can provide, and say what.',
     ];
 
     if (policy) {
@@ -223,15 +233,27 @@ function autopilotPolicyLines(policy: AutopilotPolicy | undefined, mode: ChatMod
                 );
                 break;
             case 'pr': {
-                const { triage } = policy.delivery;
+                const triage = resolveAutopilotTriage(policy.delivery.triage);
                 lines.push(
                     'Delivery policy — Open PR: commit verified work, push the feature branch, and open or update a pull request with a full summary.'
                 );
-                lines.push(
-                    triage.enabled
-                        ? `PR triage enabled (comments: ${triage.comments === 'bots' ? 'bots only' : 'all comments'}, auto-reply: ${triage.autoReply ? 'enabled' : 'disabled'}, merge when ready: ${triage.mergeWhenReady ? 'enabled' : 'disabled'}).`
-                        : `PR triage disabled; merge when ready is ${triage.mergeWhenReady ? 'enabled' : 'disabled — do not merge pull requests on your own'}.`
-                );
+                if (triage.enabled) {
+                    const watch = [
+                        triage.conflicts && 'conflicts',
+                        triage.ci && 'CI',
+                        triage.bots && 'bots',
+                        triage.humans && 'humans',
+                    ]
+                        .filter(Boolean)
+                        .join(', ');
+                    lines.push(
+                        `PR triage enabled (${watch}; auto-reply: ${triage.autoReply ? 'enabled' : 'disabled'}, merge when ready: ${triage.mergeWhenReady ? 'enabled' : 'disabled'}).`
+                    );
+                } else {
+                    lines.push(
+                        `PR triage disabled; merge when ready is ${triage.mergeWhenReady ? 'enabled' : 'disabled — do not merge pull requests on your own'}.`
+                    );
+                }
                 break;
             }
         }

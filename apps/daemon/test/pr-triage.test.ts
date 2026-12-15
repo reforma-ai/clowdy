@@ -317,6 +317,68 @@ describe('evaluatePullRequestTriage', () => {
         if (allAutoReply.action === 'wake') {
             expect(allAutoReply.prompt).toContain('Auto-reply is enabled');
         }
+
+        // Granular flags: disabling conflicts or CI ignores those signals independently; humans without bots only fixes human comments.
+        const ignoreConflicts = evaluatePullRequestTriage({
+            mode: 'autopilot',
+            policy: prPolicy({ conflicts: false, ci: true, bots: false, humans: false }),
+            isThread: false,
+            archived: false,
+            chatBusy: false,
+            link: sampleLink(),
+            details: cleanDetails({ mergeable: 'conflicting', failingChecks: [] }),
+        });
+        expect(ignoreConflicts).toEqual({ action: 'noop' });
+
+        const ignoreCi = evaluatePullRequestTriage({
+            mode: 'autopilot',
+            policy: prPolicy({ conflicts: true, ci: false, bots: false, humans: false }),
+            isThread: false,
+            archived: false,
+            chatBusy: false,
+            link: sampleLink(),
+            details: cleanDetails({ failingChecks: ['typecheck'] }),
+        });
+        expect(ignoreCi).toEqual({ action: 'noop' });
+
+        const humansOnly = evaluatePullRequestTriage({
+            mode: 'autopilot',
+            policy: prPolicy({ conflicts: false, ci: false, bots: false, humans: true, autoReply: false }),
+            isThread: false,
+            archived: false,
+            chatBusy: false,
+            link: sampleLink(),
+            details: cleanDetails({ comments: [humanComment, botComment] }),
+        });
+        expect(humansOnly.action).toBe('wake');
+        if (humansOnly.action === 'wake') {
+            expect(humansOnly.prompt).toContain('alice');
+            expect(humansOnly.prompt).not.toContain('coderabbitai[bot]');
+        }
+
+        // Enabling conflicts after an earlier poll cycle with conflicts disabled still wakes on the same commit.
+        const commentWhileConflictsOff = evaluatePullRequestTriage({
+            mode: 'autopilot',
+            policy: prPolicy({ conflicts: false, ci: false, bots: true, humans: false }),
+            isThread: false,
+            archived: false,
+            chatBusy: false,
+            link: sampleLink(),
+            details: cleanDetails({ mergeable: 'conflicting', comments: [botComment] }),
+        });
+        expect(commentWhileConflictsOff.action).toBe('wake');
+        const fpAfterBotOnly =
+            commentWhileConflictsOff.action === 'wake' ? commentWhileConflictsOff.fingerprint : undefined;
+        const wakeWhenConflictsTurnedOn = evaluatePullRequestTriage({
+            mode: 'autopilot',
+            policy: prPolicy({ conflicts: true, ci: false, bots: false, humans: false }),
+            isThread: false,
+            archived: false,
+            chatBusy: false,
+            link: sampleLink({ triageCycles: 1, triageFingerprint: fpAfterBotOnly }),
+            details: cleanDetails({ mergeable: 'conflicting', comments: [botComment] }),
+        });
+        expect(wakeWhenConflictsTurnedOn.action).toBe('wake');
     });
 
     test('does not re-wake on unchanged top-level comments across new commits and avoids autoReply self-reply loops', () => {

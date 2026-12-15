@@ -1,4 +1,4 @@
-import { deniedToolNames } from '@clowdy/protocol';
+import { deniedToolNames, resolveAutopilotPolicy } from '@clowdy/protocol';
 import { z } from 'zod';
 
 import { getChatOwner, getRunOwner } from '../actor';
@@ -74,6 +74,8 @@ function allTools(deps: ToolDeps, run: Run, mode: ChatMode, taskChannel: TaskCha
     // A project linked to a collaboration backend Space has its canonical tasks there: the same tool names call the backend.
     const link = backendLinkOf(deps.config.dataDir, run.projectId);
     const tasks = link ? linkedTaskTools(deps, run, link) : orchestratorTaskTools(deps, run);
+    const chat = run.chatId ? getChat(deps.store.db, run.chatId) : undefined;
+    const allowAskUser = !chat?.parentChatId && Boolean(resolveAutopilotPolicy(chat?.autopilotPolicy, mode).grill);
 
     return [
         ...gitTools(deps, run),
@@ -101,6 +103,6 @@ function allTools(deps: ToolDeps, run: Run, mode: ChatMode, taskChannel: TaskCha
                   ...workerTools(deps, run),
               ]
             : []),
-        ...(mode === 'default' ? [askUserTool(deps, run)] : []),
+        ...(allowAskUser ? [askUserTool(deps, run)] : []),
     ];
 }

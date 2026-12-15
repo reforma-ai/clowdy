@@ -7,7 +7,7 @@ import { listItems } from '../src/db/items';
 import { listStatuses } from '../src/db/projects';
 import { listTasks } from '../src/db/tasks';
 import { insertWorkflowRun, updateWorkflowRun } from '../src/db/workflowRuns';
-import { createChat } from '../src/domain/chats';
+import { createChat, setChatAutopilot } from '../src/domain/chats';
 import { continueText, decideContinue, MAX_CONTINUES } from '../src/runs/autopilot';
 import { systemPrompt } from '../src/runs/prompts';
 import {
@@ -644,7 +644,7 @@ describe('granular Autopilot policies', () => {
             },
         };
         const { chat: updated } = h.ok('chat.setAutopilot', { chatId: made.id, policy: customSafe }) as { chat: Chat };
-        expect(updated.autopilotPolicy).toEqual(customSafe);
+        expect(updated.autopilotPolicy).toMatchObject(customSafe);
 
         // Switching to Off keeps customized review/delivery fields while setting legacy mode to default.
         const { chat: off } = h.ok('chat.setMode', { chatId: made.id, mode: 'default' }) as { chat: Chat };
@@ -653,7 +653,7 @@ describe('granular Autopilot policies', () => {
             level: 'off',
             lastActiveLevel: 'safe',
             review: customSafe.review,
-            delivery: customSafe.delivery,
+            delivery: { mode: customSafe.delivery.mode, triage: { enabled: false } },
         });
 
         // Turning off via chat.setAutopilot without lastActiveLevel preserves a previous Full active level.
@@ -778,6 +778,20 @@ describe('granular Autopilot policies', () => {
             },
         };
         expect(normalizeAutopilotPolicy(legacyPolicy)?.delivery.mode).toBe('keep');
+
+        const safeWithGrill = systemPrompt('autopilot', project, '/tmp/demo', undefined, undefined, undefined, {
+            ...defaultAutopilotPolicy('safe'),
+            grill: true,
+        });
+        expect(safeWithGrill).toContain('Autopilot Safe mode with Grill');
+        expect(safeWithGrill).toContain('ask_user');
+
+        const offWithoutGrill = systemPrompt('default', project, '/tmp/demo', undefined, undefined, undefined, {
+            ...defaultAutopilotPolicy('off'),
+            grill: false,
+        });
+        expect(offWithoutGrill).toContain('Autopilot is Off');
+        expect(offWithoutGrill).not.toContain('Use clowdy MCP ask_user');
     });
 
     test('Safe runs without askApproval while Full and Off pass expected permission options', async () => {
@@ -814,5 +828,28 @@ describe('granular Autopilot policies', () => {
             { level: 'full', permissionOverride: 'full', hasApprove: true },
             { level: 'off', permissionOverride: undefined, hasApprove: true },
         ]);
+    });
+
+    test('setChatAutopilot enforces Full level when unsafe delivery options are passed on Safe', async () => {
+        const { h, chat } = await setup(stopsWith([]));
+        const safePrChat = chat({ autopilotPolicy: defaultAutopilotPolicy('safe') });
+
+        const updated = setChatAutopilot(h.daemon.services.store, safePrChat.id, {
+            ...defaultAutopilotPolicy('safe'),
+            delivery: {
+                mode: 'pr',
+                triage: {
+                    enabled: true,
+                    conflicts: true,
+                    ci: true,
+                    bots: true,
+                    humans: false,
+                    autoReply: false,
+                    mergeWhenReady: true,
+                },
+            },
+        });
+        expect(updated.autopilotPolicy?.level).toBe('full');
+        expect(updated.autopilotPolicy?.lastActiveLevel).toBe('full');
     });
 });

@@ -18,10 +18,13 @@ import {
     BLOCKED_LABEL,
     chatModeForAutopilotLevel,
     defaultAutopilotPolicy,
+    enforceAutopilotLevel,
     isBlockedLabel,
     labelKey,
     MAX_TASK_REFERENCES,
+    normalizeAutopilotPolicy,
     resolveAutopilotPolicy,
+    resolveAutopilotTriage,
     toggleAutopilotPolicy,
 } from './domain';
 
@@ -891,17 +894,63 @@ describe('autopilot policies', () => {
             },
         };
         const off = toggleAutopilotPolicy(customized);
-        expect(off).toMatchObject({ level: 'off', lastActiveLevel: 'safe', review: customized.review });
+        expect(off).toMatchObject({ level: 'off', grill: true, lastActiveLevel: 'safe', review: customized.review });
         expect(toggleAutopilotPolicy(off)).toMatchObject({
             level: 'safe',
+            grill: false,
             review: { code: true, visual: true },
             delivery: { mode: 'merge-checkout' },
         });
+        expect(defaultAutopilotPolicy('off').grill).toBe(true);
+        expect(defaultAutopilotPolicy('safe').grill).toBe(false);
+        expect(defaultAutopilotPolicy('full').grill).toBe(false);
         expect(applyAutopilotPreset(off, 'full')).toEqual(defaultAutopilotPolicy('full'));
         expect(chatModeForAutopilotLevel('off')).toBe('default');
         expect(chatModeForAutopilotLevel('safe')).toBe('autopilot');
         expect(chatModeForAutopilotLevel('full')).toBe('autopilot');
         expect(resolveAutopilotPolicy(undefined, 'default').level).toBe('off');
         expect(resolveAutopilotPolicy(undefined, 'autopilot')).toEqual(defaultAutopilotPolicy('safe'));
+
+        // Enabling unsafe PR actions promotes Safe -> Full automatically.
+        const prSafe = {
+            ...defaultAutopilotPolicy('safe'),
+            delivery: {
+                mode: 'pr' as const,
+                triage: {
+                    enabled: true,
+                    conflicts: true,
+                    ci: true,
+                    bots: true,
+                    humans: false,
+                    autoReply: false,
+                    mergeWhenReady: false,
+                },
+            },
+        };
+        expect(enforceAutopilotLevel(prSafe).level).toBe('safe');
+        expect(
+            enforceAutopilotLevel({
+                ...prSafe,
+                delivery: { ...prSafe.delivery, triage: { ...prSafe.delivery.triage, mergeWhenReady: true } },
+            }).level
+        ).toBe('full');
+        expect(
+            normalizeAutopilotPolicy({
+                ...prSafe,
+                delivery: { ...prSafe.delivery, triage: { ...prSafe.delivery.triage, humans: true, autoReply: true } },
+            })?.level
+        ).toBe('full');
+        expect(
+            resolveAutopilotTriage({ enabled: true, comments: 'bots', autoReply: false, mergeWhenReady: false })
+        ).toEqual({
+            enabled: true,
+            conflicts: true,
+            ci: true,
+            bots: true,
+            humans: false,
+            comments: 'bots',
+            autoReply: false,
+            mergeWhenReady: false,
+        });
     });
 });

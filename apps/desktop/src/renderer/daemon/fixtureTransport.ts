@@ -10,6 +10,7 @@ import {
     DEFAULT_ARCHIVE_RETENTION,
     DEFAULT_GLOBAL_PERMISSION,
     DEFAULT_SLEEP_MODE,
+    enforceAutopilotLevel,
     folderNames,
     followedPreset,
     isBusyRunStatus,
@@ -3576,15 +3577,18 @@ export class FixtureTransport implements Transport {
                 }
 
                 const now = Date.now();
+                const autopilotPolicy = command.autopilotPolicy
+                    ? enforceAutopilotLevel(command.autopilotPolicy)
+                    : undefined;
                 const chat: Chat = {
                     id,
                     projectId: command.projectId,
                     ...(command.sideChat && { sideChat: true }),
                     title: command.title ?? task?.title ?? 'New chat',
-                    mode: command.autopilotPolicy
-                        ? chatModeForAutopilotLevel(command.autopilotPolicy.level)
+                    mode: autopilotPolicy
+                        ? chatModeForAutopilotLevel(autopilotPolicy.level)
                         : (command.mode ?? 'autopilot'),
-                    ...(command.autopilotPolicy && { autopilotPolicy: command.autopilotPolicy }),
+                    ...(autopilotPolicy && { autopilotPolicy }),
                     ...(command.engine && { engine: command.engine }),
                     ...(command.model && { model: command.model }),
                     ...(command.effort && { effort: command.effort }),
@@ -3672,14 +3676,15 @@ export class FixtureTransport implements Transport {
 
                 if (!chat) return fail('not_found', 'No such chat');
 
+                const enforced = enforceAutopilotLevel(command.policy);
                 const lastActiveLevel =
-                    command.policy.level === 'off'
-                        ? (command.policy.lastActiveLevel ??
+                    enforced.level === 'off'
+                        ? (enforced.lastActiveLevel ??
                           (chat.autopilotPolicy?.level === 'full'
                               ? 'full'
                               : (chat.autopilotPolicy?.lastActiveLevel ?? 'safe')))
-                        : command.policy.level;
-                const normalized = { ...command.policy, lastActiveLevel };
+                        : enforced.level;
+                const normalized = { ...enforced, lastActiveLevel };
                 chat.autopilotPolicy = normalized;
                 chat.mode = chatModeForAutopilotLevel(normalized.level);
                 chat.updatedAt = Date.now();

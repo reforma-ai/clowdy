@@ -69,6 +69,7 @@ export const autopilotPolicySchema = z
     .object({
         level: autopilotLevelSchema,
         lastActiveLevel: z.enum(['safe', 'full']).optional(),
+        grill: z.boolean().optional(),
         review: z
             .object({
                 code: z.boolean(),
@@ -81,7 +82,11 @@ export const autopilotPolicySchema = z
                 triage: z
                     .object({
                         enabled: z.boolean(),
-                        comments: autopilotTriageCommentsSchema,
+                        conflicts: z.boolean().optional(),
+                        ci: z.boolean().optional(),
+                        bots: z.boolean().optional(),
+                        humans: z.boolean().optional(),
+                        comments: autopilotTriageCommentsSchema.optional(),
                         autoReply: z.boolean(),
                         mergeWhenReady: z.boolean(),
                     })

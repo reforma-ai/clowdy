@@ -4,6 +4,7 @@ import {
     autopilotPolicySchema,
     type ChatMode,
     defaultAutopilotPolicy,
+    normalizeAutopilotPolicy,
 } from '@clowdy/protocol';
 
 import { browserStorage, type KeyValueStorage, readStored, writeStored } from '../../stores/storage';
@@ -36,7 +37,7 @@ export function readRememberedAutopilotPolicy(
     if (typeof raw !== 'string' || !raw) return undefined;
     try {
         const parsed = autopilotPolicySchema.safeParse(JSON.parse(raw));
-        return parsed.success ? parsed.data : undefined;
+        return parsed.success ? normalizeAutopilotPolicy(parsed.data) : undefined;
     } catch {
         return undefined;
     }

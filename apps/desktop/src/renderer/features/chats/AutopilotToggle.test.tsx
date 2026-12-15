@@ -42,7 +42,7 @@ const draw = (
     );
 
 function clickMenuItem(label: string) {
-    const items = [...document.body.querySelectorAll<HTMLElement>('[role="menuitem"]')];
+    const items = [...document.body.querySelectorAll<HTMLElement>('[role="menuitem"], [role="menuitemcheckbox"]')];
     const match = items.find(item => item.textContent?.includes(label));
     if (!match) {
         throw new Error(`Menu item "${label}" not found among: ${items.map(i => i.textContent).join(' | ')}`);
@@ -144,7 +144,27 @@ describe('AutopilotToggle', () => {
         expect(pill().disabled).toBe(true);
     });
 
-    it('opens select rows, auto-activates from Off, adapts Delivery to git context, and configures roles', async () => {
+    function clickCheckbox(label: string) {
+        const input = document.body.querySelector<HTMLInputElement>(`input[type="checkbox"][aria-label="${label}"]`);
+        if (!input) {
+            throw new Error(`Checkbox "${label}" not found`);
+        }
+        return act(async () => {
+            input.click();
+        });
+    }
+
+    function clickButton(label: string) {
+        const button = document.body.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`);
+        if (!button) {
+            throw new Error(`Button "${label}" not found`);
+        }
+        return act(async () => {
+            button.click();
+        });
+    }
+
+    it('renders flat Grill + Review rows, configures roles, adapts Deliver to git context, and toggles Grill on slider moves', async () => {
         const onChange = vi.fn();
         const onConfigureRole = vi.fn();
 
@@ -156,29 +176,37 @@ describe('AutopilotToggle', () => {
         await act(async () => pill().click());
         const popover = document.body.querySelector('[role="dialog"]')!;
         expect(popover).not.toBeNull();
-        expect(popover.textContent).toContain('No review');
+        expect(popover.querySelector<HTMLInputElement>('input[type="checkbox"][aria-label="Grill"]')?.checked).toBe(
+            true
+        );
+        expect(popover.textContent).toContain('Review code');
+        expect(popover.textContent).toContain('Review visual');
         expect(popover.textContent).toContain('Keep here');
 
-        await clickMenuItem('No review');
-        await clickMenuItem('Visual review');
+        await clickCheckbox('Review visual');
         expect(onChange).toHaveBeenLastCalledWith(
             expect.objectContaining({
                 level: 'safe',
+                grill: false,
                 review: { code: false, visual: true },
             })
         );
 
-        await clickMenuItem('Configure review role');
+        const configureButtons = [...popover.querySelectorAll<HTMLButtonElement>('button')].filter(
+            button => button.textContent === 'Configure'
+        );
+        expect(configureButtons).toHaveLength(2);
+        await act(async () => configureButtons[0]!.click());
         expect(onConfigureRole).toHaveBeenCalledWith('review');
 
         await act(async () => pill().click());
-        await clickMenuItem('Keep here');
+        await clickButton('Deliver');
         const menus = [...document.body.querySelectorAll('[role="menu"]')];
         const deliveryMenu = menus.at(-1)!;
         expect(deliveryMenu.closest('[aria-hidden="true"]')).toBeNull();
         expect(deliveryMenu.textContent).toContain('Merge into feat/v2');
-        expect(deliveryMenu.textContent).toContain('Open PR');
-        expect(deliveryMenu.textContent).toContain('Open and auto-merge PR');
+        expect(deliveryMenu.textContent).toContain('Create PR');
+        expect(deliveryMenu.textContent).toContain('Create and merge PR');
         expect(deliveryMenu.textContent).not.toContain('Push');
 
         // Pressing Escape closes only the submenu while keeping the outer Autopilot popover open.
@@ -188,7 +216,7 @@ describe('AutopilotToggle', () => {
         expect(document.body.querySelector('[role="dialog"]')).not.toBeNull();
     });
 
-    it('hides Delivery without a repository and reveals PR triage select under Open PR', async () => {
+    it('hides Deliver without a repository, allows multi-select Triage checkboxes, and promotes Safe to Full on unsafe options', async () => {
         const onChange = vi.fn();
 
         await draw(defaultAutopilotPolicy('safe'), onChange, {
@@ -200,27 +228,108 @@ describe('AutopilotToggle', () => {
         expect(popover.textContent).not.toContain('Keep here');
         await act(async () => pill().click());
 
-        await draw(defaultAutopilotPolicy('full'), onChange, {
-            gitContext: { isRepository: true, hasRemote: true, isWorktree: false },
-        });
+        await draw(
+            {
+                ...defaultAutopilotPolicy('safe'),
+                delivery: {
+                    mode: 'pr',
+                    triage: {
+                        enabled: true,
+                        conflicts: true,
+                        ci: true,
+                        bots: true,
+                        humans: false,
+                        autoReply: false,
+                        mergeWhenReady: false,
+                    },
+                },
+            },
+            onChange,
+            {
+                gitContext: { isRepository: true, hasRemote: true, isWorktree: false },
+            }
+        );
         await act(async () => pill().click());
         popover = document.body.querySelector('[role="dialog"]')!;
-        expect(popover.textContent).toContain('Open and auto-merge PR');
-        expect(popover.textContent).toContain('Triage and reply to all comments');
+        expect(popover.textContent).toContain('Create PR');
+        expect(popover.textContent).toContain('Conflicts, CI, Bots');
 
-        await clickMenuItem('Open and auto-merge PR');
+        // Multi-select Triage menu keeps open while toggling multiple checkboxes.
+        await clickButton('Triage');
+        const triageMenu = [...document.body.querySelectorAll('[role="menu"]')].at(-1)!;
+        expect(triageMenu.textContent).toContain('Conflicts');
+        expect(triageMenu.textContent).toContain('CI');
+        expect(triageMenu.textContent).toContain('Bots');
+        expect(triageMenu.textContent).toContain('Humans');
+        expect(triageMenu.textContent).toContain('Auto-reply');
+
+        await clickMenuItem('Humans');
+        expect(document.body.querySelector('[role="menu"]')).not.toBeNull();
+        expect(
+            triageMenu.querySelector('[data-key="bots"], [aria-checked]')?.getAttribute('aria-checked')
+        ).toBeDefined();
+        expect(onChange).toHaveBeenLastCalledWith(
+            expect.objectContaining({
+                level: 'safe',
+                delivery: expect.objectContaining({
+                    triage: expect.objectContaining({ humans: true, autoReply: false }),
+                }),
+            })
+        );
+
+        await draw(
+            {
+                ...defaultAutopilotPolicy('safe'),
+                delivery: {
+                    mode: 'pr',
+                    triage: {
+                        enabled: false,
+                        conflicts: false,
+                        ci: false,
+                        bots: false,
+                        humans: false,
+                        autoReply: true,
+                        mergeWhenReady: false,
+                    },
+                },
+            },
+            onChange,
+            {
+                gitContext: { isRepository: true, hasRemote: true, isWorktree: false },
+            }
+        );
+        expect(document.body.querySelector<HTMLButtonElement>('button[aria-label="Triage"]')?.textContent).toBe('Off');
+
+        await draw(onChange.mock.calls.at(-1)![0] as AutopilotPolicy, onChange, {
+            gitContext: { isRepository: true, hasRemote: true, isWorktree: false },
+        });
+        await clickMenuItem('Auto-reply');
+        expect(onChange).toHaveBeenLastCalledWith(
+            expect.objectContaining({
+                level: 'full',
+                lastActiveLevel: 'full',
+                delivery: expect.objectContaining({
+                    triage: expect.objectContaining({ humans: true, autoReply: true }),
+                }),
+            })
+        );
+
+        await clickButton('Deliver');
         const deliveryMenu = [...document.body.querySelectorAll('[role="menu"]')].at(-1)!;
         expect(deliveryMenu.textContent).not.toContain('Merge into');
-
-        await clickMenuItem('Triage and reply to all comments');
-        const triageMenu = [...document.body.querySelectorAll('[role="menu"]')].at(-1)!;
-        expect(triageMenu.textContent).toContain('No PR triage');
-        expect(triageMenu.textContent).toContain('Bots only');
-        expect(triageMenu.textContent).toContain('All comments');
-        expect(triageMenu.textContent).toContain('Auto-reply');
+        await clickMenuItem('Create and merge PR');
+        expect(onChange).toHaveBeenLastCalledWith(
+            expect.objectContaining({
+                level: 'full',
+                delivery: expect.objectContaining({
+                    mode: 'pr',
+                    triage: expect.objectContaining({ mergeWhenReady: true }),
+                }),
+            })
+        );
     });
 
-    it('restores lastActiveLevel Full on option toggle from Off, hides remote Delivery without a remote, and updates via slider', async () => {
+    it('restores lastActiveLevel Full on option toggle from Off, hides remote Deliver without a remote, and unchecks Grill via slider', async () => {
         const onChange = vi.fn();
 
         await draw(
@@ -237,19 +346,22 @@ describe('AutopilotToggle', () => {
         await act(async () => pill().click());
         const popover = document.body.querySelector('[role="dialog"]')!;
         expect(popover.textContent).toContain('Keep here');
-        expect(popover.textContent).not.toContain('Open PR');
+        expect(popover.textContent).not.toContain('Create PR');
 
-        await clickMenuItem('Keep here');
+        await clickButton('Deliver');
         const deliveryMenu = [...document.body.querySelectorAll('[role="menu"]')].at(-1)!;
         expect(deliveryMenu.textContent).toContain('Merge into main');
         expect(deliveryMenu.textContent).not.toContain('Push');
-        expect(deliveryMenu.textContent).not.toContain('Open PR');
+        expect(deliveryMenu.textContent).not.toContain('Create PR');
+        await act(async () => {
+            deliveryMenu.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+        });
 
-        await clickMenuItem('No review');
-        await clickMenuItem('Code review');
+        await clickCheckbox('Review code');
         expect(onChange).toHaveBeenLastCalledWith(
             expect.objectContaining({
                 level: 'full',
+                grill: false,
                 review: { code: true, visual: false },
             })
         );
@@ -258,13 +370,30 @@ describe('AutopilotToggle', () => {
         await act(async () => {
             slider.dispatchEvent(new KeyboardEvent('keydown', { key: 'End', bubbles: true }));
         });
-        expect(onChange).toHaveBeenLastCalledWith(defaultAutopilotPolicy('full'));
+        expect(onChange).toHaveBeenLastCalledWith({
+            ...defaultAutopilotPolicy('full'),
+            grill: false,
+        });
 
         const safeStop = [...popover.querySelectorAll<HTMLButtonElement>('button')].find(
             button => button.textContent === 'Safe'
         )!;
         await act(async () => safeStop.click());
-        expect(onChange).toHaveBeenLastCalledWith(defaultAutopilotPolicy('safe'));
+        expect(onChange).toHaveBeenLastCalledWith({
+            ...defaultAutopilotPolicy('safe'),
+            grill: false,
+        });
+
+        const offStop = [...popover.querySelectorAll<HTMLButtonElement>('button')].find(
+            button => button.textContent === 'Off'
+        )!;
+        await act(async () => offStop.click());
+        expect(onChange).toHaveBeenLastCalledWith(
+            expect.objectContaining({
+                level: 'off',
+                grill: true,
+            })
+        );
     });
 
     it('reads git context lazily only when the configuration popover opens', async () => {
@@ -302,7 +431,7 @@ describe('AutopilotToggle', () => {
         });
 
         expect(getGitStatus).toHaveBeenCalledTimes(1);
-        await clickMenuItem('Keep here');
+        await clickButton('Deliver');
         const deliveryMenu = [...document.body.querySelectorAll('[role="menu"]')].at(-1)!;
         expect(deliveryMenu.textContent).toContain('Merge into next');
         expect(deliveryMenu.textContent).not.toContain('Push');

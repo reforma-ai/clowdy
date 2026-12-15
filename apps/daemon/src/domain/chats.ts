@@ -1,4 +1,10 @@
-import { chatModeForAutopilotLevel, isTerminalRunStatus, mainFolder, resolveAutopilotPolicy } from '@clowdy/protocol';
+import {
+    chatModeForAutopilotLevel,
+    enforceAutopilotLevel,
+    isTerminalRunStatus,
+    mainFolder,
+    resolveAutopilotPolicy,
+} from '@clowdy/protocol';
 
 import {
     type ActorContext,
@@ -242,9 +248,8 @@ export function createChat(store: Store, input: NewChat, workspaces?: Pick<Confi
 
         const folderId = workspace?.folderId ?? input.folderId;
         const now = Date.now();
-        const mode = input.autopilotPolicy
-            ? chatModeForAutopilotLevel(input.autopilotPolicy.level)
-            : (input.mode ?? 'autopilot');
+        const autopilotPolicy = input.autopilotPolicy ? enforceAutopilotLevel(input.autopilotPolicy) : undefined;
+        const mode = autopilotPolicy ? chatModeForAutopilotLevel(autopilotPolicy.level) : (input.mode ?? 'autopilot');
 
         return saveChat(
             store,
@@ -254,7 +259,7 @@ export function createChat(store: Store, input: NewChat, workspaces?: Pick<Confi
                 ...(input.sideChat && { sideChat: true }),
                 title: input.title?.trim() || DEFAULT_CHAT_TITLE,
                 mode,
-                ...(input.autopilotPolicy && { autopilotPolicy: input.autopilotPolicy }),
+                ...(autopilotPolicy && { autopilotPolicy }),
                 ...(input.engine && { engine: input.engine }),
                 ...(input.model && { model: input.model }),
                 ...(input.effort && { effort: input.effort }),
@@ -485,13 +490,14 @@ export function setChatMode(store: Store, chatId: string, mode: ChatMode): Chat 
 export function setChatAutopilot(store: Store, chatId: string, policy: AutopilotPolicy): Chat {
     return store.tx(() => {
         const chat = requireChat(store, chatId);
-        const mode = chatModeForAutopilotLevel(policy.level);
+        const enforced = enforceAutopilotLevel(policy);
+        const mode = chatModeForAutopilotLevel(enforced.level);
         const lastActiveLevel =
-            policy.level === 'off'
-                ? (policy.lastActiveLevel ??
+            enforced.level === 'off'
+                ? (enforced.lastActiveLevel ??
                   (chat.autopilotPolicy?.level === 'full' ? 'full' : (chat.autopilotPolicy?.lastActiveLevel ?? 'safe')))
-                : policy.level;
-        const normalized: AutopilotPolicy = { ...policy, lastActiveLevel };
+                : enforced.level;
+        const normalized: AutopilotPolicy = { ...enforced, lastActiveLevel };
 
         if (chat.mode === mode && JSON.stringify(chat.autopilotPolicy) === JSON.stringify(normalized)) {
             return chat;

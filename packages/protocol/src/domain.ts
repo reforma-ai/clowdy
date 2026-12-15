@@ -37,12 +37,67 @@ export interface AutopilotReviewPolicy {
 export interface AutopilotTriagePolicy {
     /** Poll and fix CI failures, merge conflicts, and review comments on linked open PRs. */
     enabled: boolean;
-    /** Filter which PR comments trigger triage. */
-    comments: AutopilotTriageComments;
+    /** Resolve merge conflicts on linked PRs. */
+    conflicts?: boolean;
+    /** Fix failing CI checks on linked PRs. */
+    ci?: boolean;
+    /** Address PR review comments left by bots. */
+    bots?: boolean;
+    /** Address PR review comments left by human reviewers. */
+    humans?: boolean;
+    /** Legacy comment filter (`bots` + `humans` replace it; derived automatically when omitted). */
+    comments?: AutopilotTriageComments;
     /** Post replies directly to PR review threads when addressing comments. */
     autoReply: boolean;
     /** Merge the PR when checks pass and no actionable blockers remain. */
     mergeWhenReady: boolean;
+}
+
+export interface ResolvedAutopilotTriage {
+    enabled: boolean;
+    conflicts: boolean;
+    ci: boolean;
+    bots: boolean;
+    humans: boolean;
+    comments: AutopilotTriageComments;
+    autoReply: boolean;
+    mergeWhenReady: boolean;
+}
+
+export function resolveAutopilotTriage(triage: AutopilotTriagePolicy): ResolvedAutopilotTriage {
+    const hasGranular =
+        triage.conflicts !== undefined ||
+        triage.ci !== undefined ||
+        triage.bots !== undefined ||
+        triage.humans !== undefined;
+    if (hasGranular) {
+        const conflicts = Boolean(triage.conflicts);
+        const ci = Boolean(triage.ci);
+        const bots = Boolean(triage.bots);
+        const humans = Boolean(triage.humans);
+        return {
+            enabled: conflicts || ci || bots || humans,
+            conflicts,
+            ci,
+            bots,
+            humans,
+            comments: humans ? 'all' : 'bots',
+            autoReply: triage.autoReply,
+            mergeWhenReady: triage.mergeWhenReady,
+        };
+    }
+    const bots = triage.enabled;
+    const humans = triage.enabled && triage.comments === 'all';
+    return {
+        enabled: triage.enabled,
+        conflicts: triage.enabled,
+        ci: triage.enabled,
+        bots,
+        humans,
+        comments: humans ? 'all' : 'bots',
+        autoReply: triage.autoReply,
+        mergeWhenReady: triage.mergeWhenReady,
+    };
 }
 
 export interface AutopilotDeliveryPolicy {
@@ -54,8 +109,25 @@ export interface AutopilotPolicy {
     level: AutopilotLevel;
     /** Preserved active level restored when toggling from `off` back on. */
     lastActiveLevel?: 'safe' | 'full';
+    /** Clarify open decisions with the user via `ask_user` before acting. */
+    grill?: boolean;
     review: AutopilotReviewPolicy;
     delivery: AutopilotDeliveryPolicy;
+}
+
+/** True when delivery rules enable unsupervised external actions incompatible with `safe` mode. */
+export function policyRequiresFullLevel(policy: Pick<AutopilotPolicy, 'delivery'>): boolean {
+    if (policy.delivery.mode !== 'pr') return false;
+    const triage = resolveAutopilotTriage(policy.delivery.triage);
+    return triage.mergeWhenReady || (triage.humans && triage.autoReply);
+}
+
+/** Promote `safe` to `full` whenever unsafe delivery rules are enabled. */
+export function enforceAutopilotLevel(policy: AutopilotPolicy): AutopilotPolicy {
+    if (policy.level === 'safe' && policyRequiresFullLevel(policy)) {
+        return { ...policy, level: 'full', lastActiveLevel: 'full' };
+    }
+    return policy;
 }
 
 export function defaultAutopilotPolicy(level: AutopilotLevel = 'safe'): AutopilotPolicy {
@@ -63,10 +135,20 @@ export function defaultAutopilotPolicy(level: AutopilotLevel = 'safe'): Autopilo
         return {
             level: 'full',
             lastActiveLevel: 'full',
+            grill: false,
             review: { code: true, visual: true },
             delivery: {
                 mode: 'pr',
-                triage: { enabled: true, comments: 'all', autoReply: true, mergeWhenReady: true },
+                triage: {
+                    enabled: true,
+                    conflicts: true,
+                    ci: true,
+                    bots: true,
+                    humans: true,
+                    comments: 'all',
+                    autoReply: true,
+                    mergeWhenReady: true,
+                },
             },
         };
     }
@@ -74,10 +156,20 @@ export function defaultAutopilotPolicy(level: AutopilotLevel = 'safe'): Autopilo
     return {
         level,
         lastActiveLevel: 'safe',
+        grill: level === 'off',
         review: { code: level === 'safe', visual: false },
         delivery: {
             mode: 'keep',
-            triage: { enabled: false, comments: 'bots', autoReply: false, mergeWhenReady: false },
+            triage: {
+                enabled: false,
+                conflicts: false,
+                ci: false,
+                bots: false,
+                humans: false,
+                comments: 'bots',
+                autoReply: false,
+                mergeWhenReady: false,
+            },
         },
     };
 }
@@ -97,14 +189,16 @@ export function resolveAutopilotPolicy(policy: AutopilotPolicy | undefined, mode
             ...policy,
             level: 'off',
             lastActiveLevel: policy.level === 'full' ? 'full' : (policy.lastActiveLevel ?? 'safe'),
+            grill: true,
         };
     }
 
     if (mode === 'autopilot' && policy.level === 'off') {
-        return {
+        return enforceAutopilotLevel({
             ...policy,
             level: policy.lastActiveLevel ?? 'safe',
-        };
+            grill: false,
+        });
     }
 
     return policy;
@@ -114,21 +208,40 @@ export function normalizeAutopilotPolicy(policy: AutopilotPolicy | undefined): A
     if (!policy) return undefined;
     // Migrate legacy 'push' delivery mode to 'keep' (pushing on commit is controlled by gitAutoSync).
     const mode = (policy.delivery.mode as string) === 'push' ? 'keep' : policy.delivery.mode;
-    return mode === policy.delivery.mode ? policy : { ...policy, delivery: { ...policy.delivery, mode } };
+    const triage = resolveAutopilotTriage(policy.delivery.triage);
+    const grill = policy.grill ?? policy.level === 'off';
+    const promoted = enforceAutopilotLevel({
+        ...policy,
+        grill,
+        delivery: { mode, triage },
+    });
+    const unchanged =
+        promoted.level === policy.level &&
+        promoted.lastActiveLevel === policy.lastActiveLevel &&
+        promoted.grill === policy.grill &&
+        mode === policy.delivery.mode &&
+        policy.delivery.triage.conflicts === triage.conflicts &&
+        policy.delivery.triage.ci === triage.ci &&
+        policy.delivery.triage.bots === triage.bots &&
+        policy.delivery.triage.humans === triage.humans &&
+        policy.delivery.triage.enabled === triage.enabled;
+    return unchanged ? policy : promoted;
 }
 
 export function toggleAutopilotPolicy(policy: AutopilotPolicy): AutopilotPolicy {
     if (policy.level === 'off') {
-        return {
+        return enforceAutopilotLevel({
             ...policy,
             level: policy.lastActiveLevel ?? 'safe',
-        };
+            grill: false,
+        });
     }
 
     return {
         ...policy,
         level: 'off',
         lastActiveLevel: policy.level,
+        grill: true,
     };
 }
 
@@ -138,6 +251,7 @@ export function applyAutopilotPreset(policy: AutopilotPolicy, level: AutopilotLe
             ...policy,
             level: 'off',
             lastActiveLevel: policy.level === 'off' ? (policy.lastActiveLevel ?? 'safe') : policy.level,
+            grill: true,
         };
     }
 

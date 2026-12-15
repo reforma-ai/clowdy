@@ -1,4 +1,6 @@
-import { Menu, MenuItem, MenuSeparator } from '@clowdy/components/List';
+import { Button } from '@clowdy/components/Button';
+import { Checkbox } from '@clowdy/components/Checkbox';
+import { Menu, MenuItem, MenuSeparator, MenuTrigger } from '@clowdy/components/List';
 import { OverlayTriggerStateContext, Popover } from '@clowdy/components/Popover';
 import { Separator } from '@clowdy/components/Separator';
 import { Text } from '@clowdy/components/Text';
@@ -10,10 +12,12 @@ import {
     type AutopilotPolicy,
     type AutopilotTriagePolicy,
     applyAutopilotPreset,
+    enforceAutopilotLevel,
+    resolveAutopilotTriage,
 } from '@clowdy/protocol';
 import { observer } from 'mobx-react-lite';
-import { type ReactNode, use, useRef, useState } from 'react';
-import { Dialog, PopoverContext } from 'react-aria-components';
+import { use } from 'react';
+import { Dialog, PopoverContext, type Selection } from 'react-aria-components';
 
 import { useGitFacts } from '../changes/useGitFacts';
 import styles from './AutopilotPopover.module.css';
@@ -40,8 +44,6 @@ export interface AutopilotPopoverProps {
     onConfigureRole?: (roleId: 'review' | 'design') => void;
 }
 
-type SectionKey = 'review' | 'delivery' | 'triage';
-
 const LEVELS: readonly AutopilotLevel[] = ['off', 'safe', 'full'];
 
 const DEFAULT_GIT_CONTEXT: AutopilotGitContext = {
@@ -55,6 +57,7 @@ function activeBase(policy: AutopilotPolicy): AutopilotPolicy {
     return {
         ...policy,
         level: policy.lastActiveLevel ?? 'safe',
+        grill: false,
     };
 }
 
@@ -64,42 +67,35 @@ function levelLabel(level: string): string {
     return m.desktop_conversation_off();
 }
 
-function reviewSummary(review: AutopilotPolicy['review']): string {
-    if (review.code && review.visual) return m.desktop_autopilot_review_both();
-    if (review.code) return m.desktop_autopilot_review_code_only();
-    if (review.visual) return m.desktop_autopilot_review_visual_only();
-    return m.desktop_autopilot_review_none();
-}
-
-function deliverySummary(
-    mode: AutopilotDeliveryMode,
-    mergeWhenReady: boolean,
-    targetBranch: string | undefined
-): ReactNode {
+function deliverLabel(mode: AutopilotDeliveryMode, mergeWhenReady: boolean, targetBranch: string | undefined): string {
     if (mode === 'merge-checkout') {
         return m.desktop_autopilot_merge_into({ branch: targetBranch || 'main' });
     }
     if (mode === 'pr') {
-        if (!mergeWhenReady) return m.desktop_autopilot_open_pr();
-        const token = '__AUTO_MERGE__';
-        const [before = '', after = ''] = m.desktop_autopilot_delivery_auto_merge_label({ action: token }).split(token);
-        return (
-            <>
-                {before}
-                <span className={styles.accent}>{m.desktop_autopilot_auto_merge_word()}</span>
-                {after}
-            </>
-        );
+        return mergeWhenReady ? m.desktop_autopilot_open_and_auto_merge_pr() : m.desktop_autopilot_open_pr();
     }
     return m.desktop_autopilot_keep_here();
 }
 
-function triageSummary(triage: AutopilotTriagePolicy): string {
-    if (!triage.enabled) return m.desktop_autopilot_triage_off();
-    if (triage.comments === 'bots') {
-        return triage.autoReply ? m.desktop_autopilot_triage_bots_reply() : m.desktop_autopilot_triage_bots();
-    }
-    return triage.autoReply ? m.desktop_autopilot_triage_all_reply() : m.desktop_autopilot_triage_all();
+const TRIAGE_KEYS = ['conflicts', 'ci', 'bots', 'humans', 'autoReply'] as const;
+
+function triageTags(triage: ReturnType<typeof resolveAutopilotTriage>): string[] {
+    if (!triage.enabled) return [];
+    const tags: string[] = [];
+    if (triage.conflicts) tags.push(m.desktop_autopilot_triage_conflicts());
+    if (triage.ci) tags.push(m.desktop_autopilot_triage_ci());
+    if (triage.bots) tags.push(m.desktop_autopilot_triage_bots_short());
+    if (triage.humans) tags.push(m.desktop_autopilot_triage_humans_short());
+    if (triage.autoReply) tags.push(m.desktop_autopilot_auto_reply());
+    return tags;
+}
+
+function CheckBoxIcon({ checked }: { checked: boolean }) {
+    return (
+        <span className={styles.checkBox} data-checked={checked || undefined} aria-hidden="true">
+            {checked && <Check size={10} />}
+        </span>
+    );
 }
 
 function AutopilotPopoverBody({
@@ -116,12 +112,9 @@ function AutopilotPopoverBody({
     onConfigureRole?: (roleId: 'review' | 'design') => void;
 }) {
     const outerOverlay = use(OverlayTriggerStateContext);
-    const [openSection, setOpenSection] = useState<SectionKey | null>(null);
-    const reviewRef = useRef<HTMLDivElement>(null);
-    const deliveryRef = useRef<HTMLDivElement>(null);
-    const triageRef = useRef<HTMLDivElement>(null);
 
     const isOff = policy.level === 'off';
+    const grillSelected = policy.grill ?? isOff;
     const showDelivery = gitContext.isRepository;
     const showRemoteOptions = gitContext.hasRemote;
     const showMergeCheckout = gitContext.isWorktree;
@@ -132,60 +125,78 @@ function AutopilotPopoverBody({
               ? 'keep'
               : policy.delivery.mode;
     const showTriage = showDelivery && showRemoteOptions && visibleDeliveryMode === 'pr';
-
-    const toggleSection = (section: SectionKey) => {
-        setOpenSection(current => (current === section ? null : section));
-    };
-
-    const closeSection = (ref?: { current: HTMLDivElement | null }) => {
-        setOpenSection(null);
-        requestAnimationFrame(() => ref?.current?.focus());
-    };
+    const triage = resolveAutopilotTriage(policy.delivery.triage);
+    const activeTriageTags = triageTags(triage);
+    const triageSummary = activeTriageTags.length > 0 ? activeTriageTags.join(', ') : m.desktop_conversation_off();
 
     const configure = (roleId: 'review' | 'design') => {
-        setOpenSection(null);
         outerOverlay?.close();
         onConfigureRole?.(roleId);
     };
 
     const setLevel = (level: AutopilotLevel) => {
-        setOpenSection(null);
         onChange(applyAutopilotPreset(policy, level));
+    };
+
+    const toggleGrill = (checked: boolean) => {
+        onChange({ ...policy, grill: checked });
     };
 
     const updateReview = (key: 'code' | 'visual', checked: boolean) => {
         const base = activeBase(policy);
-        onChange({
-            ...base,
-            review: { ...base.review, [key]: checked },
-        });
+        onChange(
+            enforceAutopilotLevel({
+                ...base,
+                review: { ...base.review, [key]: checked },
+            })
+        );
     };
 
     const selectDelivery = (mode: AutopilotDeliveryMode, mergeWhenReady?: boolean) => {
         const base = activeBase(policy);
-        onChange({
-            ...base,
-            delivery: {
-                ...base.delivery,
-                mode,
-                triage:
-                    mergeWhenReady !== undefined ? { ...base.delivery.triage, mergeWhenReady } : base.delivery.triage,
-            },
-        });
-        setOpenSection(null);
+        const currentTriage = resolveAutopilotTriage(base.delivery.triage);
+        onChange(
+            enforceAutopilotLevel({
+                ...base,
+                delivery: {
+                    ...base.delivery,
+                    mode,
+                    triage: {
+                        ...currentTriage,
+                        ...(mergeWhenReady !== undefined && { mergeWhenReady }),
+                    },
+                },
+            })
+        );
     };
 
-    const updateTriage = (patch: Partial<AutopilotTriagePolicy>) => {
+    const selectedTriageKeys = new Set(TRIAGE_KEYS.filter(key => triage[key]));
+
+    const updateTriageSelection = (keys: Selection) => {
+        const selected = keys === 'all' ? new Set<string>(TRIAGE_KEYS) : new Set([...keys].map(String));
         const base = activeBase(policy);
-        onChange({
-            ...base,
-            delivery: {
-                ...base.delivery,
-                mode: 'pr',
-                triage: { ...base.delivery.triage, ...patch },
-            },
-        });
+        const current = resolveAutopilotTriage(base.delivery.triage);
+        const next: AutopilotTriagePolicy = {
+            ...current,
+            conflicts: selected.has('conflicts'),
+            ci: selected.has('ci'),
+            bots: selected.has('bots'),
+            humans: selected.has('humans'),
+            autoReply: selected.has('autoReply'),
+        };
+        onChange(
+            enforceAutopilotLevel({
+                ...base,
+                delivery: {
+                    ...base.delivery,
+                    mode: 'pr',
+                    triage: resolveAutopilotTriage(next),
+                },
+            })
+        );
     };
+
+    const currentDeliverLabel = deliverLabel(visibleDeliveryMode, triage.mergeWhenReady, gitContext.targetBranch);
 
     return (
         <Dialog aria-label={m.desktop_conversation_autopilot()} className={styles.root}>
@@ -200,256 +211,221 @@ function AutopilotPopoverBody({
                 )}
             </div>
 
-            <div className={styles.rows} data-inactive={isOff || undefined}>
-                <PopoverContext.Provider value={null}>
-                    <OverlayTriggerStateContext.Provider value={null}>
-                        <Menu
-                            size="sm"
-                            aria-label={m.desktop_autopilot_configure_aria()}
-                            className={styles.selectList}
-                            onAction={key => {
-                                if (key === 'review' || key === 'delivery' || key === 'triage') {
-                                    toggleSection(key);
-                                }
-                            }}
-                        >
-                            <MenuItem
-                                ref={reviewRef}
-                                id="review"
-                                shouldCloseOnSelect={false}
-                                textValue={reviewSummary(policy.review)}
-                                endAffix={<ChevronDown className={styles.rowChevron} />}
-                            >
-                                <span className={styles.rowSummary}>{reviewSummary(policy.review)}</span>
-                            </MenuItem>
-                            {showDelivery && (
-                                <MenuItem
-                                    ref={deliveryRef}
-                                    id="delivery"
-                                    shouldCloseOnSelect={false}
-                                    textValue={
-                                        visibleDeliveryMode === 'pr' && policy.delivery.triage.mergeWhenReady
-                                            ? m.desktop_autopilot_open_and_auto_merge_pr()
-                                            : visibleDeliveryMode === 'pr'
-                                              ? m.desktop_autopilot_open_pr()
-                                              : visibleDeliveryMode === 'merge-checkout'
-                                                ? m.desktop_autopilot_merge_into({
-                                                      branch: gitContext.targetBranch || 'main',
-                                                  })
-                                                : m.desktop_autopilot_keep_here()
-                                    }
-                                    endAffix={<ChevronDown className={styles.rowChevron} />}
-                                >
-                                    <span className={styles.rowSummary}>
-                                        {deliverySummary(
-                                            visibleDeliveryMode,
-                                            policy.delivery.triage.mergeWhenReady,
-                                            gitContext.targetBranch
-                                        )}
-                                    </span>
-                                </MenuItem>
-                            )}
-                            {showTriage && (
-                                <MenuItem
-                                    ref={triageRef}
-                                    id="triage"
-                                    shouldCloseOnSelect={false}
-                                    textValue={triageSummary(policy.delivery.triage)}
-                                    endAffix={<ChevronDown className={styles.rowChevron} />}
-                                >
-                                    <span className={styles.rowSummary}>{triageSummary(policy.delivery.triage)}</span>
-                                </MenuItem>
-                            )}
-                        </Menu>
+            <div className={styles.section}>
+                <div className={styles.toggleRow}>
+                    <div className={styles.toggleLabelGroup}>
+                        <Text variant="sm">{m.desktop_autopilot_grill()}</Text>
+                    </div>
+                    <Checkbox
+                        size="sm"
+                        className={styles.neutralCheck}
+                        aria-label={m.desktop_autopilot_grill()}
+                        isSelected={grillSelected}
+                        onChange={toggleGrill}
+                    />
+                </div>
 
-                        <Popover
-                            triggerRef={reviewRef}
-                            isOpen={openSection === 'review'}
-                            data-autopilot-submenu=""
-                            shouldCloseOnInteractOutside={element => !reviewRef.current?.contains(element)}
-                            onOpenChange={open => {
-                                if (!open) closeSection(reviewRef);
-                            }}
-                            placement="bottom start"
-                            offset={4}
-                            spacing="none"
-                            width={220}
-                        >
-                            <Menu size="sm" autoFocus="first" aria-label={m.desktop_autopilot_review_section()}>
-                                <MenuItem
-                                    id="code"
-                                    shouldCloseOnSelect={false}
-                                    onAction={() => updateReview('code', !policy.review.code)}
-                                    text={m.desktop_autopilot_code_review()}
-                                    endAffix={policy.review.code ? <Check /> : undefined}
-                                />
-                                <MenuItem
-                                    id="visual"
-                                    shouldCloseOnSelect={false}
-                                    onAction={() => updateReview('visual', !policy.review.visual)}
-                                    text={m.desktop_autopilot_visual_review()}
-                                    endAffix={policy.review.visual ? <Check /> : undefined}
-                                />
-                                {onConfigureRole && (
-                                    <>
-                                        <MenuSeparator />
-                                        <MenuItem
-                                            id="configure-review"
-                                            shouldCloseOnSelect={false}
-                                            onAction={() => configure('review')}
-                                            text={m.desktop_autopilot_configure_review_role()}
-                                        />
-                                        <MenuItem
-                                            id="configure-design"
-                                            shouldCloseOnSelect={false}
-                                            onAction={() => configure('design')}
-                                            text={m.desktop_autopilot_configure_design_role()}
-                                        />
-                                    </>
-                                )}
-                            </Menu>
-                        </Popover>
-
-                        {showDelivery && (
-                            <Popover
-                                triggerRef={deliveryRef}
-                                isOpen={openSection === 'delivery'}
-                                data-autopilot-submenu=""
-                                shouldCloseOnInteractOutside={element => !deliveryRef.current?.contains(element)}
-                                onOpenChange={open => {
-                                    if (!open) closeSection(deliveryRef);
-                                }}
-                                placement="bottom start"
-                                offset={4}
-                                spacing="none"
-                                width={236}
+                <div className={styles.toggleRow} data-inactive={isOff || undefined}>
+                    <div className={styles.toggleLabelGroup}>
+                        <Text variant="sm">{m.desktop_autopilot_code_review()}</Text>
+                        {onConfigureRole && (
+                            <Button
+                                size="xs"
+                                variant="transparent"
+                                className={styles.configureBtn}
+                                aria-label={`${m.desktop_autopilot_configure_role()}: ${m.desktop_autopilot_code_review()}`}
+                                onPress={() => configure('review')}
                             >
-                                <Menu size="sm" autoFocus="first" aria-label={m.desktop_autopilot_delivery_section()}>
-                                    <MenuItem
-                                        id="keep"
-                                        shouldCloseOnSelect={false}
-                                        onAction={() => selectDelivery('keep')}
-                                        text={m.desktop_autopilot_keep_here()}
-                                        endAffix={visibleDeliveryMode === 'keep' ? <Check /> : undefined}
-                                    />
-                                    {showMergeCheckout && (
-                                        <MenuItem
-                                            id="merge-checkout"
-                                            shouldCloseOnSelect={false}
-                                            onAction={() => selectDelivery('merge-checkout')}
-                                            text={m.desktop_autopilot_merge_into({
-                                                branch: gitContext.targetBranch || 'main',
-                                            })}
-                                            endAffix={visibleDeliveryMode === 'merge-checkout' ? <Check /> : undefined}
-                                        />
-                                    )}
-                                    {showRemoteOptions && (
-                                        <MenuItem
-                                            id="pr"
-                                            shouldCloseOnSelect={false}
-                                            onAction={() => selectDelivery('pr', false)}
-                                            text={m.desktop_autopilot_open_pr()}
-                                            endAffix={
-                                                visibleDeliveryMode === 'pr' &&
-                                                !policy.delivery.triage.mergeWhenReady ? (
-                                                    <Check />
-                                                ) : undefined
-                                            }
-                                        />
-                                    )}
-                                    {showRemoteOptions && (
-                                        <MenuItem
-                                            id="pr-merge"
-                                            shouldCloseOnSelect={false}
-                                            onAction={() => selectDelivery('pr', true)}
-                                            text={m.desktop_autopilot_open_and_auto_merge_pr()}
-                                            endAffix={
-                                                visibleDeliveryMode === 'pr' &&
-                                                policy.delivery.triage.mergeWhenReady ? (
-                                                    <Check />
-                                                ) : undefined
-                                            }
-                                        />
-                                    )}
-                                </Menu>
-                            </Popover>
+                                {m.desktop_autopilot_configure_role()}
+                            </Button>
                         )}
+                    </div>
+                    <Checkbox
+                        size="sm"
+                        className={styles.neutralCheck}
+                        aria-label={m.desktop_autopilot_code_review()}
+                        isSelected={policy.review.code}
+                        onChange={checked => updateReview('code', checked)}
+                    />
+                </div>
 
-                        {showTriage && (
-                            <Popover
-                                triggerRef={triageRef}
-                                isOpen={openSection === 'triage'}
-                                data-autopilot-submenu=""
-                                shouldCloseOnInteractOutside={element => !triageRef.current?.contains(element)}
-                                onOpenChange={open => {
-                                    if (!open) closeSection(triageRef);
-                                }}
-                                placement="bottom start"
-                                offset={4}
-                                spacing="none"
-                                width={220}
+                <div className={styles.toggleRow} data-inactive={isOff || undefined}>
+                    <div className={styles.toggleLabelGroup}>
+                        <Text variant="sm">{m.desktop_autopilot_visual_review()}</Text>
+                        {onConfigureRole && (
+                            <Button
+                                size="xs"
+                                variant="transparent"
+                                className={styles.configureBtn}
+                                aria-label={`${m.desktop_autopilot_configure_role()}: ${m.desktop_autopilot_visual_review()}`}
+                                onPress={() => configure('design')}
                             >
-                                <Menu size="sm" autoFocus="first" aria-label={m.desktop_autopilot_triage_pr()}>
-                                    <MenuItem
-                                        id="off"
-                                        shouldCloseOnSelect={false}
-                                        onAction={() => {
-                                            updateTriage({ enabled: false });
-                                            setOpenSection(null);
-                                        }}
-                                        text={m.desktop_autopilot_triage_off()}
-                                        endAffix={!policy.delivery.triage.enabled ? <Check /> : undefined}
-                                    />
-                                    <MenuSeparator />
-                                    <MenuItem
-                                        id="bots"
-                                        shouldCloseOnSelect={false}
-                                        onAction={() => updateTriage({ enabled: true, comments: 'bots' })}
-                                        text={m.desktop_autopilot_triage_comments_bots()}
-                                        endAffix={
-                                            policy.delivery.triage.enabled &&
-                                            policy.delivery.triage.comments === 'bots' ? (
-                                                <Check />
-                                            ) : undefined
-                                        }
-                                    />
-                                    <MenuItem
-                                        id="all"
-                                        shouldCloseOnSelect={false}
-                                        onAction={() => updateTriage({ enabled: true, comments: 'all' })}
-                                        text={m.desktop_autopilot_triage_comments_all()}
-                                        endAffix={
-                                            policy.delivery.triage.enabled &&
-                                            policy.delivery.triage.comments === 'all' ? (
-                                                <Check />
-                                            ) : undefined
-                                        }
-                                    />
-                                    <MenuSeparator />
-                                    <MenuItem
-                                        id="auto-reply"
-                                        shouldCloseOnSelect={false}
-                                        onAction={() =>
-                                            updateTriage({
-                                                enabled: true,
-                                                autoReply: !(
-                                                    policy.delivery.triage.enabled && policy.delivery.triage.autoReply
-                                                ),
-                                            })
-                                        }
-                                        text={m.desktop_autopilot_auto_reply()}
-                                        endAffix={
-                                            policy.delivery.triage.enabled && policy.delivery.triage.autoReply ? (
-                                                <Check />
-                                            ) : undefined
-                                        }
-                                    />
-                                </Menu>
-                            </Popover>
+                                {m.desktop_autopilot_configure_role()}
+                            </Button>
                         )}
-                    </OverlayTriggerStateContext.Provider>
-                </PopoverContext.Provider>
+                    </div>
+                    <Checkbox
+                        size="sm"
+                        className={styles.neutralCheck}
+                        aria-label={m.desktop_autopilot_visual_review()}
+                        isSelected={policy.review.visual}
+                        onChange={checked => updateReview('visual', checked)}
+                    />
+                </div>
             </div>
+
+            {showDelivery && (
+                <div className={styles.section} data-inactive={isOff || undefined}>
+                    <PopoverContext.Provider value={null}>
+                        <OverlayTriggerStateContext.Provider value={null}>
+                            <div className={styles.fieldRow}>
+                                <Text variant="sm" color="secondary" className={styles.fieldLabel}>
+                                    {m.desktop_autopilot_delivery_section()}
+                                </Text>
+                                <MenuTrigger>
+                                    <Button
+                                        size="xs"
+                                        variant="filling"
+                                        color="secondary"
+                                        className={styles.selectTrigger}
+                                        contentClassName={styles.selectTriggerContent}
+                                        aria-label={m.desktop_autopilot_delivery_section()}
+                                    >
+                                        <span className={styles.selectText}>{currentDeliverLabel}</span>
+                                        <ChevronDown size={10} aria-hidden="true" className={styles.selectChevron} />
+                                    </Button>
+                                    <Popover
+                                        placement="bottom end"
+                                        offset={4}
+                                        spacing="none"
+                                        width={220}
+                                        data-autopilot-submenu=""
+                                    >
+                                        <Menu size="sm" aria-label={m.desktop_autopilot_delivery_section()}>
+                                            <MenuItem
+                                                id="keep"
+                                                onAction={() => selectDelivery('keep')}
+                                                text={m.desktop_autopilot_keep_here()}
+                                                endAffix={visibleDeliveryMode === 'keep' ? <Check /> : undefined}
+                                            />
+                                            {showMergeCheckout && (
+                                                <MenuItem
+                                                    id="merge-checkout"
+                                                    onAction={() => selectDelivery('merge-checkout')}
+                                                    text={m.desktop_autopilot_merge_into({
+                                                        branch: gitContext.targetBranch || 'main',
+                                                    })}
+                                                    endAffix={
+                                                        visibleDeliveryMode === 'merge-checkout' ? <Check /> : undefined
+                                                    }
+                                                />
+                                            )}
+                                            {showRemoteOptions && (
+                                                <MenuItem
+                                                    id="pr"
+                                                    onAction={() => selectDelivery('pr', false)}
+                                                    text={m.desktop_autopilot_open_pr()}
+                                                    endAffix={
+                                                        visibleDeliveryMode === 'pr' && !triage.mergeWhenReady ? (
+                                                            <Check />
+                                                        ) : undefined
+                                                    }
+                                                />
+                                            )}
+                                            {showRemoteOptions && (
+                                                <MenuItem
+                                                    id="pr-merge"
+                                                    onAction={() => selectDelivery('pr', true)}
+                                                    text={m.desktop_autopilot_open_and_auto_merge_pr()}
+                                                    endAffix={
+                                                        visibleDeliveryMode === 'pr' && triage.mergeWhenReady ? (
+                                                            <Check />
+                                                        ) : undefined
+                                                    }
+                                                />
+                                            )}
+                                        </Menu>
+                                    </Popover>
+                                </MenuTrigger>
+                            </div>
+
+                            {showTriage && (
+                                <div className={styles.fieldRow}>
+                                    <Text variant="sm" color="secondary" className={styles.fieldLabel}>
+                                        {m.desktop_autopilot_triage_pr()}
+                                    </Text>
+                                    <MenuTrigger>
+                                        <Button
+                                            size="xs"
+                                            variant="filling"
+                                            color="secondary"
+                                            className={styles.selectTrigger}
+                                            contentClassName={styles.selectTriggerContent}
+                                            aria-label={m.desktop_autopilot_triage_pr()}
+                                        >
+                                            <span className={styles.selectText} title={triageSummary}>
+                                                {triageSummary}
+                                            </span>
+                                            <ChevronDown
+                                                size={10}
+                                                aria-hidden="true"
+                                                className={styles.selectChevron}
+                                            />
+                                        </Button>
+                                        <Popover
+                                            placement="bottom end"
+                                            offset={4}
+                                            spacing="none"
+                                            width={200}
+                                            data-autopilot-submenu=""
+                                        >
+                                            <Menu
+                                                size="sm"
+                                                aria-label={m.desktop_autopilot_triage_pr()}
+                                                selectionMode="multiple"
+                                                selectedKeys={selectedTriageKeys}
+                                                onSelectionChange={updateTriageSelection}
+                                            >
+                                                <MenuItem
+                                                    id="conflicts"
+                                                    shouldCloseOnSelect={false}
+                                                    startAffix={<CheckBoxIcon checked={triage.conflicts} />}
+                                                    text={m.desktop_autopilot_triage_conflicts()}
+                                                />
+                                                <MenuItem
+                                                    id="ci"
+                                                    shouldCloseOnSelect={false}
+                                                    startAffix={<CheckBoxIcon checked={triage.ci} />}
+                                                    text={m.desktop_autopilot_triage_ci()}
+                                                />
+                                                <MenuItem
+                                                    id="bots"
+                                                    shouldCloseOnSelect={false}
+                                                    startAffix={<CheckBoxIcon checked={triage.bots} />}
+                                                    text={m.desktop_autopilot_triage_bots_short()}
+                                                />
+                                                <MenuItem
+                                                    id="humans"
+                                                    shouldCloseOnSelect={false}
+                                                    startAffix={<CheckBoxIcon checked={triage.humans} />}
+                                                    text={m.desktop_autopilot_triage_humans_short()}
+                                                />
+                                                <MenuSeparator />
+                                                <MenuItem
+                                                    id="autoReply"
+                                                    shouldCloseOnSelect={false}
+                                                    startAffix={<CheckBoxIcon checked={triage.autoReply} />}
+                                                    text={m.desktop_autopilot_auto_reply()}
+                                                />
+                                            </Menu>
+                                        </Popover>
+                                    </MenuTrigger>
+                                </div>
+                            )}
+                        </OverlayTriggerStateContext.Provider>
+                    </PopoverContext.Provider>
+                </div>
+            )}
 
             <Separator className={styles.separator} />
 

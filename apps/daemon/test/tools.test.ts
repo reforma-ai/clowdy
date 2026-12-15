@@ -2,12 +2,14 @@ import { Database } from 'bun:sqlite';
 import { afterAll, afterEach, describe, expect, test } from 'bun:test';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
+import { defaultAutopilotPolicy } from '@clowdy/protocol';
 
 import { BrowserBroker } from '../src/browser/broker';
 import { getProject } from '../src/db/projects';
 import { upsertRun } from '../src/db/runs';
 import { getTask, upsertTask } from '../src/db/tasks';
 import { insertWorkspace } from '../src/db/workspaces';
+import { setChatAutopilot } from '../src/domain/chats';
 import { appendItem } from '../src/domain/items';
 import { projectSnapshot } from '../src/domain/snapshots';
 import { taskCommentsPage } from '../src/domain/taskComments';
@@ -235,6 +237,33 @@ describe('the tool vocabulary', () => {
             expect(tool.inputSchema).toMatchObject({ type: 'object' });
             expect(tool.schema).toBeDefined();
         }
+
+        // Enabling Grill in Safe/Full exposes ask_user to the root chat, while disabling Grill in Off omits it.
+        const chatId = asking.orchestrator.chatId!;
+        setChatAutopilot(asking.h.daemon.services.store, chatId, {
+            ...defaultAutopilotPolicy('safe'),
+            grill: true,
+        });
+        expect(
+            toolsFor(toolDeps(asking.h.daemon.services), asking.orchestrator, 'autopilot').map(t => t.name)
+        ).toContain('ask_user');
+
+        setChatAutopilot(asking.h.daemon.services.store, chatId, {
+            ...defaultAutopilotPolicy('off'),
+            grill: false,
+        });
+        expect(
+            toolsFor(toolDeps(asking.h.daemon.services), asking.orchestrator, 'default').map(t => t.name)
+        ).not.toContain('ask_user');
+
+        // Divergent caller mode still stays aligned via resolveAutopilotPolicy.
+        setChatAutopilot(asking.h.daemon.services.store, chatId, {
+            ...defaultAutopilotPolicy('off'),
+            grill: true,
+        });
+        expect(
+            toolsFor(toolDeps(asking.h.daemon.services), asking.orchestrator, 'autopilot').map(t => t.name)
+        ).not.toContain('ask_user');
     });
 
     test('the task tools are shell commands unless the agent uses MCP; the thread, workflow and chat tools are always shell commands', async () => {
