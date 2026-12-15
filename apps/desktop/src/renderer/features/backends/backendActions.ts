@@ -267,6 +267,55 @@ export async function prepareSpaceForMachine(
     return { backendId, spaceId: space.id };
 }
 
+/** Grants `spaceId` on `connection` to all other machines owned by the signed-in user (best-effort). */
+async function grantSpaceToOwnedMachines(
+    store: Backends,
+    connection: BackendConnection,
+    spaceId: string,
+    skipMachineId?: string
+): Promise<void> {
+    const targetMachines = await store
+        .request<BackendMachineView[]>(connection.id, 'GET', '/v1/machines')
+        .catch(() => [] as BackendMachineView[]);
+    for (const machine of targetMachines) {
+        if (machine.id === skipMachineId || machine.ownerUserId !== connection.user?.id) continue;
+        await store
+            .request(connection.id, 'POST', `/v1/machines/${encodeURIComponent(machine.id)}/spaces`, {
+                spaceId,
+                granted: true,
+            })
+            .catch(() => undefined);
+    }
+}
+
+/** Provision a new Space on a connected remote backend (Cloud or self-hosted) and grant owned machines access. */
+export async function prepareRemoteSpace(
+    store: Backends,
+    connection: BackendConnection,
+    name: string
+): Promise<{ backendId: string; spaceId: string }> {
+    const backendId = connection.backendId;
+    if (!backendId || !isConnected(connection)) throw new Error('Backend connection unavailable');
+    const teams = (await store.request<BackendTeam[]>(connection.id, 'GET', '/v1/teams')).filter(
+        team => team.role !== 'member'
+    );
+    const chosenTeam = teams.find(team => team.name === 'Personal') ?? teams[0];
+    if (!chosenTeam) throw new Error('No team is available to host this Space');
+    assertCurrentConnection(store, connection);
+    const space = await store.request<BackendSpace>(connection.id, 'POST', '/v1/spaces', {
+        teamId: chosenTeam.id,
+        name,
+    });
+    const machineId = await pairThisComputer(store, connection);
+    await store.request(connection.id, 'POST', `/v1/machines/${encodeURIComponent(machineId)}/spaces`, {
+        spaceId: space.id,
+        granted: true,
+    });
+    await grantSpaceToOwnedMachines(store, connection, space.id, machineId);
+    assertCurrentConnection(store, connection);
+    return { backendId, spaceId: space.id };
+}
+
 /** Provision a new Space on the automatically paired local backend, using the existing owner's grant route. */
 export async function prepareLocalSpace(
     store: Backends,
@@ -508,18 +557,7 @@ export async function migrateSpaceToBackend(
         });
 
         // Best-effort grant other owner machines so connected SSH/paired hosts see the Space immediately.
-        const targetMachines = await store
-            .request<BackendMachineView[]>(targetConnection.id, 'GET', '/v1/machines')
-            .catch(() => [] as BackendMachineView[]);
-        for (const machine of targetMachines) {
-            if (machine.id === machineId || machine.ownerUserId !== targetConnection.user?.id) continue;
-            await store
-                .request(targetConnection.id, 'POST', `/v1/machines/${encodeURIComponent(machine.id)}/spaces`, {
-                    spaceId: createdSpace.id,
-                    granted: true,
-                })
-                .catch(() => undefined);
-        }
+        await grantSpaceToOwnedMachines(store, targetConnection, createdSpace.id, machineId);
 
         const [localInfos, snapshot] = await Promise.all([
             transport.getProjectsInfo?.(projectId).catch(() => []) ?? [],

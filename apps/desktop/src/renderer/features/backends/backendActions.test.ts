@@ -4,6 +4,7 @@ import {
     linkProjectToBackend,
     pairThisComputer,
     prepareLocalSpace,
+    prepareRemoteSpace,
     selectAuthorizedSpace,
     unpairMachine,
 } from './backendActions';
@@ -290,5 +291,32 @@ describe('canonical task backend choice', () => {
         ).toMatchObject({ ok: false });
         expect(daemon.linkProjectToBackend).not.toHaveBeenCalled();
         expect(bridge.request.mock.calls.every(([request]) => request.method === 'GET')).toBe(true);
+    });
+
+    it('provisions a remote Space and grants this computer plus other owned machines', async () => {
+        await start({
+            'GET /v1/teams': ok([
+                { id: 'personal', name: 'Personal', role: 'admin' },
+                { id: 'org', name: 'Acme', role: 'owner' },
+            ]),
+            'POST /v1/spaces': ok({ id: 'remote_space', name: 'Cloud Space', teamId: 'personal' }),
+            'GET /v1/machines': ok([
+                machine({ id: 'machine_me', ownerUserId: 'user_max' }),
+                machine({ id: 'machine_linux', ownerUserId: 'user_max' }),
+                machine({ id: 'machine_other', ownerUserId: 'user_bob' }),
+            ]),
+            'POST /v1/machines/machine_me/spaces': ok({}),
+            'POST /v1/machines/machine_linux/spaces': ok({}),
+        });
+
+        expect(await prepareRemoteSpace(store, TEAM_BACKEND, 'Cloud Space')).toEqual({
+            backendId: TEAM_BACKEND.backendId,
+            spaceId: 'remote_space',
+        });
+
+        const grants = bridge.request.mock.calls
+            .filter(([req]) => req.method === 'POST' && req.path.includes('/machines/') && req.path.endsWith('/spaces'))
+            .map(([req]) => req.path);
+        expect(grants).toEqual(['/v1/machines/machine_me/spaces', '/v1/machines/machine_linux/spaces']);
     });
 });
