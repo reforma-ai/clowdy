@@ -29,19 +29,22 @@ afterEach(async () => {
     await Promise.all(harnesses.splice(0).map(h => h.stop().catch(() => undefined)));
 });
 
-const prPolicy = (overrides?: Partial<AutopilotPolicy['delivery']['triage']>): AutopilotPolicy => ({
-    ...defaultAutopilotPolicy('safe'),
-    delivery: {
-        mode: 'pr',
-        triage: {
-            enabled: true,
-            comments: 'bots',
-            autoReply: false,
-            mergeWhenReady: false,
-            ...overrides,
+const prPolicy = (overrides?: Partial<AutopilotPolicy['delivery']['triage']>): AutopilotPolicy => {
+    const level = overrides?.autoReply || overrides?.mergeWhenReady ? 'full' : 'safe';
+    return {
+        ...defaultAutopilotPolicy(level),
+        delivery: {
+            mode: 'pr',
+            triage: {
+                enabled: true,
+                comments: 'bots',
+                autoReply: false,
+                mergeWhenReady: false,
+                ...overrides,
+            },
         },
-    },
-});
+    };
+};
 
 const sampleLink = (overrides?: Partial<ChatPullRequestLink>): ChatPullRequestLink => ({
     id: 'cpr_1',
@@ -221,7 +224,7 @@ describe('pullRequestTriage parsers', () => {
 });
 
 describe('evaluatePullRequestTriage', () => {
-    test('runs when delivery is pr and triage enabled even if autopilot is off, and stops when disabled or closed', () => {
+    test('stops when autopilot is off, delivery is not pr, triage disabled, or PR closed, and clamps auto-merge in Safe', () => {
         expect(
             evaluatePullRequestTriage({
                 policy: defaultAutopilotPolicy(), // delivery.mode === 'keep'
@@ -241,8 +244,23 @@ describe('evaluatePullRequestTriage', () => {
                 chatBusy: false,
                 link: sampleLink(),
                 details: cleanDetails({ failingChecks: ['test'] }),
-            }).action
-        ).toBe('wake');
+            })
+        ).toEqual({ action: 'stop' });
+
+        // Safe wakes on checks without merging when mergeWhenReady was passed above ceiling.
+        expect(
+            evaluatePullRequestTriage({
+                policy: {
+                    ...prPolicy({ mergeWhenReady: true }),
+                    level: 'safe',
+                },
+                isThread: false,
+                archived: false,
+                chatBusy: false,
+                link: sampleLink(),
+                details: cleanDetails(),
+            })
+        ).toEqual({ action: 'noop' });
 
         expect(
             evaluatePullRequestTriage({

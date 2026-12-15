@@ -2,10 +2,12 @@ import { defaultAutopilotPolicy } from '@clowdy/protocol';
 import { describe, expect, it } from 'vitest';
 
 import {
+    readAutopilotPreferences,
     readRememberedAutopilotPolicy,
     readRememberedMode,
     startingAutopilotPolicy,
     startingMode,
+    writeAutopilotPreferences,
     writeRememberedAutopilotPolicy,
     writeRememberedMode,
 } from './chatModeMemory';
@@ -98,5 +100,27 @@ describe('chatModeMemory', () => {
         expect(startingAutopilotPolicy(undefined, undefined, undefined, 'default')).toEqual(
             defaultAutopilotPolicy('off')
         );
+
+        const prefs = {
+            grill: true,
+            review: { code: true, visual: true },
+            delivery: defaultAutopilotPolicy('full').delivery,
+        };
+        writeAutopilotPreferences(prefs, storage);
+        expect(readAutopilotPreferences(storage)).toEqual(prefs);
+
+        // Remembered preferences apply to new chats filtered to the starting level ceiling.
+        expect(startingAutopilotPolicy(undefined, 'off', undefined, undefined, prefs)).toMatchObject({
+            level: 'off',
+            grill: true,
+            review: { code: true, visual: true },
+            delivery: { mode: 'keep', triage: { enabled: false, autoReply: false, mergeWhenReady: false } },
+        });
+        expect(startingAutopilotPolicy(undefined, 'safe', undefined, undefined, prefs)).toMatchObject({
+            level: 'safe',
+            grill: true,
+            review: { code: true, visual: true },
+            delivery: { mode: 'pr', triage: { enabled: true, autoReply: false, mergeWhenReady: false } },
+        });
     });
 });

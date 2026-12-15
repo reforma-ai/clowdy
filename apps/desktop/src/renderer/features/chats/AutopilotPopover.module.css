@@ -65,7 +65,7 @@
 .submenuPopover {
     min-width: max(var(--trigger-width, 0px), 14.5rem);
     width: max-content;
-    max-width: min(calc(100vw - var(--spacing-16)), 20rem);
+    max-width: min(calc(100vw - var(--spacing-16)), 22rem);
 }
 
 .triageTrigger {
@@ -140,8 +140,4 @@
 
 .stopLabel[data-selected] {
     font-weight: 500;
-}
-
-.levelDescription {
-    min-height: calc(var(--spacing-16) * 2);
 }

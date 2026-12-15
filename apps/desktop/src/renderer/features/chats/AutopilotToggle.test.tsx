@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { PlaceTransportProvider } from '../../daemon/usePlaceTransport';
 import { type AutopilotGitContext } from './AutopilotPopover';
 import { AutopilotToggle } from './AutopilotToggle';
+import { writeAutopilotPreferences } from './chatModeMemory';
 
 import type { Transport } from '../../daemon/transport';
 
@@ -69,6 +70,7 @@ function cmdClick(target: HTMLElement) {
 }
 
 beforeEach(() => {
+    localStorage.clear();
     container = document.createElement('div');
     document.body.append(container);
     root = createRoot(container);
@@ -82,28 +84,34 @@ afterEach(() => {
 
 describe('AutopilotToggle', () => {
     it.each([
-        ['en', 'Autopilot'],
-        ['es', 'Autopilot'],
-        ['ru', 'Автопилот'],
-    ] as const)('renders a single select pill with Off, Safe, Full statuses in %s', async (locale, name) => {
-        const previous = getLocale();
-        try {
-            setLocale(locale);
-            await draw(defaultAutopilotPolicy('safe'));
-            const main = () => container.querySelector(`button[aria-label="${name}"]`);
-            expect(container.querySelectorAll('button')).toHaveLength(1);
-            expect(main()?.textContent).toBe('Safe');
-            expect(main()?.querySelectorAll('svg')).toHaveLength(2);
+        ['en', 'Autopilot', 'Safe, Review', 'Grill'],
+        ['es', 'Autopilot', 'Safe, Revisión', 'Grill'],
+        ['ru', 'Автопилот', 'Safe, Ревью', 'Grill'],
+    ] as const)(
+        'renders a single select pill summarizing active Autopilot features in %s',
+        async (locale, name, safeLabel, defaultOffLabel) => {
+            const previous = getLocale();
+            try {
+                setLocale(locale);
+                await draw(defaultAutopilotPolicy('safe'));
+                const main = () => container.querySelector(`button[aria-label="${name}"]`);
+                expect(container.querySelectorAll('button')).toHaveLength(1);
+                expect(main()?.textContent).toBe(safeLabel);
+                expect(main()?.querySelectorAll('svg')).toHaveLength(2);
 
-            await draw(defaultAutopilotPolicy('full'));
-            expect(main()?.textContent).toBe('Full');
+                await draw(defaultAutopilotPolicy('full'));
+                expect(main()?.textContent).toBe('Full');
 
-            await draw(defaultAutopilotPolicy('off'));
-            expect(main()?.textContent).toBe('Off');
-        } finally {
-            act(() => setLocale(previous));
+                await draw(defaultAutopilotPolicy('off'));
+                expect(main()?.textContent).toBe(defaultOffLabel);
+
+                await draw({ ...defaultAutopilotPolicy('off'), grill: false });
+                expect(main()?.textContent).toBe('Off');
+            } finally {
+                act(() => setLocale(previous));
+            }
         }
-    });
+    );
 
     it('quick-toggles Off <-> last active policy on Cmd+Click without opening the popover', async () => {
         const onChange = vi.fn();
@@ -131,6 +139,34 @@ describe('AutopilotToggle', () => {
         await cmdClick(pill());
         expect(document.body.querySelector('[role="dialog"]')).toBeNull();
         expect(onChange).toHaveBeenLastCalledWith(defaultAutopilotPolicy('full'));
+
+        // With saved preferences, Cmd+Click Off <-> Full preserves user choices filtered through the ceiling.
+        const fullWithGrill: AutopilotPolicy = { ...fullTweaked, grill: true };
+        writeAutopilotPreferences({
+            grill: true,
+            review: { code: true, visual: false },
+            delivery: fullWithGrill.delivery,
+        });
+        await draw(fullWithGrill, onChange);
+        await cmdClick(pill());
+        const clampedOff = onChange.mock.calls.at(-1)?.[0] as AutopilotPolicy;
+        expect(clampedOff).toMatchObject({
+            level: 'off',
+            lastActiveLevel: 'full',
+            grill: true,
+            review: { code: true, visual: false },
+            delivery: { mode: 'merge-checkout' },
+        });
+        await draw(clampedOff, onChange);
+        await cmdClick(pill());
+        expect(onChange).toHaveBeenLastCalledWith(
+            expect.objectContaining({
+                level: 'full',
+                grill: true,
+                review: { code: true, visual: false },
+                delivery: expect.objectContaining({ mode: 'merge-checkout' }),
+            })
+        );
     });
 
     it('stays disabled when mode cannot change', async () => {
@@ -259,9 +295,13 @@ describe('AutopilotToggle', () => {
         const deliveryList = listboxes.at(-1)!;
         expect(deliveryList.closest('[aria-hidden="true"]')).toBeNull();
         expect(deliveryList.textContent).toContain('Main worktree (feat/v2)');
+        expect(deliveryList.textContent).toContain('Commit changes locally on this branch');
+        expect(deliveryList.textContent).toContain('Commit and merge into the feat/v2 worktree');
         expect(deliveryList.textContent).toContain('Pull Request to main');
+        expect(deliveryList.textContent).toContain('Push branch and open a PR, switches to Safe');
         expect(deliveryList.textContent).toContain('Pull Request & Merge');
-        expect(deliveryList.textContent).not.toContain('Push');
+        expect(deliveryList.textContent).toContain('Open PR and merge when ready, switches to Full');
+        expect(deliveryList.textContent).not.toContain('Push branch and open a pull request');
 
         // Pressing Escape closes only the submenu while keeping the outer Autopilot popover open.
         await act(async () => {
@@ -377,8 +417,8 @@ describe('AutopilotToggle', () => {
         await clickMenuItem('Auto-reply to comments');
         expect(onChange).toHaveBeenLastCalledWith(
             expect.objectContaining({
-                level: 'safe',
-                lastActiveLevel: 'safe',
+                level: 'full',
+                lastActiveLevel: 'full',
                 delivery: expect.objectContaining({
                     triage: expect.objectContaining({ humans: true, autoReply: true }),
                 }),
@@ -394,7 +434,7 @@ describe('AutopilotToggle', () => {
         await clickMenuItem('Pull Request & Merge');
         expect(onChange).toHaveBeenLastCalledWith(
             expect.objectContaining({
-                level: 'safe',
+                level: 'full',
                 delivery: expect.objectContaining({
                     mode: 'pr',
                     triage: expect.objectContaining({ mergeWhenReady: true }),
@@ -410,7 +450,7 @@ describe('AutopilotToggle', () => {
         );
     });
 
-    it('keeps level unchanged when editing options in Off or Safe, hides remote Deliver without a remote, and applies presets on slider moves', async () => {
+    it('remembers choices across Off/Safe/Full, filters by mode ceiling, auto-promotes on PR choices, and shows tooltips on stop hover and drag', async () => {
         const onChange = vi.fn();
 
         await draw(
@@ -429,6 +469,8 @@ describe('AutopilotToggle', () => {
         expect(popover.textContent).toContain('Current branch');
         expect(popover.textContent).not.toContain('Pull Request to');
         expect(popover.textContent).not.toContain('Custom');
+        // Descriptions live in tooltips on hover/drag, not as permanent text under the slider.
+        expect(popover.textContent).not.toContain('Asks before sensitive actions');
 
         await clickButton('Deliver');
         const deliveryList = [...document.body.querySelectorAll('[role="listbox"]')].at(-1)!;
@@ -445,6 +487,15 @@ describe('AutopilotToggle', () => {
         );
 
         await clickCheckbox('Review code');
+        const offWithCodeReview = {
+            ...defaultAutopilotPolicy('off'),
+            lastActiveLevel: 'full' as const,
+            review: { code: true, visual: false },
+            delivery: { mode: 'merge-checkout' as const, triage: defaultAutopilotPolicy('off').delivery.triage },
+        };
+        await draw(offWithCodeReview, onChange, {
+            gitContext: { isRepository: true, hasRemote: false, isWorktree: true, targetBranch: 'main' },
+        });
         expect(onChange).toHaveBeenLastCalledWith(
             expect.objectContaining({
                 level: 'off',
@@ -452,32 +503,80 @@ describe('AutopilotToggle', () => {
             })
         );
 
-        const safeStop = [...popover.querySelectorAll<HTMLButtonElement>('button')].find(
-            button => button.textContent === 'Safe'
-        )!;
-        expect(popover.textContent).toContain('Asks before sensitive actions and waits between turns');
+        // Moving to Safe remembers the chosen Grill, Review code, and Main worktree delivery instead of resetting them.
+        const safeStop = popover.querySelector<HTMLButtonElement>('button[data-stop="safe"]')!;
         await act(async () => safeStop.click());
-        expect(onChange).toHaveBeenLastCalledWith(defaultAutopilotPolicy('safe'));
-
-        await draw(defaultAutopilotPolicy('safe'), onChange, {
-            gitContext: { isRepository: true, hasRemote: false, isWorktree: true, targetBranch: 'main' },
+        const safeRemembered = onChange.mock.calls.at(-1)?.[0] as AutopilotPolicy;
+        expect(safeRemembered).toMatchObject({
+            level: 'safe',
+            lastActiveLevel: 'safe',
+            grill: true,
+            review: { code: true, visual: false },
+            delivery: { mode: 'merge-checkout' },
         });
-        expect(popover.textContent).toContain('Works autonomously within workspace safety limits');
-        await clickButton('Deliver');
-        await clickMenuItem('Main worktree (main)');
-        expect(onChange).toHaveBeenLastCalledWith(
-            expect.objectContaining({
-                level: 'safe',
-                lastActiveLevel: 'safe',
-                grill: false,
-                delivery: expect.objectContaining({ mode: 'merge-checkout' }),
-            })
-        );
 
-        // Hovering/focusing the Full label shows its tooltip, and dragging previews its description immediately.
-        const fullStop = [...popover.querySelectorAll<HTMLButtonElement>('button')].find(
-            button => button.textContent === 'Full'
-        )!;
+        await draw(safeRemembered, onChange, {
+            gitContext: {
+                isRepository: true,
+                hasRemote: true,
+                isWorktree: true,
+                targetBranch: 'main',
+                baseBranch: 'main',
+            },
+        });
+        await clickButton('Deliver');
+        await clickMenuItem('Pull Request & Merge');
+        const fullPromoted = onChange.mock.calls.at(-1)?.[0] as AutopilotPolicy;
+        expect(fullPromoted).toMatchObject({
+            level: 'full',
+            grill: true,
+            review: { code: true, visual: false },
+            delivery: expect.objectContaining({
+                mode: 'pr',
+                triage: expect.objectContaining({ mergeWhenReady: true }),
+            }),
+        });
+
+        // Sliding Full -> Off clamps PR to Current branch without erasing saved PR preference.
+        await draw(fullPromoted, onChange, {
+            gitContext: {
+                isRepository: true,
+                hasRemote: true,
+                isWorktree: true,
+                targetBranch: 'main',
+                baseBranch: 'main',
+            },
+        });
+        const offStop = popover.querySelector<HTMLButtonElement>('button[data-stop="off"]')!;
+        const fullStop = popover.querySelector<HTMLButtonElement>('button[data-stop="full"]')!;
+        await act(async () => offStop.click());
+        const filteredOff = onChange.mock.calls.at(-1)?.[0] as AutopilotPolicy;
+        expect(filteredOff).toMatchObject({
+            level: 'off',
+            lastActiveLevel: 'full',
+            grill: true,
+            review: { code: true, visual: false },
+            delivery: { mode: 'keep' },
+        });
+
+        // Sliding Off -> Safe restores Pull Request without auto-merge/auto-reply; Safe -> Full restores Pull Request & Merge.
+        await draw(filteredOff, onChange, {
+            gitContext: {
+                isRepository: true,
+                hasRemote: true,
+                isWorktree: true,
+                targetBranch: 'main',
+                baseBranch: 'main',
+            },
+        });
+        await act(async () => safeStop.click());
+        const filteredSafe = onChange.mock.calls.at(-1)?.[0] as AutopilotPolicy;
+        expect(filteredSafe).toMatchObject({
+            level: 'safe',
+            delivery: { mode: 'pr', triage: { mergeWhenReady: false, autoReply: false } },
+        });
+
+        // Hovering/focusing the Full label shows its tooltip, and dragging previews its tooltip live.
         await act(async () => {
             document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true }));
             fullStop.focus();
@@ -486,7 +585,6 @@ describe('AutopilotToggle', () => {
             'Full tool, site, and autonomous task permissions'
         );
 
-        // Pressing End lands on Full (stop 3) and applies the Full preset cleanly.
         const slider = popover.querySelector<HTMLElement>('[role="slider"]')!;
         slider.getBoundingClientRect = () => ({
             left: 0,
@@ -507,24 +605,23 @@ describe('AutopilotToggle', () => {
                 new PointerEvent('pointerdown', { bubbles: true, button: 0, clientX: 200, pointerId: 1 })
             );
         });
-        expect(popover.textContent).toContain('Full tool, site, and autonomous task permissions');
+        expect(document.querySelector('[role="tooltip"]')?.textContent).toBe(
+            'Full tool, site, and autonomous task permissions'
+        );
         await act(async () => {
             slider.dispatchEvent(
                 new PointerEvent('pointerup', { bubbles: true, button: 0, clientX: 200, pointerId: 1 })
             );
         });
-        expect(onChange).toHaveBeenLastCalledWith(defaultAutopilotPolicy('full'));
-
-        const offStop = [...popover.querySelectorAll<HTMLButtonElement>('button')].find(
-            button => button.textContent === 'Off'
-        )!;
-        await act(async () => offStop.click());
         expect(onChange).toHaveBeenLastCalledWith(
             expect.objectContaining({
-                level: 'off',
+                level: 'full',
                 grill: true,
-                review: { code: false, visual: false },
-                delivery: expect.objectContaining({ mode: 'keep' }),
+                review: { code: true, visual: false },
+                delivery: expect.objectContaining({
+                    mode: 'pr',
+                    triage: expect.objectContaining({ mergeWhenReady: true }),
+                }),
             })
         );
     });
@@ -570,7 +667,7 @@ describe('AutopilotToggle', () => {
         expect(deliveryList.textContent).not.toContain('Push');
     });
 
-    it('explains what Autopilot does on keyboard focus and when a change applies on the next message', async () => {
+    it('summarizes active Autopilot features in a compact pill tooltip on focus', async () => {
         const reach = () =>
             act(async () => {
                 pill().blur();
@@ -579,14 +676,17 @@ describe('AutopilotToggle', () => {
             });
         const tooltip = () => document.querySelector('[role="tooltip"]')?.textContent;
 
-        await draw(defaultAutopilotPolicy('off'));
+        await draw({
+            ...defaultAutopilotPolicy('off'),
+            review: { code: true, visual: false },
+        });
         await reach();
-        expect(tooltip()).toContain('Autopilot mode decides on its own and orchestrates tasks and agents');
-        expect(tooltip()).toContain('stops only when it needs something from you');
+        expect(tooltip()).toBe('Off: Grill, Review code');
         expect(tooltip()).not.toContain('next message');
 
-        await draw(defaultAutopilotPolicy('off'), vi.fn(), { appliesLater: true });
+        await draw(defaultAutopilotPolicy('full'), vi.fn(), { appliesLater: true });
         await reach();
+        expect(tooltip()).toContain('Full: Review code, Review visual, Pull Request & Merge');
         expect(tooltip()).toContain('A change applies from the next message');
     });
 });

@@ -118,6 +118,32 @@ export interface AutopilotPolicy {
     delivery: AutopilotDeliveryPolicy;
 }
 
+/** Remembered upper Autopilot choices independent of the current mode ceiling. */
+export interface AutopilotPreferences {
+    grill: boolean;
+    review: AutopilotReviewPolicy;
+    delivery: AutopilotDeliveryPolicy;
+}
+
+const AUTOPILOT_LEVEL_RANK: Record<AutopilotLevel, number> = {
+    off: 0,
+    safe: 1,
+    full: 2,
+};
+
+function disabledTriage(): ResolvedAutopilotTriage {
+    return {
+        enabled: false,
+        conflicts: false,
+        ci: false,
+        bots: false,
+        humans: false,
+        comments: 'bots',
+        autoReply: false,
+        mergeWhenReady: false,
+    };
+}
+
 function legacyRequiresFull(policy: Pick<AutopilotPolicy, 'delivery'>): boolean {
     if (policy.delivery.mode !== 'pr') return false;
     const triage = resolveAutopilotTriage(policy.delivery.triage);
@@ -128,6 +154,80 @@ function coerceActiveLevel(level: unknown, policy: Pick<AutopilotPolicy, 'delive
     if (level === 'full') return 'full';
     if (level === 'safe') return 'safe';
     return legacyRequiresFull(policy) ? 'full' : 'safe';
+}
+
+export function preferencesFromAutopilotPolicy(policy: AutopilotPolicy): AutopilotPreferences {
+    return {
+        grill: policy.grill ?? policy.level === 'off',
+        review: { ...policy.review },
+        delivery: {
+            mode: policy.delivery.mode,
+            triage: resolveAutopilotTriage(policy.delivery.triage),
+        },
+    };
+}
+
+/** Minimum Autopilot level needed to execute `policy.delivery` without clamping. */
+export function minimumAutopilotLevelForPolicy(policy: Pick<AutopilotPolicy, 'delivery'>): AutopilotLevel {
+    if (policy.delivery.mode !== 'pr') return 'off';
+    const triage = resolveAutopilotTriage(policy.delivery.triage);
+    return triage.mergeWhenReady || triage.autoReply ? 'full' : 'safe';
+}
+
+/** Enforce the `Off / Safe / Full` ceiling on `delivery` while preserving `level`, `grill`, and `review`. */
+export function clampAutopilotPolicyForLevel(policy: AutopilotPolicy): AutopilotPolicy {
+    const resolved = resolveAutopilotTriage(policy.delivery.triage);
+    if (policy.level === 'off') {
+        const mode: AutopilotDeliveryMode = policy.delivery.mode === 'pr' ? 'keep' : policy.delivery.mode;
+        const triage = disabledTriage();
+        const unchanged =
+            mode === policy.delivery.mode &&
+            !policy.delivery.triage.enabled &&
+            !policy.delivery.triage.conflicts &&
+            !policy.delivery.triage.ci &&
+            !policy.delivery.triage.bots &&
+            !policy.delivery.triage.humans &&
+            !policy.delivery.triage.autoReply &&
+            !policy.delivery.triage.mergeWhenReady;
+        return unchanged ? policy : { ...policy, delivery: { mode, triage } };
+    }
+
+    if (policy.level === 'safe') {
+        const triage: ResolvedAutopilotTriage = {
+            ...resolved,
+            autoReply: false,
+            mergeWhenReady: false,
+        };
+        const unchanged =
+            !policy.delivery.triage.autoReply &&
+            !policy.delivery.triage.mergeWhenReady &&
+            policy.delivery.triage.enabled === triage.enabled &&
+            policy.delivery.triage.conflicts === triage.conflicts &&
+            policy.delivery.triage.ci === triage.ci &&
+            policy.delivery.triage.bots === triage.bots &&
+            policy.delivery.triage.humans === triage.humans;
+        return unchanged ? policy : { ...policy, delivery: { mode: policy.delivery.mode, triage } };
+    }
+
+    const unchanged =
+        policy.delivery.triage.enabled === resolved.enabled &&
+        policy.delivery.triage.conflicts === resolved.conflicts &&
+        policy.delivery.triage.ci === resolved.ci &&
+        policy.delivery.triage.bots === resolved.bots &&
+        policy.delivery.triage.humans === resolved.humans;
+    return unchanged ? policy : { ...policy, delivery: { mode: policy.delivery.mode, triage: resolved } };
+}
+
+/** Auto-promote `policy.level` upward when delivery options exceed its current ceiling (never demotes). */
+export function promoteAutopilotPolicyLevel(policy: AutopilotPolicy): AutopilotPolicy {
+    const required = minimumAutopilotLevelForPolicy(policy);
+    const nextLevel = AUTOPILOT_LEVEL_RANK[required] > AUTOPILOT_LEVEL_RANK[policy.level] ? required : policy.level;
+    const lastActiveLevel: ActiveAutopilotLevel = nextLevel === 'off' ? (policy.lastActiveLevel ?? 'safe') : nextLevel;
+    return clampAutopilotPolicyForLevel({
+        ...policy,
+        level: nextLevel,
+        lastActiveLevel,
+    });
 }
 
 /** Effective CLI/tool permission boundary (`safe` vs `full`) for an active Autopilot policy. */
@@ -192,24 +292,24 @@ export function resolveAutopilotPolicy(policy: AutopilotPolicy | undefined, mode
 
     // Keep legacy callers setting only `mode` consistent with `level`.
     if (mode === 'default' && clean.level !== 'off') {
-        return {
+        return clampAutopilotPolicyForLevel({
             ...clean,
             level: 'off',
             lastActiveLevel: clean.level,
-            grill: true,
-        };
+            grill: clean.grill ?? true,
+        });
     }
 
     if (mode === 'autopilot' && clean.level === 'off') {
         const target = clean.lastActiveLevel ?? 'safe';
-        if (!clean.review.code && !clean.review.visual && clean.delivery.mode === 'keep') {
+        if (!clean.review.code && !clean.review.visual && clean.delivery.mode === 'keep' && clean.grill !== false) {
             return defaultAutopilotPolicy(target);
         }
-        return {
+        return clampAutopilotPolicyForLevel({
             ...clean,
             level: target,
-            grill: false,
-        };
+            grill: clean.grill ?? false,
+        });
     }
 
     return clean;
@@ -230,44 +330,96 @@ export function normalizeAutopilotPolicy(policy: AutopilotPolicy | undefined): A
                 : coerceActiveLevel(policy.lastActiveLevel, { delivery })
             : level;
     const grill = policy.grill ?? level === 'off';
+    const base: AutopilotPolicy = {
+        ...policy,
+        level,
+        ...(lastActiveLevel !== undefined && { lastActiveLevel }),
+        grill,
+        delivery,
+    };
+    const clamped = clampAutopilotPolicyForLevel(base);
     const unchanged =
-        level === policy.level &&
-        lastActiveLevel === policy.lastActiveLevel &&
-        grill === policy.grill &&
-        mode === policy.delivery.mode &&
-        policy.delivery.triage.conflicts === triage.conflicts &&
-        policy.delivery.triage.ci === triage.ci &&
-        policy.delivery.triage.bots === triage.bots &&
-        policy.delivery.triage.humans === triage.humans &&
-        policy.delivery.triage.enabled === triage.enabled;
-    return unchanged
-        ? policy
-        : {
-              ...policy,
-              level,
-              ...(lastActiveLevel !== undefined && { lastActiveLevel }),
-              grill,
-              delivery,
-          };
+        clamped.level === policy.level &&
+        clamped.lastActiveLevel === policy.lastActiveLevel &&
+        clamped.grill === policy.grill &&
+        clamped.delivery.mode === policy.delivery.mode &&
+        clamped.delivery.triage.conflicts === policy.delivery.triage.conflicts &&
+        clamped.delivery.triage.ci === policy.delivery.triage.ci &&
+        clamped.delivery.triage.bots === policy.delivery.triage.bots &&
+        clamped.delivery.triage.humans === policy.delivery.triage.humans &&
+        clamped.delivery.triage.enabled === policy.delivery.triage.enabled &&
+        clamped.delivery.triage.autoReply === policy.delivery.triage.autoReply &&
+        clamped.delivery.triage.mergeWhenReady === policy.delivery.triage.mergeWhenReady;
+    return unchanged ? policy : clamped;
 }
 
-export function toggleAutopilotPolicy(policy: AutopilotPolicy): AutopilotPolicy {
-    if (policy.level === 'off') {
-        return defaultAutopilotPolicy(policy.lastActiveLevel === 'full' ? 'full' : 'safe');
+/** Switch `current` to `targetLevel` while preserving saved preferences and filtering by the target ceiling. */
+export function applyAutopilotLevel(
+    current: AutopilotPolicy,
+    targetLevel: AutopilotLevel,
+    savedPreferences?: AutopilotPreferences
+): AutopilotPolicy {
+    const lastActiveLevel: ActiveAutopilotLevel =
+        targetLevel === 'off'
+            ? current.level === 'off'
+                ? (current.lastActiveLevel ?? 'safe')
+                : current.level
+            : targetLevel;
+
+    if (!savedPreferences) {
+        return { ...defaultAutopilotPolicy(targetLevel), lastActiveLevel };
     }
 
-    return applyAutopilotPreset(policy, 'off');
-}
+    const grill = current.grill ?? savedPreferences.grill;
+    const review = { ...current.review };
+    let delivery: AutopilotDeliveryPolicy = {
+        mode: current.delivery.mode,
+        triage: resolveAutopilotTriage(current.delivery.triage),
+    };
 
-export function applyAutopilotPreset(policy: AutopilotPolicy, level: AutopilotLevel): AutopilotPolicy {
-    if (level === 'off') {
-        return {
-            ...defaultAutopilotPolicy('off'),
-            lastActiveLevel: policy.level === 'off' ? (policy.lastActiveLevel ?? 'safe') : policy.level,
+    if (current.level === 'off' && current.delivery.mode === 'keep' && savedPreferences.delivery.mode === 'pr') {
+        delivery = {
+            mode: 'pr',
+            triage: resolveAutopilotTriage(savedPreferences.delivery.triage),
+        };
+    } else if (current.level === 'safe' && current.delivery.mode === 'pr' && savedPreferences.delivery.mode === 'pr') {
+        const savedTriage = resolveAutopilotTriage(savedPreferences.delivery.triage);
+        delivery = {
+            mode: 'pr',
+            triage: {
+                ...resolveAutopilotTriage(current.delivery.triage),
+                autoReply: savedTriage.autoReply,
+                mergeWhenReady: savedTriage.mergeWhenReady,
+            },
         };
     }
 
-    return defaultAutopilotPolicy(level);
+    return clampAutopilotPolicyForLevel({
+        level: targetLevel,
+        lastActiveLevel,
+        grill,
+        review,
+        delivery,
+    });
+}
+
+export function toggleAutopilotPolicy(
+    policy: AutopilotPolicy,
+    savedPreferences?: AutopilotPreferences
+): AutopilotPolicy {
+    if (policy.level === 'off') {
+        return applyAutopilotLevel(policy, policy.lastActiveLevel === 'full' ? 'full' : 'safe', savedPreferences);
+    }
+
+    return applyAutopilotLevel(policy, 'off', savedPreferences);
+}
+
+export function applyAutopilotPreset(
+    policy: AutopilotPolicy,
+    level: AutopilotLevel,
+    savedPreferences?: AutopilotPreferences
+): AutopilotPolicy {
+    return applyAutopilotLevel(policy, level, savedPreferences);
 }
 
 /** Where an implicitly based new worktree starts. */

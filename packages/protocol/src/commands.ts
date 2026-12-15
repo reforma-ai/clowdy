@@ -95,6 +95,13 @@ export const autopilotPolicySchema = z
             .strict(),
     })
     .strict();
+export const autopilotPreferencesSchema = z
+    .object({
+        grill: z.boolean(),
+        review: autopilotPolicySchema.shape.review,
+        delivery: autopilotPolicySchema.shape.delivery,
+    })
+    .strict();
 const engine = z.string().min(1).max(64);
 const model = z.string().min(1).max(200);
 const chatWorkspaceChoice = z.union([

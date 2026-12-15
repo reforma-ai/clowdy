@@ -1,16 +1,21 @@
 import {
     type AutopilotLevel,
     type AutopilotPolicy,
+    type AutopilotPreferences,
     autopilotPolicySchema,
+    autopilotPreferencesSchema,
     type ChatMode,
+    clampAutopilotPolicyForLevel,
     defaultAutopilotPolicy,
     normalizeAutopilotPolicy,
+    resolveAutopilotTriage,
 } from '@clowdy/protocol';
 
 import { browserStorage, type KeyValueStorage, readStored, writeStored } from '../../stores/storage';
 
 const STORAGE_KEY = 'clowdy:chat-mode';
 const POLICY_STORAGE_KEY = 'clowdy:autopilot-policy';
+const PREFERENCES_STORAGE_KEY = 'clowdy:autopilot-preferences';
 
 const MODES: readonly ChatMode[] = ['autopilot', 'default'];
 
@@ -40,6 +45,44 @@ function isLegacyPolicyCandidate(value: unknown): value is AutopilotPolicy {
             candidate.delivery !== null &&
             (candidate.delivery as Record<string, unknown>).mode === 'push')
     );
+}
+
+export function readAutopilotPreferences(
+    storage: KeyValueStorage | undefined = browserStorage()
+): AutopilotPreferences | undefined {
+    const raw = readStored(storage, PREFERENCES_STORAGE_KEY);
+    if (raw === undefined) return undefined;
+    try {
+        const rawObj: unknown = typeof raw === 'string' ? (raw ? JSON.parse(raw) : undefined) : raw;
+        const parsed = autopilotPreferencesSchema.safeParse(rawObj);
+        if (parsed.success) {
+            return {
+                grill: parsed.data.grill,
+                review: { ...parsed.data.review },
+                delivery: {
+                    mode: parsed.data.delivery.mode,
+                    triage: resolveAutopilotTriage(parsed.data.delivery.triage),
+                },
+            };
+        }
+        return undefined;
+    } catch {
+        return undefined;
+    }
+}
+
+export function writeAutopilotPreferences(
+    preferences: AutopilotPreferences,
+    storage: KeyValueStorage | undefined = browserStorage()
+): void {
+    writeStored(storage, PREFERENCES_STORAGE_KEY, {
+        grill: preferences.grill,
+        review: { ...preferences.review },
+        delivery: {
+            mode: preferences.delivery.mode,
+            triage: resolveAutopilotTriage(preferences.delivery.triage),
+        },
+    });
 }
 
 export function readRememberedAutopilotPolicy(
@@ -75,10 +118,39 @@ export function startingAutopilotPolicy(
     preferredMode: ChatMode | undefined,
     preferredLevel: AutopilotLevel | undefined,
     rememberedPolicy: AutopilotPolicy | undefined,
-    rememberedMode?: ChatMode
+    rememberedMode?: ChatMode,
+    savedPreferences?: AutopilotPreferences
 ): AutopilotPolicy {
-    if (preferredLevel !== undefined) return defaultAutopilotPolicy(preferredLevel);
-    if (preferredMode !== undefined) return defaultAutopilotPolicy(preferredMode === 'default' ? 'off' : 'safe');
-    if (rememberedPolicy !== undefined) return rememberedPolicy;
-    return defaultAutopilotPolicy(rememberedMode === 'default' ? 'off' : 'safe');
+    const level: AutopilotLevel =
+        preferredLevel !== undefined
+            ? preferredLevel
+            : preferredMode !== undefined
+              ? preferredMode === 'default'
+                  ? 'off'
+                  : 'safe'
+              : rememberedPolicy !== undefined
+                ? rememberedPolicy.level
+                : rememberedMode === 'default'
+                  ? 'off'
+                  : 'safe';
+
+    if (savedPreferences) {
+        const lastActiveLevel = level === 'off' ? (rememberedPolicy?.lastActiveLevel ?? 'safe') : level;
+        return clampAutopilotPolicyForLevel({
+            level,
+            lastActiveLevel,
+            grill: savedPreferences.grill,
+            review: { ...savedPreferences.review },
+            delivery: {
+                mode: savedPreferences.delivery.mode,
+                triage: resolveAutopilotTriage(savedPreferences.delivery.triage),
+            },
+        });
+    }
+
+    if (preferredLevel === undefined && preferredMode === undefined && rememberedPolicy !== undefined) {
+        return clampAutopilotPolicyForLevel(rememberedPolicy);
+    }
+
+    return defaultAutopilotPolicy(level);
 }

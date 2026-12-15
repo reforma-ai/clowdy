@@ -13,8 +13,12 @@ import {
     type AutopilotDeliveryMode,
     type AutopilotLevel,
     type AutopilotPolicy,
+    type AutopilotPreferences,
     type AutopilotTriagePolicy,
-    applyAutopilotPreset,
+    applyAutopilotLevel,
+    clampAutopilotPolicyForLevel,
+    preferencesFromAutopilotPolicy,
+    promoteAutopilotPolicyLevel,
     resolveAutopilotTriage,
 } from '@clowdy/protocol';
 import { observer } from 'mobx-react-lite';
@@ -23,6 +27,7 @@ import { Dialog, PopoverContext, type Selection } from 'react-aria-components';
 
 import { useGitFacts } from '../changes/useGitFacts';
 import styles from './AutopilotPopover.module.css';
+import { readAutopilotPreferences, writeAutopilotPreferences } from './chatModeMemory';
 import { ReasoningSlider } from './ReasoningSlider';
 
 import type { ProjectId } from '@clowdy/protocol';
@@ -100,6 +105,7 @@ function AutopilotPopoverBody({
 }) {
     const outerOverlay = use(OverlayTriggerStateContext);
     const [previewLevel, setPreviewLevel] = useState<AutopilotLevel | undefined>();
+    const [sliderHoverOpen, setSliderHoverOpen] = useState(false);
 
     const isOff = policy.level === 'off';
     const grillSelected = policy.grill ?? isOff;
@@ -119,19 +125,39 @@ function AutopilotPopoverBody({
     const triageSummary = triageLabel(triage);
 
     const deliveryItems = [
-        { id: 'keep', label: m.desktop_autopilot_keep_here() },
+        {
+            id: 'keep',
+            label: m.desktop_autopilot_keep_here(),
+            description: m.desktop_autopilot_keep_here_description(),
+        },
         ...(showMergeCheckout
             ? [
                   {
                       id: 'merge-checkout',
                       label: m.desktop_autopilot_merge_into({ branch: gitContext.targetBranch || 'main' }),
+                      description: m.desktop_autopilot_merge_into_description({
+                          branch: gitContext.targetBranch || 'main',
+                      }),
                   },
               ]
             : []),
         ...(showRemoteOptions
             ? [
-                  { id: 'pr', label: m.desktop_autopilot_open_pr({ branch: gitContext.baseBranch || 'main' }) },
-                  { id: 'pr-merge', label: m.desktop_autopilot_open_and_auto_merge_pr() },
+                  {
+                      id: 'pr',
+                      label: m.desktop_autopilot_open_pr({ branch: gitContext.baseBranch || 'main' }),
+                      description: isOff
+                          ? m.desktop_autopilot_open_pr_safe_description()
+                          : m.desktop_autopilot_open_pr_description(),
+                  },
+                  {
+                      id: 'pr-merge',
+                      label: m.desktop_autopilot_open_and_auto_merge_pr(),
+                      description:
+                          policy.level !== 'full'
+                              ? m.desktop_autopilot_open_and_auto_merge_pr_full_description()
+                              : m.desktop_autopilot_open_and_auto_merge_pr_description(),
+                  },
               ]
             : []),
     ];
@@ -143,34 +169,48 @@ function AutopilotPopoverBody({
         onConfigureRole?.(roleId);
     };
 
+    const savePreferencePatch = (patch: Partial<AutopilotPreferences>) => {
+        const base = readAutopilotPreferences() ?? preferencesFromAutopilotPolicy(policy);
+        const next: AutopilotPreferences = {
+            grill: patch.grill ?? base.grill,
+            review: patch.review ?? base.review,
+            delivery: patch.delivery ?? base.delivery,
+        };
+        writeAutopilotPreferences(next);
+        return next;
+    };
+
     const setLevel = (level: AutopilotLevel) => {
-        onChange(applyAutopilotPreset(policy, level));
+        onChange(applyAutopilotLevel(policy, level, readAutopilotPreferences()));
     };
 
     const toggleGrill = (checked: boolean) => {
-        onChange({ ...policy, grill: checked });
+        savePreferencePatch({ grill: checked });
+        onChange(clampAutopilotPolicyForLevel({ ...policy, grill: checked }));
     };
 
     const updateReview = (key: 'code' | 'visual', checked: boolean) => {
-        onChange({
-            ...policy,
-            review: { ...policy.review, [key]: checked },
-        });
+        const review = { ...policy.review, [key]: checked };
+        savePreferencePatch({ review });
+        onChange(clampAutopilotPolicyForLevel({ ...policy, review }));
     };
 
     const selectDelivery = (mode: AutopilotDeliveryMode, mergeWhenReady?: boolean) => {
-        const currentTriage = resolveAutopilotTriage(policy.delivery.triage);
-        onChange({
-            ...policy,
-            delivery: {
-                ...policy.delivery,
-                mode,
-                triage: {
-                    ...currentTriage,
-                    ...(mergeWhenReady !== undefined && { mergeWhenReady }),
-                },
-            },
-        });
+        const savedTriage = resolveAutopilotTriage(
+            readAutopilotPreferences()?.delivery.triage ?? policy.delivery.triage
+        );
+        const autoReply =
+            mode === 'pr' && (policy.level === 'full' || Boolean(mergeWhenReady)) ? savedTriage.autoReply : false;
+        const nextDelivery = {
+            mode,
+            triage: resolveAutopilotTriage({
+                ...savedTriage,
+                autoReply,
+                mergeWhenReady: mode === 'pr' ? Boolean(mergeWhenReady) : false,
+            }),
+        };
+        savePreferencePatch({ delivery: nextDelivery });
+        onChange(promoteAutopilotPolicyLevel({ ...policy, delivery: nextDelivery }));
     };
 
     const selectedTriageKeys = new Set(TRIAGE_KEYS.filter(key => triage[key]));
@@ -186,14 +226,27 @@ function AutopilotPopoverBody({
             humans: selected.has('humans'),
             autoReply: selected.has('autoReply'),
         };
-        onChange({
-            ...policy,
+        const resolved = resolveAutopilotTriage(nextTriage);
+        const savedPrefs = readAutopilotPreferences();
+        savePreferencePatch({
             delivery: {
-                ...policy.delivery,
                 mode: 'pr',
-                triage: resolveAutopilotTriage(nextTriage),
+                triage: {
+                    ...resolved,
+                    mergeWhenReady: savedPrefs?.delivery.triage.mergeWhenReady ?? resolved.mergeWhenReady,
+                },
             },
         });
+        onChange(
+            promoteAutopilotPolicyLevel({
+                ...policy,
+                delivery: {
+                    ...policy.delivery,
+                    mode: 'pr',
+                    triage: resolved,
+                },
+            })
+        );
     };
 
     return (
@@ -313,7 +366,14 @@ function AutopilotPopoverBody({
                                         else if (key === 'pr-merge') selectDelivery('pr', true);
                                     }}
                                 >
-                                    {item => <ListBoxItem id={item.id} text={item.label} />}
+                                    {item => (
+                                        <ListBoxItem
+                                            id={item.id}
+                                            text={item.label}
+                                            description={item.description}
+                                            stacked
+                                        />
+                                    )}
                                 </Select>
 
                                 {showTriage && (
@@ -384,6 +444,11 @@ function AutopilotPopoverBody({
                                                     <MenuItem
                                                         id="autoReply"
                                                         shouldCloseOnSelect={false}
+                                                        description={
+                                                            policy.level !== 'full'
+                                                                ? m.desktop_autopilot_full()
+                                                                : undefined
+                                                        }
                                                         endAffix={<SwitchIndicator isSelected={triage.autoReply} />}
                                                         text={m.desktop_autopilot_triage_auto_reply_action()}
                                                     />
@@ -404,21 +469,33 @@ function AutopilotPopoverBody({
                 <Text variant="sm" color="secondary">
                     {m.desktop_conversation_autopilot()}
                 </Text>
-                <ReasoningSlider
-                    levels={LEVELS}
-                    value={policy.level}
-                    onChange={level => setLevel(level as AutopilotLevel)}
-                    onPreviewChange={level => setPreviewLevel(level as AutopilotLevel | undefined)}
-                    aria-label={m.desktop_conversation_autopilot()}
-                    formatValue={levelLabel}
-                    inactive={(previewLevel ?? policy.level) === 'off'}
-                />
+                <Tooltip
+                    content={levelDescription(previewLevel ?? policy.level)}
+                    placement="top"
+                    wrapTrigger
+                    isOpen={previewLevel !== undefined || sliderHoverOpen}
+                    onOpenChange={setSliderHoverOpen}
+                    delay={250}
+                    warmUp
+                >
+                    <ReasoningSlider
+                        levels={LEVELS}
+                        value={policy.level}
+                        onChange={level => setLevel(level as AutopilotLevel)}
+                        onPreviewChange={level => setPreviewLevel(level as AutopilotLevel | undefined)}
+                        aria-label={m.desktop_conversation_autopilot()}
+                        formatValue={levelLabel}
+                        inactive={(previewLevel ?? policy.level) === 'off'}
+                    />
+                </Tooltip>
                 <div className={styles.stops}>
                     {LEVELS.map(level => (
                         <Tooltip key={level} content={levelDescription(level)} placement="top" delay={250} warmUp>
                             <button
+                                key={level}
                                 type="button"
                                 className={styles.stopLabel}
+                                data-stop={level}
                                 data-selected={(previewLevel ?? policy.level) === level || undefined}
                                 onClick={() => setLevel(level)}
                             >
@@ -427,9 +504,6 @@ function AutopilotPopoverBody({
                         </Tooltip>
                     ))}
                 </div>
-                <Text variant="xs" color="secondary" className={styles.levelDescription}>
-                    {levelDescription(previewLevel ?? policy.level)}
-                </Text>
             </div>
         </Dialog>
     );

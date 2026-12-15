@@ -753,9 +753,30 @@ describe('granular Autopilot policies', () => {
         expect(offPrompt).toContain('Code review disabled');
         expect(offPrompt).toContain('Visual review disabled');
 
-        const offWithCustomDelivery = systemPrompt('default', project, '/tmp/demo', undefined, undefined, undefined, {
+        const offWithCustomLocalDelivery = systemPrompt(
+            'default',
+            project,
+            '/tmp/demo',
+            undefined,
+            undefined,
+            undefined,
+            {
+                ...defaultAutopilotPolicy('off'),
+                review: { code: true, visual: true },
+                delivery: {
+                    mode: 'merge-checkout',
+                    triage: defaultAutopilotPolicy('off').delivery.triage,
+                },
+            }
+        );
+        expect(offWithCustomLocalDelivery).toContain('Autopilot is Off');
+        expect(offWithCustomLocalDelivery).toContain('do not open pull requests on your own');
+        expect(offWithCustomLocalDelivery).toContain('Code review enabled');
+        expect(offWithCustomLocalDelivery).toContain('Visual review enabled');
+        expect(offWithCustomLocalDelivery).toContain('Delivery policy — Merge into target branch');
+
+        const offClampedFromPr = systemPrompt('default', project, '/tmp/demo', undefined, undefined, undefined, {
             ...defaultAutopilotPolicy('off'),
-            review: { code: true, visual: true },
             delivery: {
                 mode: 'pr',
                 triage: {
@@ -764,16 +785,13 @@ describe('granular Autopilot policies', () => {
                     ci: true,
                     bots: true,
                     humans: true,
-                    autoReply: false,
+                    autoReply: true,
                     mergeWhenReady: true,
                 },
             },
         });
-        expect(offWithCustomDelivery).toContain('Autopilot is Off');
-        expect(offWithCustomDelivery).toContain('Code review enabled');
-        expect(offWithCustomDelivery).toContain('Visual review enabled');
-        expect(offWithCustomDelivery).toContain('Delivery policy — Open PR');
-        expect(offWithCustomDelivery).toContain('merge when ready: enabled');
+        expect(offClampedFromPr).toContain('Delivery policy — Keep here');
+        expect(offClampedFromPr).not.toContain('Delivery policy — Open PR');
 
         const safePrompt = systemPrompt(
             'autopilot',
@@ -899,7 +917,7 @@ describe('granular Autopilot policies', () => {
         ]);
     });
 
-    test('setChatAutopilot preserves Safe/Full level independently of customized delivery options', async () => {
+    test('setChatAutopilot enforces Safe ceiling on mergeWhenReady and autoReply', async () => {
         const { h, chat } = await setup(stopsWith([]));
         const safePrChat = chat({ autopilotPolicy: defaultAutopilotPolicy('safe') });
 
@@ -912,14 +930,16 @@ describe('granular Autopilot policies', () => {
                     conflicts: true,
                     ci: true,
                     bots: true,
-                    humans: false,
-                    autoReply: false,
+                    humans: true,
+                    autoReply: true,
                     mergeWhenReady: true,
                 },
             },
         });
         expect(updated.autopilotPolicy?.level).toBe('safe');
         expect(updated.autopilotPolicy?.lastActiveLevel).toBe('safe');
-        expect(updated.autopilotPolicy?.delivery.triage.mergeWhenReady).toBe(true);
+        expect(updated.autopilotPolicy?.delivery.triage.humans).toBe(true);
+        expect(updated.autopilotPolicy?.delivery.triage.autoReply).toBe(false);
+        expect(updated.autopilotPolicy?.delivery.triage.mergeWhenReady).toBe(false);
     });
 });

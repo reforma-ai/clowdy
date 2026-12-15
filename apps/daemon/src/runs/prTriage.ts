@@ -1,4 +1,10 @@
-import { isBlockedLabel, isTerminalRunStatus, resolveAutopilotPolicy, resolveAutopilotTriage } from '@clowdy/protocol';
+import {
+    clampAutopilotPolicyForLevel,
+    isBlockedLabel,
+    isTerminalRunStatus,
+    resolveAutopilotPolicy,
+    resolveAutopilotTriage,
+} from '@clowdy/protocol';
 
 import { getChatOwner } from '../actor';
 import {
@@ -176,11 +182,12 @@ export function buildTriagePrompt(input: {
 }
 
 function isPolicyEligible(chat: Chat): { policy: AutopilotPolicy; eligible: boolean } {
-    const policy = resolveAutopilotPolicy(chat.autopilotPolicy, chat.mode);
+    const policy = clampAutopilotPolicyForLevel(resolveAutopilotPolicy(chat.autopilotPolicy, chat.mode));
     const triage = resolveAutopilotTriage(policy.delivery.triage);
     const eligible =
         chat.parentChatId === undefined &&
         chat.archivedAt === undefined &&
+        policy.level !== 'off' &&
         policy.delivery.mode === 'pr' &&
         triage.enabled;
     return { policy, eligible };
@@ -188,11 +195,12 @@ function isPolicyEligible(chat: Chat): { policy: AutopilotPolicy; eligible: bool
 
 /** Pure decision function for one linked PR on one poll sweep. */
 export function evaluatePullRequestTriage(input: EvaluateTriageInput): TriageDecision {
-    const { policy, isThread, archived, chatBusy, link, details, triageWindow } = input;
+    const { isThread, archived, chatBusy, link, details, triageWindow } = input;
+    const policy = clampAutopilotPolicyForLevel(input.policy);
     const maxCycles = input.maxCycles ?? MAX_TRIAGE_CYCLES;
     const triage = resolveAutopilotTriage(policy.delivery.triage);
 
-    if (isThread || archived) {
+    if (isThread || archived || policy.level === 'off') {
         return { action: 'stop' };
     }
     if (policy.delivery.mode !== 'pr' || !triage.enabled) {
