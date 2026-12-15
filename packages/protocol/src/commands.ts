@@ -69,6 +69,7 @@ export const autopilotPolicySchema = z
     .object({
         level: autopilotLevelSchema,
         lastActiveLevel: z.enum(['safe', 'full']).optional(),
+        permissions: z.enum(GLOBAL_PERMISSION_PRESETS).optional(),
         grill: z.boolean().optional(),
         review: z
             .object({
@@ -97,6 +98,7 @@ export const autopilotPolicySchema = z
     .strict();
 export const autopilotPreferencesSchema = z
     .object({
+        permissions: z.enum(GLOBAL_PERMISSION_PRESETS).optional(),
         grill: z.boolean(),
         review: autopilotPolicySchema.shape.review,
         delivery: autopilotPolicySchema.shape.delivery,
@@ -1217,6 +1219,7 @@ export const commandSchema = z.discriminatedUnion('type', [
     }),
     z.object({ ...base, type: z.literal('settings.setBranchPrefix'), prefix: z.string().max(500) }),
     z.object({ ...base, type: z.literal('settings.setWorktreeStart'), value: z.enum(['checkout', 'base']) }),
+    z.object({ ...base, type: z.literal('settings.setAutopilotProfiles'), profiles: autopilotLevelProfilesSchema }),
 
     /* Skills */
     /** Switches a user skill on or off for every run. `name` is the entry's name from `GET /v1/skills` (`user:deploy`). */

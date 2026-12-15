@@ -1,13 +1,14 @@
 import { afterAll, afterEach, describe, expect, test } from 'bun:test';
-import { defaultAutopilotPolicy, normalizeAutopilotPolicy } from '@clowdy/protocol';
+import { defaultAutopilotPolicy, normalizeAutopilotPolicy, preferencesFromAutopilotPolicy } from '@clowdy/protocol';
 
 import { workerStoreFor } from '../src/backend/client';
 import { getChat } from '../src/db/chats';
 import { listItems } from '../src/db/items';
-import { listStatuses } from '../src/db/projects';
+import { getProject, listStatuses } from '../src/db/projects';
 import { listTasks } from '../src/db/tasks';
 import { insertWorkflowRun, updateWorkflowRun } from '../src/db/workflowRuns';
 import { createChat, setChatAutopilot } from '../src/domain/chats';
+import { rootSnapshot } from '../src/domain/snapshots';
 import { continueText, decideContinue, MAX_CONTINUES } from '../src/runs/autopilot';
 import { systemPrompt } from '../src/runs/prompts';
 import {
@@ -858,12 +859,18 @@ describe('granular Autopilot policies', () => {
     });
 
     test('Safe runs without askApproval while Full and Off pass expected permission options', async () => {
-        const seen: Array<{ level: string; permissionOverride?: string; hasApprove: boolean }> = [];
+        const seen: Array<{
+            level: string;
+            permissionOverride?: string;
+            permissionPreset?: string;
+            hasApprove: boolean;
+        }> = [];
         const { h, chat, send } = await setup(
             stopsWith([], async function* (turn) {
                 seen.push({
                     level: turn.options.permissionOverride ?? 'off',
                     permissionOverride: turn.options.permissionOverride,
+                    permissionPreset: turn.options.permissionPreset,
                     hasApprove: typeof turn.options.approve === 'function',
                 });
                 yield* [];
@@ -909,12 +916,105 @@ describe('granular Autopilot policies', () => {
         );
 
         expect(seen).toEqual([
-            { level: 'safe', permissionOverride: 'safe', hasApprove: false },
-            { level: 'safe', permissionOverride: 'safe', hasApprove: false },
-            { level: 'full', permissionOverride: 'full', hasApprove: true },
-            { level: 'full', permissionOverride: 'full', hasApprove: true },
-            { level: 'off', permissionOverride: undefined, hasApprove: true },
+            { level: 'safe', permissionOverride: 'safe', permissionPreset: 'auto', hasApprove: false },
+            { level: 'safe', permissionOverride: 'safe', permissionPreset: 'auto', hasApprove: false },
+            { level: 'full', permissionOverride: 'full', permissionPreset: 'full', hasApprove: true },
+            { level: 'full', permissionOverride: 'full', permissionPreset: 'full', hasApprove: true },
+            { level: 'off', permissionOverride: undefined, permissionPreset: 'accept-edits', hasApprove: true },
         ]);
+    });
+
+    test('persists settings.setAutopilotProfiles in daemon snapshot and applies them to task.start runs', async () => {
+        const seen: Array<{ permissionPreset?: string; hasApprove: boolean }> = [];
+        const { h, project } = await setup(
+            stopsWith([], async function* (turn) {
+                seen.push({
+                    permissionPreset: turn.options.permissionPreset,
+                    hasApprove: typeof turn.options.approve === 'function',
+                });
+                yield* [];
+            })
+        );
+
+        const saved = h.ok('settings.setAutopilotProfiles', {
+            profiles: {
+                off: {
+                    ...preferencesFromAutopilotPolicy(defaultAutopilotPolicy('off')),
+                    permissions: 'full',
+                    review: { code: true, visual: false },
+                },
+                safe: {
+                    ...preferencesFromAutopilotPolicy(defaultAutopilotPolicy('safe')),
+                    permissions: 'full', // Clamped down to 'auto' for Safe ceiling.
+                    grill: true,
+                    delivery: {
+                        mode: 'pr',
+                        triage: {
+                            enabled: true,
+                            conflicts: true,
+                            ci: true,
+                            bots: true,
+                            humans: false,
+                            autoReply: true,
+                            mergeWhenReady: true,
+                        },
+                    },
+                },
+            },
+        }) as { profiles: Record<string, unknown> };
+
+        expect(saved.profiles.safe).toMatchObject({
+            permissions: 'auto',
+            grill: true,
+            delivery: { mode: 'pr', triage: { autoReply: false, mergeWhenReady: false } },
+        });
+        expect(rootSnapshot(h.daemon.services.store).autopilotProfiles).toMatchObject({
+            off: { permissions: 'full', review: { code: true, visual: false } },
+            safe: { permissions: 'auto', grill: true, delivery: { mode: 'pr' } },
+        });
+
+        const { task: t } = h.ok('task.create', { projectId: project.id, title: 'Inherit safe profile' }) as {
+            task: { id: string };
+        };
+        const started = h.ok('task.start', { taskId: t.id }) as { chatId: string; runId: string };
+        await waitFor(() => h.run(started.runId).status === 'succeeded', 'task.start run to succeed');
+
+        const createdChat = getChat(h.daemon.services.store.db, started.chatId);
+        expect(createdChat?.autopilotPolicy).toMatchObject({
+            level: 'safe',
+            permissions: 'auto',
+            grill: true,
+            delivery: { mode: 'pr' },
+        });
+        expect(seen.length).toBeGreaterThanOrEqual(1);
+        expect(seen.every(entry => entry.permissionPreset === 'auto' && !entry.hasApprove)).toBe(true);
+
+        // Threads spawned under a Manual + Full access root chat must clamp to Safe's permission ceiling ('auto').
+        const manualFullChat = createChat(h.daemon.services.store, {
+            projectId: project.id,
+            mode: 'default',
+            autopilotPolicy: {
+                ...defaultAutopilotPolicy('off'),
+                permissions: 'full',
+            },
+        });
+        const childThread = createChat(h.daemon.services.store, {
+            projectId: project.id,
+            parentChatId: manualFullChat.id,
+            mode: 'autopilot',
+        });
+        const childRun = h.daemon.services.runs.createRun({
+            project: getProject(h.daemon.services.store.db, project.id)!,
+            role: 'orchestrator',
+            chatId: childThread.id,
+            summary: 'Thread ceiling check',
+            nextPrompt: 'Check ceiling',
+        });
+        expect(h.daemon.services.runs.policyOf(childRun)).toMatchObject({
+            level: 'safe',
+            permissions: 'auto',
+            grill: false,
+        });
     });
 
     test('setChatAutopilot enforces Safe ceiling on mergeWhenReady and autoReply', async () => {

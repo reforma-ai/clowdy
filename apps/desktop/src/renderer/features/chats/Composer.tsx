@@ -422,9 +422,11 @@ export function Composer({
     const draftLocked = Boolean(start && (inFlight || checking || unresolved || discarding));
     // The mode a new chat starts in: what was picked on this page for this project, else the initial level/mode or the last pick.
     const [rememberedPolicy, setRememberedPolicy] = useState(readRememberedAutopilotPolicy);
-    const [rememberedProfiles, setRememberedProfiles] = useState(readAutopilotProfiles);
+    const [rememberedProfiles] = useState(readAutopilotProfiles);
     const [rememberedMode] = useState(readRememberedMode);
     const [pickedPolicy, setPickedPolicy] = useState<{ projectId: ProjectId | undefined; policy: AutopilotPolicy }>();
+    const storeProfiles = root.autopilotProfiles;
+    const activeProfiles = storeProfiles && Object.keys(storeProfiles).length > 0 ? storeProfiles : rememberedProfiles;
     const draftPolicy =
         pickedPolicy && pickedPolicy.projectId === start?.projectId
             ? pickedPolicy.policy
@@ -433,7 +435,7 @@ export function Composer({
                   start?.defaults?.autopilotLevel,
                   rememberedPolicy,
                   rememberedMode,
-                  rememberedProfiles
+                  activeProfiles
               );
     const draftMode = chatModeForAutopilotLevel(draftPolicy.level);
     // The chat a first message made, when sending the message then failed. It belongs to the project, the folder and the place in it (`where`: its worktree is fixed from
@@ -1928,6 +1930,7 @@ export function Composer({
                                 policy={
                                     target ? resolveAutopilotPolicy(target.autopilotPolicy, target.mode) : draftPolicy
                                 }
+                                profiles={activeProfiles}
                                 // While the orchestrator works the mode still changes, from its next message on.
                                 appliesLater={running}
                                 // A chat made by a first message that failed keeps the mode it was made with.
@@ -1940,6 +1943,11 @@ export function Composer({
                                 }
                                 gitContext={personal ? PERSONAL_GIT_CONTEXT : undefined}
                                 onConfigureRole={() => root.ui.openSettings('delegation')}
+                                onProfilesChange={
+                                    typeof root.saveAutopilotProfiles === 'function'
+                                        ? next => root.saveAutopilotProfiles(next)
+                                        : undefined
+                                }
                                 onChange={picked => {
                                     if (chat) {
                                         void perform(root, {
@@ -1951,7 +1959,6 @@ export function Composer({
 
                                     // Every pick is remembered, as the model's is, for the next new chat that has no mode of its project's.
                                     setRememberedPolicy(picked);
-                                    setRememberedProfiles(readAutopilotProfiles());
                                     writeRememberedAutopilotPolicy(picked);
                                 }}
                             />

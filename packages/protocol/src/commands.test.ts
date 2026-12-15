@@ -894,6 +894,20 @@ describe('autopilot policies', () => {
                 policy: { ...policy, level: 'custom' },
             }).success
         ).toBe(false);
+        expect(
+            commandSchema.safeParse({
+                requestId,
+                type: 'settings.setAutopilotProfiles',
+                profiles: {
+                    off: { ...preferencesFromAutopilotPolicy(defaultAutopilotPolicy('off')), permissions: 'full' },
+                    safe: {
+                        ...preferencesFromAutopilotPolicy(defaultAutopilotPolicy('safe')),
+                        permissions: 'accept-edits',
+                    },
+                    full: { ...preferencesFromAutopilotPolicy(defaultAutopilotPolicy('full')), permissions: 'full' },
+                },
+            }).success
+        ).toBe(true);
     });
 
     test('enforces Off/Safe/Full ceilings while preserving remembered preferences across slider moves', () => {
@@ -965,18 +979,23 @@ describe('autopilot policies', () => {
             review: { code: false, visual: true },
             delivery: { mode: 'pr', triage: { enabled: true, humans: true, autoReply: true, mergeWhenReady: true } },
         });
-        // Out-of-ceiling saved profiles are still clamped to the target mode's ceiling.
+        // Out-of-ceiling saved profiles are still clamped to the target mode's ceiling (including Safe permissions max 'auto').
         expect(applyAutopilotLevel(defaultAutopilotPolicy('full'), 'off', { off: fullPrefs })).toMatchObject({
             level: 'off',
+            permissions: 'full',
             grill: false,
             review: { code: false, visual: true },
             delivery: { mode: 'keep', triage: { enabled: false, autoReply: false, mergeWhenReady: false } },
         });
         expect(applyAutopilotLevel(defaultAutopilotPolicy('off'), 'safe', { safe: fullPrefs })).toMatchObject({
             level: 'safe',
+            permissions: 'auto',
             delivery: { mode: 'pr', triage: { autoReply: false, mergeWhenReady: false } },
         });
 
+        expect(defaultAutopilotPolicy('off').permissions).toBe('accept-edits');
+        expect(defaultAutopilotPolicy('safe').permissions).toBe('auto');
+        expect(defaultAutopilotPolicy('full').permissions).toBe('full');
         expect(defaultAutopilotPolicy('off').grill).toBe(true);
         expect(defaultAutopilotPolicy('safe').grill).toBe(false);
         expect(defaultAutopilotPolicy('full').grill).toBe(false);

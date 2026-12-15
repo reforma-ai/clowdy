@@ -102,11 +102,13 @@ describe('chatModeMemory', () => {
         );
 
         const offPrefs = {
+            permissions: 'full' as const,
             grill: false,
             review: { code: true, visual: false },
             delivery: { ...defaultAutopilotPolicy('off').delivery, mode: 'merge-checkout' as const },
         };
         const safePrefs = {
+            permissions: 'full' as const,
             grill: true,
             review: { code: true, visual: true },
             delivery: {
@@ -124,6 +126,7 @@ describe('chatModeMemory', () => {
             },
         };
         const fullPrefs = {
+            permissions: 'full' as const,
             grill: false,
             review: { code: false, visual: true },
             delivery: defaultAutopilotPolicy('full').delivery,
@@ -141,18 +144,21 @@ describe('chatModeMemory', () => {
         // Remembered per-level profiles apply independently to new chats and clamp to each level's ceiling.
         expect(startingAutopilotPolicy(undefined, 'off', undefined, undefined, profiles)).toMatchObject({
             level: 'off',
+            permissions: 'full',
             grill: false,
             review: { code: true, visual: false },
             delivery: { mode: 'merge-checkout', triage: { enabled: false, autoReply: false, mergeWhenReady: false } },
         });
         expect(startingAutopilotPolicy(undefined, 'safe', undefined, undefined, profiles)).toMatchObject({
             level: 'safe',
+            permissions: 'auto',
             grill: true,
             review: { code: true, visual: true },
             delivery: { mode: 'pr', triage: { enabled: true, autoReply: false, mergeWhenReady: false } },
         });
         expect(startingAutopilotPolicy(undefined, 'full', undefined, undefined, profiles)).toMatchObject({
             level: 'full',
+            permissions: 'full',
             grill: false,
             review: { code: false, visual: true },
             delivery: { mode: 'pr', triage: { enabled: true, autoReply: true, mergeWhenReady: true } },

@@ -332,8 +332,12 @@ export class AgentRegistry {
     }
 
     /** What to start for `id`, or why it cannot be started. Always searches the machine afresh for the program. */
-    async resolve(id: string, permissionOverride?: 'safe' | 'full'): Promise<Resolution> {
-        return await this.resolveAs(id, true, permissionOverride);
+    async resolve(
+        id: string,
+        permissionOverride?: 'safe' | 'full',
+        permissionPreset?: GlobalPermissionPresetId
+    ): Promise<Resolution> {
+        return await this.resolveAs(id, true, permissionOverride, permissionPreset);
     }
 
     isCustom(id: string): boolean {
@@ -564,10 +568,16 @@ export class AgentRegistry {
     private permissionPlan(
         id: string,
         override: AgentOverride,
-        permissionOverride?: 'safe' | 'full'
+        permissionOverride?: 'safe' | 'full',
+        permissionPreset?: GlobalPermissionPresetId
     ): { permission: ResolvedAgent['permission']; effect: SettingEffect } {
         const support = this.permissionsOf(id);
         const preset =
+            (permissionPreset &&
+                followedPreset(
+                    support.presets.map(candidate => candidate.id),
+                    permissionPreset
+                )) ??
             (permissionOverride && overridePreset(support, permissionOverride)) ??
             effectivePreset(support, override, this.globalPermission());
         const { mode, strictMode, effect, answer } = support.apply(preset);
@@ -606,11 +616,16 @@ export class AgentRegistry {
         return external ?? (managed && managedProgram(this.dataDir, entry.id, managed.binary));
     }
 
-    private async resolveAs(id: string, isolate: boolean, permissionOverride?: 'safe' | 'full'): Promise<Resolution> {
+    private async resolveAs(
+        id: string,
+        isolate: boolean,
+        permissionOverride?: 'safe' | 'full',
+        permissionPreset?: GlobalPermissionPresetId
+    ): Promise<Resolution> {
         const entry = this.entries().find(candidate => candidate.id === id);
 
         return entry
-            ? this.build(entry, isolate, permissionOverride)
+            ? this.build(entry, isolate, permissionOverride, permissionPreset)
             : { ok: false, message: `There is no agent called "${id}"` };
     }
 
@@ -649,7 +664,12 @@ export class AgentRegistry {
     }
 
     /** `isolate`: for a run, the agent's own folder is made and named in its environment. A listing and a read pass `false` and touch no disk. */
-    private async build(entry: Entry, isolate: boolean, permissionOverride?: 'safe' | 'full'): Promise<Resolution> {
+    private async build(
+        entry: Entry,
+        isolate: boolean,
+        permissionOverride?: 'safe' | 'full',
+        permissionPreset?: GlobalPermissionPresetId
+    ): Promise<Resolution> {
         const override = this.effectiveOverride(entry.id);
 
         if (!this.isEnabled(entry.id)) {
@@ -669,7 +689,7 @@ export class AgentRegistry {
             };
         }
 
-        const permit = this.permissionPlan(entry.id, override, permissionOverride);
+        const permit = this.permissionPlan(entry.id, override, permissionOverride, permissionPreset);
 
         if (entry.custom) {
             return {

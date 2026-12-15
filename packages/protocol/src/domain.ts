@@ -1,3 +1,4 @@
+import type { GlobalPermissionPresetId } from './agents';
 import type { MessageDescriptor } from './messages';
 
 /**
@@ -112,6 +113,8 @@ export interface AutopilotPolicy {
     level: AutopilotLevel;
     /** Preserved active level restored when toggling from `off` back on. */
     lastActiveLevel?: ActiveAutopilotLevel;
+    /** Agent permission preset applied when running in this mode. */
+    permissions?: GlobalPermissionPresetId;
     /** Clarify open decisions with the user via `ask_user` before acting. */
     grill?: boolean;
     review: AutopilotReviewPolicy;
@@ -120,6 +123,7 @@ export interface AutopilotPolicy {
 
 /** Remembered upper Autopilot choices independent of the current mode ceiling. */
 export interface AutopilotPreferences {
+    permissions?: GlobalPermissionPresetId;
     grill: boolean;
     review: AutopilotReviewPolicy;
     delivery: AutopilotDeliveryPolicy;
@@ -159,8 +163,15 @@ function coerceActiveLevel(level: unknown, policy: Pick<AutopilotPolicy, 'delive
     return legacyRequiresFull(policy) ? 'full' : 'safe';
 }
 
+export function defaultAutopilotPermissions(level: AutopilotLevel): GlobalPermissionPresetId {
+    if (level === 'full') return 'full';
+    if (level === 'safe') return 'auto';
+    return 'accept-edits';
+}
+
 export function preferencesFromAutopilotPolicy(policy: AutopilotPolicy): AutopilotPreferences {
     return {
+        permissions: policy.permissions ?? defaultAutopilotPermissions(policy.level),
         grill: policy.grill ?? policy.level === 'off',
         review: { ...policy.review },
         delivery: {
@@ -196,12 +207,15 @@ export function clampAutopilotPolicyForLevel(policy: AutopilotPolicy): Autopilot
     }
 
     if (policy.level === 'safe') {
+        const permissions: GlobalPermissionPresetId | undefined =
+            policy.permissions === 'full' ? 'auto' : policy.permissions;
         const triage: ResolvedAutopilotTriage = {
             ...resolved,
             autoReply: false,
             mergeWhenReady: false,
         };
         const unchanged =
+            permissions === policy.permissions &&
             !policy.delivery.triage.autoReply &&
             !policy.delivery.triage.mergeWhenReady &&
             policy.delivery.triage.enabled === triage.enabled &&
@@ -209,7 +223,13 @@ export function clampAutopilotPolicyForLevel(policy: AutopilotPolicy): Autopilot
             policy.delivery.triage.ci === triage.ci &&
             policy.delivery.triage.bots === triage.bots &&
             policy.delivery.triage.humans === triage.humans;
-        return unchanged ? policy : { ...policy, delivery: { mode: policy.delivery.mode, triage } };
+        return unchanged
+            ? policy
+            : {
+                  ...policy,
+                  ...(permissions !== undefined && { permissions }),
+                  delivery: { mode: policy.delivery.mode, triage },
+              };
     }
 
     const unchanged =
@@ -243,6 +263,7 @@ export function defaultAutopilotPolicy(level: AutopilotLevel = 'safe'): Autopilo
         return {
             level: 'full',
             lastActiveLevel: 'full',
+            permissions: 'full',
             grill: false,
             review: { code: true, visual: true },
             delivery: {
@@ -264,6 +285,7 @@ export function defaultAutopilotPolicy(level: AutopilotLevel = 'safe'): Autopilo
     return {
         level,
         lastActiveLevel: 'safe',
+        permissions: defaultAutopilotPermissions(level),
         grill: level === 'off',
         review: { code: level === 'safe', visual: false },
         delivery: {
@@ -344,6 +366,7 @@ export function normalizeAutopilotPolicy(policy: AutopilotPolicy | undefined): A
     const unchanged =
         clamped.level === policy.level &&
         clamped.lastActiveLevel === policy.lastActiveLevel &&
+        clamped.permissions === policy.permissions &&
         clamped.grill === policy.grill &&
         clamped.delivery.mode === policy.delivery.mode &&
         clamped.delivery.triage.conflicts === policy.delivery.triage.conflicts &&
@@ -374,6 +397,7 @@ export function applyAutopilotLevel(
     return clampAutopilotPolicyForLevel({
         level: targetLevel,
         lastActiveLevel,
+        permissions: profile.permissions ?? defaultAutopilotPermissions(targetLevel),
         grill: profile.grill,
         review: { ...profile.review },
         delivery: {

@@ -251,7 +251,11 @@ export class AcpSession implements EngineSession {
      */
     async fork(sessionId: string, ref: string): Promise<EngineFork> {
         const { registry, agentId } = this.deps;
-        const resolution = await registry.resolve(agentId, this.options.permissionOverride);
+        const resolution = await registry.resolve(
+            agentId,
+            this.options.permissionOverride,
+            this.options.permissionPreset
+        );
 
         if (!resolution.ok) {
             throw new EngineFailure(resolution.message, false, 'engine_missing');
@@ -478,7 +482,11 @@ export class AcpSession implements EngineSession {
         }
 
         const { registry, agentId } = this.deps;
-        const resolution = await registry.resolve(agentId, this.options.permissionOverride);
+        const resolution = await registry.resolve(
+            agentId,
+            this.options.permissionOverride,
+            this.options.permissionPreset
+        );
 
         if (!resolution.ok) {
             yield { type: 'error', message: resolution.message, code: 'engine_missing' };

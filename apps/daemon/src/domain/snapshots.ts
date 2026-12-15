@@ -10,7 +10,7 @@ import {
     sqlChatOwnerCondition,
 } from '../actor';
 import { toTaskAttachment } from '../attachments/service';
-import { readBranchPrefix, readDelegation, readWorktreeStart } from '../db/appSettings';
+import { readAutopilotProfiles, readBranchPrefix, readDelegation, readWorktreeStart } from '../db/appSettings';
 import { listArtifactsOfTask } from '../db/artifacts';
 import { listTaskAttachments } from '../db/attachments';
 import { chatIdsOfTask, listChats, listChatTaskLinks } from '../db/chats';
@@ -43,6 +43,7 @@ export function rootSnapshot(store: Store, actor: ActorContext = LOCAL_OWNER_ACT
         ...(actor.owner && { home: homedir() }),
         branchPrefix: readBranchPrefix(store.db),
         worktreeStart: readWorktreeStart(store.db),
+        autopilotProfiles: readAutopilotProfiles(store.db),
         delegation: readDelegation(store.db),
     }));
 }

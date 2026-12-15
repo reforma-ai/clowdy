@@ -1,5 +1,7 @@
 import {
+    applyAutopilotLevel,
     chatModeForAutopilotLevel,
+    defaultAutopilotPolicy,
     isTerminalRunStatus,
     mainFolder,
     normalizeAutopilotPolicy,
@@ -14,6 +16,7 @@ import {
     getWorkflowRunOwner,
     isOwnerVisible,
 } from '../actor';
+import { readAutopilotProfiles } from '../db/appSettings';
 import {
     deleteChatAndRuns,
     detachChat,
@@ -248,9 +251,16 @@ export function createChat(store: Store, input: NewChat, workspaces?: Pick<Confi
 
         const folderId = workspace?.folderId ?? input.folderId;
         const now = Date.now();
+        const profiles =
+            !input.autopilotPolicy && !input.parentChatId && !input.workflowRunId
+                ? readAutopilotProfiles(store.db)
+                : undefined;
+        const defaultLevel = (input.mode ?? 'autopilot') === 'default' ? 'off' : 'safe';
         const autopilotPolicy = input.autopilotPolicy
             ? (normalizeAutopilotPolicy(input.autopilotPolicy) ?? input.autopilotPolicy)
-            : undefined;
+            : profiles?.[defaultLevel]
+              ? applyAutopilotLevel(defaultAutopilotPolicy(defaultLevel), defaultLevel, profiles)
+              : undefined;
         const mode = autopilotPolicy ? chatModeForAutopilotLevel(autopilotPolicy.level) : (input.mode ?? 'autopilot');
 
         return saveChat(

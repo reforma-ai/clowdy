@@ -2,11 +2,17 @@ import { Button } from '@clowdy/components/Button';
 import { Popover, PopoverTrigger } from '@clowdy/components/Popover';
 import * as m from '@clowdy/i18n/messages';
 import { Autopilot, ChevronDown } from '@clowdy/icons/14';
-import { type AutopilotPolicy, toggleAutopilotPolicy } from '@clowdy/protocol';
+import {
+    type AutopilotLevelProfiles,
+    type AutopilotPolicy,
+    preferencesFromAutopilotPolicy,
+    toggleAutopilotPolicy,
+} from '@clowdy/protocol';
 import { useRef, useState } from 'react';
 
 import { type AutopilotGitContext, AutopilotPopover } from './AutopilotPopover';
 import styles from './AutopilotToggle.module.css';
+import { autopilotLevelLabel, formatAutopilotPolicySummary } from './autopilotPolicyDisplay';
 import { readAutopilotProfiles, writeAutopilotProfile } from './chatModeMemory';
 
 import type { ProjectId } from '@clowdy/protocol';
@@ -14,6 +20,7 @@ import type { Place } from '../sidePanel/currentPlace';
 
 export interface AutopilotToggleProps {
     policy: AutopilotPolicy;
+    profiles?: Partial<AutopilotLevelProfiles>;
     /** The orchestrator works: a change applies from its next message, which the tooltip and popover note. */
     appliesLater?: boolean;
     /** The mode cannot change now (the chat is being made): the toggle stays as it is. */
@@ -23,6 +30,7 @@ export interface AutopilotToggleProps {
     place?: Place;
     isWorktree?: boolean;
     onConfigureRole?: (roleId: 'review' | 'design') => void;
+    onProfilesChange?: (next: Partial<AutopilotLevelProfiles>) => Promise<boolean> | void;
     onChange: (policy: AutopilotPolicy) => void;
 }
 
@@ -39,43 +47,20 @@ function formatPillLabel(policy: AutopilotPolicy): string {
         policy.review.code || policy.review.visual ? m.desktop_autopilot_review_section() : undefined,
         policy.delivery.mode === 'merge-checkout' ? m.desktop_autopilot_tag_merge() : undefined,
     ].filter(Boolean);
-    return parts.length > 0 ? parts.join(', ') : m.desktop_conversation_off();
+    return parts.length > 0 ? parts.join(', ') : m.desktop_autopilot_manual();
 }
 
 function formatTooltipSummary(policy: AutopilotPolicy): string {
-    const modeLabel =
-        policy.level === 'full'
-            ? m.desktop_autopilot_full()
-            : policy.level === 'safe'
-              ? m.desktop_autopilot_safe()
-              : m.desktop_conversation_off();
-    const fallbackHint =
-        policy.level === 'full'
-            ? m.desktop_autopilot_hint_full()
-            : policy.level === 'safe'
-              ? m.desktop_autopilot_hint_safe()
-              : m.desktop_autopilot_hint_off();
-    const active = [
-        policy.grill ? m.desktop_autopilot_grill() : undefined,
-        policy.review.code ? m.desktop_autopilot_code_review() : undefined,
-        policy.review.visual ? m.desktop_autopilot_visual_review() : undefined,
-        policy.delivery.mode === 'merge-checkout'
-            ? m.desktop_autopilot_tag_merge()
-            : policy.delivery.mode === 'pr'
-              ? policy.delivery.triage.mergeWhenReady
-                  ? m.desktop_autopilot_open_and_auto_merge_pr()
-                  : m.desktop_autopilot_tag_pr()
-              : undefined,
-    ].filter(Boolean);
-    return active.length > 0 ? `${modeLabel}: ${active.join(', ')}` : `${modeLabel}: ${fallbackHint}`;
+    return `${autopilotLevelLabel(policy.level)}: ${formatAutopilotPolicySummary(policy)}`;
 }
 
 /**
- * Single pill button under the composer showing `Safe` / `Full` (or `Off` / active `Off` switches like `Grill`, `Review`, `Merge`) and opening the Autopilot configuration popover.
- * Cmd+Click (or Ctrl+Click) quickly toggles Off <-> the chat's last active Autopilot preset without opening the popover.
+ * Single pill button under the composer showing `Safe` / `Full` (or `Manual` / active `Manual` switches like `Grill`, `Review`, `Merge`) and opening the Autopilot popover.
+ * Cmd+Click (or Ctrl+Click) quickly toggles Manual <-> the chat's last active Autopilot preset without opening the popover.
  */
 export function AutopilotToggle({
     policy,
+    profiles,
     appliesLater,
     isDisabled,
     gitContext,
@@ -83,6 +68,7 @@ export function AutopilotToggle({
     place,
     isWorktree,
     onConfigureRole,
+    onProfilesChange,
     onChange,
 }: AutopilotToggleProps) {
     const [isOpen, setIsOpen] = useState(false);
@@ -97,15 +83,16 @@ export function AutopilotToggle({
                 if (quickToggleRef.current) {
                     quickToggleRef.current = false;
                     setIsOpen(false);
-                    const profiles = readAutopilotProfiles();
-                    if (!profiles[policy.level]) {
-                        writeAutopilotProfile(policy.level, {
-                            grill: policy.grill ?? policy.level === 'off',
-                            review: policy.review,
-                            delivery: policy.delivery,
-                        });
+                    const nextProfiles: Partial<AutopilotLevelProfiles> = {
+                        ...(profiles ?? readAutopilotProfiles()),
+                    };
+                    if (!nextProfiles[policy.level]) {
+                        const snapshot = preferencesFromAutopilotPolicy(policy);
+                        nextProfiles[policy.level] = snapshot;
+                        if (onProfilesChange) void onProfilesChange(nextProfiles);
+                        else writeAutopilotProfile(policy.level, snapshot);
                     }
-                    onChange(toggleAutopilotPolicy(policy, readAutopilotProfiles()));
+                    onChange(toggleAutopilotPolicy(policy, nextProfiles));
                     return;
                 }
                 setIsOpen(nextOpen);
@@ -139,18 +126,13 @@ export function AutopilotToggle({
                 <span className={styles.value}>{statusLabel}</span>
                 <ChevronDown size={10} aria-hidden="true" className={styles.chevron} />
             </Button>
-            <Popover
-                placement="top end"
-                spacing="xl"
-                className={styles.popover}
-                shouldCloseOnInteractOutside={element =>
-                    !element.closest('[data-autopilot-submenu], [role="listbox"], [role="menu"]')
-                }
-            >
+            <Popover placement="top end" spacing="xl" className={styles.popover}>
                 <AutopilotPopover
                     policy={policy}
+                    profiles={profiles}
                     appliesLater={appliesLater}
                     onChange={onChange}
+                    onProfilesChange={onProfilesChange}
                     gitContext={gitContext}
                     projectId={projectId}
                     place={place}

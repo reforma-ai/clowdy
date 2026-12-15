@@ -894,6 +894,7 @@ export class RunDriver {
         const { sessionId } = await engine.fork({
             ...this.surroundings(run, getRunWork(store.db, runId), ownChat, {}, gitDir),
             ...(policy.level !== 'off' && { permissionOverride: autopilotPermissionTier(policy) }),
+            ...(policy.permissions && { permissionPreset: policy.permissions }),
             sessionId: run.sessionId,
             ref,
             signal: signal ? AbortSignal.any([signal, this.stopping.signal]) : this.stopping.signal,
@@ -1084,6 +1085,7 @@ export class RunDriver {
             fast: run.fast,
             title: sessionTitle(store, run, prompt, () => this.deps.chatTitles.settled(run)),
             ...(policy.level !== 'off' && { permissionOverride: autopilotPermissionTier(policy) }),
+            ...(policy.permissions && { permissionPreset: policy.permissions }),
             approve:
                 policy.level !== 'off' && autopilotPermissionTier(policy) === 'safe'
                     ? undefined

@@ -9,7 +9,6 @@ import { displayError } from '../../../shared/i18nDaemon';
 import { useAgents, useRootStore } from '../../../stores';
 import { daemonCommand, daemonRefreshAgents, useTargetTransport } from '../../../stores/daemonScope';
 import { ReadFailed } from '../ReadFailed';
-import { PermissionsRow } from './PermissionsRow';
 import { ProviderCard } from './ProviderCard';
 import styles from './ProvidersPage.module.css';
 import { providerAgents } from './providerView';
@@ -94,11 +93,6 @@ export function ProvidersPage() {
                     onRetry={() => void refresh()}
                 />
             )}
-            <SettingsLayout.Section title={m.desktop_settings_copy_permissions()}>
-                <SettingsLayout.Card>
-                    <PermissionsRow agents={providers} isDisabled={status === 'loading'} />
-                </SettingsLayout.Card>
-            </SettingsLayout.Section>
 
             <SettingsLayout.Section
                 title={m.desktop_settings_copy_provider_clis()}

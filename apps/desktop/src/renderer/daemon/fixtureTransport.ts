@@ -467,6 +467,7 @@ export class FixtureTransport implements Transport {
     }
 
     #worktreeStart: import('@clowdy/protocol').WorktreeStart = 'checkout';
+    #autopilotProfiles: Partial<import('@clowdy/protocol').AutopilotLevelProfiles> = {};
 
     async getRootSnapshot(): Promise<RootSnapshot> {
         const byId = new Map(this.#data.chats.map(chat => [chat.id, chat]));
@@ -533,6 +534,7 @@ export class FixtureTransport implements Transport {
             },
             home: '/Users/dev',
             worktreeStart: this.#worktreeStart,
+            autopilotProfiles: this.#autopilotProfiles,
             delegation: this.#delegation,
             threadLimits: this.#threadLimits,
             workflowMaxConcurrentAgents: this.#workflowMaxConcurrentAgents,
@@ -4117,6 +4119,15 @@ export class FixtureTransport implements Transport {
                     this.#emit(project.id, { type: 'settings.worktreeStart.changed', value: command.value })
                 );
                 return ok({ value: command.value });
+            case 'settings.setAutopilotProfiles':
+                this.#autopilotProfiles = structuredClone(command.profiles);
+                data.projects.forEach(project =>
+                    this.#emit(project.id, {
+                        type: 'settings.autopilotProfiles.changed',
+                        profiles: structuredClone(this.#autopilotProfiles),
+                    })
+                );
+                return ok({ profiles: structuredClone(this.#autopilotProfiles) });
             case 'settings.setBranchPrefix':
                 return ok({ prefix: branchPrefixOf(command.prefix) });
             case 'agents.setPermission': {

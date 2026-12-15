@@ -7,6 +7,7 @@ import {
     autopilotPolicySchema,
     type ChatMode,
     clampAutopilotPolicyForLevel,
+    defaultAutopilotPermissions,
     defaultAutopilotPolicy,
     normalizeAutopilotPolicy,
     resolveAutopilotTriage,
@@ -50,6 +51,7 @@ function isLegacyPolicyCandidate(value: unknown): value is AutopilotPolicy {
 
 function normalizePreferences(preferences: AutopilotPreferences): AutopilotPreferences {
     return {
+        ...(preferences.permissions !== undefined && { permissions: preferences.permissions }),
         grill: preferences.grill,
         review: { ...preferences.review },
         delivery: {
@@ -146,6 +148,7 @@ export function startingAutopilotPolicy(
         return clampAutopilotPolicyForLevel({
             level,
             lastActiveLevel,
+            permissions: profile.permissions ?? defaultAutopilotPermissions(level),
             grill: profile.grill,
             review: { ...profile.review },
             delivery: {

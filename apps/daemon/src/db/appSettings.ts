@@ -1,16 +1,23 @@
 import { randomUUID } from 'node:crypto';
 import {
     type ArchiveRetention,
+    type AutopilotLevel,
+    type AutopilotLevelProfiles,
     archiveRetentionSchema,
+    autopilotLevelProfilesSchema,
     branchPrefixOf,
     branchPrefixProblem,
+    clampAutopilotPolicyForLevel,
     DEFAULT_ARCHIVE_RETENTION,
+    defaultAutopilotPolicy,
     delegationProfiles,
     delegationSettingsSchema,
     mergeContext,
     mergeContextPolicy,
     mergeToolDeny,
     parseArchiveRetention,
+    preferencesFromAutopilotPolicy,
+    resolveAutopilotTriage,
 } from '@clowdy/protocol';
 
 import { conflict, invalid } from '../errors';
@@ -162,6 +169,55 @@ export function writeBranchPrefix(db: Database, text: string): string {
         "INSERT INTO app_settings (key, value) VALUES ('branchPrefix', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value"
     ).run(prefix);
     return prefix;
+}
+
+const AUTOPILOT_LEVELS: readonly AutopilotLevel[] = ['off', 'safe', 'full'];
+
+function normalizeAutopilotProfiles(input: Partial<AutopilotLevelProfiles>): Partial<AutopilotLevelProfiles> {
+    const normalized: Partial<AutopilotLevelProfiles> = {};
+    for (const level of AUTOPILOT_LEVELS) {
+        const profile = input[level];
+        if (!profile) continue;
+        const clamped = clampAutopilotPolicyForLevel({
+            ...defaultAutopilotPolicy(level),
+            level,
+            ...(profile.permissions !== undefined && { permissions: profile.permissions }),
+            grill: profile.grill,
+            review: { ...profile.review },
+            delivery: {
+                mode: profile.delivery.mode,
+                triage: resolveAutopilotTriage(profile.delivery.triage),
+            },
+        });
+        normalized[level] = preferencesFromAutopilotPolicy(clamped);
+    }
+    return normalized;
+}
+
+/** Per-level Autopilot profiles (`off`, `safe`, `full`) shared across clients and daemon-started chats. */
+export function readAutopilotProfiles(db: Database): Partial<AutopilotLevelProfiles> {
+    const raw = db
+        .query<{ value: string }, []>("SELECT value FROM app_settings WHERE key = 'autopilotProfiles'")
+        .get()?.value;
+    if (!raw) return {};
+    try {
+        const parsed = autopilotLevelProfilesSchema.safeParse(JSON.parse(raw));
+        return parsed.success ? normalizeAutopilotProfiles(parsed.data) : {};
+    } catch {
+        return {};
+    }
+}
+
+export function writeAutopilotProfiles(
+    db: Database,
+    profiles: Partial<AutopilotLevelProfiles>
+): Partial<AutopilotLevelProfiles> {
+    const parsed = autopilotLevelProfilesSchema.parse(profiles);
+    const normalized = normalizeAutopilotProfiles(parsed);
+    db.query(
+        "INSERT INTO app_settings (key, value) VALUES ('autopilotProfiles', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value"
+    ).run(JSON.stringify(normalized));
+    return normalized;
 }
 
 /** Global role choices; missing settings retain the historical launch behavior. */
