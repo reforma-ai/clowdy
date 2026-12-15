@@ -78,6 +78,9 @@ export type BrowserCommand =
      * `previewTabId` keeps the preview on a controlled tab independently of the full panel's selection.
      */
     | { type: 'bounds'; bounds: BrowserBounds | null; preview?: true; previewFillWidth?: true; previewTabId?: string }
+    /** Bounds for the agent's preview, independent of the page selected in the panel. */
+    | { type: 'previewBounds'; bounds: BrowserBounds; tabId: string; fillWidth?: true; whenUnselected?: true }
+    | { type: 'previewBounds'; bounds: null }
     /** The selected page's zoom: a step in or out along Chrome's zoom levels, or back to 100%. */
     | { type: 'zoom'; step: 'in' | 'out' | 'reset' }
     /** Opens the selected tab's find bar, or puts the focus back in it. */

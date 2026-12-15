@@ -36,6 +36,15 @@
     box-shadow: none;
 }
 
+.card[data-beside-browser]:not([data-docked]) {
+    right: min(calc(100% - 190px), calc(anchor(--browser-preview-panel left, 0px) + var(--spacing-sm)));
+}
+
+.card[data-standby] {
+    visibility: hidden;
+    pointer-events: none;
+}
+
 .card[data-docked] .stage {
     width: 100%;
     max-height: clamp(72px, 22vh, 220px);

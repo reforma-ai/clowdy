@@ -220,6 +220,7 @@ const desktop: DesktopBridge = {
         setActiveChat: chatId => ipcRenderer.invoke(IPC_CHANNELS.browserActiveChat, chatId),
         freeze: () => ipcRenderer.invoke(IPC_CHANNELS.browserFreeze),
         compactPreview: true,
+        independentPreview: true,
         setLinkDestinations: destinations => ipcRenderer.invoke(IPC_CHANNELS.browserLinkPreference, destinations),
         setDownloads: preferences => ipcRenderer.invoke(IPC_CHANNELS.browserDownloads, preferences),
         onDownload: listener => {

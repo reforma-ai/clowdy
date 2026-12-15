@@ -218,17 +218,21 @@ export default function BrowserTab() {
             freeze: hasSelectedPage ? bridge.freeze : undefined,
             show: setFrozen,
         });
-        const stop = watchBrowserBounds(host.current, (bounds, covered) => {
-            // The preview draws the page at this size when the panel closes, so its frame takes the same shape.
-            if (bounds) browserPreviewRoute.setPanelArea({ width: bounds.width, height: bounds.height });
-            if (bounds)
-                setArea(previous =>
-                    previous.width === bounds.width && previous.height === bounds.height
-                        ? previous
-                        : { width: bounds.width, height: bounds.height }
-                );
-            freezer.update(bounds, covered);
-        });
+        const stop = watchBrowserBounds(
+            host.current,
+            (bounds, covered) => {
+                // The preview draws the page at this size when the panel closes, so its frame takes the same shape.
+                if (bounds) browserPreviewRoute.setPanelArea({ width: bounds.width, height: bounds.height });
+                if (bounds)
+                    setArea(previous =>
+                        previous.width === bounds.width && previous.height === bounds.height
+                            ? previous
+                            : { width: bounds.width, height: bounds.height }
+                    );
+                freezer.update(bounds, covered);
+            },
+            { reserveBottom: '[data-browser-preview][data-beside-browser]:not([data-standby])' }
+        );
         return () => {
             stop();
             freezer.stop();

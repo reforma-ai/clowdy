@@ -1190,8 +1190,8 @@ export class BrowserAgent {
                     lease.interrupts.add(interrupt);
                     const wait = <T>(operation: Promise<T>) =>
                         Promise.race([inputAcknowledgement(operation), interrupted]);
-                    const viewScale = this.#viewScale(lease);
                     const mouse = (event: Electron.MouseInputEvent) => {
+                        const viewScale = this.#viewScale(lease);
                         lease.input = true;
                         try {
                             contents.sendInputEvent(
