@@ -3,10 +3,11 @@ import { Checkbox } from '@clowdy/components/Checkbox';
 import { OverlayTriggerStateContext } from '@clowdy/components/Popover';
 import { Radio, RadioGroup } from '@clowdy/components/Radio';
 import { Separator } from '@clowdy/components/Separator';
+import { Switch } from '@clowdy/components/Switch';
 import { Text } from '@clowdy/components/Text';
 import { ToggleButtonGroup, ToggleButtonGroupItem } from '@clowdy/components/ToggleButtonGroup';
 import * as m from '@clowdy/i18n/messages';
-import { cn } from '@clowdy/lib';
+import { Autopilot as AutopilotIcon } from '@clowdy/icons/14';
 import {
     type AutopilotDeliveryMode,
     type AutopilotLevel,
@@ -52,6 +53,12 @@ function activeBase(policy: AutopilotPolicy): AutopilotPolicy {
         ...policy,
         level: policy.lastActiveLevel ?? 'safe',
     };
+}
+
+function hintOf(level: AutopilotLevel): string {
+    if (level === 'full') return m.desktop_autopilot_hint_full();
+    if (level === 'safe') return m.desktop_autopilot_hint_safe();
+    return m.desktop_autopilot_hint_off();
 }
 
 function AutopilotPopoverBody({
@@ -113,167 +120,170 @@ function AutopilotPopoverBody({
     };
 
     return (
-        <div className={styles.root}>
+        <div className={styles.root} data-level={policy.level}>
             <div className={styles.header}>
-                <Text variant="sm" weight="medium">
-                    {m.desktop_conversation_autopilot()}
+                <div className={styles.headerTop}>
+                    <span className={styles.headerTitle}>
+                        <AutopilotIcon size={14} className={styles.headerIcon} aria-hidden="true" />
+                        <Text variant="sm" weight="medium">
+                            {m.desktop_conversation_autopilot()}
+                        </Text>
+                    </span>
+                    <ToggleButtonGroup
+                        size="xs"
+                        aria-label={m.desktop_conversation_autopilot()}
+                        selectedKeys={[policy.level]}
+                        onSelectionChange={keys => {
+                            const next = [...keys][0];
+                            if (next === 'off' || next === 'safe' || next === 'full') setLevel(next);
+                        }}
+                    >
+                        <ToggleButtonGroupItem value="off">{m.desktop_conversation_off()}</ToggleButtonGroupItem>
+                        <ToggleButtonGroupItem value="safe">{m.desktop_autopilot_safe()}</ToggleButtonGroupItem>
+                        <ToggleButtonGroupItem value="full">{m.desktop_autopilot_full()}</ToggleButtonGroupItem>
+                    </ToggleButtonGroup>
+                </div>
+                <Text variant="xs" color="secondary" className={styles.headerHint}>
+                    {hintOf(policy.level)}
                 </Text>
-                <ToggleButtonGroup
-                    size="xs"
-                    aria-label={m.desktop_conversation_autopilot()}
-                    selectedKeys={[policy.level]}
-                    onSelectionChange={keys => {
-                        const next = [...keys][0];
-                        if (next === 'off' || next === 'safe' || next === 'full') setLevel(next);
-                    }}
-                >
-                    <ToggleButtonGroupItem value="off">{m.desktop_conversation_off()}</ToggleButtonGroupItem>
-                    <ToggleButtonGroupItem value="safe">{m.desktop_autopilot_safe()}</ToggleButtonGroupItem>
-                    <ToggleButtonGroupItem value="full">{m.desktop_autopilot_full()}</ToggleButtonGroupItem>
-                </ToggleButtonGroup>
             </div>
 
-            <div className={cn(styles.section, isOff && styles.muted)}>
-                <Text variant="xs" weight="medium" color="secondary" className={styles.sectionTitle}>
-                    {m.desktop_autopilot_review_section()}
-                </Text>
-                <div className={styles.tree}>
-                    <div className={styles.row}>
-                        <Checkbox
-                            size="sm"
-                            isSelected={policy.review.code}
-                            onChange={checked => updateReview('code', checked)}
-                        >
-                            {m.desktop_autopilot_code_review()}
-                        </Checkbox>
-                        {onConfigureRole && (
-                            <Button size="xs" variant="inline" onPress={() => configure('review')}>
-                                {m.desktop_autopilot_configure_role()}
-                            </Button>
-                        )}
-                    </div>
-                    <div className={styles.row}>
-                        <Checkbox
-                            size="sm"
-                            isSelected={policy.review.visual}
-                            onChange={checked => updateReview('visual', checked)}
-                        >
-                            {m.desktop_autopilot_visual_review()}
-                        </Checkbox>
-                        {onConfigureRole && (
-                            <Button size="xs" variant="inline" onPress={() => configure('design')}>
-                                {m.desktop_autopilot_configure_role()}
-                            </Button>
-                        )}
-                    </div>
+            <Separator />
+
+            <div className={styles.section} data-muted={isOff || undefined}>
+                <div className={styles.sectionHeader}>
+                    <Text variant="xs" weight="medium" color="secondary">
+                        {m.desktop_autopilot_review_section()}
+                    </Text>
+                    {onConfigureRole && (
+                        <Button size="xs" variant="inline" onPress={() => configure('review')}>
+                            {m.desktop_autopilot_configure_role()}
+                        </Button>
+                    )}
+                </div>
+                <div className={styles.list}>
+                    <Checkbox
+                        size="sm"
+                        className={styles.control}
+                        isSelected={policy.review.code}
+                        onChange={checked => updateReview('code', checked)}
+                    >
+                        {m.desktop_autopilot_code_review()}
+                    </Checkbox>
+                    <Checkbox
+                        size="sm"
+                        className={styles.control}
+                        isSelected={policy.review.visual}
+                        onChange={checked => updateReview('visual', checked)}
+                    >
+                        {m.desktop_autopilot_visual_review()}
+                    </Checkbox>
                 </div>
             </div>
 
             {showDelivery && (
                 <>
                     <Separator />
-                    <div className={cn(styles.section, isOff && styles.muted)}>
-                        <Text variant="xs" weight="medium" color="secondary" className={styles.sectionTitle}>
-                            {m.desktop_autopilot_delivery_section()}
-                        </Text>
-                        <div className={styles.tree}>
-                            <RadioGroup
-                                size="sm"
-                                aria-label={m.desktop_autopilot_delivery_section()}
-                                value={visibleDeliveryMode}
-                                onChange={value => {
-                                    if (
-                                        value === 'keep' ||
-                                        value === 'push' ||
-                                        value === 'merge-checkout' ||
-                                        value === 'pr'
-                                    ) {
-                                        updateDeliveryMode(value);
-                                    }
-                                }}
-                            >
-                                <div className={styles.row}>
-                                    <Radio value="keep">{m.desktop_autopilot_keep_here()}</Radio>
-                                </div>
-                                {showRemoteOptions && (
-                                    <div className={styles.row}>
-                                        <Radio value="push">{m.desktop_autopilot_push()}</Radio>
-                                    </div>
-                                )}
-                                {showMergeCheckout && (
-                                    <div className={styles.row}>
-                                        <Radio value="merge-checkout">
-                                            {m.desktop_autopilot_merge_into({
-                                                branch: gitContext.targetBranch || 'main',
-                                            })}
-                                        </Radio>
-                                    </div>
-                                )}
-                                {showRemoteOptions && (
-                                    <div className={styles.row}>
-                                        <Radio value="pr">{m.desktop_autopilot_open_pr()}</Radio>
-                                    </div>
-                                )}
-                            </RadioGroup>
-
-                            {showRemoteOptions && visibleDeliveryMode === 'pr' && (
-                                <div className={styles.subTree}>
-                                    <div className={styles.row}>
-                                        <Checkbox
-                                            size="sm"
-                                            isSelected={policy.delivery.triage.enabled}
-                                            onChange={enabled => updateTriage({ enabled })}
-                                        >
-                                            {m.desktop_autopilot_triage_pr()}
-                                        </Checkbox>
-                                    </div>
-                                    {policy.delivery.triage.enabled && (
-                                        <div className={styles.subTree}>
-                                            <div className={styles.filterRow}>
-                                                <ToggleButtonGroup
-                                                    size="xs"
-                                                    aria-label={m.desktop_autopilot_triage_pr()}
-                                                    selectedKeys={[policy.delivery.triage.comments]}
-                                                    onSelectionChange={keys => {
-                                                        const next = [...keys][0];
-                                                        if (next === 'bots' || next === 'all') {
-                                                            updateTriage({
-                                                                comments: next as AutopilotTriageComments,
-                                                            });
-                                                        }
-                                                    }}
-                                                >
-                                                    <ToggleButtonGroupItem value="bots">
-                                                        {m.desktop_autopilot_triage_comments_bots()}
-                                                    </ToggleButtonGroupItem>
-                                                    <ToggleButtonGroupItem value="all">
-                                                        {m.desktop_autopilot_triage_comments_all()}
-                                                    </ToggleButtonGroupItem>
-                                                </ToggleButtonGroup>
-                                            </div>
-                                            <div className={styles.row}>
-                                                <Checkbox
-                                                    size="sm"
-                                                    isSelected={policy.delivery.triage.autoReply}
-                                                    onChange={autoReply => updateTriage({ autoReply })}
-                                                >
-                                                    {m.desktop_autopilot_auto_reply()}
-                                                </Checkbox>
-                                            </div>
-                                        </div>
-                                    )}
-                                    <div className={styles.row}>
-                                        <Checkbox
-                                            size="sm"
-                                            isSelected={policy.delivery.triage.mergeWhenReady}
-                                            onChange={mergeWhenReady => updateTriage({ mergeWhenReady })}
-                                        >
-                                            {m.desktop_autopilot_merge_when_ready()}
-                                        </Checkbox>
-                                    </div>
-                                </div>
-                            )}
+                    <div className={styles.section} data-muted={isOff || undefined}>
+                        <div className={styles.sectionHeader}>
+                            <Text variant="xs" weight="medium" color="secondary">
+                                {m.desktop_autopilot_delivery_section()}
+                            </Text>
                         </div>
+                        <RadioGroup
+                            size="sm"
+                            className={styles.list}
+                            aria-label={m.desktop_autopilot_delivery_section()}
+                            value={visibleDeliveryMode}
+                            onChange={value => {
+                                if (
+                                    value === 'keep' ||
+                                    value === 'push' ||
+                                    value === 'merge-checkout' ||
+                                    value === 'pr'
+                                ) {
+                                    updateDeliveryMode(value);
+                                }
+                            }}
+                        >
+                            <Radio value="keep" className={styles.control}>
+                                {m.desktop_autopilot_keep_here()}
+                            </Radio>
+                            {showRemoteOptions && (
+                                <Radio value="push" className={styles.control}>
+                                    {m.desktop_autopilot_push()}
+                                </Radio>
+                            )}
+                            {showMergeCheckout && (
+                                <Radio value="merge-checkout" className={styles.control}>
+                                    {m.desktop_autopilot_merge_into({
+                                        branch: gitContext.targetBranch || 'main',
+                                    })}
+                                </Radio>
+                            )}
+                            {showRemoteOptions && (
+                                <Radio value="pr" className={styles.control}>
+                                    {m.desktop_autopilot_open_pr()}
+                                </Radio>
+                            )}
+                        </RadioGroup>
+
+                        {showRemoteOptions && visibleDeliveryMode === 'pr' && (
+                            <div className={styles.prPanel}>
+                                <Checkbox
+                                    size="sm"
+                                    className={styles.control}
+                                    isSelected={policy.delivery.triage.enabled}
+                                    onChange={enabled => updateTriage({ enabled })}
+                                >
+                                    {m.desktop_autopilot_triage_pr()}
+                                </Checkbox>
+
+                                {policy.delivery.triage.enabled && (
+                                    <div className={styles.triageOptions}>
+                                        <ToggleButtonGroup
+                                            size="xs"
+                                            className={styles.commentsToggle}
+                                            aria-label={m.desktop_autopilot_triage_pr()}
+                                            selectedKeys={[policy.delivery.triage.comments]}
+                                            onSelectionChange={keys => {
+                                                const next = [...keys][0];
+                                                if (next === 'bots' || next === 'all') {
+                                                    updateTriage({
+                                                        comments: next as AutopilotTriageComments,
+                                                    });
+                                                }
+                                            }}
+                                        >
+                                            <ToggleButtonGroupItem value="bots">
+                                                {m.desktop_autopilot_triage_comments_bots()}
+                                            </ToggleButtonGroupItem>
+                                            <ToggleButtonGroupItem value="all">
+                                                {m.desktop_autopilot_triage_comments_all()}
+                                            </ToggleButtonGroupItem>
+                                        </ToggleButtonGroup>
+                                        <Checkbox
+                                            size="sm"
+                                            className={styles.control}
+                                            isSelected={policy.delivery.triage.autoReply}
+                                            onChange={autoReply => updateTriage({ autoReply })}
+                                        >
+                                            {m.desktop_autopilot_auto_reply()}
+                                        </Checkbox>
+                                    </div>
+                                )}
+
+                                <div className={styles.mergeRow}>
+                                    <Text variant="sm">{m.desktop_autopilot_merge_when_ready()}</Text>
+                                    <Switch
+                                        size="sm"
+                                        aria-label={m.desktop_autopilot_merge_when_ready()}
+                                        isSelected={policy.delivery.triage.mergeWhenReady}
+                                        onChange={mergeWhenReady => updateTriage({ mergeWhenReady })}
+                                    />
+                                </div>
+                            </div>
+                        )}
                     </div>
                 </>
             )}

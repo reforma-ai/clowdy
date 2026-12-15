@@ -76,6 +76,8 @@ export function AutopilotToggle({
                 </span>
             </Button>
 
+            <span aria-hidden="true" className={styles.divider} />
+
             <PopoverTrigger>
                 <Button
                     size="sm"

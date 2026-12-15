@@ -1,26 +1,73 @@
-/* Two-zone split control matching the filling pill style: left toggles Off <-> last policy, right opens the configuration popover. */
+/* Unified two-zone split pill: full capsule background with a hairline divider so hovering either half darkens cleanly inside the pill. */
 .group {
     display: inline-flex;
     align-items: center;
-    gap: var(--spacing-2);
+    border-radius: var(--radius-full);
+    background-color: var(--color-secondary-muted-light);
+    transition: background-color 150ms ease-out;
+}
+
+.group[data-level='safe'] {
+    background-color: var(--color-success-muted-light);
+}
+
+.group[data-level='full'] {
+    background-color: var(--color-warning-muted-light);
+}
+
+.divider {
+    width: 1px;
+    height: var(--spacing-14);
+    flex-shrink: 0;
+    background-color: var(--color-secondary-muted-border);
+    pointer-events: none;
+}
+
+.group[data-level='safe'] .divider {
+    background-color: var(--color-success-muted-border);
+}
+
+.group[data-level='full'] .divider {
+    background-color: var(--color-warning-muted-border);
+}
+
+.toggle,
+.statusButton {
+    --clowdy-button-transform-pressed: none;
+    --clowdy-button-bg: transparent;
+    --clowdy-button-bg--hover: var(--color-secondary-muted-light);
 }
 
 .group[data-level='off'] .toggle,
 .group[data-level='off'] .statusButton {
     --clowdy-button-color: var(--color-secondary-muted-text);
-    --clowdy-button-color--hover: var(--color-secondary-muted-text);
+    --clowdy-button-color--hover: var(--color-text);
+}
+
+.group[data-level='safe'] .toggle,
+.group[data-level='safe'] .statusButton {
+    --clowdy-button-bg--hover: var(--color-success-muted-light);
+}
+
+.group[data-level='full'] .toggle,
+.group[data-level='full'] .statusButton {
+    --clowdy-button-bg--hover: var(--color-warning-muted-light);
 }
 
 .toggle {
-    padding-inline-end: var(--spacing-xs);
-    border-top-right-radius: 0;
-    border-bottom-right-radius: 0;
+    padding-inline-end: var(--spacing-8);
+    border-start-start-radius: var(--radius-full);
+    border-end-start-radius: var(--radius-full);
+    border-start-end-radius: 0;
+    border-end-end-radius: 0;
 }
 
 .statusButton {
-    padding-inline-start: var(--spacing-xs);
-    border-top-left-radius: 0;
-    border-bottom-left-radius: 0;
+    padding-inline-start: var(--spacing-8);
+    border-start-start-radius: 0;
+    border-end-start-radius: 0;
+    border-start-end-radius: var(--radius-full);
+    border-end-end-radius: var(--radius-full);
 }
 
 .statusContent {
