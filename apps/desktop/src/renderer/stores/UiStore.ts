@@ -31,6 +31,7 @@ export const SETTINGS_PAGES = [
     'system-access',
     'files',
     'browser',
+    'computer-use',
     'source-control',
     'shortcuts',
     'projects',

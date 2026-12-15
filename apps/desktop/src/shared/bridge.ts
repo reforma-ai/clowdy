@@ -286,6 +286,13 @@ export interface DesktopBridge {
         status: () => Promise<SystemAccessStatus>;
         open: (kind: SystemAccessKind) => Promise<void>;
     };
+    computerAccess?: {
+        settings: () => Promise<import('./computerAccess').ComputerAccessSettings>;
+        update: (
+            update: import('./computerAccess').ComputerAccessUpdate
+        ) => Promise<import('./computerAccess').ComputerAccessSettings>;
+        onChanged: (listener: (settings: import('./computerAccess').ComputerAccessSettings) => void) => () => void;
+    };
     /** Reports sanitized daemon communication state to the process that launched the app. */
     reportCommunication?: (status: {
         requests: readonly CommunicationDiagnostic[];

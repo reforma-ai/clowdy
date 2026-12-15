@@ -17,6 +17,7 @@ import {
     TEST_NOTIFICATION_ID,
     type UpdateStatus,
 } from '../shared/bridge';
+import { COMPUTER_ACCESS_CHANNELS } from '../shared/computerAccess';
 import { isValidDaemonId } from '../shared/daemons';
 import { isLocaleChoice, type LocaleSnapshot } from '../shared/locale';
 import { REMOTE_CHANNELS } from '../shared/remote';
@@ -110,6 +111,7 @@ function diagnostic(value: unknown): { key: string; description: string } | unde
 }
 
 export interface IpcActions {
+    computerAccess?: Pick<import('./computer/nativeComputer').NativeComputer, 'settings' | 'update'>;
     localeChanged?: (snapshot: LocaleSnapshot) => void;
     setThemeSource: (theme: Theme) => void;
     /** Where the named (or default) daemon listens, or `undefined` when unavailable. */
@@ -148,6 +150,7 @@ export function registerIpc(
     ipcMain: Pick<IpcMain, 'handle' | 'on'>,
     trustedOrigin: string,
     {
+        computerAccess,
         localeChanged,
         setThemeSource,
         getDaemon,
@@ -243,6 +246,24 @@ export function registerIpc(
         if (error) throw new Error(error);
     });
 
+    ipcMain.handle(COMPUTER_ACCESS_CHANNELS.settings, event => {
+        assertTrustedSender(event, trustedOrigin);
+        if (!computerAccess || process.platform !== 'darwin')
+            throw new Error('Computer Use is available on macOS only');
+        return computerAccess.settings;
+    });
+    ipcMain.handle(COMPUTER_ACCESS_CHANNELS.update, (event, input: unknown) => {
+        assertTrustedSender(event, trustedOrigin);
+        if (!computerAccess || process.platform !== 'darwin')
+            throw new Error('Computer Use is available on macOS only');
+        if (input && typeof input === 'object' && Object.keys(input).length === 1) {
+            const { enabled, revoke } = input as Record<string, unknown>;
+            if (typeof enabled === 'boolean') return computerAccess.update({ enabled });
+            if (typeof revoke === 'string' && /^[a-z0-9][a-z0-9._-]{0,249}$/.test(revoke))
+                return computerAccess.update({ revoke });
+        }
+        throw new Error('Invalid Computer Use setting');
+    });
     ipcMain.handle(IPC_CHANNELS.systemAccessStatus, event => {
         assertTrustedSender(event, trustedOrigin);
         if (process.platform !== 'darwin') throw new Error('System access is available on macOS only');

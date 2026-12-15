@@ -327,6 +327,20 @@ func resolveApp(_ query: String) -> ResolvedApp? {
     guard !matches.isEmpty else { return nil }
     if matches.count == 1 { return ResolvedApp(app: matches[0], note: nil) }
 
+    // Hosted app selection may run before consent. Use window inventory
+    // instead of querying another app's accessibility tree at this point.
+    if HostedAccess.enabled {
+        let rows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
+            as? [[String: Any]] ?? []
+        for row in rows where (row[kCGWindowLayer as String] as? NSNumber)?.intValue == 0 {
+            if let pid = (row[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value,
+               let match = matches.first(where: { $0.processIdentifier == pid }) {
+                return ResolvedApp(app: match, note: nil)
+            }
+        }
+        return ResolvedApp(app: matches[0], note: nil)
+    }
+
     // Count windows only. An app element always has children (the menu bar, at
     // minimum), so testing children here would happily select a windowless instance.
     func windowCount(_ instance: NSRunningApplication) -> Int {
@@ -1517,7 +1531,7 @@ func toolListApps() -> String {
     var out: [String] = []
     let apps = NSWorkspace.shared.runningApplications
         .filter { $0.activationPolicy == .regular }
-        .filter { PolicyStore.checkApp($0) == nil }
+        .filter { PolicyStore.canListApp($0) }
         .sorted { ($0.localizedName ?? "") < ($1.localizedName ?? "") }
 
     // Several instances of one app (two Chrome profiles, say) share a name and
@@ -2191,7 +2205,7 @@ func toolScroll(_ args: [String: Any]) -> String {
 func toolActivateApp(_ args: [String: Any]) -> String {
     guard let query = args["app"] as? String else { return "error: missing required argument 'app'" }
     guard let resolved = resolveApp(query) else { return "error: no running app matching \(query)" }
-    if let refusal = PolicyStore.checkApp(resolved.app) { return refusal }
+    if let refusal = PolicyStore.checkApp(resolved.app, activate: true) { return refusal }
     if let refusal = PolicyStore.checkForeground("bring \(resolved.app.localizedName ?? query) to the front") {
         return refusal
     }
@@ -2290,15 +2304,14 @@ func toolLaunchApp(_ args: [String: Any]) -> String {
         }
     }
     let target = app.url.standardizedFileURL
+    let policyID = !HostedAccess.enabled && app.bundleId.isEmpty ? app.name : app.bundleId
+    if let refusal = PolicyStore.checkApp(name: app.name, id: policyID) { return refusal }
     if let running = NSWorkspace.shared.runningApplications.first(where: {
         (!app.bundleId.isEmpty && $0.bundleIdentifier == app.bundleId) || $0.bundleURL?.standardizedFileURL == target
     }) {
         let pid = running.processIdentifier
         return "\(running.localizedName ?? app.name) is already running (pid \(pid)) — nothing was started. "
             + "Read it with get_app_state app=\"\(pid)\", or bring it forward with activate_app"
-    }
-    if let refusal = PolicyStore.checkApp(name: app.name, id: app.bundleId.isEmpty ? app.name : app.bundleId) {
-        return refusal
     }
     let configuration = NSWorkspace.OpenConfiguration()
     // In the background: the user keeps the app they are in.
@@ -3052,7 +3065,7 @@ func refuseSecureFieldInput(_ element: AXUIElement, _ id: String) -> String? {
     var handedBackTo = "the app"
     // A user who keeps the agent in the background (#55) brings it forward
     // themselves; the field is focused either way.
-    let raise = RemoteControl.isEnabled || PolicyStore.current().foregroundRule == .allow
+    let raise = !HostedAccess.enabled && (RemoteControl.isEnabled || PolicyStore.current().foregroundRule == .allow)
     if let pid = pidOf(element),
         let app = NSRunningApplication(processIdentifier: pid)
     {
@@ -6820,7 +6833,11 @@ while let line = readLine(strippingNewline: true) {
             }
             let args = requestParams["arguments"] as? [String: Any] ?? [:]
 
-            answer(name == "run_steps" ? runSteps(args) : callTool(name, args))
+            if HostedAccess.enabled {
+                answer(HostedAccess(requestParams["clowdyAccess"] as? [String: Any] ?? [:]).call(name, args))
+            } else {
+                answer(name == "run_steps" ? runSteps(args) : callTool(name, args))
+            }
         }
 
     case "ping":

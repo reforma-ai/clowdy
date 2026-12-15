@@ -144,7 +144,7 @@ Clowdy brings the developer tools and the conversation together:
 - **Context-rich prompts:** Mention files, documents, tasks and chats; quote terminal output, selected code or messages; attach images, Git diffs and browser context. Recall and edit earlier prompts with the arrow keys.
 - **Quick Search:** Jump to chats, documents, files or matching lines of code. Browse and edit files and run terminals in the chat's worktree.
 - **Ask:** Open a separate side conversation or ask about selected text. Dock it or let it float without interrupting your main chat.
-- **Browser and computer use (alpha):** Browse alongside the agent, watch the floating live preview, test responsive layouts and annotate elements or regions with screenshots. Agents using Clowdy tools can also interact with supported local macOS apps, subject to permissions and platform limits.
+- **Browser and computer use (alpha):** Browse alongside the agent, watch the floating live preview, test responsive layouts and annotate elements or regions with screenshots. Agents using Clowdy tools can also interact with supported local macOS apps, subject to permissions and platform limits. App approval and the Computer Use settings page are awaiting integration.
 - **Preview servers:** Start project commands and development servers, then open their configured URLs. Chat Markdown renders Mermaid diagrams.
 - **Voice dictation:** Speak your prompt with live offline transcription and microphone selection.
 

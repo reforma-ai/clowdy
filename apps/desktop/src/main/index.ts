@@ -29,6 +29,7 @@ import { IPC_CHANNELS, type UpdateStatus } from '../shared/bridge';
 import { browserAddress } from '../shared/browser';
 import { parseDownloadPreferences } from '../shared/browserDownloads';
 import { parseBrowsingDataChoice } from '../shared/browsingData';
+import { COMPUTER_ACCESS_CHANNELS } from '../shared/computerAccess';
 import { LOCAL_DAEMON_ID, parseEnrolledDaemonId } from '../shared/daemons';
 import { DEV_BUILD_MARKER } from '../shared/dev';
 import {
@@ -799,11 +800,37 @@ function start(): void {
         void remote.connectAuto();
 
         const browserAgent = new BrowserAgent((id, phase) => browserControl.state(id, phase));
-        const nativeComputer = new NativeComputer();
         const trustedAppWindows = () =>
             BrowserWindow.getAllWindows().filter(
                 candidate => !candidate.isDestroyed() && isTrustedUrl(candidate.webContents.getURL(), trustedOrigin)
             );
+        const nativeComputer = new NativeComputer(undefined, {
+            file: path.join(app.getPath('userData'), 'computer-access.json'),
+            changed: settings => toAppWindows(COMPUTER_ACCESS_CHANNELS.changed, settings),
+            approve: async (chatId, approval, signal) => {
+                const windows = trustedAppWindows().filter(window => window.isVisible() && !window.isMinimized());
+                const window =
+                    windows.find(window => browserActiveChats.get(window.id) === chatId) ??
+                    windows.find(window => window.isFocused()) ??
+                    windows[0];
+                if (!window || signal.aborted) return 'deny';
+                const foreground = approval.kind === 'foreground';
+                const answer = await dialog.showMessageBox(window, {
+                    type: 'question',
+                    message: foreground
+                        ? m.main_computer_foreground({ app: approval.name })
+                        : m.main_computer_approval({ app: approval.name }),
+                    detail: foreground ? m.main_computer_foreground_detail() : m.main_computer_approval_detail(),
+                    buttons: foreground
+                        ? [m.main_deny(), m.main_allow()]
+                        : [m.main_deny(), m.main_computer_allow_session(), m.main_computer_always_allow()],
+                    defaultId: 0,
+                    cancelId: 0,
+                    signal,
+                });
+                return answer.response === 1 ? 'session' : !foreground && answer.response === 2 ? 'always' : 'deny';
+            },
+        });
         const resolveBrowser = async (chatId: string) => {
             const candidates = trustedAppWindows();
             const window =
@@ -894,6 +921,7 @@ function start(): void {
             mcpOAuth.dispose();
         });
         registerIpc(ipcMain, trustedOrigin, {
+            computerAccess: nativeComputer,
             localeChanged: snapshot => {
                 refreshAppMenu();
                 nativeActivity.refreshLocale();

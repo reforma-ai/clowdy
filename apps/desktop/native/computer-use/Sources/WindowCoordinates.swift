@@ -35,7 +35,7 @@ private func targetWindows(_ pid: pid_t) -> [SelectedWindow] {
 
 func coordinateAppList() -> String {
     let apps = NSWorkspace.shared.runningApplications
-        .filter { $0.activationPolicy == .regular && PolicyStore.checkApp($0) == nil }
+        .filter { $0.activationPolicy == .regular && PolicyStore.canListApp($0) }
         .sorted { ($0.localizedName ?? "") < ($1.localizedName ?? "") }
     let values: [[String: Any]] = apps.map { app in
         let id = String(app.processIdentifier)
