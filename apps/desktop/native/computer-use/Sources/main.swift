@@ -1319,15 +1319,6 @@ func insertTextWithoutFocus(_ text: String, into element: AXUIElement) -> AXInse
     return .inserted
 }
 
-/// The element that would take typed text in `pid`: its focused element,
-/// which an app keeps while it is in the background.
-func focusedTextTarget(pid: pid_t) -> AXUIElement? {
-    let app = AXUIElementCreateApplication(pid)
-    // A hung app would otherwise hold the call for the system's ~6 s.
-    AXUIElementSetMessagingTimeout(app, 1.5)
-    return axElement(app, kAXFocusedUIElementAttribute as String)
-}
-
 extension Array {
     func chunked(into size: Int) -> [[Element]] {
         stride(from: 0, to: count, by: size).map { Array(self[$0..<Swift.min($0 + size, count)]) }
@@ -1948,32 +1939,25 @@ func toolTypeText(_ args: [String: Any]) -> String {
         RemoteControl.typeText(text)
         return "typed \(text.count) characters"
     }
-    var element: AXUIElement?
-    var textPid: pid_t?
-    if let id = args["element_id"] as? String, let text = Registry.text(id) {
-        _ = text
+    if Registry.text(id) != nil {
         return "error: OCR text is not a safe typing target"
-    } else if let id = args["element_id"] as? String {
-        let el: AXUIElement
-        switch Registry.fresh(id) {
-        case .failure(let message):
-            return message
-        case .success(let fresh):
-            el = fresh
-        }
-        if let refusal = refuseSecureFieldInput(el, id) { return refusal }
-        element = el
-        // A minimized window takes keys only once parked; park before focusing.
-        if let owner = pidOf(el), let refusal = WindowParking.shared.reach(
-            pid: owner, window: axElement(el, kAXWindowAttribute as String))
-        {
-            return "error: cannot type: \(refusal)"
-        }
-        // Focus the field within its own app rather than raising the app, so a
-        // background window still receives the text.
+    }
+    let target: AXUIElement
+    switch Registry.fresh(id) {
+    case .failure(let message):
+        return message
+    case .success(let fresh):
+        target = fresh
+    }
+    if let refusal = refuseSecureFieldInput(target, id) { return refusal }
+    // A minimized window takes keys only once parked; park before focusing.
+    if let owner = pidOf(target), let refusal = WindowParking.shared.reach(
+        pid: owner, window: axElement(target, kAXWindowAttribute as String))
+    {
+        return "error: cannot type: \(refusal)"
     }
     let pid: pid_t
-    switch textPid.map({ Result<pid_t?, String>.success($0) }) ?? resolveTargetPid(args, element: element) {
+    switch resolveTargetPid(args, element: target) {
     case .failure(let message):
         return message
     case .success(let resolved):
@@ -1989,22 +1973,15 @@ func toolTypeText(_ args: [String: Any]) -> String {
     }
     // Keys reach a minimized window or hidden app only once it is parked.
     if let refusal = WindowParking.shared.reach(
-        pid: pid, window: element.flatMap { axElement($0, kAXWindowAttribute as String) })
+        pid: pid, window: axElement(target, kAXWindowAttribute as String))
     {
         return "error: cannot type: \(refusal)"
     }
-    // Without element_id the text goes to the app's focused element. A
-    // password field there is refused as one named by element_id is.
-    // Text found by OCR was clicked rather than focused, and accessibility
-    // focus need not follow such a click: keys go where the app's own focus
-    // is, so that path stays on keys.
-    let focused = element == nil && textPid == nil ? focusedTextTarget(pid: pid) : nil
-    if let focused, let refusal = refuseSecureFieldInput(focused, "the focused field") { return refusal }
     // Native fields take the text through accessibility, which needs no
     // keyboard focus: the person can keep typing in their own window.
-    if textPid == nil, let field = element ?? focused, pidOf(field) == pid {
+    if pidOf(target) == pid {
         let untouched = "accessibility insert, keyboard focus untouched"
-        switch insertTextWithoutFocus(text, into: field) {
+        switch insertTextWithoutFocus(text, into: target) {
         case .inserted:
             return "typed \(text.count) characters (\(untouched))"
         case .changedDifferently:
@@ -2017,7 +1994,6 @@ func toolTypeText(_ args: [String: Any]) -> String {
             break
         }
     }
-    guard let target = element else { return "error: the requested field is unavailable" }
     if isInWebContent(target) {
         let role = axString(target, kAXRoleAttribute as String) ?? ""
         guard ["AXTextField", "AXTextArea", "AXComboBox"].contains(role) else {
@@ -2027,7 +2003,7 @@ func toolTypeText(_ args: [String: Any]) -> String {
             return "error: the requested field's window cannot be verified"
         }
         let point: CGPoint
-        switch verifiedClickPoint(target, id: args["element_id"] as? String ?? "") {
+        switch verifiedClickPoint(target, id: id) {
         case .failure(let message): return message
         case .success(let center): point = center
         }
@@ -2183,54 +2159,30 @@ func toolScroll(_ args: [String: Any]) -> String {
         RemoteControl.scroll(at: point, dx: dx, dy: dy, steps: amount)
         return "scrolled \(direction) by \(amount)"
     }
-    var element: AXUIElement?
-    var textPoint: CGPoint?
-    if let elementID = args["element_id"] as? String {
-        if Registry.text(elementID) != nil {
-            return "error: OCR-only references cannot be used for scrolling"
-        } else {
-            switch Registry.fresh(elementID) {
-            case .failure(let message):
-                return message
-            case .success(let fresh):
-                element = fresh
-            }
-        }
+    if Registry.text(id) != nil {
+        return "error: OCR-only references cannot be used for scrolling"
     }
-    let target: WindowTarget?
-    let pid: pid_t?
-    if let elementID = args["element_id"] as? String, let text = Registry.text(elementID) {
-        target = ocrWindowTarget(text)
-        pid = text.pid
-    } else if let element {
-        if let owner = pidOf(element), let refusal = WindowParking.shared.reach(
-            pid: owner, window: axElement(element, kAXWindowAttribute as String))
-        {
-            return "error: cannot scroll: \(refusal)"
-        }
-        target = windowTarget(for: element)
-        pid = pidOf(element)
-    } else {
-        switch resolveTargetPid(args) {
-        case .failure(let message):
-            return message
-        case .success(let resolved):
-            if let resolved, let refusal = WindowParking.shared.reach(pid: resolved, window: nil) {
-                return "error: cannot scroll: \(refusal)"
-            }
-            target = resolved.flatMap { windowTarget(forPid: $0) }
-            pid = resolved
-        }
+    let element: AXUIElement
+    switch Registry.fresh(id) {
+    case .failure(let message):
+        return message
+    case .success(let fresh):
+        element = fresh
     }
+    if let owner = pidOf(element), let refusal = WindowParking.shared.reach(
+        pid: owner, window: axElement(element, kAXWindowAttribute as String))
+    {
+        return "error: cannot scroll: \(refusal)"
+    }
+    let target = windowTarget(for: element)
 
-    // Scroll follows the pointer, so aim at the element when given one and
-    // otherwise at the middle of the window.
-    let point = textPoint ?? element.flatMap { visibleCenter(of: $0) }
+    // Scroll follows the pointer, so aim at the element or the middle of the window.
+    let point = visibleCenter(of: element)
         ?? target.map { CGPoint(x: $0.frame.midX, y: $0.frame.midY) }
     if let target, let point, backgroundScroll(target, at: point, dx: dx, dy: dy, steps: amount) {
         return "scrolled \(direction) by \(amount) in background"
     }
-    if let element, axScroll(element, vertical: dy != 0, towardStart: dy > 0 || dx > 0, lines: amount) {
+    if axScroll(element, vertical: dy != 0, towardStart: dy > 0 || dx > 0, lines: amount) {
         return "scrolled \(direction) by \(amount) through its scroll bar"
     }
     return "error: could not deliver scrolling to the requested window"
@@ -2245,7 +2197,7 @@ func toolActivateApp(_ args: [String: Any]) -> String {
     }
     // Requests are handled off the main thread; NSRunningApplication.activate is
     // AppKit and belongs on main.
-    DispatchQueue.main.sync { resolved.app.activate(options: []) }
+    _ = DispatchQueue.main.sync { resolved.app.activate(options: []) }
     usleep(250_000)
     return "activated \(resolved.app.localizedName ?? query) (pid \(resolved.app.processIdentifier))"
 }
@@ -3104,7 +3056,7 @@ func refuseSecureFieldInput(_ element: AXUIElement, _ id: String) -> String? {
     if let pid = pidOf(element),
         let app = NSRunningApplication(processIdentifier: pid)
     {
-        if raise { DispatchQueue.main.sync { app.activate(options: []) } }
+        if raise { _ = DispatchQueue.main.sync { app.activate(options: []) } }
         handedBackTo = app.localizedName ?? handedBackTo
     }
     return "handed control to the user: \(id) is a password field, so it was focused in "
@@ -3431,7 +3383,7 @@ enum Chrome {
         }
         if let previous,
            previous.processIdentifier != NSWorkspace.shared.frontmostApplication?.processIdentifier {
-            DispatchQueue.main.sync { previous.activate(options: []) }
+            _ = DispatchQueue.main.sync { previous.activate(options: []) }
             usleep(220_000)
         }
         return result
