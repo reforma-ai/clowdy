@@ -3,6 +3,7 @@ import { Popover, PopoverTrigger } from '@clowdy/components/Popover';
 import * as m from '@clowdy/i18n/messages';
 import { Autopilot, ChevronDown } from '@clowdy/icons/14';
 import { type AutopilotPolicy, toggleAutopilotPolicy } from '@clowdy/protocol';
+import { useRef, useState } from 'react';
 
 import { type AutopilotGitContext, AutopilotPopover } from './AutopilotPopover';
 import styles from './AutopilotToggle.module.css';
@@ -12,7 +13,7 @@ import type { Place } from '../sidePanel/currentPlace';
 
 export interface AutopilotToggleProps {
     policy: AutopilotPolicy;
-    /** The orchestrator works: a change applies from its next message, which the tooltip adds to what Autopilot is. */
+    /** The orchestrator works: a change applies from its next message, which the tooltip and popover note. */
     appliesLater?: boolean;
     /** The mode cannot change now (the chat is being made): the toggle stays as it is. */
     isDisabled?: boolean;
@@ -25,8 +26,8 @@ export interface AutopilotToggleProps {
 }
 
 /**
- * Compact two-zone split pill under the composer: left icon toggles Off <-> the chat's last configured Autopilot preset,
- * right shows `Off` / `Safe` / `Full` with a chevron to open the Autopilot configuration popover.
+ * Single pill button under the composer showing `Off` / `Safe` / `Full` and opening the Autopilot configuration popover.
+ * Cmd+Click (or Ctrl+Click) quickly toggles Off <-> the chat's last active Autopilot preset without opening the popover.
  */
 export function AutopilotToggle({
     policy,
@@ -39,7 +40,8 @@ export function AutopilotToggle({
     onConfigureRole,
     onChange,
 }: AutopilotToggleProps) {
-    const on = policy.level !== 'off';
+    const [isOpen, setIsOpen] = useState(false);
+    const quickToggleRef = useRef(false);
     const name = m.desktop_conversation_autopilot();
     const statusLabel =
         policy.level === 'full'
@@ -49,14 +51,26 @@ export function AutopilotToggle({
               : m.desktop_conversation_off();
 
     return (
-        <div className={styles.group} data-level={policy.level}>
+        <PopoverTrigger
+            isOpen={isOpen}
+            onOpenChange={nextOpen => {
+                if (quickToggleRef.current) {
+                    quickToggleRef.current = false;
+                    setIsOpen(false);
+                    onChange(toggleAutopilotPolicy(policy));
+                    return;
+                }
+                setIsOpen(nextOpen);
+            }}
+        >
             <Button
                 size="sm"
                 variant="filling"
                 rounded
-                className={styles.toggle}
+                className={styles.pill}
+                contentClassName={styles.content}
+                data-level={policy.level}
                 aria-label={name}
-                aria-pressed={on}
                 tooltip={
                     <>
                         <div>{m.desktop_autopilot_help()}</div>
@@ -68,41 +82,34 @@ export function AutopilotToggle({
                 }
                 tooltipPlacement="top"
                 isDisabled={isDisabled}
-                onPress={() => onChange(toggleAutopilotPolicy(policy))}
+                onPointerDownCapture={event => {
+                    quickToggleRef.current = event.metaKey || event.ctrlKey;
+                }}
+                onClickCapture={event => {
+                    quickToggleRef.current = event.metaKey || event.ctrlKey;
+                }}
             >
                 <Autopilot aria-hidden="true" className={styles.icon} />
+                <span className={styles.value}>{statusLabel}</span>
+                <ChevronDown size={10} aria-hidden="true" className={styles.chevron} />
             </Button>
-            <span aria-hidden="true" className={styles.divider} />
-            <PopoverTrigger>
-                <Button
-                    size="sm"
-                    variant="filling"
-                    rounded
-                    className={styles.statusButton}
-                    contentClassName={styles.statusContent}
-                    aria-label={m.desktop_autopilot_configure_aria()}
-                    isDisabled={isDisabled}
-                >
-                    <span className={styles.value}>{statusLabel}</span>
-                    <ChevronDown size={10} aria-hidden="true" className={styles.chevron} />
-                </Button>
-                <Popover
-                    placement="top end"
-                    spacing="none"
-                    isNonModal
-                    shouldCloseOnInteractOutside={element => !element.closest('[data-autopilot-submenu]')}
-                >
-                    <AutopilotPopover
-                        policy={policy}
-                        onChange={onChange}
-                        gitContext={gitContext}
-                        projectId={projectId}
-                        place={place}
-                        isWorktree={isWorktree}
-                        onConfigureRole={onConfigureRole}
-                    />
-                </Popover>
-            </PopoverTrigger>
-        </div>
+            <Popover
+                placement="top end"
+                spacing="none"
+                isNonModal
+                shouldCloseOnInteractOutside={element => !element.closest('[data-autopilot-submenu]')}
+            >
+                <AutopilotPopover
+                    policy={policy}
+                    appliesLater={appliesLater}
+                    onChange={onChange}
+                    gitContext={gitContext}
+                    projectId={projectId}
+                    place={place}
+                    isWorktree={isWorktree}
+                    onConfigureRole={onConfigureRole}
+                />
+            </Popover>
+        </PopoverTrigger>
     );
 }

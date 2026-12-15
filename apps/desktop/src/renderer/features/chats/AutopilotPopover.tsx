@@ -31,6 +31,7 @@ export interface AutopilotGitContext {
 
 export interface AutopilotPopoverProps {
     policy: AutopilotPolicy;
+    appliesLater?: boolean;
     onChange: (next: AutopilotPolicy) => void;
     gitContext?: AutopilotGitContext;
     projectId?: ProjectId;
@@ -103,11 +104,13 @@ function triageSummary(triage: AutopilotTriagePolicy): string {
 
 function AutopilotPopoverBody({
     policy,
+    appliesLater,
     onChange,
     gitContext,
     onConfigureRole,
 }: {
     policy: AutopilotPolicy;
+    appliesLater?: boolean;
     onChange: (next: AutopilotPolicy) => void;
     gitContext: AutopilotGitContext;
     onConfigureRole?: (roleId: 'review' | 'design') => void;
@@ -190,6 +193,11 @@ function AutopilotPopoverBody({
                 <Text variant="label" weight="semibold">
                     {m.desktop_conversation_autopilot()}
                 </Text>
+                {appliesLater && (
+                    <Text variant="xs" color="secondary">
+                        {m.desktop_conversation_a_change_applies_from_the_next_message()}
+                    </Text>
+                )}
             </div>
 
             <div className={styles.rows} data-inactive={isOff || undefined}>
@@ -474,6 +482,7 @@ function AutopilotPopoverBody({
 
 const AutopilotPopoverWithGit = observer(function AutopilotPopoverWithGit({
     policy,
+    appliesLater,
     onChange,
     projectId,
     place,
@@ -503,6 +512,7 @@ const AutopilotPopoverWithGit = observer(function AutopilotPopoverWithGit({
     return (
         <AutopilotPopoverBody
             policy={policy}
+            appliesLater={appliesLater}
             onChange={onChange}
             gitContext={resolved}
             onConfigureRole={onConfigureRole}
@@ -512,6 +522,7 @@ const AutopilotPopoverWithGit = observer(function AutopilotPopoverWithGit({
 
 export function AutopilotPopover({
     policy,
+    appliesLater,
     onChange,
     gitContext,
     projectId,
@@ -523,6 +534,7 @@ export function AutopilotPopover({
         return (
             <AutopilotPopoverWithGit
                 policy={policy}
+                appliesLater={appliesLater}
                 onChange={onChange}
                 projectId={projectId}
                 place={place}
@@ -535,6 +547,7 @@ export function AutopilotPopover({
     return (
         <AutopilotPopoverBody
             policy={policy}
+            appliesLater={appliesLater}
             onChange={onChange}
             gitContext={gitContext ?? DEFAULT_GIT_CONTEXT}
             onConfigureRole={onConfigureRole}

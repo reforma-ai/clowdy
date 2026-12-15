@@ -8,6 +8,9 @@
 }
 
 .header {
+    display: flex;
+    flex-direction: column;
+    gap: var(--spacing-2);
     padding-inline: var(--spacing-8);
     padding-top: var(--spacing-4);
 }

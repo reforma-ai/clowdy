@@ -16,8 +16,7 @@ import type { Transport } from '../../daemon/transport';
 let container: HTMLDivElement;
 let root: Root;
 
-const toggle = () => container.querySelector<HTMLButtonElement>('button[aria-label="Autopilot"]')!;
-const configure = () => container.querySelector<HTMLButtonElement>('button[aria-label="Configure Autopilot"]')!;
+const pill = () => container.querySelector<HTMLButtonElement>('button[aria-label="Autopilot"]')!;
 
 const draw = (
     policy: AutopilotPolicy,
@@ -61,6 +60,12 @@ function clickMenuItem(label: string) {
     });
 }
 
+function cmdClick(target: HTMLElement) {
+    return act(async () => {
+        target.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, metaKey: true }));
+    });
+}
+
 beforeEach(() => {
     container = document.createElement('div');
     document.body.append(container);
@@ -78,38 +83,27 @@ describe('AutopilotToggle', () => {
         ['en', 'Autopilot'],
         ['es', 'Autopilot'],
         ['ru', 'Автопилот'],
-    ] as const)('shows the accessible feature name and Off, Safe, Full statuses in %s', async (locale, name) => {
+    ] as const)('renders a single select pill with Off, Safe, Full statuses in %s', async (locale, name) => {
         const previous = getLocale();
         try {
             setLocale(locale);
             await draw(defaultAutopilotPolicy('safe'));
             const main = () => container.querySelector(`button[aria-label="${name}"]`);
-            expect(main()?.textContent).toBe('');
-            expect(main()?.querySelectorAll('svg')).toHaveLength(1);
-            expect(container.textContent).toContain('Safe');
+            expect(container.querySelectorAll('button')).toHaveLength(1);
+            expect(main()?.textContent).toBe('Safe');
+            expect(main()?.querySelectorAll('svg')).toHaveLength(2);
 
             await draw(defaultAutopilotPolicy('full'));
-            expect(container.textContent).toContain('Full');
+            expect(main()?.textContent).toBe('Full');
 
             await draw(defaultAutopilotPolicy('off'));
-            expect(container.textContent).toContain('Off');
+            expect(main()?.textContent).toBe('Off');
         } finally {
             act(() => setLocale(previous));
         }
     });
 
-    it('is pressed in Safe and Full and unpressed in Off', async () => {
-        await draw(defaultAutopilotPolicy('safe'));
-        expect(toggle().getAttribute('aria-pressed')).toBe('true');
-
-        await draw(defaultAutopilotPolicy('full'));
-        expect(toggle().getAttribute('aria-pressed')).toBe('true');
-
-        await draw(defaultAutopilotPolicy('off'));
-        expect(toggle().getAttribute('aria-pressed')).toBe('false');
-    });
-
-    it('toggles Off <-> last active policy while preserving customized options', async () => {
+    it('quick-toggles Off <-> last active policy on Cmd+Click without opening the popover', async () => {
         const onChange = vi.fn();
         const customized: AutopilotPolicy = {
             ...defaultAutopilotPolicy('safe'),
@@ -121,7 +115,8 @@ describe('AutopilotToggle', () => {
         };
 
         await draw(customized, onChange);
-        await act(async () => toggle().click());
+        await cmdClick(pill());
+        expect(document.body.querySelector('[role="dialog"]')).toBeNull();
         const off = onChange.mock.calls.at(-1)?.[0] as AutopilotPolicy;
         expect(off).toMatchObject({
             level: 'off',
@@ -131,7 +126,8 @@ describe('AutopilotToggle', () => {
         });
 
         await draw(off, onChange);
-        await act(async () => toggle().click());
+        await cmdClick(pill());
+        expect(document.body.querySelector('[role="dialog"]')).toBeNull();
         expect(onChange).toHaveBeenLastCalledWith(
             expect.objectContaining({
                 level: 'safe',
@@ -145,8 +141,7 @@ describe('AutopilotToggle', () => {
         const onChange = vi.fn();
         await draw(defaultAutopilotPolicy('safe'), onChange, { isDisabled: true });
 
-        expect(toggle().disabled).toBe(true);
-        expect(configure().disabled).toBe(true);
+        expect(pill().disabled).toBe(true);
     });
 
     it('opens select rows, auto-activates from Off, adapts Delivery to git context, and configures roles', async () => {
@@ -158,7 +153,7 @@ describe('AutopilotToggle', () => {
             onConfigureRole,
         });
 
-        await act(async () => configure().click());
+        await act(async () => pill().click());
         const popover = document.body.querySelector('[role="dialog"]')!;
         expect(popover).not.toBeNull();
         expect(popover.textContent).toContain('No review');
@@ -176,7 +171,7 @@ describe('AutopilotToggle', () => {
         await clickMenuItem('Configure review role');
         expect(onConfigureRole).toHaveBeenCalledWith('review');
 
-        await act(async () => configure().click());
+        await act(async () => pill().click());
         await clickMenuItem('Keep here');
         const menus = [...document.body.querySelectorAll('[role="menu"]')];
         const deliveryMenu = menus.at(-1)!;
@@ -199,16 +194,16 @@ describe('AutopilotToggle', () => {
         await draw(defaultAutopilotPolicy('safe'), onChange, {
             gitContext: { isRepository: false, hasRemote: false, isWorktree: false },
         });
-        await act(async () => configure().click());
+        await act(async () => pill().click());
         let popover = document.body.querySelector('[role="dialog"]')!;
         expect(popover.textContent).toContain('Review code');
         expect(popover.textContent).not.toContain('Keep here');
-        await act(async () => configure().click());
+        await act(async () => pill().click());
 
         await draw(defaultAutopilotPolicy('full'), onChange, {
             gitContext: { isRepository: true, hasRemote: true, isWorktree: false },
         });
-        await act(async () => configure().click());
+        await act(async () => pill().click());
         popover = document.body.querySelector('[role="dialog"]')!;
         expect(popover.textContent).toContain('Open and auto-merge PR');
         expect(popover.textContent).toContain('Triage and reply to all comments');
@@ -239,7 +234,7 @@ describe('AutopilotToggle', () => {
             }
         );
 
-        await act(async () => configure().click());
+        await act(async () => pill().click());
         const popover = document.body.querySelector('[role="dialog"]')!;
         expect(popover.textContent).toContain('Keep here');
         expect(popover.textContent).not.toContain('Open PR');
@@ -301,7 +296,7 @@ describe('AutopilotToggle', () => {
 
         expect(getGitStatus).not.toHaveBeenCalled();
 
-        await act(async () => configure().click());
+        await act(async () => pill().click());
         await act(async () => {
             await new Promise(resolve => setTimeout(resolve, 0));
         });
@@ -316,9 +311,9 @@ describe('AutopilotToggle', () => {
     it('explains what Autopilot does on keyboard focus and when a change applies on the next message', async () => {
         const reach = () =>
             act(async () => {
-                toggle().blur();
+                pill().blur();
                 document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true }));
-                toggle().focus();
+                pill().focus();
             });
         const tooltip = () => document.querySelector('[role="tooltip"]')?.textContent;
 
