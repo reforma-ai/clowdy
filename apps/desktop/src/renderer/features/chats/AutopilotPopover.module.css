@@ -141,3 +141,7 @@
 .stopLabel[data-selected] {
     font-weight: 500;
 }
+
+.levelDescription {
+    min-height: calc(var(--spacing-16) * 2);
+}

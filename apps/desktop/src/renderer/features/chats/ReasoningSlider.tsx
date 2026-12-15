@@ -37,6 +37,8 @@ export interface ReasoningSliderProps {
     'aria-label'?: string;
     /** Formats a level for `aria-valuetext`. Defaults to reasoning effort formatting. */
     formatValue?: (level: string) => string;
+    /** Reports the stop currently under the pointer while dragging (`undefined` when drag ends). */
+    onPreviewChange?: (level: string | undefined) => void;
     /** Neutral appearance for an inactive state (such as Autopilot Off). */
     inactive?: boolean;
 }
@@ -50,6 +52,7 @@ export function ReasoningSlider({
     levels,
     value,
     onChange,
+    onPreviewChange,
     disabled = false,
     'aria-label': ariaLabel,
     formatValue = levelLabel,
@@ -78,6 +81,11 @@ export function ReasoningSlider({
         onChange(level);
     };
 
+    const stopDragging = () => {
+        setDragProgress(null);
+        onPreviewChange?.(undefined);
+    };
+
     const follow = (event: PointerEvent<HTMLDivElement>) => {
         const progress = progressFromTrackX(
             event.clientX,
@@ -86,7 +94,9 @@ export function ReasoningSlider({
         );
 
         setDragProgress(progress);
-        select(stopAt(progress, count));
+        const nextStop = stopAt(progress, count);
+        onPreviewChange?.(levels[nextStop]);
+        select(nextStop);
     };
 
     const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
@@ -142,10 +152,10 @@ export function ReasoningSlider({
                     event.currentTarget.releasePointerCapture(event.pointerId);
                 }
 
-                setDragProgress(null);
+                stopDragging();
             }}
-            onPointerCancel={() => setDragProgress(null)}
-            onLostPointerCapture={() => setDragProgress(null)}
+            onPointerCancel={stopDragging}
+            onLostPointerCapture={stopDragging}
             onKeyDown={onKeyDown}
         >
             <span className={styles.fill} />

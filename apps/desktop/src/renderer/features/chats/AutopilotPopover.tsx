@@ -5,6 +5,7 @@ import { Select } from '@clowdy/components/Select';
 import { Separator } from '@clowdy/components/Separator';
 import { Switch, SwitchIndicator } from '@clowdy/components/Switch';
 import { Text } from '@clowdy/components/Text';
+import { Tooltip } from '@clowdy/components/Tooltip';
 import * as m from '@clowdy/i18n/messages';
 import { ChevronDown } from '@clowdy/icons/10';
 import { Sliders } from '@clowdy/icons/14';
@@ -17,7 +18,7 @@ import {
     resolveAutopilotTriage,
 } from '@clowdy/protocol';
 import { observer } from 'mobx-react-lite';
-import { use } from 'react';
+import { use, useState } from 'react';
 import { Dialog, PopoverContext, type Selection } from 'react-aria-components';
 
 import { useGitFacts } from '../changes/useGitFacts';
@@ -61,6 +62,12 @@ function levelLabel(level: string): string {
     return m.desktop_conversation_off();
 }
 
+function levelDescription(level: string): string {
+    if (level === 'full') return m.desktop_autopilot_hint_full();
+    if (level === 'safe') return m.desktop_autopilot_hint_safe();
+    return m.desktop_autopilot_hint_off();
+}
+
 function triageTags(triage: ReturnType<typeof resolveAutopilotTriage>): string[] {
     if (!triage.enabled) return [];
     const tags: string[] = [];
@@ -92,6 +99,7 @@ function AutopilotPopoverBody({
     onConfigureRole?: (roleId: 'review' | 'design') => void;
 }) {
     const outerOverlay = use(OverlayTriggerStateContext);
+    const [previewLevel, setPreviewLevel] = useState<AutopilotLevel | undefined>();
 
     const isOff = policy.level === 'off';
     const grillSelected = policy.grill ?? isOff;
@@ -400,23 +408,28 @@ function AutopilotPopoverBody({
                     levels={LEVELS}
                     value={policy.level}
                     onChange={level => setLevel(level as AutopilotLevel)}
+                    onPreviewChange={level => setPreviewLevel(level as AutopilotLevel | undefined)}
                     aria-label={m.desktop_conversation_autopilot()}
                     formatValue={levelLabel}
-                    inactive={isOff}
+                    inactive={(previewLevel ?? policy.level) === 'off'}
                 />
                 <div className={styles.stops}>
                     {LEVELS.map(level => (
-                        <button
-                            key={level}
-                            type="button"
-                            className={styles.stopLabel}
-                            data-selected={policy.level === level || undefined}
-                            onClick={() => setLevel(level)}
-                        >
-                            {levelLabel(level)}
-                        </button>
+                        <Tooltip key={level} content={levelDescription(level)} placement="top" delay={250} warmUp>
+                            <button
+                                type="button"
+                                className={styles.stopLabel}
+                                data-selected={(previewLevel ?? policy.level) === level || undefined}
+                                onClick={() => setLevel(level)}
+                            >
+                                {levelLabel(level)}
+                            </button>
+                        </Tooltip>
                     ))}
                 </div>
+                <Text variant="xs" color="secondary" className={styles.levelDescription}>
+                    {levelDescription(previewLevel ?? policy.level)}
+                </Text>
             </div>
         </Dialog>
     );

@@ -455,12 +455,14 @@ describe('AutopilotToggle', () => {
         const safeStop = [...popover.querySelectorAll<HTMLButtonElement>('button')].find(
             button => button.textContent === 'Safe'
         )!;
+        expect(popover.textContent).toContain('Asks before sensitive actions and waits between turns');
         await act(async () => safeStop.click());
         expect(onChange).toHaveBeenLastCalledWith(defaultAutopilotPolicy('safe'));
 
         await draw(defaultAutopilotPolicy('safe'), onChange, {
             gitContext: { isRepository: true, hasRemote: false, isWorktree: true, targetBranch: 'main' },
         });
+        expect(popover.textContent).toContain('Works autonomously within workspace safety limits');
         await clickButton('Deliver');
         await clickMenuItem('Main worktree (main)');
         expect(onChange).toHaveBeenLastCalledWith(
@@ -472,10 +474,44 @@ describe('AutopilotToggle', () => {
             })
         );
 
+        // Hovering/focusing the Full label shows its tooltip, and dragging previews its description immediately.
+        const fullStop = [...popover.querySelectorAll<HTMLButtonElement>('button')].find(
+            button => button.textContent === 'Full'
+        )!;
+        await act(async () => {
+            document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true }));
+            fullStop.focus();
+        });
+        expect(document.querySelector('[role="tooltip"]')?.textContent).toBe(
+            'Full tool, site, and autonomous task permissions'
+        );
+
         // Pressing End lands on Full (stop 3) and applies the Full preset cleanly.
         const slider = popover.querySelector<HTMLElement>('[role="slider"]')!;
+        slider.getBoundingClientRect = () => ({
+            left: 0,
+            right: 200,
+            width: 200,
+            top: 0,
+            bottom: 20,
+            height: 20,
+            x: 0,
+            y: 0,
+            toJSON: () => ({}),
+        });
+        slider.setPointerCapture = () => {};
+        slider.hasPointerCapture = () => true;
+        slider.releasePointerCapture = () => {};
         await act(async () => {
-            slider.dispatchEvent(new KeyboardEvent('keydown', { key: 'End', bubbles: true }));
+            slider.dispatchEvent(
+                new PointerEvent('pointerdown', { bubbles: true, button: 0, clientX: 200, pointerId: 1 })
+            );
+        });
+        expect(popover.textContent).toContain('Full tool, site, and autonomous task permissions');
+        await act(async () => {
+            slider.dispatchEvent(
+                new PointerEvent('pointerup', { bubbles: true, button: 0, clientX: 200, pointerId: 1 })
+            );
         });
         expect(onChange).toHaveBeenLastCalledWith(defaultAutopilotPolicy('full'));
 
