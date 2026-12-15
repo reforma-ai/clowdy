@@ -168,6 +168,7 @@ export function openCloudSignInDialog(props: {
 }): void {
     openFormDialog({
         width: 440,
+        layer: 'confirm',
         ariaLabel: m.desktop_connections_sign_in_to_clowdy_cloud(),
         component: <CloudSignInDialogFlow {...props} />,
     });

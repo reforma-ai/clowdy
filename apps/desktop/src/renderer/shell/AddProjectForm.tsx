@@ -1,4 +1,5 @@
 import { Button } from '@clowdy/components/Button';
+import { Checkbox } from '@clowdy/components/Checkbox';
 import { FormField } from '@clowdy/components/FormField';
 import { Input } from '@clowdy/components/Input';
 import { ListBoxItem } from '@clowdy/components/List';
@@ -7,9 +8,14 @@ import { Select } from '@clowdy/components/Select';
 import { Text } from '@clowdy/components/Text';
 import { toast } from '@clowdy/components/Toast';
 import * as m from '@clowdy/i18n/messages';
+import { observer } from 'mobx-react-lite';
 import { type FormEvent, useEffect, useId, useRef, useState } from 'react';
 
+import { CLOUD_BACKEND_NAME } from '../../shared/backends';
 import { LOCAL_DAEMON_ID } from '../../shared/daemons';
+import { backends } from '../features/backends';
+import { connectionName, isConnected } from '../features/backends/backendsView';
+import { openCloudSignInDialog } from '../features/backends/RemoteControlDialogs';
 import { addFolders } from '../features/settings/projects/projectActions';
 import { displayError } from '../shared/i18nDaemon';
 import styles from './AddProjectForm.module.css';
@@ -30,7 +36,13 @@ import type { RootStore } from '../stores';
  * it when it is made. A space with nothing but clones is made when the first of them ends, so the daemon does not make it a folder of its own meanwhile. A clone that ends after the form was
  * closed does the same, so closing the form never loses it.
  */
-export function AddProjectForm({ root, initialDaemonId }: { root: RootStore; initialDaemonId?: string }) {
+export const AddProjectForm = observer(function AddProjectForm({
+    root,
+    initialDaemonId,
+}: {
+    root: RootStore;
+    initialDaemonId?: string;
+}) {
     const { modal } = useModalContext();
     const foldersId = useId();
     const active = useRef(true);
@@ -49,6 +61,14 @@ export function AddProjectForm({ root, initialDaemonId }: { root: RootStore; ini
             ? initialDaemonId
             : LOCAL_DAEMON_ID;
     const [selectedDaemonId, setSelectedDaemonId] = useState<string>(initialMachine);
+    const remoteTarget = backends.activeRemote;
+    const targetName = remoteTarget ? connectionName(remoteTarget) : CLOUD_BACKEND_NAME;
+    const remoteReady = Boolean(remoteTarget && isConnected(remoteTarget));
+    const [syncTouched, setSyncTouched] = useState(false);
+    const [syncChoice, setSyncChoice] = useState(remoteReady);
+    const syncToCloud = syncTouched ? syncChoice : remoteReady;
+    const syncToCloudRef = useRef(syncToCloud);
+    syncToCloudRef.current = syncToCloud;
     const [targetTransport, setTargetTransport] = useState<Transport>(root.transport);
     const [loadingMachine, setLoadingMachine] = useState(initialMachine !== LOCAL_DAEMON_ID);
     const selectedDaemonRef = useRef(initialMachine);
@@ -76,7 +96,7 @@ export function AddProjectForm({ root, initialDaemonId }: { root: RootStore; ini
             // The window stays where it is: the person is likely in the middle of something else by the time a clone ends.
             const result = await root.addProject(
                 { ...(latestName.current && { name: latestName.current }), folders: [folder] },
-                { select: false, daemonId: selectedDaemonRef.current }
+                { select: false, daemonId: selectedDaemonRef.current, syncToCloud: syncToCloudRef.current }
             );
 
             if (!result.ok) {
@@ -130,7 +150,7 @@ export function AddProjectForm({ root, initialDaemonId }: { root: RootStore; ini
         const result = await inOrder(async () => {
             const added = await root.addProject(
                 { ...(name && { name }), folders: ready },
-                { daemonId: selectedDaemonRef.current }
+                { daemonId: selectedDaemonRef.current, syncToCloud: syncToCloudRef.current }
             );
 
             if (added.ok) space.current.project = added.data.project;
@@ -260,6 +280,39 @@ export function AddProjectForm({ root, initialDaemonId }: { root: RootStore; ini
                 />
             </div>
 
+            {backends.available && selectedDaemonId === LOCAL_DAEMON_ID && (
+                <div className={styles.syncOption}>
+                    <Checkbox
+                        size="sm"
+                        isSelected={syncToCloud}
+                        onChange={next => {
+                            if (remoteReady) {
+                                setSyncTouched(true);
+                                setSyncChoice(next);
+                                return;
+                            }
+                            if (next) {
+                                openCloudSignInDialog({
+                                    store: backends,
+                                    description: m.desktop_settings_space_sync_sign_in_desc({ v0: targetName }),
+                                    onSignedIn: () => {
+                                        setSyncTouched(true);
+                                        setSyncChoice(true);
+                                    },
+                                });
+                            }
+                        }}
+                    >
+                        {m.desktop_connections_sync_with_v0({ v0: targetName })}
+                    </Checkbox>
+                    <Text variant="xs" color="secondary" className={styles.syncHint}>
+                        {remoteReady
+                            ? m.desktop_settings_space_sync_new_desc({ v0: targetName })
+                            : m.desktop_settings_space_sync_sign_in_desc({ v0: targetName })}
+                    </Text>
+                </div>
+            )}
+
             {error && (
                 <Text color="danger" role="alert">
                     {typeof error.error === 'object' && error.error !== null && 'message' in error.error
@@ -280,4 +333,4 @@ export function AddProjectForm({ root, initialDaemonId }: { root: RootStore; ini
             </Button>
         </form>
     );
-}
+});

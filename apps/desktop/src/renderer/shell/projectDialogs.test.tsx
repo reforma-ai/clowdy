@@ -7,6 +7,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { FIXTURE_EMPTY_PROJECT_ID, FIXTURE_PROJECT_ID } from '../daemon/fixtureData';
 import { FixtureTransport } from '../daemon/fixtureTransport';
 import { overrideTransport } from '../daemon/testing';
+import { backends } from '../features/backends';
+import { CLOUD_IN, CLOUD_OUT, LOCAL, machine, mockBackends, mockDaemon, ok } from '../features/backends/testing';
 import { RootStore } from '../stores';
 import { openAddProject } from './projectDialogs';
 
@@ -515,6 +517,120 @@ describe('the Add space form', () => {
 
             expect(store.projects).toHaveLength(before + 1);
             expect(spaceWith('/Users/dev/Clowdy/Projects/booking-api')).toBeDefined();
+        });
+    });
+
+    describe('Cloud sync checkbox', () => {
+        beforeEach(() => {
+            const box = { x: 0, y: 0, top: 0, left: 0, right: 400, bottom: 400, width: 400, height: 400 };
+
+            vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue({ ...box, toJSON: () => box });
+            vi.spyOn(HTMLElement.prototype, 'getClientRects').mockReturnValue([box] as unknown as DOMRectList);
+        });
+
+        it('defaults to checked when signed in and routes to remote or local based on checkbox state', async () => {
+            const bridge = mockBackends([LOCAL, CLOUD_IN], {
+                'GET /v1/teams': ok([{ id: 't1', name: 'Personal', role: 'admin' }]),
+                'POST /v1/spaces': req =>
+                    ok({
+                        id: req.connectionId === 'local' ? 's_local_new' : 's_cloud_new',
+                        teamId: 't1',
+                        name: 'Space',
+                    }),
+                'GET /v1/machines': ok([machine({ id: 'm_mac', name: 'Mac', ownerUserId: 'user_max' })]),
+                'POST /v1/machines/m_mac/spaces': ok({ ok: true }),
+            });
+            const daemon = mockDaemon({
+                memberships: [
+                    { backendId: LOCAL.backendId!, url: LOCAL.url, machineId: 'm_mac', pinnedCa: false },
+                    { backendId: CLOUD_IN.backendId!, url: CLOUD_IN.url, machineId: 'm_mac', pinnedCa: false },
+                ],
+                links: [],
+            });
+            const base = new FixtureTransport();
+            const command = vi.fn(input => base.command(input));
+            const transport = overrideTransport(base, {
+                command,
+                getBackendWorker: daemon.transport.getBackendWorker,
+                linkProjectToBackend: daemon.transport.linkProjectToBackend,
+            });
+            const started = backends.start(bridge, transport);
+            try {
+                await started.loaded;
+                await backends.refreshWorker();
+
+                store = new RootStore(transport, { storage: memoryStorage(), backends });
+                await store.load();
+                act(() => openAddProject(store));
+                await settle();
+
+                const checkbox = [...document.body.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')].find(
+                    el => el.closest('label')?.textContent?.includes('Sync with Clowdy Cloud')
+                )!;
+                expect(checkbox).toBeDefined();
+                expect(checkbox.checked).toBe(true);
+
+                type(input('Name'), 'Cloud First');
+                await press(button('Add space'));
+
+                expect(command).toHaveBeenCalledWith(
+                    expect.objectContaining({
+                        type: 'project.add',
+                        name: 'Cloud First',
+                        backend: { backendId: CLOUD_IN.backendId, spaceId: 's_cloud_new' },
+                    })
+                );
+
+                // Opening again and unchecking creates the Space on the local backend.
+                command.mockClear();
+                act(() => openAddProject(store));
+                await settle();
+
+                const secondBox = [...document.body.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')].find(
+                    el => el.closest('label')?.textContent?.includes('Sync with Clowdy Cloud')
+                )!;
+                await press(secondBox);
+                expect(secondBox.checked).toBe(false);
+
+                type(input('Name'), 'Local Only');
+                await press(button('Add space'));
+
+                expect(command).toHaveBeenCalledWith(
+                    expect.objectContaining({
+                        type: 'project.add',
+                        name: 'Local Only',
+                        backend: { backendId: LOCAL.backendId, spaceId: 's_local_new' },
+                    })
+                );
+            } finally {
+                started.stop();
+            }
+        });
+
+        it('starts unchecked when signed out and opens Cloud sign-in when clicked', async () => {
+            const bridge = mockBackends([LOCAL, CLOUD_OUT]);
+            const base = new FixtureTransport();
+            const started = backends.start(bridge, base);
+            try {
+                await started.loaded;
+
+                store = new RootStore(base, { storage: memoryStorage(), backends });
+                await store.load();
+                act(() => openAddProject(store));
+                await settle();
+
+                const checkbox = [...document.body.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')].find(
+                    el => el.closest('label')?.textContent?.includes('Sync with Clowdy Cloud')
+                )!;
+                expect(checkbox.checked).toBe(false);
+
+                await press(checkbox);
+                expect(checkbox.checked).toBe(false);
+                expect(Modal.opened.length).toBeGreaterThanOrEqual(2);
+                expect(document.body.textContent).toContain('Sign in with browser');
+            } finally {
+                started.stop();
+            }
         });
     });
 });
