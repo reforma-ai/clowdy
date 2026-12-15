@@ -17,6 +17,7 @@ import {
     CLOUD_BACKEND_CONNECTION_ID,
     CLOUD_BACKEND_NAME,
 } from '../../../shared/backends';
+import { useOptionalRootStore } from '../../stores';
 import { reasonOf } from '../remote/remoteActions';
 import { backendFieldProblems, normalizeBackendUrl, openRenameBackendDialog } from './BackendDialog';
 import styles from './Backends.module.css';
@@ -25,6 +26,8 @@ import { connectionName, connectionStatus, needsCredential } from './backendsVie
 import { CloudSignInHero, SignInButton } from './CloudSignInHero';
 import { ManageAdministration } from './ManageAdministration';
 import { SignInWaiting } from './SignInWaiting';
+import { spaceSyncStatus } from './SpaceBackendSection';
+import { openSyncSpacesDialog } from './SyncSpacesDialog';
 import { UserAvatar } from './UserAvatar';
 import { useSignInPending } from './useSignInPending';
 import { Waiting } from './Waiting';
@@ -309,9 +312,12 @@ function CloudAccountCard({ bridge, connection }: { bridge: BackendsBridge; conn
     };
 
     const hasActions = canManage || needsSignIn || enterCredential || canRetry || canRemove || canSignOut;
+    const root = useOptionalRootStore();
+    const unsyncedSpaces = (root?.projects ?? []).filter(project => spaceSyncStatus(backends, project.id).isLocal);
+    const showSyncRow = connection.status === 'connected' && unsyncedSpaces.length > 0;
 
     return (
-        <SettingsLayout.Card as="section" aria-label={name}>
+        <SettingsLayout.Card as="section" aria-label={name} divided={showSyncRow}>
             <SettingsLayout.Block className={styles.cloudAccountTop}>
                 <div className={styles.cloudAccountHeader}>
                     <div className={styles.cloudAccountUser}>
@@ -420,6 +426,24 @@ function CloudAccountCard({ bridge, connection }: { bridge: BackendsBridge; conn
                 </div>
                 {signingIn && verificationCode && !loopback && <SignInWaiting code={verificationCode} />}
             </SettingsLayout.Block>
+            {showSyncRow && (
+                <SettingsLayout.Row title={m.desktop_connections_some_spaces_not_synced({ v0: name })}>
+                    <Button
+                        variant="bordered"
+                        color="secondary"
+                        size="sm"
+                        onPress={() =>
+                            openSyncSpacesDialog({
+                                store: backends,
+                                targetConnection: connection,
+                                spaces: unsyncedSpaces,
+                            })
+                        }
+                    >
+                        {m.desktop_connections_select_spaces_to_sync()}
+                    </Button>
+                </SettingsLayout.Row>
+            )}
         </SettingsLayout.Card>
     );
 }
