@@ -239,8 +239,7 @@ export function writeThreadLimit(db: Database, key: ThreadLimitKey, value: numbe
 }
 
 /**
- * When archived chats are deleted for good. The key is absent until the person chooses: that is `DEFAULT_ARCHIVE_RETENTION` (30 days), so an install that never
- * opened the setting deletes. `never` is a value of its own, stored as text (`never`, `7`), which is how it differs from nothing stored.
+ * Without a saved choice, archived chats are deleted after `DEFAULT_ARCHIVE_RETENTION` days. `never` is a separate choice stored as text.
  */
 export function readArchiveRetention(db: Database): ArchiveRetention {
     const raw = db

@@ -136,11 +136,6 @@ export function ChatPage() {
         <SettingsLayout.Page description={m.desktop_settings_copy_choose_how_chats_look_and_behave()}>
             <SettingsLayout.Section title={m.desktop_settings_copy_messages()}>
                 <SettingsLayout.Card divided>
-                    <SharedAgentSwitch
-                        id="promptSuggestions"
-                        title={m.desktop_settings_copy_suggest_next_messages()}
-                        description={m.desktop_settings_copy_let_supported_agents_suggest_your_next_message_in_new_sessions()}
-                    />
                     <SettingsLayout.Row
                         title={m.desktop_settings_copy_send_a_message_while_the_agent_is_working()}
                         description={m.desktop_settings_chat_busy_enter_help({ shortcut: OTHER_KEY })}
@@ -172,6 +167,11 @@ export function ChatPage() {
                             onChange={enabled => swipeToReply.setEnabled(enabled)}
                         />
                     </SettingsLayout.Row>
+                    <SharedAgentSwitch
+                        id="promptSuggestions"
+                        title={m.desktop_settings_copy_suggest_next_messages()}
+                        description={m.desktop_settings_copy_let_supported_agents_suggest_your_next_message_in_new_sessions()}
+                    />
                     <SettingsLayout.Row
                         title={m.desktop_settings_copy_show_recaps()}
                         description={m.desktop_settings_copy_show_short_summaries_and_progress_checklists_below_agent_messages()}

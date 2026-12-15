@@ -96,8 +96,8 @@ afterEach(() => {
 describe('the options of the Agents list', () => {
     it('are named once, in the wording of the Display menu, with no period after a description', () => {
         expect(CHAT_LIST_OPTIONS.map(option => [option.title, option.description])).toEqual([
-            ['Show completed threads', 'Keeps finished delegated work in the chat list'],
             ['Show working summary', 'Shows working agent counts under collapsed chats'],
+            ['Show completed threads', 'Keeps finished delegated work in the chat list'],
             ['Show unused worktrees', 'Shows worktrees without chats in the list'],
         ]);
         expect(CHAT_LIST_OPTIONS.some(option => option.description.endsWith('.'))).toBe(false);
@@ -126,7 +126,7 @@ describe('the options of the Agents list', () => {
 
         const menu = inMenu();
 
-        expect(menu.map(({ on }) => on)).toEqual([false, true, true]);
+        expect(menu.map(({ on }) => on)).toEqual([true, false, true]);
 
         await act(async () => root.unmount());
         root = createRoot(container);

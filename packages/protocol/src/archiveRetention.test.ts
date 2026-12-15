@@ -18,7 +18,7 @@ describe('archive retention', () => {
     });
 
     test('the default is one of the choices and is not never', () => {
-        expect(DEFAULT_ARCHIVE_RETENTION).toBe(30);
+        expect(DEFAULT_ARCHIVE_RETENTION).toBe(7);
         expect(ARCHIVE_RETENTION_DAYS).toContain(DEFAULT_ARCHIVE_RETENTION);
     });
 

@@ -91,14 +91,14 @@ function tree(chats: readonly Chat[], rootId: string): Chat[] {
 }
 
 describe('FixtureTransport archive retention', () => {
-    it('keeps 30 days in force until a choice is stored, and answers with what it stored', async () => {
+    it('keeps 7 days in force until a choice is stored, and answers with what it stored', async () => {
         const transport = new FixtureTransport();
 
-        expect(await transport.getArchiveRetention()).toEqual({ value: 30 });
+        expect(await transport.getArchiveRetention()).toEqual({ value: 7 });
         expect(await transport.setArchiveRetention('never')).toEqual({ value: 'never' });
         expect(await transport.getArchiveRetention()).toEqual({ value: 'never' });
-        expect(await transport.setArchiveRetention(7)).toEqual({ value: 7 });
-        expect(await transport.getArchiveRetention()).toEqual({ value: 7 });
+        expect(await transport.setArchiveRetention(30)).toEqual({ value: 30 });
+        expect(await transport.getArchiveRetention()).toEqual({ value: 30 });
     });
 
     it('counts the chats archived for longer than the choice, the threads of a chat with it', async () => {
@@ -128,7 +128,7 @@ describe('FixtureTransport archive retention', () => {
         expect(await transport.previewArchiveRetention('never')).toEqual({ value: 'never', chats: 0 });
         expect((await transport.previewArchiveRetention(3)).chats).toBeGreaterThan(0);
         expect(data.chats).toHaveLength(before);
-        expect(await transport.getArchiveRetention()).toEqual({ value: 30 });
+        expect(await transport.getArchiveRetention()).toEqual({ value: 7 });
     });
 
     it('leaves out a chat when a thread below it is still active or was archived later', async () => {

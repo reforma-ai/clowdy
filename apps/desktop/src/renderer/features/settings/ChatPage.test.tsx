@@ -132,7 +132,7 @@ describe('ChatPage', () => {
 
     it('shows the global archive retention in Chat settings', async () => {
         const archive = () => select('Delete archived chats');
-        await vi.waitFor(() => expect(archive().textContent).toContain('After 30 days'));
+        await vi.waitFor(() => expect(archive().textContent).toContain('After 7 days'));
         expect(archive().closest('section')?.querySelector('h2')?.textContent).toBe('Archived chats');
         await choose('Delete archived chats', 'Never');
         await vi.waitFor(() => expect(archive().textContent).toContain('Never'));
@@ -395,10 +395,10 @@ describe('ChatPage', () => {
     it('offers all three options of the Agents list, in the order of the Display menu, with its wording', () => {
         const text = container.textContent!;
         const lines = [
-            'Show completed threads',
-            'Keeps finished delegated work in the chat list',
             'Show working summary',
             'Shows working agent counts under collapsed chats',
+            'Show completed threads',
+            'Keeps finished delegated work in the chat list',
             'Show unused worktrees',
             'Shows worktrees without chats in the list',
         ];

@@ -56,17 +56,6 @@ export interface ChatListOption {
 /** The options of the Agents list, in the order both places show them. */
 export const CHAT_LIST_OPTIONS: readonly ChatListOption[] = [
     {
-        id: 'completed',
-        get title() {
-            return m.desktop_show_completed_threads();
-        },
-        get description() {
-            return m.desktop_keeps_finished_delegated_work_in_the_chat_list();
-        },
-        isOn: () => chatListPreferences.showFinishedThreads,
-        set: on => chatListPreferences.setShowFinishedThreads(on),
-    },
-    {
         id: 'active',
         get title() {
             return m.desktop_show_working_summary();
@@ -76,6 +65,17 @@ export const CHAT_LIST_OPTIONS: readonly ChatListOption[] = [
         },
         isOn: () => chatListPreferences.showWorkingSummary,
         set: on => chatListPreferences.setShowWorkingSummary(on),
+    },
+    {
+        id: 'completed',
+        get title() {
+            return m.desktop_show_completed_threads();
+        },
+        get description() {
+            return m.desktop_keeps_finished_delegated_work_in_the_chat_list();
+        },
+        isOn: () => chatListPreferences.showFinishedThreads,
+        set: on => chatListPreferences.setShowFinishedThreads(on),
     },
     {
         id: 'unused',
