@@ -1,4 +1,4 @@
-/* Quiet text-only pill at rest; hovering or focusing either half reveals the full split capsule and deepens the hovered side. */
+/* Quiet text-only pill when Off; soft unified tint when active (Safe/Full). Hover deepens only gently without harsh splits. */
 .group {
     display: inline-flex;
     align-items: center;
@@ -11,11 +11,11 @@
     background-color: var(--color-secondary-muted-light);
 }
 
-.group[data-level='safe']:not(:has([data-disabled='true'])):where(:hover, :focus-within, :has([data-pressed='true'])) {
+.group[data-level='safe'] {
     background-color: var(--color-success-muted-light);
 }
 
-.group[data-level='full']:not(:has([data-disabled='true'])):where(:hover, :focus-within, :has([data-pressed='true'])) {
+.group[data-level='full'] {
     background-color: var(--color-warning-muted-light);
 }
 
@@ -29,7 +29,9 @@
     transition: opacity 150ms ease-out;
 }
 
-.group:not(:has([data-disabled='true'])):where(:hover, :focus-within, :has([data-pressed='true'])) .divider {
+.group:not(:has([data-disabled='true'])):where(:hover, :focus-within, :has([data-pressed='true'])) .divider,
+.group[data-level='safe'] .divider,
+.group[data-level='full'] .divider {
     opacity: 1;
 }
 
@@ -45,23 +47,13 @@
 .statusButton {
     --clowdy-button-transform-pressed: none;
     --clowdy-button-bg: transparent;
-    --clowdy-button-bg--hover: var(--color-secondary-muted-light);
+    --clowdy-button-bg--hover: var(--color-dark-a5);
 }
 
 .group[data-level='off'] .toggle,
 .group[data-level='off'] .statusButton {
     --clowdy-button-color: var(--color-secondary-muted-text);
     --clowdy-button-color--hover: var(--color-text);
-}
-
-.group[data-level='safe'] .toggle,
-.group[data-level='safe'] .statusButton {
-    --clowdy-button-bg--hover: var(--color-success-muted-light);
-}
-
-.group[data-level='full'] .toggle,
-.group[data-level='full'] .statusButton {
-    --clowdy-button-bg--hover: var(--color-warning-muted-light);
 }
 
 .toggle {

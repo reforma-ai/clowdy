@@ -164,7 +164,7 @@ function AutopilotPopoverBody({
                 <div className={styles.list}>
                     <Checkbox
                         size="sm"
-                        className={styles.control}
+                        className={styles.rowControl}
                         isSelected={policy.review.code}
                         onChange={checked => updateReview('code', checked)}
                     >
@@ -172,7 +172,7 @@ function AutopilotPopoverBody({
                     </Checkbox>
                     <Checkbox
                         size="sm"
-                        className={styles.control}
+                        className={styles.rowControl}
                         isSelected={policy.review.visual}
                         onChange={checked => updateReview('visual', checked)}
                     >
@@ -206,33 +206,33 @@ function AutopilotPopoverBody({
                                 }
                             }}
                         >
-                            <Radio value="keep" className={styles.control}>
+                            <Radio value="keep" className={styles.rowControl}>
                                 {m.desktop_autopilot_keep_here()}
                             </Radio>
                             {showRemoteOptions && (
-                                <Radio value="push" className={styles.control}>
+                                <Radio value="push" className={styles.rowControl}>
                                     {m.desktop_autopilot_push()}
                                 </Radio>
                             )}
                             {showMergeCheckout && (
-                                <Radio value="merge-checkout" className={styles.control}>
+                                <Radio value="merge-checkout" className={styles.rowControl}>
                                     {m.desktop_autopilot_merge_into({
                                         branch: gitContext.targetBranch || 'main',
                                     })}
                                 </Radio>
                             )}
                             {showRemoteOptions && (
-                                <Radio value="pr" className={styles.control}>
+                                <Radio value="pr" className={styles.rowControl}>
                                     {m.desktop_autopilot_open_pr()}
                                 </Radio>
                             )}
                         </RadioGroup>
 
                         {showRemoteOptions && visibleDeliveryMode === 'pr' && (
-                            <div className={styles.prPanel}>
+                            <div className={styles.prBranch}>
                                 <Checkbox
                                     size="sm"
-                                    className={styles.control}
+                                    className={styles.rowControl}
                                     isSelected={policy.delivery.triage.enabled}
                                     onChange={enabled => updateTriage({ enabled })}
                                 >
@@ -240,31 +240,32 @@ function AutopilotPopoverBody({
                                 </Checkbox>
 
                                 {policy.delivery.triage.enabled && (
-                                    <div className={styles.triageOptions}>
-                                        <ToggleButtonGroup
-                                            size="xs"
-                                            className={styles.commentsToggle}
-                                            aria-label={m.desktop_autopilot_triage_pr()}
-                                            selectedKeys={[policy.delivery.triage.comments]}
-                                            onSelectionChange={keys => {
-                                                const next = [...keys][0];
-                                                if (next === 'bots' || next === 'all') {
-                                                    updateTriage({
-                                                        comments: next as AutopilotTriageComments,
-                                                    });
-                                                }
-                                            }}
-                                        >
-                                            <ToggleButtonGroupItem value="bots">
-                                                {m.desktop_autopilot_triage_comments_bots()}
-                                            </ToggleButtonGroupItem>
-                                            <ToggleButtonGroupItem value="all">
-                                                {m.desktop_autopilot_triage_comments_all()}
-                                            </ToggleButtonGroupItem>
-                                        </ToggleButtonGroup>
+                                    <div className={styles.triageNested}>
+                                        <div className={styles.commentsRow}>
+                                            <ToggleButtonGroup
+                                                size="xs"
+                                                aria-label={m.desktop_autopilot_triage_pr()}
+                                                selectedKeys={[policy.delivery.triage.comments]}
+                                                onSelectionChange={keys => {
+                                                    const next = [...keys][0];
+                                                    if (next === 'bots' || next === 'all') {
+                                                        updateTriage({
+                                                            comments: next as AutopilotTriageComments,
+                                                        });
+                                                    }
+                                                }}
+                                            >
+                                                <ToggleButtonGroupItem value="bots">
+                                                    {m.desktop_autopilot_triage_comments_bots()}
+                                                </ToggleButtonGroupItem>
+                                                <ToggleButtonGroupItem value="all">
+                                                    {m.desktop_autopilot_triage_comments_all()}
+                                                </ToggleButtonGroupItem>
+                                            </ToggleButtonGroup>
+                                        </div>
                                         <Checkbox
                                             size="sm"
-                                            className={styles.control}
+                                            className={styles.rowControl}
                                             isSelected={policy.delivery.triage.autoReply}
                                             onChange={autoReply => updateTriage({ autoReply })}
                                         >
@@ -277,6 +278,7 @@ function AutopilotPopoverBody({
                                     <Text variant="sm">{m.desktop_autopilot_merge_when_ready()}</Text>
                                     <Switch
                                         size="sm"
+                                        className={styles.mergeSwitch}
                                         aria-label={m.desktop_autopilot_merge_when_ready()}
                                         isSelected={policy.delivery.triage.mergeWhenReady}
                                         onChange={mergeWhenReady => updateTriage({ mergeWhenReady })}
