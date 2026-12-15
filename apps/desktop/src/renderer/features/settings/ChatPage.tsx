@@ -185,20 +185,6 @@ export function ChatPage() {
                 </SettingsLayout.Card>
             </SettingsLayout.Section>
 
-            <NewChatChoices
-                engine={newChatDefaults.engine ?? LAST_USED}
-                mode={newChatDefaults.autopilotLevel ?? newChatDefaults.mode ?? LAST_USED}
-                onEngineChange={next => newChatDefaults.setEngine(next === LAST_USED ? undefined : next)}
-                onModeChange={next => newChatDefaults.setAutopilotLevel(autopilotLevelOf(next))}
-            >
-                {agentDependentRow(m.desktop_settings_copy_agent_permissions(), () => (
-                    <PermissionsRow agents={providers} isDisabled={status === 'loading'} />
-                ))}
-                {agentDependentRow(m.desktop_settings_copy_title_provider(), () => (
-                    <ChatTitlesRow agents={providers} isDisabled={status === 'loading'} />
-                ))}
-            </NewChatChoices>
-
             <SettingsLayout.Section title={m.desktop_settings_copy_above_the_composer()}>
                 <SettingsLayout.Card divided>
                     {SUMMARY_BLOCKS.map(block => (
@@ -223,6 +209,20 @@ export function ChatPage() {
                     ))}
                 </SettingsLayout.Card>
             </SettingsLayout.Section>
+
+            <NewChatChoices
+                engine={newChatDefaults.engine ?? LAST_USED}
+                mode={newChatDefaults.autopilotLevel ?? newChatDefaults.mode ?? LAST_USED}
+                onEngineChange={next => newChatDefaults.setEngine(next === LAST_USED ? undefined : next)}
+                onModeChange={next => newChatDefaults.setAutopilotLevel(autopilotLevelOf(next))}
+            >
+                {agentDependentRow(m.desktop_settings_copy_agent_permissions(), () => (
+                    <PermissionsRow agents={providers} isDisabled={status === 'loading'} />
+                ))}
+                {agentDependentRow(m.desktop_settings_copy_title_provider(), () => (
+                    <ChatTitlesRow agents={providers} isDisabled={status === 'loading'} />
+                ))}
+            </NewChatChoices>
 
             <SettingsLayout.Section title={m.desktop_settings_copy_agents_list()}>
                 <SettingsLayout.Card divided>
