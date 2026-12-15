@@ -646,10 +646,10 @@ const ConnectMachineFlow = observer(function ConnectMachineFlow({
                                                         variant="filling"
                                                         color="secondary"
                                                         size="xs"
-                                                        icon={<Refresh />}
                                                         isPending={creatingDirect}
                                                         onPress={() => void generateDirect()}
                                                     >
+                                                        <Refresh />
                                                         {m.desktop_pairing_guide_regenerate()}
                                                     </Button>
                                                 </div>
