@@ -221,11 +221,10 @@ describe('pullRequestTriage parsers', () => {
 });
 
 describe('evaluatePullRequestTriage', () => {
-    test('stops when autopilot is off, delivery is not pr, triage disabled, or PR closed', () => {
+    test('runs when delivery is pr and triage enabled even if autopilot is off, and stops when disabled or closed', () => {
         expect(
             evaluatePullRequestTriage({
-                mode: 'default',
-                policy: defaultAutopilotPolicy(),
+                policy: defaultAutopilotPolicy(), // delivery.mode === 'keep'
                 isThread: false,
                 archived: false,
                 chatBusy: false,
@@ -236,7 +235,17 @@ describe('evaluatePullRequestTriage', () => {
 
         expect(
             evaluatePullRequestTriage({
-                mode: 'autopilot',
+                policy: { ...prPolicy(), level: 'off' },
+                isThread: false,
+                archived: false,
+                chatBusy: false,
+                link: sampleLink(),
+                details: cleanDetails({ failingChecks: ['test'] }),
+            }).action
+        ).toBe('wake');
+
+        expect(
+            evaluatePullRequestTriage({
                 policy: defaultAutopilotPolicy('safe'), // delivery.mode === 'keep'
                 isThread: false,
                 archived: false,
@@ -248,7 +257,6 @@ describe('evaluatePullRequestTriage', () => {
 
         expect(
             evaluatePullRequestTriage({
-                mode: 'autopilot',
                 policy: prPolicy(),
                 isThread: false,
                 archived: false,
@@ -278,7 +286,6 @@ describe('evaluatePullRequestTriage', () => {
         };
 
         const botsOnly = evaluatePullRequestTriage({
-            mode: 'autopilot',
             policy: prPolicy({ comments: 'bots', autoReply: false }),
             isThread: false,
             archived: false,
@@ -289,7 +296,6 @@ describe('evaluatePullRequestTriage', () => {
         expect(botsOnly).toEqual({ action: 'noop' });
 
         const withBot = evaluatePullRequestTriage({
-            mode: 'autopilot',
             policy: prPolicy({ comments: 'bots', autoReply: false }),
             isThread: false,
             archived: false,
@@ -305,7 +311,6 @@ describe('evaluatePullRequestTriage', () => {
         }
 
         const allAutoReply = evaluatePullRequestTriage({
-            mode: 'autopilot',
             policy: prPolicy({ comments: 'all', autoReply: true }),
             isThread: false,
             archived: false,
@@ -320,7 +325,6 @@ describe('evaluatePullRequestTriage', () => {
 
         // Granular flags: disabling conflicts or CI ignores those signals independently; humans without bots only fixes human comments.
         const ignoreConflicts = evaluatePullRequestTriage({
-            mode: 'autopilot',
             policy: prPolicy({ conflicts: false, ci: true, bots: false, humans: false }),
             isThread: false,
             archived: false,
@@ -331,7 +335,6 @@ describe('evaluatePullRequestTriage', () => {
         expect(ignoreConflicts).toEqual({ action: 'noop' });
 
         const ignoreCi = evaluatePullRequestTriage({
-            mode: 'autopilot',
             policy: prPolicy({ conflicts: true, ci: false, bots: false, humans: false }),
             isThread: false,
             archived: false,
@@ -342,7 +345,6 @@ describe('evaluatePullRequestTriage', () => {
         expect(ignoreCi).toEqual({ action: 'noop' });
 
         const humansOnly = evaluatePullRequestTriage({
-            mode: 'autopilot',
             policy: prPolicy({ conflicts: false, ci: false, bots: false, humans: true, autoReply: false }),
             isThread: false,
             archived: false,
@@ -358,7 +360,6 @@ describe('evaluatePullRequestTriage', () => {
 
         // Enabling conflicts after an earlier poll cycle with conflicts disabled still wakes on the same commit.
         const commentWhileConflictsOff = evaluatePullRequestTriage({
-            mode: 'autopilot',
             policy: prPolicy({ conflicts: false, ci: false, bots: true, humans: false }),
             isThread: false,
             archived: false,
@@ -370,7 +371,6 @@ describe('evaluatePullRequestTriage', () => {
         const fpAfterBotOnly =
             commentWhileConflictsOff.action === 'wake' ? commentWhileConflictsOff.fingerprint : undefined;
         const wakeWhenConflictsTurnedOn = evaluatePullRequestTriage({
-            mode: 'autopilot',
             policy: prPolicy({ conflicts: true, ci: false, bots: false, humans: false }),
             isThread: false,
             archived: false,
@@ -390,7 +390,6 @@ describe('evaluatePullRequestTriage', () => {
             updatedAt: 1000,
         };
         const firstWake = evaluatePullRequestTriage({
-            mode: 'autopilot',
             policy: prPolicy({ comments: 'all', autoReply: true }),
             isThread: false,
             archived: false,
@@ -403,7 +402,6 @@ describe('evaluatePullRequestTriage', () => {
 
         // Agent pushes commit c2; old top-level comment stays in details.comments -> no wake, ready to proceed.
         const onNewCommit = evaluatePullRequestTriage({
-            mode: 'autopilot',
             policy: prPolicy({ comments: 'all', autoReply: true, mergeWhenReady: true }),
             isThread: false,
             archived: false,
@@ -422,7 +420,6 @@ describe('evaluatePullRequestTriage', () => {
             updatedAt: 5200,
         };
         const afterSelfReply = evaluatePullRequestTriage({
-            mode: 'autopilot',
             policy: prPolicy({ comments: 'all', autoReply: true }),
             isThread: false,
             archived: false,
@@ -458,7 +455,6 @@ describe('evaluatePullRequestTriage', () => {
 
     test('pauses once MAX_TRIAGE_CYCLES is reached and prevents repeated wakes on identical fingerprint', () => {
         const decision = evaluatePullRequestTriage({
-            mode: 'autopilot',
             policy: prPolicy(),
             isThread: false,
             archived: false,

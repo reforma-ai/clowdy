@@ -329,7 +329,7 @@ export class RunService {
     }
 
     /**
-     * Effective Autopilot policy of `run`: root chats resolve their saved `autopilotPolicy` (`Off / Safe / Full / Custom`); threads always run autonomously
+     * Effective Autopilot policy of `run`: root chats resolve their saved `autopilotPolicy` (`Off / Safe / Full`); threads always run autonomously
      * (falling back to `safe` when the root chat is `off`) and inherit the root chat's `review` and safety boundaries.
      */
     policyOf(run: Run): AutopilotPolicy {
@@ -348,7 +348,7 @@ export class RunService {
         }
         const rootPolicy = resolveAutopilotPolicy(root.autopilotPolicy, root.mode);
         if (rootPolicy.level === 'off') {
-            return { ...defaultAutopilotPolicy('safe'), review: rootPolicy.review };
+            return { ...rootPolicy, level: 'safe', grill: false };
         }
         return rootPolicy;
     }

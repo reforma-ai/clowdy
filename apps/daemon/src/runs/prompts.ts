@@ -196,6 +196,45 @@ function reviewPolicyLines(policy: AutopilotPolicy): string[] {
     ];
 }
 
+function deliveryPolicyLines(policy: AutopilotPolicy, autoSync: boolean): string[] {
+    switch (policy.delivery.mode) {
+        case 'keep':
+            return [
+                autoSync
+                    ? 'Delivery policy — Keep here: commit verified work on the current branch/worktree (commits automatically push to origin via Sync after commit settings); do not merge into another branch or open a pull request unless the user explicitly asks.'
+                    : 'Delivery policy — Keep here: commit verified work locally on the current branch/worktree; do not push, merge into another branch, or open a pull request unless the user explicitly asks.',
+            ];
+        case 'merge-checkout':
+            return [
+                'Delivery policy — Merge into target branch: after checks and enabled review pass, merge your worktree branch into the main checkout’s active working branch (never alter uncommitted changes there, and stop if conflicts or dirty files prevent a clean merge); do not open a pull request unless asked.',
+            ];
+        case 'pr': {
+            const triage = resolveAutopilotTriage(policy.delivery.triage);
+            const lines = [
+                'Delivery policy — Open PR: commit verified work, push the feature branch, and open or update a pull request with a full summary.',
+            ];
+            if (triage.enabled) {
+                const watch = [
+                    triage.conflicts && 'conflicts',
+                    triage.ci && 'CI',
+                    triage.bots && 'bots',
+                    triage.humans && 'humans',
+                ]
+                    .filter(Boolean)
+                    .join(', ');
+                lines.push(
+                    `PR triage enabled (${watch}; auto-reply: ${triage.autoReply ? 'enabled' : 'disabled'}, merge when ready: ${triage.mergeWhenReady ? 'enabled' : 'disabled'}).`
+                );
+            } else {
+                lines.push(
+                    `PR triage disabled; merge when ready is ${triage.mergeWhenReady ? 'enabled' : 'disabled — do not merge pull requests on your own'}.`
+                );
+            }
+            return lines;
+        }
+    }
+}
+
 function autopilotPolicyLines(policy: AutopilotPolicy | undefined, mode: ChatMode, autoSync = true): string[] {
     if (mode === 'default' || policy?.level === 'off') {
         const grillEnabled = policy?.grill !== false;
@@ -205,19 +244,21 @@ function autopilotPolicyLines(policy: AutopilotPolicy | undefined, mode: ChatMod
                       'Use clowdy MCP ask_user for significant decisions, even with workflow templates. If deferred, load it via tool search. Use chat only if discovery or the call fails or the user requests text. Never use native CLI question tools. Decide routine matters.',
                   ]
                 : []),
-            autoSync
-                ? 'Autopilot is Off: do not open pull requests or merge on your own. Commits automatically push to origin via Sync after commit settings unless skipped; a user request to push or merge manually is a one-time action for that change only.'
-                : 'Autopilot is Off: do not push, open pull requests, or merge on your own. A user request to push or merge is a one-time action for that change only, never permission for later turns.',
+            policy
+                ? 'Autopilot is Off: wait for the user instead of continuing tasks automatically, and honor the review and delivery policies below (any unconfigured manual push or merge request is a one-time action for that change only).'
+                : autoSync
+                  ? 'Autopilot is Off: do not open pull requests or merge on your own. Commits automatically push to origin via Sync after commit settings unless skipped; a user request to push or merge manually is a one-time action for that change only.'
+                  : 'Autopilot is Off: do not push, open pull requests, or merge on your own. A user request to push or merge is a one-time action for that change only, never permission for later turns.',
         ];
         if (policy) {
-            lines.push(...reviewPolicyLines(policy));
+            lines.push(...reviewPolicyLines(policy), ...deliveryPolicyLines(policy, autoSync));
         }
         return lines;
     }
 
     const level = policy?.level ?? 'safe';
     const isFullTier = policy ? autopilotPermissionTier(policy) === 'full' : false;
-    const modeName = level === 'custom' ? 'Custom' : level === 'full' ? 'Full' : 'Safe';
+    const modeName = level === 'full' ? 'Full' : 'Safe';
     const grill = Boolean(policy?.grill);
     const lines: string[] = [
         isFullTier
@@ -230,46 +271,7 @@ function autopilotPolicyLines(policy: AutopilotPolicy | undefined, mode: ChatMod
     ];
 
     if (policy) {
-        lines.push(...reviewPolicyLines(policy));
-
-        switch (policy.delivery.mode) {
-            case 'keep':
-                lines.push(
-                    autoSync
-                        ? 'Delivery policy — Keep here: commit verified work on the current branch/worktree (commits automatically push to origin via Sync after commit settings); do not merge into another branch or open a pull request unless the user explicitly asks.'
-                        : 'Delivery policy — Keep here: commit verified work locally on the current branch/worktree; do not push, merge into another branch, or open a pull request unless the user explicitly asks.'
-                );
-                break;
-            case 'merge-checkout':
-                lines.push(
-                    'Delivery policy — Merge into target branch: after checks and enabled review pass, merge your worktree branch into the main checkout’s active working branch (never alter uncommitted changes there, and stop if conflicts or dirty files prevent a clean merge); do not open a pull request unless asked.'
-                );
-                break;
-            case 'pr': {
-                const triage = resolveAutopilotTriage(policy.delivery.triage);
-                lines.push(
-                    'Delivery policy — Open PR: commit verified work, push the feature branch, and open or update a pull request with a full summary.'
-                );
-                if (triage.enabled) {
-                    const watch = [
-                        triage.conflicts && 'conflicts',
-                        triage.ci && 'CI',
-                        triage.bots && 'bots',
-                        triage.humans && 'humans',
-                    ]
-                        .filter(Boolean)
-                        .join(', ');
-                    lines.push(
-                        `PR triage enabled (${watch}; auto-reply: ${triage.autoReply ? 'enabled' : 'disabled'}, merge when ready: ${triage.mergeWhenReady ? 'enabled' : 'disabled'}).`
-                    );
-                } else {
-                    lines.push(
-                        `PR triage disabled; merge when ready is ${triage.mergeWhenReady ? 'enabled' : 'disabled — do not merge pull requests on your own'}.`
-                    );
-                }
-                break;
-            }
-        }
+        lines.push(...reviewPolicyLines(policy), ...deliveryPolicyLines(policy, autoSync));
     }
 
     return lines;

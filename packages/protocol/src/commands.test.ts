@@ -18,7 +18,6 @@ import {
     BLOCKED_LABEL,
     chatModeForAutopilotLevel,
     defaultAutopilotPolicy,
-    enforceAutopilotLevel,
     isBlockedLabel,
     labelKey,
     MAX_TASK_REFERENCES,
@@ -879,7 +878,7 @@ describe('autopilot policies', () => {
                 requestId,
                 type: 'chat.setAutopilot',
                 chatId: 'c1',
-                policy: { ...policy, level: 'custom' },
+                policy: { ...policy, level: 'full' },
             }).success
         ).toBe(true);
         expect(
@@ -887,12 +886,12 @@ describe('autopilot policies', () => {
                 requestId,
                 type: 'chat.setAutopilot',
                 chatId: 'c1',
-                policy: { ...policy, level: 'turbo' },
+                policy: { ...policy, level: 'custom' },
             }).success
         ).toBe(false);
     });
 
-    test('preserves customized options as Custom across Off toggle and resolves legacy modes', () => {
+    test('switches cleanly between Off, Safe, and Full presets while migrating legacy policies', () => {
         const customized = {
             ...defaultAutopilotPolicy('safe'),
             review: { code: true, visual: true },
@@ -902,40 +901,29 @@ describe('autopilot policies', () => {
             },
         };
         const off = toggleAutopilotPolicy(customized);
-        expect(off).toMatchObject({ level: 'off', grill: true, lastActiveLevel: 'safe', review: customized.review });
-        expect(toggleAutopilotPolicy(off)).toMatchObject({
-            level: 'custom',
-            lastActiveLevel: 'custom',
-            grill: false,
-            review: { code: true, visual: true },
-            delivery: { mode: 'merge-checkout' },
-        });
+        expect(off).toEqual({ ...defaultAutopilotPolicy('off'), lastActiveLevel: 'safe' });
+        expect(toggleAutopilotPolicy(off)).toEqual(defaultAutopilotPolicy('safe'));
         expect(defaultAutopilotPolicy('off').grill).toBe(true);
         expect(defaultAutopilotPolicy('safe').grill).toBe(false);
         expect(defaultAutopilotPolicy('full').grill).toBe(false);
-        expect(enforceAutopilotLevel(defaultAutopilotPolicy('custom')).level).toBe('custom');
         expect(
             resolveAutopilotPolicy({ ...defaultAutopilotPolicy('off'), lastActiveLevel: 'full' }, 'autopilot')
         ).toEqual(defaultAutopilotPolicy('full'));
-        expect(applyAutopilotPreset(off, 'full')).toEqual(defaultAutopilotPolicy('full'));
-        const savedCustom = {
-            ...defaultAutopilotPolicy('custom'),
-            review: { code: true, visual: true },
-        };
-        expect(applyAutopilotPreset(off, 'custom', savedCustom)).toEqual({
-            ...savedCustom,
-            level: 'custom',
-            lastActiveLevel: 'custom',
-            grill: false,
+        expect(applyAutopilotPreset(customized, 'off')).toEqual({
+            ...defaultAutopilotPolicy('off'),
+            lastActiveLevel: 'safe',
         });
+        expect(applyAutopilotPreset(off, 'full')).toEqual(defaultAutopilotPolicy('full'));
+        const fullOff = toggleAutopilotPolicy(defaultAutopilotPolicy('full'));
+        expect(fullOff).toEqual({ ...defaultAutopilotPolicy('off'), lastActiveLevel: 'full' });
+        expect(toggleAutopilotPolicy(fullOff)).toEqual(defaultAutopilotPolicy('full'));
         expect(chatModeForAutopilotLevel('off')).toBe('default');
         expect(chatModeForAutopilotLevel('safe')).toBe('autopilot');
         expect(chatModeForAutopilotLevel('full')).toBe('autopilot');
-        expect(chatModeForAutopilotLevel('custom')).toBe('autopilot');
         expect(resolveAutopilotPolicy(undefined, 'default').level).toBe('off');
         expect(resolveAutopilotPolicy(undefined, 'autopilot')).toEqual(defaultAutopilotPolicy('safe'));
 
-        // Deviating from Safe switches to Custom cleanly and reverts to Safe when reset to preset defaults.
+        // Customizing delivery options in Safe preserves Safe without hidden level jumps.
         const prSafe = {
             ...defaultAutopilotPolicy('safe'),
             delivery: {
@@ -951,13 +939,22 @@ describe('autopilot policies', () => {
                 },
             },
         };
-        expect(enforceAutopilotLevel(prSafe).level).toBe('custom');
+        expect(normalizeAutopilotPolicy(prSafe)?.level).toBe('safe');
+
+        // Legacy `'custom'` records migrate cleanly to `'safe'` or `'full'`.
         expect(
             normalizeAutopilotPolicy({
                 ...prSafe,
+                level: 'custom' as unknown as 'safe',
                 delivery: { ...prSafe.delivery, triage: { ...prSafe.delivery.triage, humans: true, autoReply: true } },
             })?.level
-        ).toBe('custom');
+        ).toBe('full');
+        expect(
+            normalizeAutopilotPolicy({
+                ...prSafe,
+                level: 'custom' as unknown as 'safe',
+            })?.level
+        ).toBe('safe');
         expect(
             resolveAutopilotTriage({ enabled: true, comments: 'bots', autoReply: false, mergeWhenReady: false })
         ).toEqual({

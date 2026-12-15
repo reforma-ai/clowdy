@@ -85,7 +85,7 @@ describe('AutopilotToggle', () => {
         ['en', 'Autopilot'],
         ['es', 'Autopilot'],
         ['ru', 'Автопилот'],
-    ] as const)('renders a single select pill with Off, Safe, Full, Custom statuses in %s', async (locale, name) => {
+    ] as const)('renders a single select pill with Off, Safe, Full statuses in %s', async (locale, name) => {
         const previous = getLocale();
         try {
             setLocale(locale);
@@ -98,9 +98,6 @@ describe('AutopilotToggle', () => {
             await draw(defaultAutopilotPolicy('full'));
             expect(main()?.textContent).toBe('Full');
 
-            await draw(defaultAutopilotPolicy('custom'));
-            expect(main()?.textContent).toBe('Custom');
-
             await draw(defaultAutopilotPolicy('off'));
             expect(main()?.textContent).toBe('Off');
         } finally {
@@ -110,36 +107,30 @@ describe('AutopilotToggle', () => {
 
     it('quick-toggles Off <-> last active policy on Cmd+Click without opening the popover', async () => {
         const onChange = vi.fn();
-        const customized: AutopilotPolicy = {
-            ...defaultAutopilotPolicy('custom'),
-            review: { code: true, visual: true },
+        const fullTweaked: AutopilotPolicy = {
+            ...defaultAutopilotPolicy('full'),
+            review: { code: true, visual: false },
             delivery: {
                 mode: 'merge-checkout',
                 triage: { enabled: false, comments: 'bots', autoReply: false, mergeWhenReady: false },
             },
         };
 
-        await draw(customized, onChange);
+        await draw(fullTweaked, onChange);
         await cmdClick(pill());
         expect(document.body.querySelector('[role="dialog"]')).toBeNull();
         const off = onChange.mock.calls.at(-1)?.[0] as AutopilotPolicy;
         expect(off).toMatchObject({
             level: 'off',
-            lastActiveLevel: 'custom',
-            review: { code: true, visual: true },
-            delivery: { mode: 'merge-checkout' },
+            lastActiveLevel: 'full',
+            review: { code: false, visual: false },
+            delivery: { mode: 'keep' },
         });
 
         await draw(off, onChange);
         await cmdClick(pill());
         expect(document.body.querySelector('[role="dialog"]')).toBeNull();
-        expect(onChange).toHaveBeenLastCalledWith(
-            expect.objectContaining({
-                level: 'custom',
-                review: { code: true, visual: true },
-                delivery: { mode: 'merge-checkout', triage: off.delivery.triage },
-            })
-        );
+        expect(onChange).toHaveBeenLastCalledWith(defaultAutopilotPolicy('full'));
     });
 
     it('stays disabled when mode cannot change', async () => {
@@ -279,7 +270,7 @@ describe('AutopilotToggle', () => {
         expect(document.body.querySelector('[role="dialog"]')).not.toBeNull();
     });
 
-    it('hides Deliver without a repository, allows multi-select Triage checkboxes, and promotes Safe to Full on unsafe options', async () => {
+    it('hides Deliver without a repository, allows multi-select Triage checkboxes, and keeps current level when changing options', async () => {
         const onChange = vi.fn();
 
         await draw(defaultAutopilotPolicy('safe'), onChange, {
@@ -333,7 +324,7 @@ describe('AutopilotToggle', () => {
         ).toBeDefined();
         expect(onChange).toHaveBeenLastCalledWith(
             expect.objectContaining({
-                level: 'custom',
+                level: 'safe',
                 delivery: expect.objectContaining({
                     triage: expect.objectContaining({ humans: true, autoReply: false }),
                 }),
@@ -369,8 +360,8 @@ describe('AutopilotToggle', () => {
         await clickMenuItem('Auto-reply to comments');
         expect(onChange).toHaveBeenLastCalledWith(
             expect.objectContaining({
-                level: 'custom',
-                lastActiveLevel: 'custom',
+                level: 'safe',
+                lastActiveLevel: 'safe',
                 delivery: expect.objectContaining({
                     triage: expect.objectContaining({ humans: true, autoReply: true }),
                 }),
@@ -386,7 +377,7 @@ describe('AutopilotToggle', () => {
         await clickMenuItem('Pull Request & Merge');
         expect(onChange).toHaveBeenLastCalledWith(
             expect.objectContaining({
-                level: 'custom',
+                level: 'safe',
                 delivery: expect.objectContaining({
                     mode: 'pr',
                     triage: expect.objectContaining({ mergeWhenReady: true }),
@@ -402,7 +393,7 @@ describe('AutopilotToggle', () => {
         );
     });
 
-    it('restores lastActiveLevel Full on option toggle from Off, hides remote Deliver without a remote, and unchecks Grill via slider', async () => {
+    it('keeps level unchanged when editing options in Off or Safe, hides remote Deliver without a remote, and applies presets on slider moves', async () => {
         const onChange = vi.fn();
 
         await draw(
@@ -420,6 +411,7 @@ describe('AutopilotToggle', () => {
         const popover = document.body.querySelector('[role="dialog"]')!;
         expect(popover.textContent).toContain('Current branch');
         expect(popover.textContent).not.toContain('Pull Request to');
+        expect(popover.textContent).not.toContain('Custom');
 
         await clickButton('Deliver');
         const deliveryList = [...document.body.querySelectorAll('[role="listbox"]')].at(-1)!;
@@ -429,8 +421,8 @@ describe('AutopilotToggle', () => {
         await clickMenuItem('Main worktree (main)');
         expect(onChange).toHaveBeenLastCalledWith(
             expect.objectContaining({
-                level: 'custom',
-                grill: false,
+                level: 'off',
+                grill: true,
                 delivery: expect.objectContaining({ mode: 'merge-checkout' }),
             })
         );
@@ -443,36 +435,32 @@ describe('AutopilotToggle', () => {
             })
         );
 
-        const fullStop = [...popover.querySelectorAll<HTMLButtonElement>('button')].find(
-            button => button.textContent === 'Full'
-        )!;
-        await act(async () => fullStop.click());
-        expect(onChange).toHaveBeenLastCalledWith({
-            ...defaultAutopilotPolicy('full'),
-            grill: false,
-        });
-
         const safeStop = [...popover.querySelectorAll<HTMLButtonElement>('button')].find(
             button => button.textContent === 'Safe'
         )!;
         await act(async () => safeStop.click());
-        expect(onChange).toHaveBeenLastCalledWith({
-            ...defaultAutopilotPolicy('safe'),
-            grill: false,
-        });
+        expect(onChange).toHaveBeenLastCalledWith(defaultAutopilotPolicy('safe'));
 
-        // Pressing End lands on Custom (stop 4) and restores the globally saved Custom preset.
+        await draw(defaultAutopilotPolicy('safe'), onChange, {
+            gitContext: { isRepository: true, hasRemote: false, isWorktree: true, targetBranch: 'main' },
+        });
+        await clickButton('Deliver');
+        await clickMenuItem('Main worktree (main)');
+        expect(onChange).toHaveBeenLastCalledWith(
+            expect.objectContaining({
+                level: 'safe',
+                lastActiveLevel: 'safe',
+                grill: false,
+                delivery: expect.objectContaining({ mode: 'merge-checkout' }),
+            })
+        );
+
+        // Pressing End lands on Full (stop 3) and applies the Full preset cleanly.
         const slider = popover.querySelector<HTMLElement>('[role="slider"]')!;
         await act(async () => {
             slider.dispatchEvent(new KeyboardEvent('keydown', { key: 'End', bubbles: true }));
         });
-        expect(onChange).toHaveBeenLastCalledWith(
-            expect.objectContaining({
-                level: 'custom',
-                lastActiveLevel: 'custom',
-                delivery: expect.objectContaining({ mode: 'merge-checkout' }),
-            })
-        );
+        expect(onChange).toHaveBeenLastCalledWith(defaultAutopilotPolicy('full'));
 
         const offStop = [...popover.querySelectorAll<HTMLButtonElement>('button')].find(
             button => button.textContent === 'Off'
@@ -482,6 +470,8 @@ describe('AutopilotToggle', () => {
             expect.objectContaining({
                 level: 'off',
                 grill: true,
+                review: { code: false, visual: false },
+                delivery: expect.objectContaining({ mode: 'keep' }),
             })
         );
     });

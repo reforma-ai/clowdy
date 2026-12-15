@@ -26,11 +26,6 @@
     min-width: 0;
 }
 
-.toggleRow[data-inactive],
-.formGrid[data-inactive] {
-    opacity: 0.5;
-}
-
 .toggleLabelGroup {
     display: inline-flex;
     align-items: center;

@@ -1,9 +1,10 @@
 # Autopilot
 
-Autopilot runs in **Safe** or **Full** mode (when **Off**, auto-delivery is off and one-time push/merge requests never authorize automatic delivery on later turns, while `Grill` and **Review** toggles remain independently configurable):
+Autopilot presets (**Off**, **Safe**, or **Full**) set execution autonomy and configure defaults for the controls below, each of which also acts directly when toggled on its own without changing the preset level:
 
+- **Off:** Confirm sensitive actions and wait for the user between turns instead of continuing tasks automatically, while still honoring the active **Grill**, **Review**, and **Delivery** rules below (any unconfigured manual push or merge request is a one-time action for that turn only).
 - **Safe:** Decide within the user's request and implement through verification without waiting for confirmation. Prefer non-destructive defaults: never force-push, rewrite shared history, or merge into protected release branches. Consult a sub-agent (`advisor`) for unsettled technical trade-offs and record assumptions in your report.
-- **Full:** Same autonomous execution with full tool, visual verification, PR triage, and merge authority when configured.
+- **Full:** Same autonomous execution with full tool and delivery authority.
 
 Honor the chat's **Review** gates:
 

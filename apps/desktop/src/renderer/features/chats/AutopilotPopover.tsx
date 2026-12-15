@@ -15,7 +15,6 @@ import {
     type AutopilotPolicy,
     type AutopilotTriagePolicy,
     applyAutopilotPreset,
-    enforceAutopilotLevel,
     resolveAutopilotTriage,
 } from '@clowdy/protocol';
 import { observer } from 'mobx-react-lite';
@@ -24,7 +23,6 @@ import { Dialog, PopoverContext, type Selection } from 'react-aria-components';
 
 import { useGitFacts } from '../changes/useGitFacts';
 import styles from './AutopilotPopover.module.css';
-import { readCustomAutopilotPreset } from './chatModeMemory';
 import { ReasoningSlider } from './ReasoningSlider';
 
 import type { ProjectId } from '@clowdy/protocol';
@@ -40,7 +38,6 @@ export interface AutopilotGitContext {
 
 export interface AutopilotPopoverProps {
     policy: AutopilotPolicy;
-    customPreset?: AutopilotPolicy;
     appliesLater?: boolean;
     onChange: (next: AutopilotPolicy) => void;
     gitContext?: AutopilotGitContext;
@@ -50,7 +47,7 @@ export interface AutopilotPopoverProps {
     onConfigureRole?: (roleId: 'review' | 'design') => void;
 }
 
-const LEVELS: readonly AutopilotLevel[] = ['off', 'safe', 'full', 'custom'];
+const LEVELS: readonly AutopilotLevel[] = ['off', 'safe', 'full'];
 const TRIAGE_KEYS = ['conflicts', 'ci', 'bots', 'humans', 'autoReply'] as const;
 
 const DEFAULT_GIT_CONTEXT: AutopilotGitContext = {
@@ -59,18 +56,8 @@ const DEFAULT_GIT_CONTEXT: AutopilotGitContext = {
     isWorktree: false,
 };
 
-function activeBase(policy: AutopilotPolicy): AutopilotPolicy {
-    if (policy.level !== 'off') return policy;
-    return {
-        ...policy,
-        level: policy.lastActiveLevel ?? 'safe',
-        grill: false,
-    };
-}
-
 function levelLabel(level: string): string {
     if (level === 'full') return m.desktop_autopilot_full();
-    if (level === 'custom') return m.desktop_autopilot_custom();
     if (level === 'safe') return m.desktop_autopilot_safe();
     return m.desktop_conversation_off();
 }
@@ -104,13 +91,11 @@ function CheckBoxIcon({ checked }: { checked: boolean }) {
 
 function AutopilotPopoverBody({
     policy,
-    customPreset,
     onChange,
     gitContext,
     onConfigureRole,
 }: {
     policy: AutopilotPolicy;
-    customPreset?: AutopilotPolicy;
     onChange: (next: AutopilotPolicy) => void;
     gitContext: AutopilotGitContext;
     onConfigureRole?: (roleId: 'review' | 'design') => void;
@@ -160,47 +145,41 @@ function AutopilotPopoverBody({
     };
 
     const setLevel = (level: AutopilotLevel) => {
-        onChange(applyAutopilotPreset(policy, level, customPreset ?? readCustomAutopilotPreset()));
+        onChange(applyAutopilotPreset(policy, level));
     };
 
     const toggleGrill = (checked: boolean) => {
-        const next = { ...policy, grill: checked };
-        onChange(policy.level === 'off' ? next : enforceAutopilotLevel(next));
+        onChange({ ...policy, grill: checked });
     };
 
     const updateReview = (key: 'code' | 'visual', checked: boolean) => {
-        const next = {
+        onChange({
             ...policy,
             review: { ...policy.review, [key]: checked },
-        };
-        onChange(policy.level === 'off' ? next : enforceAutopilotLevel(next));
+        });
     };
 
     const selectDelivery = (mode: AutopilotDeliveryMode, mergeWhenReady?: boolean) => {
-        const base = activeBase(policy);
-        const currentTriage = resolveAutopilotTriage(base.delivery.triage);
-        onChange(
-            enforceAutopilotLevel({
-                ...base,
-                delivery: {
-                    ...base.delivery,
-                    mode,
-                    triage: {
-                        ...currentTriage,
-                        ...(mergeWhenReady !== undefined && { mergeWhenReady }),
-                    },
+        const currentTriage = resolveAutopilotTriage(policy.delivery.triage);
+        onChange({
+            ...policy,
+            delivery: {
+                ...policy.delivery,
+                mode,
+                triage: {
+                    ...currentTriage,
+                    ...(mergeWhenReady !== undefined && { mergeWhenReady }),
                 },
-            })
-        );
+            },
+        });
     };
 
     const selectedTriageKeys = new Set(TRIAGE_KEYS.filter(key => triage[key]));
 
     const updateTriageSelection = (keys: Selection) => {
         const selected = keys === 'all' ? new Set<string>(TRIAGE_KEYS) : new Set([...keys].map(String));
-        const base = activeBase(policy);
-        const current = resolveAutopilotTriage(base.delivery.triage);
-        const next: AutopilotTriagePolicy = {
+        const current = resolveAutopilotTriage(policy.delivery.triage);
+        const nextTriage: AutopilotTriagePolicy = {
             ...current,
             conflicts: selected.has('conflicts'),
             ci: selected.has('ci'),
@@ -208,16 +187,14 @@ function AutopilotPopoverBody({
             humans: selected.has('humans'),
             autoReply: selected.has('autoReply'),
         };
-        onChange(
-            enforceAutopilotLevel({
-                ...base,
-                delivery: {
-                    ...base.delivery,
-                    mode: 'pr',
-                    triage: resolveAutopilotTriage(next),
-                },
-            })
-        );
+        onChange({
+            ...policy,
+            delivery: {
+                ...policy.delivery,
+                mode: 'pr',
+                triage: resolveAutopilotTriage(nextTriage),
+            },
+        });
     };
 
     return (
@@ -310,7 +287,7 @@ function AutopilotPopoverBody({
             {showDelivery && (
                 <>
                     <Separator spacing={0} />
-                    <div className={styles.formGrid} data-inactive={isOff || undefined}>
+                    <div className={styles.formGrid}>
                         <PopoverContext.Provider value={null}>
                             <OverlayTriggerStateContext.Provider value={null}>
                                 <div className={styles.rowHeading}>
@@ -455,7 +432,6 @@ function AutopilotPopoverBody({
 
 const AutopilotPopoverWithGit = observer(function AutopilotPopoverWithGit({
     policy,
-    customPreset,
     onChange,
     projectId,
     place,
@@ -487,7 +463,6 @@ const AutopilotPopoverWithGit = observer(function AutopilotPopoverWithGit({
     return (
         <AutopilotPopoverBody
             policy={policy}
-            customPreset={customPreset}
             onChange={onChange}
             gitContext={resolved}
             onConfigureRole={onConfigureRole}
@@ -497,7 +472,6 @@ const AutopilotPopoverWithGit = observer(function AutopilotPopoverWithGit({
 
 export function AutopilotPopover({
     policy,
-    customPreset,
     onChange,
     gitContext,
     projectId,
@@ -509,7 +483,6 @@ export function AutopilotPopover({
         return (
             <AutopilotPopoverWithGit
                 policy={policy}
-                customPreset={customPreset}
                 onChange={onChange}
                 projectId={projectId}
                 place={place}
@@ -522,7 +495,6 @@ export function AutopilotPopover({
     return (
         <AutopilotPopoverBody
             policy={policy}
-            customPreset={customPreset}
             onChange={onChange}
             gitContext={gitContext ?? DEFAULT_GIT_CONTEXT}
             onConfigureRole={onConfigureRole}

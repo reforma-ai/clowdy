@@ -1,4 +1,4 @@
-/* Single compact select pill: transparent at rest when Off; soft unified tint when active (Safe/Full/Custom). */
+/* Single compact select pill: transparent at rest when Off; soft unified tint when active (Safe/Full). */
 .pill {
     --clowdy-button-transform-pressed: none;
     --clowdy-button-bg: transparent;
@@ -28,13 +28,6 @@
     --clowdy-button-color--hover: var(--color-primary-text);
 }
 
-.pill[data-level='custom'] {
-    --clowdy-button-bg: var(--color-accent-muted-light);
-    --clowdy-button-bg--hover: var(--color-accent-muted-light);
-    --clowdy-button-color: var(--color-accent-text);
-    --clowdy-button-color--hover: var(--color-accent-text);
-}
-
 .content {
     gap: var(--spacing-xs);
 }
@@ -54,10 +47,6 @@
 
 .pill[data-level='full'] .icon {
     color: var(--color-primary);
-}
-
-.pill[data-level='custom'] .icon {
-    color: var(--color-accent-text);
 }
 
 .value {

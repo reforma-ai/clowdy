@@ -645,18 +645,18 @@ describe('granular Autopilot policies', () => {
         };
         const { chat: updated } = h.ok('chat.setAutopilot', { chatId: made.id, policy: customSafe }) as { chat: Chat };
         expect(updated.autopilotPolicy).toMatchObject({
-            level: 'custom',
-            lastActiveLevel: 'custom',
+            level: 'safe',
+            lastActiveLevel: 'safe',
             review: customSafe.review,
             delivery: { mode: customSafe.delivery.mode, triage: { enabled: false } },
         });
 
-        // Switching to Off keeps customized review/delivery fields while setting legacy mode to default.
+        // Switching to Off via setMode keeps customized review/delivery fields while setting legacy mode to default.
         const { chat: off } = h.ok('chat.setMode', { chatId: made.id, mode: 'default' }) as { chat: Chat };
         expect(off.mode).toBe('default');
         expect(off.autopilotPolicy).toMatchObject({
             level: 'off',
-            lastActiveLevel: 'custom',
+            lastActiveLevel: 'safe',
             review: customSafe.review,
             delivery: { mode: customSafe.delivery.mode, triage: { enabled: false } },
         });
@@ -753,13 +753,27 @@ describe('granular Autopilot policies', () => {
         expect(offPrompt).toContain('Code review disabled');
         expect(offPrompt).toContain('Visual review disabled');
 
-        const offWithReviews = systemPrompt('default', project, '/tmp/demo', undefined, undefined, undefined, {
+        const offWithCustomDelivery = systemPrompt('default', project, '/tmp/demo', undefined, undefined, undefined, {
             ...defaultAutopilotPolicy('off'),
             review: { code: true, visual: true },
+            delivery: {
+                mode: 'pr',
+                triage: {
+                    enabled: true,
+                    conflicts: true,
+                    ci: true,
+                    bots: true,
+                    humans: true,
+                    autoReply: false,
+                    mergeWhenReady: true,
+                },
+            },
         });
-        expect(offWithReviews).toContain('Autopilot is Off');
-        expect(offWithReviews).toContain('Code review enabled');
-        expect(offWithReviews).toContain('Visual review enabled');
+        expect(offWithCustomDelivery).toContain('Autopilot is Off');
+        expect(offWithCustomDelivery).toContain('Code review enabled');
+        expect(offWithCustomDelivery).toContain('Visual review enabled');
+        expect(offWithCustomDelivery).toContain('Delivery policy — Open PR');
+        expect(offWithCustomDelivery).toContain('merge when ready: enabled');
 
         const safePrompt = systemPrompt(
             'autopilot',
@@ -839,21 +853,21 @@ describe('granular Autopilot policies', () => {
         );
 
         const safeChat = chat({ autopilotPolicy: defaultAutopilotPolicy('safe') });
-        const customSafeChat = chat({
+        const customizedSafeChat = chat({
             autopilotPolicy: {
-                ...defaultAutopilotPolicy('custom'),
-                delivery: {
-                    mode: 'merge-checkout',
-                    triage: defaultAutopilotPolicy('safe').delivery.triage,
-                },
-            },
-        });
-        const customFullChat = chat({
-            autopilotPolicy: {
-                ...defaultAutopilotPolicy('custom'),
+                ...defaultAutopilotPolicy('safe'),
                 delivery: {
                     mode: 'pr',
                     triage: { ...defaultAutopilotPolicy('safe').delivery.triage, enabled: true, mergeWhenReady: true },
+                },
+            },
+        });
+        const customizedFullChat = chat({
+            autopilotPolicy: {
+                ...defaultAutopilotPolicy('full'),
+                delivery: {
+                    mode: 'keep',
+                    triage: defaultAutopilotPolicy('safe').delivery.triage,
                 },
             },
         });
@@ -861,16 +875,16 @@ describe('granular Autopilot policies', () => {
         const offChat = chat({ autopilotPolicy: defaultAutopilotPolicy('off') });
 
         const rSafe = send(safeChat.id, 'Go').runId;
-        const rCustomSafe = send(customSafeChat.id, 'Go').runId;
-        const rCustomFull = send(customFullChat.id, 'Go').runId;
+        const rCustomizedSafe = send(customizedSafeChat.id, 'Go').runId;
+        const rCustomizedFull = send(customizedFullChat.id, 'Go').runId;
         const rFull = send(fullChat.id, 'Go').runId;
         const rOff = send(offChat.id, 'Go').runId;
 
         await waitFor(
             () =>
                 h.run(rSafe).status === 'succeeded' &&
-                h.run(rCustomSafe).status === 'succeeded' &&
-                h.run(rCustomFull).status === 'succeeded' &&
+                h.run(rCustomizedSafe).status === 'succeeded' &&
+                h.run(rCustomizedFull).status === 'succeeded' &&
                 h.run(rFull).status === 'succeeded' &&
                 h.run(rOff).status === 'succeeded',
             'all policy turns to finish'
@@ -885,7 +899,7 @@ describe('granular Autopilot policies', () => {
         ]);
     });
 
-    test('setChatAutopilot marks customized policies as Custom while respecting Full tier for unsafe delivery', async () => {
+    test('setChatAutopilot preserves Safe/Full level independently of customized delivery options', async () => {
         const { h, chat } = await setup(stopsWith([]));
         const safePrChat = chat({ autopilotPolicy: defaultAutopilotPolicy('safe') });
 
@@ -904,7 +918,8 @@ describe('granular Autopilot policies', () => {
                 },
             },
         });
-        expect(updated.autopilotPolicy?.level).toBe('custom');
-        expect(updated.autopilotPolicy?.lastActiveLevel).toBe('custom');
+        expect(updated.autopilotPolicy?.level).toBe('safe');
+        expect(updated.autopilotPolicy?.lastActiveLevel).toBe('safe');
+        expect(updated.autopilotPolicy?.delivery.triage.mergeWhenReady).toBe(true);
     });
 });

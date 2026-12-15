@@ -10,7 +10,6 @@ import {
     DEFAULT_ARCHIVE_RETENTION,
     DEFAULT_GLOBAL_PERMISSION,
     DEFAULT_SLEEP_MODE,
-    enforceAutopilotLevel,
     folderNames,
     followedPreset,
     isBusyRunStatus,
@@ -20,6 +19,7 @@ import {
     MAX_ATTACHMENTS_BYTES_PER_MESSAGE,
     MAX_BROWSER_COMMENT_IMAGE_BYTES,
     mainFolder,
+    normalizeAutopilotPolicy,
     PROTOCOL_VERSION,
     parsePullRequestUrl,
     resolveAutopilotPolicy,
@@ -3578,7 +3578,7 @@ export class FixtureTransport implements Transport {
 
                 const now = Date.now();
                 const autopilotPolicy = command.autopilotPolicy
-                    ? enforceAutopilotLevel(command.autopilotPolicy)
+                    ? (normalizeAutopilotPolicy(command.autopilotPolicy) ?? command.autopilotPolicy)
                     : undefined;
                 const chat: Chat = {
                     id,
@@ -3676,14 +3676,16 @@ export class FixtureTransport implements Transport {
 
                 if (!chat) return fail('not_found', 'No such chat');
 
-                const enforced = enforceAutopilotLevel(command.policy);
+                const normalizedInput = normalizeAutopilotPolicy(command.policy) ?? command.policy;
                 const previousActive =
                     chat.autopilotPolicy?.level && chat.autopilotPolicy.level !== 'off'
                         ? chat.autopilotPolicy.level
                         : (chat.autopilotPolicy?.lastActiveLevel ?? 'safe');
                 const lastActiveLevel =
-                    enforced.level === 'off' ? (enforced.lastActiveLevel ?? previousActive) : enforced.level;
-                const normalized = { ...enforced, lastActiveLevel };
+                    normalizedInput.level === 'off'
+                        ? (normalizedInput.lastActiveLevel ?? previousActive)
+                        : normalizedInput.level;
+                const normalized = { ...normalizedInput, lastActiveLevel };
                 chat.autopilotPolicy = normalized;
                 chat.mode = chatModeForAutopilotLevel(normalized.level);
                 chat.updatedAt = Date.now();

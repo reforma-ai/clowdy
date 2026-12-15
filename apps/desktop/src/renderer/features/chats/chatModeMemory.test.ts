@@ -2,12 +2,10 @@ import { defaultAutopilotPolicy } from '@clowdy/protocol';
 import { describe, expect, it } from 'vitest';
 
 import {
-    readCustomAutopilotPreset,
     readRememberedAutopilotPolicy,
     readRememberedMode,
     startingAutopilotPolicy,
     startingMode,
-    writeCustomAutopilotPreset,
     writeRememberedAutopilotPolicy,
     writeRememberedMode,
 } from './chatModeMemory';
@@ -65,34 +63,38 @@ describe('chatModeMemory', () => {
         expect(startingMode(undefined, undefined)).toBe('autopilot');
     });
 
-    it('persists and restores remembered AutopilotPolicy and derives starting policy precedence', () => {
+    it('persists and restores remembered AutopilotPolicy, migrates legacy custom entries, and derives starting policy precedence', () => {
         const storage = memory();
-        const custom = {
+        const tweakedFull = {
             ...defaultAutopilotPolicy('full'),
-            level: 'custom' as const,
-            lastActiveLevel: 'custom' as const,
             review: { code: true, visual: false },
         };
 
         expect(readRememberedAutopilotPolicy(storage)).toBeUndefined();
-        expect(readCustomAutopilotPreset(storage)).toBeUndefined();
-        writeRememberedAutopilotPolicy(custom, storage);
-        expect(readRememberedAutopilotPolicy(storage)).toEqual(custom);
-        expect(readCustomAutopilotPreset(storage)).toEqual(custom);
+        writeRememberedAutopilotPolicy(tweakedFull, storage);
+        expect(readRememberedAutopilotPolicy(storage)).toEqual(tweakedFull);
         expect(readRememberedMode(storage)).toBe('autopilot');
 
-        const standaloneCustom = {
-            ...defaultAutopilotPolicy('custom'),
-            review: { code: false, visual: true },
-        };
-        writeCustomAutopilotPreset(standaloneCustom, storage);
-        expect(
-            startingAutopilotPolicy(undefined, 'custom', undefined, undefined, readCustomAutopilotPreset(storage))
-        ).toEqual(standaloneCustom);
+        storage.setItem('clowdy:autopilot-policy', JSON.stringify(JSON.stringify({ ...tweakedFull, level: 'custom' })));
+        expect(readRememberedAutopilotPolicy(storage)?.level).toBe('full');
 
-        expect(startingAutopilotPolicy(undefined, 'off', custom)).toEqual(defaultAutopilotPolicy('off'));
-        expect(startingAutopilotPolicy('default', undefined, custom)).toEqual(defaultAutopilotPolicy('off'));
-        expect(startingAutopilotPolicy(undefined, undefined, custom)).toEqual(custom);
+        storage.setItem(
+            'clowdy:autopilot-policy',
+            JSON.stringify({
+                ...defaultAutopilotPolicy('off'),
+                lastActiveLevel: 'custom',
+                delivery: { ...defaultAutopilotPolicy('off').delivery, mode: 'push' },
+            })
+        );
+        expect(readRememberedAutopilotPolicy(storage)).toMatchObject({
+            level: 'off',
+            lastActiveLevel: 'safe',
+            delivery: { mode: 'keep' },
+        });
+
+        expect(startingAutopilotPolicy(undefined, 'off', tweakedFull)).toEqual(defaultAutopilotPolicy('off'));
+        expect(startingAutopilotPolicy('default', undefined, tweakedFull)).toEqual(defaultAutopilotPolicy('off'));
+        expect(startingAutopilotPolicy(undefined, undefined, tweakedFull)).toEqual(tweakedFull);
         expect(startingAutopilotPolicy(undefined, undefined, undefined, 'default')).toEqual(
             defaultAutopilotPolicy('off')
         );

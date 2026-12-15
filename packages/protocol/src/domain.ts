@@ -19,10 +19,10 @@ export type ArtifactId = string;
 export type ChatMode = 'autopilot' | 'default';
 
 /** Top-level Autopilot state shown on the chat control. */
-export type AutopilotLevel = 'off' | 'safe' | 'full' | 'custom';
+export type AutopilotLevel = 'off' | 'safe' | 'full';
 
 /** Active Autopilot preset restored when toggling out of `off`. */
-export type ActiveAutopilotLevel = 'safe' | 'full' | 'custom';
+export type ActiveAutopilotLevel = 'safe' | 'full';
 
 /** Where an Autopilot chat delivers verified work when finishing. */
 export type AutopilotDeliveryMode = 'keep' | 'merge-checkout' | 'pr';
@@ -118,49 +118,21 @@ export interface AutopilotPolicy {
     delivery: AutopilotDeliveryPolicy;
 }
 
-/** True when delivery rules enable unsupervised external actions incompatible with `safe` mode. */
-export function policyRequiresFullLevel(policy: Pick<AutopilotPolicy, 'delivery'>): boolean {
+function legacyRequiresFull(policy: Pick<AutopilotPolicy, 'delivery'>): boolean {
     if (policy.delivery.mode !== 'pr') return false;
     const triage = resolveAutopilotTriage(policy.delivery.triage);
     return triage.mergeWhenReady || (triage.humans && triage.autoReply);
 }
 
+function coerceActiveLevel(level: unknown, policy: Pick<AutopilotPolicy, 'delivery'>): ActiveAutopilotLevel {
+    if (level === 'full') return 'full';
+    if (level === 'safe') return 'safe';
+    return legacyRequiresFull(policy) ? 'full' : 'safe';
+}
+
 /** Effective CLI/tool permission boundary (`safe` vs `full`) for an active Autopilot policy. */
-export function autopilotPermissionTier(policy: Pick<AutopilotPolicy, 'level' | 'delivery'>): 'safe' | 'full' {
-    if (policy.level === 'full') return 'full';
-    if (policy.level === 'custom' && policyRequiresFullLevel(policy)) return 'full';
-    return 'safe';
-}
-
-/** True when `policy`'s switches and delivery settings match the exact `safe` or `full` built-in preset. */
-export function policyMatchesPreset(policy: AutopilotPolicy, preset: 'safe' | 'full'): boolean {
-    const expected = defaultAutopilotPolicy(preset);
-    if (Boolean(policy.grill) !== Boolean(expected.grill)) return false;
-    if (policy.review.code !== expected.review.code || policy.review.visual !== expected.review.visual) return false;
-    if (policy.delivery.mode !== expected.delivery.mode) return false;
-    if (policy.delivery.mode !== 'pr') return true;
-    const actualTriage = resolveAutopilotTriage(policy.delivery.triage);
-    const expectedTriage = resolveAutopilotTriage(expected.delivery.triage);
-    return (
-        actualTriage.conflicts === expectedTriage.conflicts &&
-        actualTriage.ci === expectedTriage.ci &&
-        actualTriage.bots === expectedTriage.bots &&
-        actualTriage.humans === expectedTriage.humans &&
-        actualTriage.autoReply === expectedTriage.autoReply &&
-        actualTriage.mergeWhenReady === expectedTriage.mergeWhenReady
-    );
-}
-
-/** Keep `level` aligned with whether an active policy still matches `safe`, `full`, or diverges into `custom`. */
-export function enforceAutopilotLevel(policy: AutopilotPolicy): AutopilotPolicy {
-    if (policy.level === 'off') return policy;
-    const nextLevel: ActiveAutopilotLevel = policyMatchesPreset(policy, 'safe')
-        ? 'safe'
-        : policyMatchesPreset(policy, 'full')
-          ? 'full'
-          : 'custom';
-    if (policy.level === nextLevel && policy.lastActiveLevel === nextLevel) return policy;
-    return { ...policy, level: nextLevel, lastActiveLevel: nextLevel };
+export function autopilotPermissionTier(policy: Pick<AutopilotPolicy, 'level'>): 'safe' | 'full' {
+    return policy.level === 'full' ? 'full' : 'safe';
 }
 
 export function defaultAutopilotPolicy(level: AutopilotLevel = 'safe'): AutopilotPolicy {
@@ -188,9 +160,9 @@ export function defaultAutopilotPolicy(level: AutopilotLevel = 'safe'): Autopilo
 
     return {
         level,
-        lastActiveLevel: level === 'custom' ? 'custom' : 'safe',
+        lastActiveLevel: 'safe',
         grill: level === 'off',
-        review: { code: level === 'safe' || level === 'custom', visual: level === 'custom' },
+        review: { code: level === 'safe', visual: false },
         delivery: {
             mode: 'keep',
             triage: {
@@ -216,34 +188,31 @@ export function resolveAutopilotPolicy(policy: AutopilotPolicy | undefined, mode
         return defaultAutopilotPolicy(mode === 'default' ? 'off' : 'safe');
     }
 
+    const clean = normalizeAutopilotPolicy(policy) ?? policy;
+
     // Keep legacy callers setting only `mode` consistent with `level`.
-    if (mode === 'default' && policy.level !== 'off') {
+    if (mode === 'default' && clean.level !== 'off') {
         return {
-            ...policy,
+            ...clean,
             level: 'off',
-            lastActiveLevel: policy.level,
+            lastActiveLevel: clean.level,
             grill: true,
         };
     }
 
-    if (mode === 'autopilot' && policy.level === 'off') {
-        const target = policy.lastActiveLevel ?? 'safe';
-        if (
-            (target === 'safe' || target === 'full') &&
-            !policy.review.code &&
-            !policy.review.visual &&
-            policy.delivery.mode === 'keep'
-        ) {
+    if (mode === 'autopilot' && clean.level === 'off') {
+        const target = clean.lastActiveLevel ?? 'safe';
+        if (!clean.review.code && !clean.review.visual && clean.delivery.mode === 'keep') {
             return defaultAutopilotPolicy(target);
         }
-        return enforceAutopilotLevel({
-            ...policy,
+        return {
+            ...clean,
             level: target,
             grill: false,
-        });
+        };
     }
 
-    return mode === 'autopilot' ? enforceAutopilotLevel(policy) : policy;
+    return clean;
 }
 
 export function normalizeAutopilotPolicy(policy: AutopilotPolicy | undefined): AutopilotPolicy | undefined {
@@ -251,63 +220,50 @@ export function normalizeAutopilotPolicy(policy: AutopilotPolicy | undefined): A
     // Migrate legacy 'push' delivery mode to 'keep' (pushing on commit is controlled by gitAutoSync).
     const mode = (policy.delivery.mode as string) === 'push' ? 'keep' : policy.delivery.mode;
     const triage = resolveAutopilotTriage(policy.delivery.triage);
-    const grill = policy.grill ?? policy.level === 'off';
-    const promoted = enforceAutopilotLevel({
-        ...policy,
-        grill,
-        delivery: { mode, triage },
-    });
+    const delivery = { mode, triage };
+    const rawLevel = policy.level as string;
+    const level: AutopilotLevel = rawLevel === 'off' ? 'off' : coerceActiveLevel(rawLevel, { delivery });
+    const lastActiveLevel: ActiveAutopilotLevel | undefined =
+        level === 'off'
+            ? policy.lastActiveLevel === undefined
+                ? undefined
+                : coerceActiveLevel(policy.lastActiveLevel, { delivery })
+            : level;
+    const grill = policy.grill ?? level === 'off';
     const unchanged =
-        promoted.level === policy.level &&
-        promoted.lastActiveLevel === policy.lastActiveLevel &&
-        promoted.grill === policy.grill &&
+        level === policy.level &&
+        lastActiveLevel === policy.lastActiveLevel &&
+        grill === policy.grill &&
         mode === policy.delivery.mode &&
         policy.delivery.triage.conflicts === triage.conflicts &&
         policy.delivery.triage.ci === triage.ci &&
         policy.delivery.triage.bots === triage.bots &&
         policy.delivery.triage.humans === triage.humans &&
         policy.delivery.triage.enabled === triage.enabled;
-    return unchanged ? policy : promoted;
+    return unchanged
+        ? policy
+        : {
+              ...policy,
+              level,
+              ...(lastActiveLevel !== undefined && { lastActiveLevel }),
+              grill,
+              delivery,
+          };
 }
 
 export function toggleAutopilotPolicy(policy: AutopilotPolicy): AutopilotPolicy {
     if (policy.level === 'off') {
-        return enforceAutopilotLevel({
-            ...policy,
-            level: policy.lastActiveLevel ?? 'safe',
-            grill: false,
-        });
+        return defaultAutopilotPolicy(policy.lastActiveLevel === 'full' ? 'full' : 'safe');
     }
 
-    return {
-        ...policy,
-        level: 'off',
-        lastActiveLevel: policy.level,
-        grill: true,
-    };
+    return applyAutopilotPreset(policy, 'off');
 }
 
-export function applyAutopilotPreset(
-    policy: AutopilotPolicy,
-    level: AutopilotLevel,
-    customPreset?: AutopilotPolicy
-): AutopilotPolicy {
+export function applyAutopilotPreset(policy: AutopilotPolicy, level: AutopilotLevel): AutopilotPolicy {
     if (level === 'off') {
         return {
-            ...policy,
-            level: 'off',
+            ...defaultAutopilotPolicy('off'),
             lastActiveLevel: policy.level === 'off' ? (policy.lastActiveLevel ?? 'safe') : policy.level,
-            grill: true,
-        };
-    }
-
-    if (level === 'custom') {
-        const base = customPreset ?? defaultAutopilotPolicy('custom');
-        return {
-            ...base,
-            level: 'custom',
-            lastActiveLevel: 'custom',
-            grill: base.grill ?? false,
         };
     }
 

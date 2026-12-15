@@ -7,15 +7,12 @@ import { useRef, useState } from 'react';
 
 import { type AutopilotGitContext, AutopilotPopover } from './AutopilotPopover';
 import styles from './AutopilotToggle.module.css';
-import { writeCustomAutopilotPreset } from './chatModeMemory';
 
 import type { ProjectId } from '@clowdy/protocol';
 import type { Place } from '../sidePanel/currentPlace';
 
 export interface AutopilotToggleProps {
     policy: AutopilotPolicy;
-    /** Optional global custom preset override (defaults to local storage). */
-    customPreset?: AutopilotPolicy;
     /** The orchestrator works: a change applies from its next message, which the tooltip and popover note. */
     appliesLater?: boolean;
     /** The mode cannot change now (the chat is being made): the toggle stays as it is. */
@@ -29,12 +26,11 @@ export interface AutopilotToggleProps {
 }
 
 /**
- * Single pill button under the composer showing `Off` / `Safe` / `Full` / `Custom` and opening the Autopilot configuration popover.
+ * Single pill button under the composer showing `Off` / `Safe` / `Full` and opening the Autopilot configuration popover.
  * Cmd+Click (or Ctrl+Click) quickly toggles Off <-> the chat's last active Autopilot preset without opening the popover.
  */
 export function AutopilotToggle({
     policy,
-    customPreset,
     appliesLater,
     isDisabled,
     gitContext,
@@ -50,18 +46,9 @@ export function AutopilotToggle({
     const statusLabel =
         policy.level === 'full'
             ? m.desktop_autopilot_full()
-            : policy.level === 'custom'
-              ? m.desktop_autopilot_custom()
-              : policy.level === 'safe'
-                ? m.desktop_autopilot_safe()
-                : m.desktop_conversation_off();
-
-    const emitChange = (next: AutopilotPolicy) => {
-        if (next.level === 'custom') {
-            writeCustomAutopilotPreset(next);
-        }
-        onChange(next);
-    };
+            : policy.level === 'safe'
+              ? m.desktop_autopilot_safe()
+              : m.desktop_conversation_off();
 
     return (
         <PopoverTrigger
@@ -70,7 +57,7 @@ export function AutopilotToggle({
                 if (quickToggleRef.current) {
                     quickToggleRef.current = false;
                     setIsOpen(false);
-                    emitChange(toggleAutopilotPolicy(policy));
+                    onChange(toggleAutopilotPolicy(policy));
                     return;
                 }
                 setIsOpen(nextOpen);
@@ -117,9 +104,8 @@ export function AutopilotToggle({
             >
                 <AutopilotPopover
                     policy={policy}
-                    customPreset={customPreset}
                     appliesLater={appliesLater}
-                    onChange={emitChange}
+                    onChange={onChange}
                     gitContext={gitContext}
                     projectId={projectId}
                     place={place}
