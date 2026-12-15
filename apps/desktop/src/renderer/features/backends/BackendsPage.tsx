@@ -4,9 +4,8 @@ import { FormField } from '@clowdy/components/FormField';
 import { Input } from '@clowdy/components/Input';
 import { openConfirmModal } from '@clowdy/components/modals';
 import { SettingsLayout } from '@clowdy/components/SettingsLayout';
-import { Text } from '@clowdy/components/Text';
+import { inlineLink, Text } from '@clowdy/components/Text';
 import { toast } from '@clowdy/components/Toast';
-import { ToggleButtonGroup, ToggleButtonGroupItem } from '@clowdy/components/ToggleButtonGroup';
 import * as m from '@clowdy/i18n/messages';
 import { ArrowUpRight, Server } from '@clowdy/icons/14';
 import { observer } from 'mobx-react-lite';
@@ -18,6 +17,7 @@ import {
     CLOUD_BACKEND_CONNECTION_ID,
     CLOUD_BACKEND_NAME,
 } from '../../../shared/backends';
+import { useOptionalRootStore } from '../../stores';
 import { reasonOf } from '../remote/remoteActions';
 import { backendFieldProblems, normalizeBackendUrl, openRenameBackendDialog } from './BackendDialog';
 import styles from './Backends.module.css';
@@ -26,6 +26,8 @@ import { connectionName, connectionStatus, needsCredential } from './backendsVie
 import { CloudSignInHero, SignInButton } from './CloudSignInHero';
 import { ManageAdministration } from './ManageAdministration';
 import { SignInWaiting } from './SignInWaiting';
+import { spaceSyncStatus } from './SpaceBackendSection';
+import { openSyncSpacesDialog } from './SyncSpacesDialog';
 import { UserAvatar } from './UserAvatar';
 import { useSignInPending } from './useSignInPending';
 import { Waiting } from './Waiting';
@@ -310,9 +312,12 @@ function CloudAccountCard({ bridge, connection }: { bridge: BackendsBridge; conn
     };
 
     const hasActions = canManage || needsSignIn || enterCredential || canRetry || canRemove || canSignOut;
+    const root = useOptionalRootStore();
+    const unsyncedSpaces = (root?.projects ?? []).filter(project => spaceSyncStatus(backends, project.id).isLocal);
+    const showSyncRow = connection.status === 'connected' && unsyncedSpaces.length > 0;
 
     return (
-        <SettingsLayout.Card as="section" aria-label={name}>
+        <SettingsLayout.Card as="section" aria-label={name} divided={showSyncRow}>
             <SettingsLayout.Block className={styles.cloudAccountTop}>
                 <div className={styles.cloudAccountHeader}>
                     <div className={styles.cloudAccountUser}>
@@ -421,6 +426,24 @@ function CloudAccountCard({ bridge, connection }: { bridge: BackendsBridge; conn
                 </div>
                 {signingIn && verificationCode && !loopback && <SignInWaiting code={verificationCode} />}
             </SettingsLayout.Block>
+            {showSyncRow && (
+                <SettingsLayout.Row title={m.desktop_connections_some_spaces_not_synced({ v0: name })}>
+                    <Button
+                        variant="bordered"
+                        color="secondary"
+                        size="sm"
+                        onPress={() =>
+                            openSyncSpacesDialog({
+                                store: backends,
+                                targetConnection: connection,
+                                spaces: unsyncedSpaces,
+                            })
+                        }
+                    >
+                        {m.desktop_connections_select_spaces_to_sync()}
+                    </Button>
+                </SettingsLayout.Row>
+            )}
         </SettingsLayout.Card>
     );
 }
@@ -490,22 +513,18 @@ export const CloudSection = observer(function CloudSection({ standalone = false 
             title={activeMode === 'custom' ? m.desktop_connections_self_hosted() : CLOUD_BACKEND_NAME}
             action={
                 cloud && (
-                    <div className={styles.selfHostedAction}>
-                        <ToggleButtonGroup
-                            size="sm"
-                            aria-label={m.desktop_connections_backend()}
-                            selectedKeys={[activeMode]}
-                            onSelectionChange={keys => {
-                                const picked = keys.values().next().value;
-                                if (picked === 'cloud' || picked === 'custom') selectMode(picked);
-                            }}
+                    <Text variant="sm">
+                        <Button
+                            variant="inline"
+                            color="secondary"
+                            className={inlineLink}
+                            onPress={() => selectMode(activeMode === 'custom' ? 'cloud' : 'custom')}
                         >
-                            <ToggleButtonGroupItem value="cloud">{CLOUD_BACKEND_NAME}</ToggleButtonGroupItem>
-                            <ToggleButtonGroupItem value="custom">
-                                {m.desktop_connections_self_hosted()}
-                            </ToggleButtonGroupItem>
-                        </ToggleButtonGroup>
-                    </div>
+                            {activeMode === 'custom'
+                                ? m.desktop_connections_connect_to_clowdy_cloud()
+                                : m.desktop_connections_connect_to_self_hosted()}
+                        </Button>
+                    </Text>
                 )
             }
         >

@@ -908,22 +908,25 @@ describe('the switch of a provider', () => {
         expect(card('Claude Code').querySelector('[aria-label="Enable sub-agents"]')).toBeNull();
     });
 
-    it('sends a setting by its id and shows the new value', async () => {
+    it.each([
+        ['Claude Code', 'claude', 'Memory', 'memory'],
+        ['Codex', 'codex', 'Use native computer use', 'nativeComputerUse'],
+    ])('sends a provider setting by its id and shows the new value for %s', async (name, id, label, settingId) => {
         await start();
 
         const command = vi.spyOn(store, 'command');
 
-        await press(switchOf(card('Claude Code'), 'Memory'));
+        expect(switchOf(card(name), label).checked).toBe(false);
+        await press(switchOf(card(name), label));
         await vi.waitFor(() =>
             expect(
-                store.agents.find(agent => agent.id === 'claude')?.settings?.find(setting => setting.id === 'memory')
-                    ?.value
+                store.agents.find(agent => agent.id === id)?.settings?.find(setting => setting.id === settingId)?.value
             ).toBe(true)
         );
         await draw();
 
-        expect(command).toHaveBeenCalledWith({ type: 'agent.update', id: 'claude', settings: { memory: true } });
-        expect(switchOf(card('Claude Code'), 'Memory').checked).toBe(true);
+        expect(command).toHaveBeenCalledWith({ type: 'agent.update', id, settings: { [settingId]: true } });
+        expect(switchOf(card(name), label).checked).toBe(true);
     });
 });
 

@@ -137,6 +137,43 @@ export function openRemoteControlDialog(props: RemoteControlDialogProps): void {
     });
 }
 
+function CloudSignInDialogFlow({
+    store,
+    description,
+    onSignedIn,
+}: {
+    store: Backends;
+    description: string;
+    onSignedIn?: (cloud: BackendConnection) => Promise<void> | void;
+}) {
+    const { modal } = useModalContext();
+
+    return (
+        <CloudSignInStep
+            store={store}
+            description={description}
+            onSignedIn={async cloud => {
+                await onSignedIn?.(cloud);
+                modal.cancel();
+            }}
+        />
+    );
+}
+
+/** Opens the Clowdy Cloud sign-in dialog and invokes `onSignedIn` once connected, without turning on remote access. */
+export function openCloudSignInDialog(props: {
+    store: Backends;
+    description: string;
+    onSignedIn?: (cloud: BackendConnection) => Promise<void> | void;
+}): void {
+    openFormDialog({
+        width: 440,
+        layer: 'confirm',
+        ariaLabel: m.desktop_connections_sign_in_to_clowdy_cloud(),
+        component: <CloudSignInDialogFlow {...props} />,
+    });
+}
+
 const RemoteControlFlow = observer(function RemoteControlFlow({ store, initialPairing }: RemoteControlDialogProps) {
     const { modal } = useModalContext();
     const cloud = store.activeRemote;

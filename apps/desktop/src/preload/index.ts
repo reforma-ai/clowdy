@@ -17,6 +17,7 @@ import {
     WINDOW_MATERIAL_ARGUMENT,
 } from '../shared/bridge';
 import { type DownloadNotice } from '../shared/browserDownloads';
+import { COMPUTER_ACCESS_CHANNELS, type ComputerAccessSettings } from '../shared/computerAccess';
 import { parseNativeActivityTarget } from '../shared/nativeActivity';
 import { REMOTE_CHANNELS, type RemoteBridge } from '../shared/remote';
 import { parseRemoteState } from '../shared/remoteState';
@@ -151,6 +152,15 @@ const desktop: DesktopBridge = {
     systemAccess: {
         status: () => ipcRenderer.invoke(IPC_CHANNELS.systemAccessStatus),
         open: kind => ipcRenderer.invoke(IPC_CHANNELS.systemAccessOpen, kind),
+    },
+    computerAccess: {
+        settings: () => ipcRenderer.invoke(COMPUTER_ACCESS_CHANNELS.settings),
+        update: update => ipcRenderer.invoke(COMPUTER_ACCESS_CHANNELS.update, update),
+        onChanged: listener => {
+            const handler = (_event: unknown, value: ComputerAccessSettings) => listener(value);
+            ipcRenderer.on(COMPUTER_ACCESS_CHANNELS.changed, handler);
+            return () => void ipcRenderer.removeListener(COMPUTER_ACCESS_CHANNELS.changed, handler);
+        },
     },
     reportCommunication: status => ipcRenderer.send(IPC_CHANNELS.communicationStatus, status),
     askOverlay: {

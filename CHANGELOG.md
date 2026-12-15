@@ -4,6 +4,7 @@ Major product additions by date, newest first. Dates describe implementation mil
 
 ## 2026-12-14
 
+- Added macOS Computer Use settings with an on/off switch, app approvals, protected apps, and links to system permissions from Computer Use and Dictation (awaiting integration).
 - Added OAuth 2.1 authorization for remote HTTP MCP servers in Settings > MCPs (auto-probing, DCR + PKCE browser sign-in for local and enrolled remote daemons, `SecretBox`-encrypted token storage, and a refreshing local reverse-proxy for agent sessions), simplified the Add/Edit MCP dialog to a single Command-or-URL field, and removed legacy `sse` MCP transport (awaiting integration).
 - Agents can start a delegated thread from an earlier answer in their chat, sharing the history through that answer and giving the thread its own brief (awaiting integration).
 

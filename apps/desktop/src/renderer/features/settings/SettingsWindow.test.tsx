@@ -46,6 +46,7 @@ afterEach(() => {
     });
     container.remove();
     store.dispose();
+    Reflect.deleteProperty(window, 'desktop');
 });
 
 const press = (target: Element | null | undefined) =>
@@ -69,6 +70,43 @@ const path = () => container.querySelector('nav[aria-label]');
 const titleOf = () => path()?.querySelector('[aria-current="page"]')?.textContent;
 
 describe('Settings', () => {
+    it('can disable Computer Use, revoke an app, and open System Access', async () => {
+        const app = { id: 'com.apple.finder', name: 'Finder' };
+        const update = vi
+            .fn()
+            .mockResolvedValueOnce({ enabled: false, alwaysAllowed: [app] })
+            .mockResolvedValueOnce({ enabled: false, alwaysAllowed: [] });
+        Object.defineProperty(window, 'desktop', {
+            configurable: true,
+            value: {
+                platform: 'darwin',
+                computerAccess: {
+                    settings: vi.fn().mockResolvedValue({ enabled: true, alwaysAllowed: [app] }),
+                    update,
+                    onChanged: vi.fn(() => () => undefined),
+                },
+            },
+        });
+        await draw();
+        await press(option('Computer Use'));
+        expect(titleOf()).toBe('Computer Use');
+        expect(container.textContent).toContain('Protected apps');
+        const toggle = named(container, 'input', 'Let agents use apps on this Mac') as HTMLInputElement;
+        expect(toggle.checked).toBe(true);
+        await press(toggle);
+        expect(update).toHaveBeenCalledWith({ enabled: false });
+        expect(toggle.checked).toBe(false);
+        await press(named(container, 'button', 'Revoke access to Finder'));
+        expect(update).toHaveBeenCalledWith({ revoke: 'com.apple.finder' });
+        expect(container.textContent).toContain('No apps have permanent access yet');
+        const systemAccess = [...container.querySelectorAll('button')].find(
+            button => button.textContent === 'Open System Access'
+        );
+        expect(systemAccess).toBeDefined();
+        await press(systemAccess);
+        expect(titleOf()).toBe('System Access');
+    });
+
     it('has a sidebar entry for every page the store can show, in the order SETTINGS_PAGES names, under the headings of their groups', async () => {
         await draw();
 
@@ -79,6 +117,7 @@ describe('Settings', () => {
             'Notifications',
             'Files',
             'Browser',
+            'Computer Use',
             'Source Control',
             'Shortcuts',
             'Spaces',

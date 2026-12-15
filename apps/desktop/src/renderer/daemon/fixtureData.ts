@@ -649,6 +649,15 @@ function fixtureAgents(now: number): AgentInfo[] {
                     default: true,
                 },
                 {
+                    id: 'nativeComputerUse',
+                    label: 'Use native computer use',
+                    labelMessage: { key: 'daemon_codex_native_computer_use' },
+                    description: 'Allow the OpenAI Computer Use plugin in new Codex sessions',
+                    descriptionMessage: { key: 'daemon_codex_native_computer_use_desc' },
+                    value: false,
+                    default: false,
+                },
+                {
                     id: COMMIT_MESSAGE_SETTING_ID,
                     label: 'Commit messages',
                     description: 'Send the changed files to Codex to write commit messages',

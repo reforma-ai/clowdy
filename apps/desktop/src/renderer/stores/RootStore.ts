@@ -4,7 +4,8 @@ import { makeAutoObservable, observable, observableRef, reaction, runInAction, w
 import { enrolledDaemonId, isValidDaemonId, LOCAL_DAEMON_ID, parseEnrolledDaemonId } from '../../shared/daemons';
 import { DaemonRegistry } from '../daemon/registry';
 import { chatOfRun, visibleChats } from '../features/agents/agentTree';
-import { prepareLocalSpace, prepareSpaceForMachine } from '../features/backends/backendActions';
+import { prepareLocalSpace, prepareRemoteSpace, prepareSpaceForMachine } from '../features/backends/backendActions';
+import { isConnected } from '../features/backends/backendsView';
 import { keyOf, readSharedSpaces, type SharedSpace } from '../features/backends/sharedSpaceDirectory';
 import { portableGitUrl, syncLocalSpaceFolders } from '../features/backends/spaceSync';
 import { BackendTaskSource, isTaskCommand } from '../features/backends/taskSource';
@@ -1681,7 +1682,7 @@ export class RootStore {
      */
     async addProject(
         input: { name?: string; folders: string[] },
-        { select = true, daemonId }: { select?: boolean; daemonId?: string } = {}
+        { select = true, daemonId, syncToCloud }: { select?: boolean; daemonId?: string; syncToCloud?: boolean } = {}
     ): Promise<CommandResult<AddedProject>> {
         const enrolled = daemonId && daemonId !== LOCAL_DAEMON_ID ? parseEnrolledDaemonId(daemonId) : undefined;
         if (enrolled) {
@@ -1771,7 +1772,11 @@ export class RootStore {
             try {
                 const name = input.name || input.folders[0]?.split(/[\\/]/).filter(Boolean).at(-1);
                 if (!name) throw new Error('Enter a Space name');
-                backend = await prepareLocalSpace(this.#backends, name);
+                const remoteTarget = this.#backends.activeRemote;
+                backend =
+                    syncToCloud && remoteTarget && isConnected(remoteTarget)
+                        ? await prepareRemoteSpace(this.#backends, remoteTarget, name)
+                        : await prepareLocalSpace(this.#backends, name);
             } catch (error) {
                 return {
                     ok: false,

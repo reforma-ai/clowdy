@@ -150,6 +150,8 @@
     "daemon_claude_artifacts_desc": "Let Claude Code publish pages such as reports and dashboards to your claude.ai account. They stay private until you share them, and Claude can publish without asking. Needs a claude.ai login on this machine.",
     "daemon_claude_prompt_suggestions_desc": "Let Claude Code predict your next message using its native suggestions",
     "daemon_codex_memory_desc": "Let Codex recall its memories and save new ones from your runs",
+    "daemon_codex_native_computer_use": "Use native computer use",
+    "daemon_codex_native_computer_use_desc": "Allow the OpenAI Computer Use plugin in new Codex sessions",
     "daemon_codex_subagents_desc": "Let Codex start sub-agents inside a run. Off turns them off, so agents delegate through Clowdy only.",
     "daemon_claude_permission_ask": "Asks before every edit and command",
     "daemon_claude_permission_edits": "Applies file edits, asks before commands and anything else",

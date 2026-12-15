@@ -4,10 +4,21 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { RootStore, RootStoreProvider } from '../../stores';
 import { buttonNamed, press, settle, type, watching } from '../remote/testing';
 import { BackendsPage } from './BackendsPage';
 import { Backends } from './backendsStore';
-import { CLOUD_IN, CLOUD_OUT, DOWN, LOCAL, type MockBackends, mockBackends, TEAM_BACKEND } from './testing';
+import {
+    CLOUD_IN,
+    CLOUD_OUT,
+    DOWN,
+    LOCAL,
+    type MockBackends,
+    mockBackends,
+    mockDaemon,
+    ok,
+    TEAM_BACKEND,
+} from './testing';
 
 import type { OpenConfirmModalOptions } from '@clowdy/components/modals';
 
@@ -88,17 +99,18 @@ describe('Cloud section', () => {
         );
         expect(sections).toEqual(['Clowdy Cloud']);
         expect(buttonNamed(container, 'Add server')).toBeUndefined();
-        expect(buttonNamed(container, 'Clowdy Cloud')).toBeDefined();
-        expect(buttonNamed(container, 'Self-hosted')).toBeDefined();
+        expect(buttonNamed(container, 'Connect to self-hosted')).toBeDefined();
+        expect(buttonNamed(container, 'Self-hosted')).toBeUndefined();
     });
 
     it('lets you switch between Clowdy Cloud and Self-hosted when signed out and sign in inline', async () => {
         const bridge = mockBackends([LOCAL, CLOUD_OUT]);
         await draw(bridge);
 
-        await press(buttonNamed(container, 'Self-hosted'));
+        await press(buttonNamed(container, 'Connect to self-hosted'));
         await settle();
 
+        expect(buttonNamed(container, 'Connect to Clowdy Cloud')).toBeDefined();
         expect(text(container)).toContain('Connect to a self-hosted server');
         await press(buttonNamed(row('Self-hosted'), 'Sign in'));
         expect(text(container)).toContain('Enter the server address');
@@ -155,7 +167,9 @@ describe('Cloud section', () => {
         await draw(bridge);
 
         expect(text(row('Clowdy Cloud'))).toContain('Connect to Clowdy Cloud');
-        expect(text(row('Clowdy Cloud'))).toContain('Connect your devices and keep your Spaces and tasks in sync');
+        expect(text(row('Clowdy Cloud'))).toContain(
+            'Keep Spaces and tasks synced across devices, and open chats on your online computers from anywhere'
+        );
         expect(text(row('Clowdy Cloud'))).not.toContain('clowdy.max.reforma.dev');
         expect(buttonNamed(row('Clowdy Cloud'), 'Sign in')).toBeDefined();
         expect(buttonNamed(row('Clowdy Cloud'), 'Manage account')).toBeUndefined();
@@ -394,7 +408,7 @@ describe('Sign in and sign out', () => {
         );
         expect(text(row('Self-hosted'))).toContain('Type this code in your browser: QRST-6789');
 
-        await press(buttonNamed(container, 'Clowdy Cloud'));
+        await press(buttonNamed(container, 'Connect to Clowdy Cloud'));
         await settle();
         expect(bridge.remove).toHaveBeenCalledWith('team');
     });
@@ -427,5 +441,107 @@ describe('Sign in and sign out', () => {
 
         expect(options.title).toBe('Sign out of Clowdy Cloud?');
         expect(options.message).toContain('revokes this sign-in on Clowdy Cloud');
+    });
+
+    it('offers Select Spaces to sync when connected with local Spaces and migrates checked ones', async () => {
+        const bridge = mockBackends([LOCAL, CLOUD_IN], {
+            'GET /v1/spaces/s_personal/tasks': ok({
+                prefix: 'PER',
+                statuses: [{ id: 'st_1', name: 'To do', category: 'todo' }],
+                labels: [],
+                tasks: [],
+                counts: { active: 0, archived: 0 },
+            }),
+            'GET /v1/spaces/s_personal/ai-members': ok([]),
+            'GET /v1/spaces/s_personal/folders': ok([]),
+            'GET /v1/spaces/s_personal/archive?limit=100': ok({ tasks: [], nextCursor: null }),
+            'GET /v1/teams': ok([{ id: 't1', name: 'Personal', role: 'admin' }]),
+            'POST /v1/spaces': ok({ id: 's_cloud_personal', teamId: 't1', name: 'Personal' }),
+            'GET /v1/machines': ok([{ id: 'm_mac', ownerUserId: 'user_max', name: 'Mac' }]),
+            'POST /v1/machines/m_mac/spaces': ok({ ok: true }),
+            'POST /v1/spaces/s_cloud_personal/folders': ok({ id: 'bf_1', name: 'Personal', git: null }),
+            'POST /v1/spaces/s_cloud_personal/import': ok({ imported: 0 }),
+        });
+        const daemon = mockDaemon({
+            memberships: [
+                { backendId: LOCAL.backendId!, url: LOCAL.url, machineId: 'm_mac', pinnedCa: false },
+                { backendId: CLOUD_IN.backendId!, url: CLOUD_IN.url, machineId: 'm_mac', pinnedCa: false },
+            ],
+            links: [
+                { projectId: 'p_personal', backendId: LOCAL.backendId!, spaceId: 's_personal' },
+                { projectId: 'p_web', backendId: LOCAL.backendId!, spaceId: 's_web' },
+            ],
+        });
+        Object.assign(daemon.transport, {
+            getRootSnapshot: vi.fn(async () => ({
+                home: '/home/max',
+                projects: [
+                    {
+                        id: 'p_personal',
+                        name: 'Personal',
+                        personal: true,
+                        folders: [{ id: 'f1', path: '/Users/max/Clowdy/Personal' }],
+                        taskPrefix: 'PER',
+                        settings: {},
+                        createdAt: 0,
+                        position: 0,
+                    },
+                    {
+                        id: 'p_web',
+                        name: 'Website',
+                        folders: [{ id: 'f2', path: '/Users/max/website' }],
+                        taskPrefix: 'WEB',
+                        settings: {},
+                        createdAt: 0,
+                        position: 1,
+                    },
+                ],
+                cursor: 0,
+            })),
+        });
+
+        const rootStore = new RootStore(daemon.transport, {
+            storage: { getItem: () => null, setItem: () => undefined },
+        });
+        await rootStore.load();
+
+        const started = store().start(bridge, daemon.transport);
+        stop = started.stop;
+        await started.loaded;
+        await store().refreshWorker();
+
+        act(() =>
+            root.render(
+                <RootStoreProvider value={rootStore}>
+                    <Page />
+                </RootStoreProvider>
+            )
+        );
+        await settle();
+
+        expect(text(row('Clowdy Cloud'))).toContain("Some of your Spaces aren't synced with Clowdy Cloud");
+        await press(buttonNamed(row('Clowdy Cloud'), 'Select Spaces to sync'));
+        await settle();
+
+        const dialog = document.body.querySelector<HTMLElement>('[role="dialog"]')!;
+        expect(dialog).not.toBeNull();
+        expect(dialog.textContent).toContain('Personal');
+        expect(dialog.textContent).toContain('Website');
+
+        const websiteBox = dialog.querySelector<HTMLInputElement>('input[aria-label="Website"]')!;
+        expect(websiteBox.checked).toBe(true);
+        await press(websiteBox);
+        expect(websiteBox.checked).toBe(false);
+
+        await press(buttonNamed(dialog, 'Sync selected (1)'));
+        await settle();
+
+        expect(daemon.linkProjectToBackend).toHaveBeenCalledTimes(1);
+        expect(daemon.linkProjectToBackend).toHaveBeenCalledWith('p_personal', {
+            backendId: CLOUD_IN.backendId,
+            spaceId: 's_cloud_personal',
+        });
+        expect(toasts.success).toHaveBeenCalledWith({ message: 'Space synced with Clowdy Cloud' });
+        rootStore.dispose();
     });
 });

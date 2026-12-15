@@ -133,19 +133,32 @@ enum PolicyStore {
     }
 
     /// nil when the app may be used; otherwise the error line for the model.
-    static func checkApp(_ app: NSRunningApplication) -> String? {
+    static func canListApp(_ app: NSRunningApplication) -> Bool {
+        if HostedAccess.enabled {
+            guard let id = app.bundleIdentifier, !id.isEmpty else { return false }
+            let host = ProcessInfo.processInfo.environment["CLOWDY_NATIVE_HOST_PID"].flatMap(Int32.init)
+            return app.processIdentifier != host && !HostedAccess.isProtected(name: app.localizedName ?? id, id: id)
+        }
+        return checkApp(app) == nil
+    }
+
+    static func checkApp(_ app: NSRunningApplication, activate: Bool = false) -> String? {
         let name = app.localizedName ?? "this app"
         let id = (app.bundleIdentifier ?? "").lowercased()
         let host = ProcessInfo.processInfo.environment["CLOWDY_NATIVE_HOST_PID"].flatMap(Int32.init)
         if app.processIdentifier == host || id == "app.clowdy.desktop" || id == "com.github.electron" || name.lowercased().hasPrefix("clowdy") {
             return "error: Clowdy windows cannot be controlled through native computer use"
         }
-        return checkApp(name: name, id: app.bundleIdentifier ?? name)
+        return checkApp(name: name, id: HostedAccess.enabled ? id : (app.bundleIdentifier ?? name), activate: activate)
     }
 
     /// The same check by name and bundle id, for an app that is not running
     /// yet (launch_app).
-    static func checkApp(name: String, id: String) -> String? {
+    static func checkApp(name: String, id: String, activate: Bool = false) -> String? {
+        if HostedAccess.enabled {
+            guard let hosted = HostedAccess.current else { return "error: Clowdy app authorization is unavailable" }
+            return hosted.check(name: name, id: id, activate: activate)
+        }
         let policy = current()
         guard policy.hasAppRules else { return nil }
         if let error = policy.error { return "error: \(error) — fix it before using apps" }

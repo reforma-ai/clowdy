@@ -64,7 +64,11 @@ function source(list: 'locked' | MediaDeviceInfo[]): MicrophoneSource {
 
 const usb = { kind: 'audioinput', deviceId: 'usb', label: 'USB Microphone', groupId: 'g' } as MediaDeviceInfo;
 
-async function render(install: SpeechModelStatus, microphones: MicrophoneSource = source('locked')) {
+async function render(
+    install: SpeechModelStatus,
+    microphones: MicrophoneSource = source('locked'),
+    openSystemAccess?: () => void
+) {
     const listeners = new Set<(state: SpeechState) => void>();
 
     bridge = {
@@ -86,7 +90,7 @@ async function render(install: SpeechModelStatus, microphones: MicrophoneSource 
     };
     stop = dictation.start(bridge);
     await settle();
-    await act(async () => root.render(<Page microphones={microphones} />));
+    await act(async () => root.render(<Page microphones={microphones} openSystemAccess={openSystemAccess} />));
     await settle();
 }
 
@@ -100,12 +104,22 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+    Reflect.deleteProperty(window, 'desktop');
     act(() => root.unmount());
     stop();
     container.remove();
 });
 
 describe('DictationPage', () => {
+    it('links to System Access for microphone permissions on macOS', async () => {
+        Object.defineProperty(window, 'desktop', { configurable: true, value: { platform: 'darwin' } });
+        const openSystemAccess = vi.fn();
+        await render({ status: 'missing' }, source('locked'), openSystemAccess);
+        expect(text()).toContain('Manage the microphone permission for dictation');
+        await press(button('Open System Access')!);
+        expect(openSystemAccess).toHaveBeenCalledOnce();
+    });
+
     it('offers the download with the size and the local-only promise, and asks for no microphone', async () => {
         const getUserMedia = vi.fn();
 

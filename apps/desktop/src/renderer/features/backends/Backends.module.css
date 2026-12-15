@@ -26,6 +26,7 @@
     flex-direction: column;
     align-items: center;
     gap: var(--spacing-xs);
+    max-width: 28rem;
 }
 
 .cloudActions {
@@ -101,12 +102,6 @@
     justify-content: flex-end;
     gap: var(--spacing-sm);
     flex-shrink: 0;
-}
-
-.selfHostedAction {
-    display: flex;
-    justify-content: flex-end;
-    white-space: nowrap;
 }
 
 .selfHostedHeroForm {
@@ -406,4 +401,32 @@
     flex: 1 1 16rem;
     min-width: 0;
     overflow-wrap: anywhere;
+}
+
+.syncSpacesList {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+
+.syncSpaceRow {
+    display: flex;
+    align-items: center;
+    gap: var(--spacing-md);
+    padding: var(--spacing-md) var(--spacing-lg);
+}
+
+.syncSpaceIcon {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+}
+
+.syncSpaceInfo {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    flex: 1;
+    min-width: 0;
 }
