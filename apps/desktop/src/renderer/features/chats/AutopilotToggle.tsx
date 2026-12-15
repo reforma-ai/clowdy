@@ -81,6 +81,7 @@ export function AutopilotToggle({
                     </>
                 }
                 tooltipPlacement="top"
+                tooltipDisabled={isOpen}
                 isDisabled={isDisabled}
                 onPointerDownCapture={event => {
                     quickToggleRef.current = event.metaKey || event.ctrlKey;
@@ -96,9 +97,8 @@ export function AutopilotToggle({
             <Popover
                 placement="top end"
                 spacing="xl"
-                isNonModal
                 shouldCloseOnInteractOutside={element =>
-                    !element.closest('[data-autopilot-submenu]') && !element.closest('[role="listbox"]')
+                    !element.closest('[data-autopilot-submenu], [role="listbox"], [role="menu"]')
                 }
             >
                 <AutopilotPopover

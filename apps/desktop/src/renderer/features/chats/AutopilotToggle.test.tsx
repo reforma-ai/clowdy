@@ -146,6 +146,45 @@ describe('AutopilotToggle', () => {
         expect(pill().disabled).toBe(true);
     });
 
+    it('closes cleanly on outside click and on repeat pointer+click of the trigger without reopening', async () => {
+        await draw(defaultAutopilotPolicy('safe'));
+        const outside = document.createElement('div');
+        document.body.append(outside);
+
+        await act(async () => pill().click());
+        expect(document.body.querySelector('[role="dialog"]')).not.toBeNull();
+
+        // Simulate realistic pointerdown + click outside into the chat.
+        await act(async () => {
+            outside.dispatchEvent(
+                new PointerEvent('pointerdown', { bubbles: true, pointerType: 'mouse', button: 0, isPrimary: true })
+            );
+            outside.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 0 }));
+            outside.dispatchEvent(
+                new PointerEvent('pointerup', { bubbles: true, pointerType: 'mouse', button: 0, isPrimary: true })
+            );
+            outside.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, button: 0 }));
+            outside.click();
+        });
+        expect(document.body.querySelector('[role="dialog"]')).toBeNull();
+
+        // Re-open, then simulate realistic pointerdown + click on the trigger button: closes and stays closed.
+        await act(async () => pill().click());
+        expect(document.body.querySelector('[role="dialog"]')).not.toBeNull();
+        await act(async () => {
+            pill().dispatchEvent(
+                new PointerEvent('pointerdown', { bubbles: true, pointerType: 'mouse', button: 0, isPrimary: true })
+            );
+            pill().dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 0 }));
+            pill().dispatchEvent(
+                new PointerEvent('pointerup', { bubbles: true, pointerType: 'mouse', button: 0, isPrimary: true })
+            );
+            pill().dispatchEvent(new MouseEvent('mouseup', { bubbles: true, button: 0 }));
+            pill().click();
+        });
+        expect(document.body.querySelector('[role="dialog"]')).toBeNull();
+    });
+
     function clickCheckbox(label: string) {
         const input = document.body.querySelector<HTMLInputElement>(`input[type="checkbox"][aria-label="${label}"]`);
         if (!input) {
