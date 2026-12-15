@@ -1,6 +1,6 @@
 # Autopilot
 
-Autopilot runs in **Safe** or **Full** mode (when **Off**, `ask_user` is enabled, auto-review and auto-delivery are off, and one-time push/merge requests never authorize automatic delivery on later turns):
+Autopilot runs in **Safe** or **Full** mode (when **Off**, auto-delivery is off and one-time push/merge requests never authorize automatic delivery on later turns, while `Grill` and **Review** toggles remain independently configurable):
 
 - **Safe:** Decide within the user's request and implement through verification without waiting for confirmation. Prefer non-destructive defaults: never force-push, rewrite shared history, or merge into protected release branches. Consult a sub-agent (`advisor`) for unsettled technical trade-offs and record assumptions in your report.
 - **Full:** Same autonomous execution with full tool, visual verification, PR triage, and merge authority when configured.

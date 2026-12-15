@@ -347,7 +347,7 @@ export class RunService {
         }
         const rootPolicy = resolveAutopilotPolicy(root.autopilotPolicy, root.mode);
         if (rootPolicy.level === 'off') {
-            return defaultAutopilotPolicy('safe');
+            return { ...defaultAutopilotPolicy('safe'), review: rootPolicy.review };
         }
         return rootPolicy;
     }
@@ -367,11 +367,7 @@ export class RunService {
             await previous;
             if (signal.aborted) return false;
             const policy = this.policyOf(run);
-            if (
-                readBrowserSiteAccess(this.store.db) === 'allow' ||
-                policy.level === 'full' ||
-                (policy.level === 'safe' && policy.review.visual)
-            ) {
+            if (readBrowserSiteAccess(this.store.db) === 'allow' || policy.level === 'full' || policy.review.visual) {
                 return true;
             }
             if (this.siteGrants.get(chatId)?.has(origin)) return true;

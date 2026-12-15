@@ -685,15 +685,31 @@ describe('granular Autopilot policies', () => {
         const safeVisual = chat({
             autopilotPolicy: { ...defaultAutopilotPolicy('safe'), review: { code: true, visual: true } },
         });
+        const offVisual = chat({
+            autopilotPolicy: { ...defaultAutopilotPolicy('off'), review: { code: false, visual: true } },
+        });
         const fullChat = chat({ autopilotPolicy: defaultAutopilotPolicy('full') });
 
         const runs = h.daemon.services.runs;
         const rVisual = h.run(send(safeVisual.id, 'Go').runId);
+        const rOffVisual = h.run(send(offVisual.id, 'Go').runId);
+        const childOfOffVisual = h.run(
+            send(
+                createChat(h.store, {
+                    projectId: offVisual.projectId,
+                    parentChatId: offVisual.id,
+                    mode: 'autopilot',
+                }).id,
+                'Go'
+            ).runId
+        );
         const rFull = h.run(send(fullChat.id, 'Go').runId);
         const rNoVisual = h.run(send(safeNoVisual.id, 'Go').runId);
         await waitFor(() => h.run(rNoVisual.id).status === 'running', 'runs to enter running state');
 
         expect(await runs.approveSite(rVisual, 'https://example.com', AbortSignal.timeout(500))).toBe(true);
+        expect(await runs.approveSite(rOffVisual, 'https://example.com', AbortSignal.timeout(500))).toBe(true);
+        expect(await runs.approveSite(childOfOffVisual, 'https://example.com', AbortSignal.timeout(500))).toBe(true);
         expect(await runs.approveSite(rFull, 'https://example.com', AbortSignal.timeout(500))).toBe(true);
 
         const controller = new AbortController();
@@ -729,6 +745,16 @@ describe('granular Autopilot policies', () => {
         );
         expect(offPrompt).toContain('Autopilot is Off');
         expect(offPrompt).toContain('one-time action');
+        expect(offPrompt).toContain('Code review disabled');
+        expect(offPrompt).toContain('Visual review disabled');
+
+        const offWithReviews = systemPrompt('default', project, '/tmp/demo', undefined, undefined, undefined, {
+            ...defaultAutopilotPolicy('off'),
+            review: { code: true, visual: true },
+        });
+        expect(offWithReviews).toContain('Autopilot is Off');
+        expect(offWithReviews).toContain('Code review enabled');
+        expect(offWithReviews).toContain('Visual review enabled');
 
         const safePrompt = systemPrompt(
             'autopilot',

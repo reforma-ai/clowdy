@@ -1,13 +1,14 @@
 import { Button } from '@clowdy/components/Button';
-import { Checkbox } from '@clowdy/components/Checkbox';
 import { ListBoxItem, Menu, MenuItem, MenuSeparator, MenuTrigger } from '@clowdy/components/List';
 import { OverlayTriggerStateContext, Popover } from '@clowdy/components/Popover';
 import { Select } from '@clowdy/components/Select';
 import { Separator } from '@clowdy/components/Separator';
+import { Switch } from '@clowdy/components/Switch';
 import { Text } from '@clowdy/components/Text';
 import * as m from '@clowdy/i18n/messages';
 import { ChevronDown } from '@clowdy/icons/10';
 import { CheckXsmall } from '@clowdy/icons/12';
+import { Sliders } from '@clowdy/icons/14';
 import {
     type AutopilotDeliveryMode,
     type AutopilotLevel,
@@ -33,6 +34,7 @@ export interface AutopilotGitContext {
     hasRemote: boolean;
     isWorktree: boolean;
     targetBranch?: string;
+    baseBranch?: string;
 }
 
 export interface AutopilotPopoverProps {
@@ -99,13 +101,11 @@ function CheckBoxIcon({ checked }: { checked: boolean }) {
 
 function AutopilotPopoverBody({
     policy,
-    appliesLater,
     onChange,
     gitContext,
     onConfigureRole,
 }: {
     policy: AutopilotPolicy;
-    appliesLater?: boolean;
     onChange: (next: AutopilotPolicy) => void;
     gitContext: AutopilotGitContext;
     onConfigureRole?: (roleId: 'review' | 'design') => void;
@@ -141,7 +141,7 @@ function AutopilotPopoverBody({
             : []),
         ...(showRemoteOptions
             ? [
-                  { id: 'pr', label: m.desktop_autopilot_open_pr() },
+                  { id: 'pr', label: m.desktop_autopilot_open_pr({ branch: gitContext.baseBranch || 'main' }) },
                   { id: 'pr-merge', label: m.desktop_autopilot_open_and_auto_merge_pr() },
               ]
             : []),
@@ -163,13 +163,10 @@ function AutopilotPopoverBody({
     };
 
     const updateReview = (key: 'code' | 'visual', checked: boolean) => {
-        const base = activeBase(policy);
-        onChange(
-            enforceAutopilotLevel({
-                ...base,
-                review: { ...base.review, [key]: checked },
-            })
-        );
+        onChange({
+            ...policy,
+            review: { ...policy.review, [key]: checked },
+        });
     };
 
     const selectDelivery = (mode: AutopilotDeliveryMode, mergeWhenReady?: boolean) => {
@@ -218,21 +215,12 @@ function AutopilotPopoverBody({
 
     return (
         <Dialog aria-label={m.desktop_conversation_autopilot()} className={styles.root}>
-            <div className={styles.header}>
-                <Text variant="md" weight="medium">
-                    {m.desktop_conversation_autopilot()}
-                </Text>
-                {appliesLater && (
-                    <Text variant="xs" color="secondary">
-                        {m.desktop_conversation_a_change_applies_from_the_next_message()}
-                    </Text>
-                )}
-            </div>
-
             <div className={styles.section}>
                 <div className={styles.toggleRow}>
-                    <Text variant="md">{m.desktop_autopilot_grill()}</Text>
-                    <Checkbox
+                    <Text variant="md" weight="medium">
+                        {m.desktop_autopilot_grill()}
+                    </Text>
+                    <Switch
                         size="sm"
                         aria-label={m.desktop_autopilot_grill()}
                         isSelected={grillSelected}
@@ -240,62 +228,70 @@ function AutopilotPopoverBody({
                     />
                 </div>
 
-                <div className={styles.toggleRow} data-inactive={isOff || undefined}>
-                    <Text variant="md">{m.desktop_autopilot_code_review()}</Text>
-                    <div className={styles.toggleActions}>
+                <div className={styles.toggleRow}>
+                    <div className={styles.toggleLabelGroup}>
+                        <Text variant="md" weight="medium">
+                            {m.desktop_autopilot_code_review()}
+                        </Text>
                         {onConfigureRole && (
                             <Button
                                 size="xs"
+                                iconOnly
                                 variant="filling"
                                 color="secondary"
                                 className={styles.configureBtn}
                                 aria-label={`${m.desktop_autopilot_configure_role()}: ${m.desktop_autopilot_code_review()}`}
+                                tooltip={m.desktop_autopilot_configure_role()}
                                 onPress={() => configure('review')}
                             >
-                                {m.desktop_autopilot_configure_role()}
+                                <Sliders />
                             </Button>
                         )}
-                        <Checkbox
-                            size="sm"
-                            aria-label={m.desktop_autopilot_code_review()}
-                            isSelected={policy.review.code}
-                            onChange={checked => updateReview('code', checked)}
-                        />
                     </div>
+                    <Switch
+                        size="sm"
+                        aria-label={m.desktop_autopilot_code_review()}
+                        isSelected={policy.review.code}
+                        onChange={checked => updateReview('code', checked)}
+                    />
                 </div>
 
-                <div className={styles.toggleRow} data-inactive={isOff || undefined}>
-                    <Text variant="md">{m.desktop_autopilot_visual_review()}</Text>
-                    <div className={styles.toggleActions}>
+                <div className={styles.toggleRow}>
+                    <div className={styles.toggleLabelGroup}>
+                        <Text variant="md" weight="medium">
+                            {m.desktop_autopilot_visual_review()}
+                        </Text>
                         {onConfigureRole && (
                             <Button
                                 size="xs"
+                                iconOnly
                                 variant="filling"
                                 color="secondary"
                                 className={styles.configureBtn}
                                 aria-label={`${m.desktop_autopilot_configure_role()}: ${m.desktop_autopilot_visual_review()}`}
+                                tooltip={m.desktop_autopilot_configure_role()}
                                 onPress={() => configure('design')}
                             >
-                                {m.desktop_autopilot_configure_role()}
+                                <Sliders />
                             </Button>
                         )}
-                        <Checkbox
-                            size="sm"
-                            aria-label={m.desktop_autopilot_visual_review()}
-                            isSelected={policy.review.visual}
-                            onChange={checked => updateReview('visual', checked)}
-                        />
                     </div>
+                    <Switch
+                        size="sm"
+                        aria-label={m.desktop_autopilot_visual_review()}
+                        isSelected={policy.review.visual}
+                        onChange={checked => updateReview('visual', checked)}
+                    />
                 </div>
             </div>
 
             {showDelivery && (
                 <>
-                    <Separator />
+                    <Separator spacing={0} />
                     <div className={styles.formGrid} data-inactive={isOff || undefined}>
                         <PopoverContext.Provider value={null}>
                             <OverlayTriggerStateContext.Provider value={null}>
-                                <Text variant="md" className={styles.fieldLabel}>
+                                <Text variant="md" weight="medium" className={styles.fieldLabel}>
                                     {m.desktop_autopilot_delivery_section()}
                                 </Text>
                                 <Select
@@ -303,7 +299,7 @@ function AutopilotPopoverBody({
                                     variant="filled"
                                     aria-label={m.desktop_autopilot_delivery_section()}
                                     placement="bottom end"
-                                    popoverClassName={styles.deliverPopover}
+                                    popoverClassName={styles.submenuPopover}
                                     valueDisplay="text"
                                     items={deliveryItems}
                                     selectedKey={selectedDeliveryKey}
@@ -319,7 +315,7 @@ function AutopilotPopoverBody({
 
                                 {showTriage && (
                                     <>
-                                        <Text variant="md" className={styles.fieldLabel}>
+                                        <Text variant="md" weight="medium" className={styles.fieldLabel}>
                                             {m.desktop_autopilot_triage_pr()}
                                         </Text>
                                         <MenuTrigger>
@@ -341,7 +337,7 @@ function AutopilotPopoverBody({
                                                 placement="bottom end"
                                                 offset={4}
                                                 spacing="xs"
-                                                width={200}
+                                                className={styles.submenuPopover}
                                                 data-autopilot-submenu=""
                                             >
                                                 <Menu
@@ -355,32 +351,32 @@ function AutopilotPopoverBody({
                                                         id="conflicts"
                                                         shouldCloseOnSelect={false}
                                                         startAffix={<CheckBoxIcon checked={triage.conflicts} />}
-                                                        text={m.desktop_autopilot_triage_conflicts()}
+                                                        text={m.desktop_autopilot_triage_conflicts_action()}
                                                     />
                                                     <MenuItem
                                                         id="ci"
                                                         shouldCloseOnSelect={false}
                                                         startAffix={<CheckBoxIcon checked={triage.ci} />}
-                                                        text={m.desktop_autopilot_triage_ci()}
+                                                        text={m.desktop_autopilot_triage_ci_action()}
                                                     />
                                                     <MenuItem
                                                         id="bots"
                                                         shouldCloseOnSelect={false}
                                                         startAffix={<CheckBoxIcon checked={triage.bots} />}
-                                                        text={m.desktop_autopilot_triage_bots_short()}
+                                                        text={m.desktop_autopilot_triage_bots_action()}
                                                     />
                                                     <MenuItem
                                                         id="humans"
                                                         shouldCloseOnSelect={false}
                                                         startAffix={<CheckBoxIcon checked={triage.humans} />}
-                                                        text={m.desktop_autopilot_triage_humans_short()}
+                                                        text={m.desktop_autopilot_triage_humans_action()}
                                                     />
                                                     <MenuSeparator />
                                                     <MenuItem
                                                         id="autoReply"
                                                         shouldCloseOnSelect={false}
                                                         startAffix={<CheckBoxIcon checked={triage.autoReply} />}
-                                                        text={m.desktop_autopilot_auto_reply()}
+                                                        text={m.desktop_autopilot_triage_auto_reply_action()}
                                                     />
                                                 </Menu>
                                             </Popover>
@@ -393,9 +389,12 @@ function AutopilotPopoverBody({
                 </>
             )}
 
-            <Separator />
+            <Separator spacing={0} />
 
             <div className={styles.sliderSection}>
+                <Text variant="sm" color="secondary">
+                    {m.desktop_conversation_autopilot()}
+                </Text>
                 <ReasoningSlider
                     levels={LEVELS}
                     value={policy.level}
@@ -424,13 +423,12 @@ function AutopilotPopoverBody({
 
 const AutopilotPopoverWithGit = observer(function AutopilotPopoverWithGit({
     policy,
-    appliesLater,
     onChange,
     projectId,
     place,
     isWorktree,
     onConfigureRole,
-}: Omit<AutopilotPopoverProps, 'gitContext'> & { projectId: ProjectId; place: Place }) {
+}: Omit<AutopilotPopoverProps, 'gitContext' | 'appliesLater'> & { projectId: ProjectId; place: Place }) {
     const resolvedWorktree = Boolean(isWorktree || place.workspace);
     const mainPlace: Place | undefined = place.workspace ? { folder: place.folder } : undefined;
     const facts = useGitFacts(projectId, place);
@@ -444,17 +442,18 @@ const AutopilotPopoverWithGit = observer(function AutopilotPopoverWithGit({
             ? mainStatus.head.name
             : place.folder.settings?.baseBranch;
 
+    const baseBranch = place.folder.settings?.baseBranch || 'main';
     const resolved: AutopilotGitContext = {
         isRepository: effectiveStatus ? effectiveStatus.isRepository : true,
         hasRemote: effectiveStatus?.isRepository === true ? effectiveStatus.origin : true,
         isWorktree: resolvedWorktree,
         ...(targetBranch && { targetBranch }),
+        baseBranch,
     };
 
     return (
         <AutopilotPopoverBody
             policy={policy}
-            appliesLater={appliesLater}
             onChange={onChange}
             gitContext={resolved}
             onConfigureRole={onConfigureRole}
@@ -464,7 +463,6 @@ const AutopilotPopoverWithGit = observer(function AutopilotPopoverWithGit({
 
 export function AutopilotPopover({
     policy,
-    appliesLater,
     onChange,
     gitContext,
     projectId,
@@ -476,7 +474,6 @@ export function AutopilotPopover({
         return (
             <AutopilotPopoverWithGit
                 policy={policy}
-                appliesLater={appliesLater}
                 onChange={onChange}
                 projectId={projectId}
                 place={place}
@@ -489,7 +486,6 @@ export function AutopilotPopover({
     return (
         <AutopilotPopoverBody
             policy={policy}
-            appliesLater={appliesLater}
             onChange={onChange}
             gitContext={gitContext ?? DEFAULT_GIT_CONTEXT}
             onConfigureRole={onConfigureRole}

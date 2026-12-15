@@ -1222,7 +1222,7 @@ describe('Composer', () => {
             ]);
         });
 
-        it('notes inside the Autopilot popover when changes apply without spamming toasts', async () => {
+        it('updates Autopilot while running without spamming toasts', async () => {
             const info = vi.spyOn(toast, 'info').mockReturnValue('toast-key');
 
             try {
@@ -1235,22 +1235,12 @@ describe('Composer', () => {
                 expect(info).not.toHaveBeenCalled();
 
                 await act(async () => button('Autopilot')!.click());
-                expect(document.body.querySelector('[role="dialog"]')?.textContent).toContain(
-                    'A change applies from the next message'
-                );
 
                 const fullButton = [
                     ...document.body.querySelectorAll<HTMLButtonElement>('[role="dialog"] button'),
                 ].find(btn => btn.textContent === 'Full')!;
                 await act(async () => fullButton.click());
                 expect(info).not.toHaveBeenCalled();
-                await act(async () => button('Autopilot')!.click());
-
-                await mount(accepted, runWith('succeeded'));
-                await act(async () => button('Autopilot')!.click());
-                expect(document.body.querySelector('[role="dialog"]')?.textContent).not.toContain(
-                    'A change applies from the next message'
-                );
             } finally {
                 info.mockRestore();
             }

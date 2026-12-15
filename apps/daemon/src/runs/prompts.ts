@@ -180,19 +180,34 @@ function projectFacts(project: Project, cwd: string, worktreeOf?: string): strin
     ].join('\n');
 }
 
+function reviewPolicyLines(policy: AutopilotPolicy): string[] {
+    return [
+        policy.review.code
+            ? 'Review policy — Code review enabled: before finishing implementation work, run an independent review (`review` role) and fix valid findings.'
+            : 'Review policy — Code review disabled: verify with tests and direct checks without adding a separate review round unless asked.',
+        policy.review.visual
+            ? 'Review policy — Visual review enabled: inspect affected UI in the live app or browser (`design` or `qa` role, reading `DESIGN.md` and `orchestrate/references/visual-review.md` when available) across states and layouts.'
+            : 'Review policy — Visual review disabled: do not autonomously open the browser or external sites to inspect UI; note any unchecked visual behavior in your report unless the user explicitly asks you to open a URL.',
+    ];
+}
+
 function autopilotPolicyLines(policy: AutopilotPolicy | undefined, mode: ChatMode, autoSync = true): string[] {
     if (mode === 'default' || policy?.level === 'off') {
         const grillEnabled = policy?.grill !== false;
-        return [
+        const lines: string[] = [
             ...(grillEnabled
                 ? [
                       'Use clowdy MCP ask_user for significant decisions, even with workflow templates. If deferred, load it via tool search. Use chat only if discovery or the call fails or the user requests text. Never use native CLI question tools. Decide routine matters.',
                   ]
                 : []),
             autoSync
-                ? 'Autopilot is Off: do not run unrequested review loops, open pull requests, or merge on your own. Commits automatically push to origin via Sync after commit settings unless skipped; a user request to push or merge manually is a one-time action for that change only.'
-                : 'Autopilot is Off: do not run unrequested review loops, push, open pull requests, or merge on your own. A user request to push or merge is a one-time action for that change only, never permission for later turns.',
+                ? 'Autopilot is Off: do not open pull requests or merge on your own. Commits automatically push to origin via Sync after commit settings unless skipped; a user request to push or merge manually is a one-time action for that change only.'
+                : 'Autopilot is Off: do not push, open pull requests, or merge on your own. A user request to push or merge is a one-time action for that change only, never permission for later turns.',
         ];
+        if (policy) {
+            lines.push(...reviewPolicyLines(policy));
+        }
+        return lines;
     }
 
     const level = policy?.level ?? 'safe';
@@ -208,16 +223,7 @@ function autopilotPolicyLines(policy: AutopilotPolicy | undefined, mode: ChatMod
     ];
 
     if (policy) {
-        lines.push(
-            policy.review.code
-                ? 'Review policy — Code review enabled: before finishing implementation work, run an independent review (`review` role) and fix valid findings.'
-                : 'Review policy — Code review disabled: verify with tests and direct checks without adding a separate review round unless asked.'
-        );
-        lines.push(
-            policy.review.visual
-                ? 'Review policy — Visual review enabled: inspect affected UI in the live app or browser (`design` or `qa` role, reading `DESIGN.md` and `orchestrate/references/visual-review.md` when available) across states and layouts.'
-                : 'Review policy — Visual review disabled: do not autonomously open the browser or external sites to inspect UI; note any unchecked visual behavior in your report unless the user explicitly asks you to open a URL.'
-        );
+        lines.push(...reviewPolicyLines(policy));
 
         switch (policy.delivery.mode) {
             case 'keep':
