@@ -156,13 +156,17 @@ describe('Space backend section', () => {
         expect(syncSwitch()?.checked).toBe(false);
     });
 
-    it('keeps the sync switch disabled with a sign-in hint when remote backend is disconnected', async () => {
+    it('opens the sign-in dialog when the sync switch is toggled while signed out', async () => {
         await draw([LOCAL, CLOUD_OUT], [{ projectId: 'p1', backendId: 'backend_local', spaceId: 's_local' }]);
 
+        expect(text()).toContain('Space');
         expect(text()).toContain('Sync with Clowdy Cloud');
-        expect(text()).toContain('Sign in to Clowdy Cloud to sync this Space and use connected devices');
+        expect(text()).toContain('Sign in to Clowdy Cloud to sync this Space across connected devices');
         expect(syncSwitch()?.checked).toBe(false);
-        expect(syncSwitch()?.disabled).toBe(true);
+        expect(syncSwitch()?.disabled).toBe(false);
+
+        await press(syncSwitch());
+        expect(document.body.querySelector('[role="dialog"]')?.textContent).toContain('Sign in');
     });
 
     it('confirms and migrates a local Space when the sync switch is turned on', async () => {
@@ -189,5 +193,57 @@ describe('Space backend section', () => {
             spaceId: 's_cloud',
         });
         expect(toasts.success).toHaveBeenCalledWith({ message: 'Space synced with Clowdy Cloud' });
+    });
+
+    it('renders the Synced badge in ProjectRow only for remote-linked Spaces', async () => {
+        const [{ ProjectRow }, { RootStore, RootStoreProvider }] = await Promise.all([
+            import('../settings/projects/ProjectRow'),
+            import('../../stores'),
+        ]);
+        await draw([LOCAL, CLOUD_IN], [{ projectId: 'p1', backendId: CLOUD_IN.backendId!, spaceId: 's1' }]);
+        const rootStore = new RootStore(daemon.transport, {
+            storage: { getItem: () => null, setItem: () => undefined },
+        });
+
+        const SyncedRow = watching(() => (
+            <RootStoreProvider value={rootStore}>
+                <ProjectRow
+                    project={{
+                        id: 'p1',
+                        name: 'Cloud Space',
+                        folders: [{ id: 'f1', path: '/tmp/cloud' }],
+                        taskPrefix: 'CLD',
+                        settings: {},
+                        createdAt: 0,
+                        position: 0,
+                    }}
+                    info={undefined}
+                    onManage={() => undefined}
+                    onOpen={() => undefined}
+                />
+                <ProjectRow
+                    project={{
+                        id: 'p_local',
+                        name: 'Local Space',
+                        folders: [{ id: 'f2', path: '/tmp/local' }],
+                        taskPrefix: 'LOC',
+                        settings: {},
+                        createdAt: 0,
+                        position: 1,
+                    }}
+                    info={undefined}
+                    onManage={() => undefined}
+                    onOpen={() => undefined}
+                />
+            </RootStoreProvider>
+        ));
+
+        act(() => root.render(<SyncedRow />));
+        await settle();
+
+        const buttons = [...container.querySelectorAll<HTMLElement>('[data-project-id]')];
+        expect(buttons[0]?.textContent).toContain('Synced');
+        expect(buttons[1]?.textContent).not.toContain('Synced');
+        rootStore.dispose();
     });
 });
