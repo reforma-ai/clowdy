@@ -645,6 +645,8 @@ function start(): void {
             dataDir,
             own: { version: 0, rendererRoot: ownRendererRoot, dir: null, rendererFiles: null },
             shellVersion: app.getVersion(),
+            // Bundle 308 introduced the per-machine SSH state exposed by the preload.
+            minBundleVersion: 308,
             protocol: PROTOCOL_VERSION,
             publicKey: release.otaPublicKey,
             feed: release.otaFeed,

@@ -55,6 +55,7 @@ interface Publish {
 function machine({
     ownVersion = 100,
     shellVersion = '0.2.0',
+    minBundleVersion = 0,
     catchUpMs = { manifest: 3000, install: 60_000 },
     backgroundInstallMs = 5 * 60_000,
 } = {}) {
@@ -93,6 +94,7 @@ function machine({
                 dataDir,
                 own,
                 shellVersion,
+                minBundleVersion,
                 protocol: PROTOCOL,
                 publicKey: release.publicKey,
                 feed: FEED,
@@ -173,6 +175,18 @@ async function installAndConfirm(app: Machine, version: number) {
 }
 
 const wait = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
+
+test('uses the bootstrap when the installed bundle and OTA feed predate the preload API', async () => {
+    await installAndConfirm(machine({ shellVersion: '0.1.6' }), 301);
+    const upgraded = machine({ ownVersion: 0, shellVersion: '0.1.8', minBundleVersion: 308 });
+    upgraded.publish(301, { minShell: '0.1.6' });
+    upgraded.publish(308, { minShell: '0.1.7', source: BOOTSTRAP });
+
+    const { ota, bundle } = await upgraded.launch();
+    expect(bundle.version).toBe(0);
+    await ota.bootstrap(() => undefined);
+    expect((await ota.choose()).version).toBe(308);
+});
 
 describe('choose', () => {
     test("runs the app's own copy when nothing is installed", async () => {
