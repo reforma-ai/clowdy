@@ -3955,5 +3955,6 @@
     "desktop_settings_mcp_sign_in_name": "Войти в {name}",
     "desktop_settings_mcp_sign_out_name": "Выйти из {name}",
     "desktop_settings_mcp_oauth_unavailable": "Авторизация через браузер доступна только в приложении Clowdy",
+    "desktop_settings_mcp_auth_badge": "Auth",
     "desktop_settings_mcp_oauth_failed": "Не удалось авторизовать {name}"
 }

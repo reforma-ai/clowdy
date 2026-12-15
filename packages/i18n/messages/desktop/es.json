@@ -3840,5 +3840,6 @@
     "desktop_settings_mcp_sign_in_name": "Iniciar sesión en {name}",
     "desktop_settings_mcp_sign_out_name": "Cerrar sesión en {name}",
     "desktop_settings_mcp_oauth_unavailable": "El inicio de sesión en navegador solo está disponible en la app de escritorio Clowdy",
+    "desktop_settings_mcp_auth_badge": "Auth",
     "desktop_settings_mcp_oauth_failed": "No se pudo autorizar {name}"
 }

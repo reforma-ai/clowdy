@@ -64,12 +64,15 @@ export function McpServerRow({
     const isLocal = server.transport === 'stdio';
     const envCount = isLocal ? Object.keys(server.env ?? {}).length : 0;
     const hasBearerToken = !isLocal && Boolean(bearerAuthorization(server.headers));
-    const badge = hasBearerToken ? undefined : authBadge(server.auth);
+    const badge = hasBearerToken
+        ? { label: m.desktop_settings_mcp_auth_badge(), tone: 'neutral' as const }
+        : authBadge(server.auth);
     const sourceLabel = server.sourceFile
         ? server.folderName
             ? `${server.folderName}/.clowdy/.mcp.json`
             : '.clowdy/.mcp.json'
         : undefined;
+    const showRowActions = !server.sourceFile || (!hasBearerToken && server.auth?.status === 'authorized' && onSignOut);
 
     return (
         <SettingsLayout.Block as="li" className={styles.row} data-off={!server.enabled || undefined}>
@@ -78,9 +81,6 @@ export function McpServerRow({
                     <Text variant="sm" weight="medium" truncate className={styles.name}>
                         {server.name}
                     </Text>
-                    <Chip size="xs" tone="neutral">
-                        {hasBearerToken ? `${server.transport} + auth` : server.transport}
-                    </Chip>
                     {badge && (
                         <Chip size="xs" tone={badge.tone}>
                             {badge.label}
@@ -116,31 +116,7 @@ export function McpServerRow({
             </div>
 
             <div className={styles.side}>
-                {!hasBearerToken && server.auth?.status === 'unauthorized' && onSignIn && (
-                    <Button
-                        variant="filling"
-                        color="contrast"
-                        size="sm"
-                        isPending={isAuthPending}
-                        isDisabled={isPending}
-                        onPress={onSignIn}
-                        aria-label={m.desktop_settings_mcp_sign_in_name({ name: server.name })}
-                    >
-                        {m.desktop_settings_mcp_sign_in()}
-                    </Button>
-                )}
-                {!hasBearerToken && server.auth?.status === 'error' && onProbe && (
-                    <Button
-                        variant="ghost"
-                        size="sm"
-                        isPending={isAuthPending}
-                        isDisabled={isPending}
-                        onPress={onProbe}
-                    >
-                        {m.desktop_settings_mcp_check_auth()}
-                    </Button>
-                )}
-                {(!server.sourceFile || (!hasBearerToken && server.auth?.status === 'authorized' && onSignOut)) && (
+                {showRowActions && (
                     <SettingsLayout.RowActions>
                         {!hasBearerToken && server.auth?.status === 'authorized' && onSignOut && (
                             <Button
@@ -180,6 +156,31 @@ export function McpServerRow({
                             </>
                         )}
                     </SettingsLayout.RowActions>
+                )}
+                {!hasBearerToken && server.auth?.status === 'unauthorized' && onSignIn && (
+                    <Button
+                        variant="filled"
+                        color="contrast"
+                        size="sm"
+                        isPending={isAuthPending}
+                        isDisabled={isPending}
+                        onPress={onSignIn}
+                        aria-label={m.desktop_settings_mcp_sign_in_name({ name: server.name })}
+                    >
+                        {m.desktop_settings_mcp_sign_in()}
+                    </Button>
+                )}
+                {!hasBearerToken && server.auth?.status === 'error' && onProbe && (
+                    <Button
+                        variant="bordered"
+                        color="secondary"
+                        size="sm"
+                        isPending={isAuthPending}
+                        isDisabled={isPending}
+                        onPress={onProbe}
+                    >
+                        {m.desktop_settings_mcp_check_auth()}
+                    </Button>
                 )}
                 {!server.sourceFile && (
                     <Switch
