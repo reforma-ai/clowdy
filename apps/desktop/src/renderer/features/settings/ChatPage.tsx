@@ -5,7 +5,7 @@ import { Switch } from '@clowdy/components/Switch';
 import { ToggleButtonGroup, ToggleButtonGroupItem } from '@clowdy/components/ToggleButtonGroup';
 import * as m from '@clowdy/i18n/messages';
 import { LAST_USED, type QueuedMessageMode } from '@clowdy/protocol';
-import { useEffect } from 'react';
+import { type ReactNode, useEffect } from 'react';
 
 import { hotkeys } from '../../hotkeys/registry';
 import { useAgents, useRootStore } from '../../stores';
@@ -110,6 +110,28 @@ export function ChatPage() {
     useEffect(() => {
         void root.refreshAgents();
     }, [root]);
+    const providers = providerAgents(agents);
+    const agentDependentRow = (title: string, render: () => ReactNode) =>
+        agents.length > 0 ? (
+            render()
+        ) : status === 'failed' ? (
+            <SettingsLayout.Row
+                title={title}
+                footer={
+                    <ReadFailed message={`The agents could not be loaded. ${error}`} onRetry={() => void refresh()} />
+                }
+            />
+        ) : (
+            <SettingsLayout.Row
+                title={title}
+                description={
+                    status === 'loading'
+                        ? m.desktop_settings_providers_looking()
+                        : m.desktop_settings_providers_not_listed()
+                }
+            />
+        );
+
     return (
         <SettingsLayout.Page description={m.desktop_settings_copy_choose_how_chats_look_and_behave()}>
             <SettingsLayout.Section title={m.desktop_settings_copy_messages()}>
@@ -163,61 +185,18 @@ export function ChatPage() {
                 </SettingsLayout.Card>
             </SettingsLayout.Section>
 
-            <SettingsLayout.Section title={m.desktop_settings_copy_permissions()}>
-                <SettingsLayout.Card>
-                    {agents.length > 0 ? (
-                        <PermissionsRow agents={providerAgents(agents)} isDisabled={status === 'loading'} />
-                    ) : status === 'failed' ? (
-                        <SettingsLayout.Row
-                            title={m.desktop_settings_copy_agent_permissions()}
-                            footer={
-                                <ReadFailed
-                                    message={`The agents could not be loaded. ${error}`}
-                                    onRetry={() => void refresh()}
-                                />
-                            }
-                        />
-                    ) : (
-                        <SettingsLayout.Row
-                            title={m.desktop_settings_copy_agent_permissions()}
-                            description={
-                                status === 'loading'
-                                    ? m.desktop_settings_providers_looking()
-                                    : m.desktop_settings_providers_not_listed()
-                            }
-                        />
-                    )}
-                </SettingsLayout.Card>
-            </SettingsLayout.Section>
-
             <NewChatChoices
                 engine={newChatDefaults.engine ?? LAST_USED}
                 mode={newChatDefaults.autopilotLevel ?? newChatDefaults.mode ?? LAST_USED}
                 onEngineChange={next => newChatDefaults.setEngine(next === LAST_USED ? undefined : next)}
                 onModeChange={next => newChatDefaults.setAutopilotLevel(autopilotLevelOf(next))}
             >
-                {agents.length > 0 ? (
-                    <ChatTitlesRow agents={providerAgents(agents)} isDisabled={status === 'loading'} />
-                ) : status === 'failed' ? (
-                    <SettingsLayout.Row
-                        title={m.desktop_settings_copy_title_provider()}
-                        footer={
-                            <ReadFailed
-                                message={`The agents could not be loaded. ${error}`}
-                                onRetry={() => void refresh()}
-                            />
-                        }
-                    />
-                ) : (
-                    <SettingsLayout.Row
-                        title={m.desktop_settings_copy_title_provider()}
-                        description={
-                            status === 'loading'
-                                ? m.desktop_settings_providers_looking()
-                                : m.desktop_settings_providers_not_listed()
-                        }
-                    />
-                )}
+                {agentDependentRow(m.desktop_settings_copy_agent_permissions(), () => (
+                    <PermissionsRow agents={providers} isDisabled={status === 'loading'} />
+                ))}
+                {agentDependentRow(m.desktop_settings_copy_title_provider(), () => (
+                    <ChatTitlesRow agents={providers} isDisabled={status === 'loading'} />
+                ))}
             </NewChatChoices>
 
             <SettingsLayout.Section title={m.desktop_settings_copy_above_the_composer()}>

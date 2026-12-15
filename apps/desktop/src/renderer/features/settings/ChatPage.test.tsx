@@ -361,6 +361,23 @@ describe('ChatPage', () => {
         expect(container.textContent).toContain('Saved provider permissions still apply to Cursor');
     });
 
+    it('places Agent permissions inside New chats right after Autopilot and removes the separate Permissions section', async () => {
+        await vi.waitFor(() => expect(store.agentsStatus).toBe('ready'));
+        await act(async () => undefined);
+
+        const sections = [...container.querySelectorAll('section')];
+        expect(sections.map(section => section.querySelector('h2')?.textContent)).not.toContain('Permissions');
+
+        const newChats = sections.find(section => section.querySelector('h2')?.textContent === 'New chats')!;
+        expect(newChats).toBeDefined();
+        const text = newChats.textContent ?? '';
+        const positions = ['Agent', 'Autopilot', 'Agent permissions', 'Title provider'].map(label =>
+            text.indexOf(label)
+        );
+        expect(positions.every(pos => pos >= 0)).toBe(true);
+        expect(positions).toEqual([...positions].sort((a, b) => a - b));
+    });
+
     it('places sleep after all other sections', () => {
         const sections = [...container.querySelectorAll('section h2')].map(heading => heading.textContent);
         expect(sections.at(-1)).toBe('Sleep');
