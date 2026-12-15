@@ -4,9 +4,8 @@ import { FormField } from '@clowdy/components/FormField';
 import { Input } from '@clowdy/components/Input';
 import { openConfirmModal } from '@clowdy/components/modals';
 import { SettingsLayout } from '@clowdy/components/SettingsLayout';
-import { Text } from '@clowdy/components/Text';
+import { inlineLink, Text } from '@clowdy/components/Text';
 import { toast } from '@clowdy/components/Toast';
-import { ToggleButtonGroup, ToggleButtonGroupItem } from '@clowdy/components/ToggleButtonGroup';
 import * as m from '@clowdy/i18n/messages';
 import { ArrowUpRight, Server } from '@clowdy/icons/14';
 import { observer } from 'mobx-react-lite';
@@ -490,22 +489,18 @@ export const CloudSection = observer(function CloudSection({ standalone = false 
             title={activeMode === 'custom' ? m.desktop_connections_self_hosted() : CLOUD_BACKEND_NAME}
             action={
                 cloud && (
-                    <div className={styles.selfHostedAction}>
-                        <ToggleButtonGroup
-                            size="sm"
-                            aria-label={m.desktop_connections_backend()}
-                            selectedKeys={[activeMode]}
-                            onSelectionChange={keys => {
-                                const picked = keys.values().next().value;
-                                if (picked === 'cloud' || picked === 'custom') selectMode(picked);
-                            }}
+                    <Text variant="sm">
+                        <Button
+                            variant="inline"
+                            color="secondary"
+                            className={inlineLink}
+                            onPress={() => selectMode(activeMode === 'custom' ? 'cloud' : 'custom')}
                         >
-                            <ToggleButtonGroupItem value="cloud">{CLOUD_BACKEND_NAME}</ToggleButtonGroupItem>
-                            <ToggleButtonGroupItem value="custom">
-                                {m.desktop_connections_self_hosted()}
-                            </ToggleButtonGroupItem>
-                        </ToggleButtonGroup>
-                    </div>
+                            {activeMode === 'custom'
+                                ? m.desktop_connections_connect_to_clowdy_cloud()
+                                : m.desktop_connections_connect_to_self_hosted()}
+                        </Button>
+                    </Text>
                 )
             }
         >

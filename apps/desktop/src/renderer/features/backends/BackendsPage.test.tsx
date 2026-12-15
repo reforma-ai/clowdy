@@ -88,17 +88,18 @@ describe('Cloud section', () => {
         );
         expect(sections).toEqual(['Clowdy Cloud']);
         expect(buttonNamed(container, 'Add server')).toBeUndefined();
-        expect(buttonNamed(container, 'Clowdy Cloud')).toBeDefined();
-        expect(buttonNamed(container, 'Self-hosted')).toBeDefined();
+        expect(buttonNamed(container, 'Connect to self-hosted')).toBeDefined();
+        expect(buttonNamed(container, 'Self-hosted')).toBeUndefined();
     });
 
     it('lets you switch between Clowdy Cloud and Self-hosted when signed out and sign in inline', async () => {
         const bridge = mockBackends([LOCAL, CLOUD_OUT]);
         await draw(bridge);
 
-        await press(buttonNamed(container, 'Self-hosted'));
+        await press(buttonNamed(container, 'Connect to self-hosted'));
         await settle();
 
+        expect(buttonNamed(container, 'Connect to Clowdy Cloud')).toBeDefined();
         expect(text(container)).toContain('Connect to a self-hosted server');
         await press(buttonNamed(row('Self-hosted'), 'Sign in'));
         expect(text(container)).toContain('Enter the server address');
@@ -155,7 +156,9 @@ describe('Cloud section', () => {
         await draw(bridge);
 
         expect(text(row('Clowdy Cloud'))).toContain('Connect to Clowdy Cloud');
-        expect(text(row('Clowdy Cloud'))).toContain('Connect your devices and keep your Spaces and tasks in sync');
+        expect(text(row('Clowdy Cloud'))).toContain(
+            'Sync your chats, Spaces, and tasks across devices, and open them from your phone or the web. Control your computers remotely from anywhere.'
+        );
         expect(text(row('Clowdy Cloud'))).not.toContain('clowdy.max.reforma.dev');
         expect(buttonNamed(row('Clowdy Cloud'), 'Sign in')).toBeDefined();
         expect(buttonNamed(row('Clowdy Cloud'), 'Manage account')).toBeUndefined();
@@ -394,7 +397,7 @@ describe('Sign in and sign out', () => {
         );
         expect(text(row('Self-hosted'))).toContain('Type this code in your browser: QRST-6789');
 
-        await press(buttonNamed(container, 'Clowdy Cloud'));
+        await press(buttonNamed(container, 'Connect to Clowdy Cloud'));
         await settle();
         expect(bridge.remove).toHaveBeenCalledWith('team');
     });
