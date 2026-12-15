@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { createServer, type Server, type ServerResponse } from 'node:http';
-import { getLocale } from '@clowdy/i18n';
-import * as m from '@clowdy/i18n/messages';
+
+import { sendAuthResultPage } from './authResultPage';
 
 const OAUTH_TIMEOUT_MS = 5 * 60_000;
 const MAX_ACTIVE_SESSIONS = 8;
@@ -29,52 +29,6 @@ interface ActiveSession {
     resolve?: (result: McpOAuthCallbackResult) => void;
     reject?: (error: Error) => void;
     onCallback?: (url: URL, response: ServerResponse) => void;
-}
-
-function escapeHtml(text: string): string {
-    return text
-        .replaceAll('&', '&amp;')
-        .replaceAll('<', '&lt;')
-        .replaceAll('>', '&gt;')
-        .replaceAll('"', '&quot;')
-        .replaceAll("'", '&#39;');
-}
-
-function renderLoopbackHtml(title: string, detail: string): string {
-    return `<!doctype html>
-<html lang="${getLocale()}">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<title>${escapeHtml(title)}</title>
-<style>
-  :root { color-scheme: light dark; }
-  body { margin: 0; min-height: 100vh; display: grid; place-items: center; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; background: #f8f7f5; color: #1b1c1d; }
-  @media (prefers-color-scheme: dark) { body { background: #171718; color: #f8f7f5; } .card { background: #202022; border-color: rgba(255,255,255,0.1); } .muted { color: rgba(248,247,245,0.68); } }
-  .card { max-width: 24rem; padding: 2rem; border-radius: 0.75rem; border: 1px solid rgba(27,28,29,0.1); background: #fff; text-align: center; }
-  h1 { margin: 0 0 0.5rem; font-size: 1.125rem; font-weight: 500; }
-  .muted { margin: 0; font-size: 0.875rem; color: rgba(27,28,29,0.65); }
-</style>
-</head>
-<body>
-  <main class="card">
-    <h1>${escapeHtml(title)}</h1>
-    <p class="muted">${escapeHtml(detail)}</p>
-  </main>
-</body>
-</html>`;
-}
-
-function sendHtml(response: ServerResponse, status: number, body: string): void {
-    if (response.writableEnded) return;
-    response.writeHead(status, {
-        'content-type': 'text/html; charset=utf-8',
-        'cache-control': 'no-store',
-        'referrer-policy': 'no-referrer',
-        'x-content-type-options': 'nosniff',
-        'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'",
-    });
-    response.end(body);
 }
 
 function isAllowedAuthorizeUrl(raw: string): boolean {
@@ -142,14 +96,7 @@ export function createMcpOAuthBroker(openUrl: (url: string) => Promise<void>): M
                     return;
                 }
                 if (!sessionRef?.onCallback) {
-                    sendHtml(
-                        response,
-                        400,
-                        renderLoopbackHtml(
-                            m.main_sign_in_could_not_be_completed(),
-                            m.main_return_to_clowdy_and_try_again()
-                        )
-                    );
+                    sendAuthResultPage(response, 400);
                     return;
                 }
                 sessionRef.onCallback(url, response);
@@ -205,36 +152,14 @@ export function createMcpOAuthBroker(openUrl: (url: string) => Promise<void>): M
                 session.onCallback = (url, response) => {
                     const returnedState = url.searchParams.get('state');
                     if (returnedState !== session.expectedState) {
-                        sendHtml(
-                            response,
-                            400,
-                            renderLoopbackHtml(
-                                m.main_sign_in_could_not_be_completed(),
-                                m.main_return_to_clowdy_and_try_again()
-                            )
-                        );
+                        sendAuthResultPage(response, 400);
                         return;
                     }
 
                     const code = url.searchParams.get('code') ?? undefined;
                     const error = url.searchParams.get('error') ?? undefined;
                     const errorDescription = url.searchParams.get('error_description') ?? undefined;
-                    if (code && !error) {
-                        sendHtml(
-                            response,
-                            200,
-                            renderLoopbackHtml(m.main_mcp_oauth_complete(), m.main_mcp_oauth_return_to_clowdy())
-                        );
-                    } else {
-                        sendHtml(
-                            response,
-                            400,
-                            renderLoopbackHtml(
-                                m.main_sign_in_could_not_be_completed(),
-                                m.main_return_to_clowdy_and_try_again()
-                            )
-                        );
-                    }
+                    sendAuthResultPage(response, code && !error ? 200 : 400);
 
                     const finishResolve = session.resolve;
                     session.resolve = undefined;

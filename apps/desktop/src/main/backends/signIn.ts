@@ -1,8 +1,8 @@
 import { randomBytes } from 'node:crypto';
 import { createServer, type Server, type ServerResponse } from 'node:http';
-import { getLocale } from '@clowdy/i18n';
 import * as m from '@clowdy/i18n/messages';
 
+import { sendAuthResultPage } from '../authResultPage';
 import { BACKEND_TOKEN } from './secrets';
 
 import type { BackendResponse } from '../../shared/backends';
@@ -420,29 +420,6 @@ function completion(answer: Record<string, unknown>, backendId: string, state: s
     };
 }
 
-const loopbackErrorHtml = () => `<!doctype html>
-<html lang="${getLocale()}">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<title>${escapeHtml(m.main_sign_in_could_not_be_completed())}</title>
-<style>
-  :root { color-scheme: light dark; }
-  body { margin: 0; min-height: 100vh; display: grid; place-items: center; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; background: #f8f7f5; color: #1b1c1d; }
-  @media (prefers-color-scheme: dark) { body { background: #171718; color: #f8f7f5; } .card { background: #202022; border-color: rgba(255,255,255,0.1); } .muted { color: rgba(248,247,245,0.68); } }
-  .card { max-width: 24rem; padding: 2rem; border-radius: 0.75rem; border: 1px solid rgba(27,28,29,0.1); background: #fff; text-align: center; }
-  h1 { margin: 0 0 0.5rem; font-size: 1.125rem; font-weight: 500; }
-  .muted { margin: 0; font-size: 0.875rem; color: rgba(27,28,29,0.65); }
-</style>
-</head>
-<body>
-  <main class="card">
-    <h1>${escapeHtml(m.main_sign_in_could_not_be_completed())}</h1>
-    <p class="muted">${escapeHtml(m.main_return_to_clowdy_and_try_again())}</p>
-  </main>
-</body>
-</html>`;
-
 function sendLoopbackRedirect(response: ServerResponse, location: string): void {
     if (response.writableEnded) return;
     response.writeHead(302, {
@@ -451,18 +428,6 @@ function sendLoopbackRedirect(response: ServerResponse, location: string): void 
         'referrer-policy': 'no-referrer',
     });
     response.end();
-}
-
-function sendLoopbackHtml(response: ServerResponse, status: number, body: string): void {
-    if (response.writableEnded) return;
-    response.writeHead(status, {
-        'content-type': 'text/html; charset=utf-8',
-        'cache-control': 'no-store',
-        'referrer-policy': 'no-referrer',
-        'x-content-type-options': 'nosniff',
-        'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'",
-    });
-    response.end(body);
 }
 
 interface LoopbackListener {
@@ -488,7 +453,7 @@ async function startLoopbackServer(expectedState: string): Promise<LoopbackListe
         const state = url.searchParams.get('state');
         const grant = url.searchParams.get('grant');
         if (state !== expectedState || !grant || !GRANT.test(grant) || !handler) {
-            sendLoopbackHtml(response, 400, loopbackErrorHtml());
+            sendAuthResultPage(response, 400);
             return;
         }
         handler(grant, response);
@@ -521,8 +486,4 @@ async function startLoopbackServer(expectedState: string): Promise<LoopbackListe
             return new Promise<void>(resolve => server.close(() => resolve()));
         },
     };
-}
-
-function escapeHtml(value: string): string {
-    return value.replace(/[&<>"']/g, char => `&#${char.charCodeAt(0)};`);
 }
