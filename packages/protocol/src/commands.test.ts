@@ -909,37 +909,73 @@ describe('autopilot policies', () => {
         expect(off).toEqual({ ...defaultAutopilotPolicy('off'), lastActiveLevel: 'safe' });
         expect(toggleAutopilotPolicy(off)).toEqual(defaultAutopilotPolicy('safe'));
 
+        const offPrefs = preferencesFromAutopilotPolicy({
+            ...defaultAutopilotPolicy('off'),
+            grill: false,
+            review: { code: true, visual: false },
+            delivery: { ...defaultAutopilotPolicy('off').delivery, mode: 'merge-checkout' },
+        });
+        const safePrefs = preferencesFromAutopilotPolicy({
+            ...defaultAutopilotPolicy('safe'),
+            grill: true,
+            review: { code: true, visual: true },
+            delivery: {
+                mode: 'pr',
+                triage: {
+                    enabled: true,
+                    conflicts: true,
+                    ci: true,
+                    bots: true,
+                    humans: true,
+                    comments: 'all',
+                    autoReply: true,
+                    mergeWhenReady: true,
+                },
+            },
+        });
         const fullPrefs = preferencesFromAutopilotPolicy({
             ...defaultAutopilotPolicy('full'),
-            grill: true,
-            review: { code: true, visual: false },
+            grill: false,
+            review: { code: false, visual: true },
         });
-        const clampedOff = applyAutopilotLevel(defaultAutopilotPolicy('full'), 'off', fullPrefs);
-        expect(clampedOff).toMatchObject({
+        const profiles = { off: offPrefs, safe: safePrefs, full: fullPrefs };
+
+        // Each mode remembers its own independent profile across slider moves.
+        const switchedOff = applyAutopilotLevel(defaultAutopilotPolicy('full'), 'off', profiles);
+        expect(switchedOff).toMatchObject({
             level: 'off',
             lastActiveLevel: 'full',
             grill: false,
-            review: { code: true, visual: true },
-            delivery: { mode: 'keep', triage: { enabled: false, autoReply: false, mergeWhenReady: false } },
+            review: { code: true, visual: false },
+            delivery: { mode: 'merge-checkout', triage: { enabled: false, autoReply: false, mergeWhenReady: false } },
         });
-        const clampedSafe = applyAutopilotLevel(clampedOff, 'safe', fullPrefs);
-        expect(clampedSafe).toMatchObject({
+        const switchedSafe = applyAutopilotLevel(switchedOff, 'safe', profiles);
+        expect(switchedSafe).toMatchObject({
             level: 'safe',
             lastActiveLevel: 'safe',
-            grill: false,
+            grill: true,
             review: { code: true, visual: true },
             delivery: { mode: 'pr', triage: { enabled: true, humans: true, autoReply: false, mergeWhenReady: false } },
         });
-        const restoredFull = applyAutopilotLevel(clampedSafe, 'full', fullPrefs);
-        expect(restoredFull).toMatchObject({
+        const switchedFull = applyAutopilotLevel(switchedSafe, 'full', profiles);
+        expect(switchedFull).toMatchObject({
             level: 'full',
             lastActiveLevel: 'full',
             grill: false,
-            review: { code: true, visual: true },
+            review: { code: false, visual: true },
             delivery: { mode: 'pr', triage: { enabled: true, humans: true, autoReply: true, mergeWhenReady: true } },
         });
-        // Preserve explicit Safe grill edits when sliding to Full.
-        expect(applyAutopilotLevel({ ...clampedSafe, grill: true }, 'full', fullPrefs).grill).toBe(true);
+        // Out-of-ceiling saved profiles are still clamped to the target mode's ceiling.
+        expect(applyAutopilotLevel(defaultAutopilotPolicy('full'), 'off', { off: fullPrefs })).toMatchObject({
+            level: 'off',
+            grill: false,
+            review: { code: false, visual: true },
+            delivery: { mode: 'keep', triage: { enabled: false, autoReply: false, mergeWhenReady: false } },
+        });
+        expect(applyAutopilotLevel(defaultAutopilotPolicy('off'), 'safe', { safe: fullPrefs })).toMatchObject({
+            level: 'safe',
+            delivery: { mode: 'pr', triage: { autoReply: false, mergeWhenReady: false } },
+        });
 
         expect(defaultAutopilotPolicy('off').grill).toBe(true);
         expect(defaultAutopilotPolicy('safe').grill).toBe(false);
@@ -952,10 +988,12 @@ describe('autopilot policies', () => {
             lastActiveLevel: 'safe',
         });
         expect(applyAutopilotPreset(off, 'full')).toEqual(defaultAutopilotPolicy('full'));
-        const fullOff = toggleAutopilotPolicy(defaultAutopilotPolicy('full'), fullPrefs);
+        const fullOff = toggleAutopilotPolicy(defaultAutopilotPolicy('full'), { full: fullPrefs });
         expect(fullOff.lastActiveLevel).toBe('full');
-        expect(toggleAutopilotPolicy(fullOff, fullPrefs)).toMatchObject({
+        expect(toggleAutopilotPolicy(fullOff, { full: fullPrefs })).toMatchObject({
             level: 'full',
+            grill: false,
+            review: { code: false, visual: true },
             delivery: { mode: 'pr', triage: { autoReply: true, mergeWhenReady: true } },
         });
         expect(chatModeForAutopilotLevel('off')).toBe('default');

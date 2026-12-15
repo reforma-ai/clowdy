@@ -125,6 +125,9 @@ export interface AutopilotPreferences {
     delivery: AutopilotDeliveryPolicy;
 }
 
+/** Per-level remembered profiles (`Off`, `Safe`, `Full`) so each mode keeps its own setup. */
+export type AutopilotLevelProfiles = Record<AutopilotLevel, AutopilotPreferences>;
+
 const AUTOPILOT_LEVEL_RANK: Record<AutopilotLevel, number> = {
     off: 0,
     safe: 1,
@@ -353,11 +356,11 @@ export function normalizeAutopilotPolicy(policy: AutopilotPolicy | undefined): A
     return unchanged ? policy : clamped;
 }
 
-/** Switch `current` to `targetLevel` while preserving saved preferences and filtering by the target ceiling. */
+/** Switch `current` to `targetLevel` using the remembered profile for `targetLevel` and filtering by its ceiling. */
 export function applyAutopilotLevel(
     current: AutopilotPolicy,
     targetLevel: AutopilotLevel,
-    savedPreferences?: AutopilotPreferences
+    savedProfiles?: Partial<AutopilotLevelProfiles>
 ): AutopilotPolicy {
     const lastActiveLevel: ActiveAutopilotLevel =
         targetLevel === 'off'
@@ -366,60 +369,37 @@ export function applyAutopilotLevel(
                 : current.level
             : targetLevel;
 
-    if (!savedPreferences) {
-        return { ...defaultAutopilotPolicy(targetLevel), lastActiveLevel };
-    }
-
-    const grill = current.grill ?? savedPreferences.grill;
-    const review = { ...current.review };
-    let delivery: AutopilotDeliveryPolicy = {
-        mode: current.delivery.mode,
-        triage: resolveAutopilotTriage(current.delivery.triage),
-    };
-
-    if (current.level === 'off' && current.delivery.mode === 'keep' && savedPreferences.delivery.mode === 'pr') {
-        delivery = {
-            mode: 'pr',
-            triage: resolveAutopilotTriage(savedPreferences.delivery.triage),
-        };
-    } else if (current.level === 'safe' && current.delivery.mode === 'pr' && savedPreferences.delivery.mode === 'pr') {
-        const savedTriage = resolveAutopilotTriage(savedPreferences.delivery.triage);
-        delivery = {
-            mode: 'pr',
-            triage: {
-                ...resolveAutopilotTriage(current.delivery.triage),
-                autoReply: savedTriage.autoReply,
-                mergeWhenReady: savedTriage.mergeWhenReady,
-            },
-        };
-    }
+    const profile = savedProfiles?.[targetLevel] ?? preferencesFromAutopilotPolicy(defaultAutopilotPolicy(targetLevel));
 
     return clampAutopilotPolicyForLevel({
         level: targetLevel,
         lastActiveLevel,
-        grill,
-        review,
-        delivery,
+        grill: profile.grill,
+        review: { ...profile.review },
+        delivery: {
+            mode: profile.delivery.mode,
+            triage: resolveAutopilotTriage(profile.delivery.triage),
+        },
     });
 }
 
 export function toggleAutopilotPolicy(
     policy: AutopilotPolicy,
-    savedPreferences?: AutopilotPreferences
+    savedProfiles?: Partial<AutopilotLevelProfiles>
 ): AutopilotPolicy {
     if (policy.level === 'off') {
-        return applyAutopilotLevel(policy, policy.lastActiveLevel === 'full' ? 'full' : 'safe', savedPreferences);
+        return applyAutopilotLevel(policy, policy.lastActiveLevel === 'full' ? 'full' : 'safe', savedProfiles);
     }
 
-    return applyAutopilotLevel(policy, 'off', savedPreferences);
+    return applyAutopilotLevel(policy, 'off', savedProfiles);
 }
 
 export function applyAutopilotPreset(
     policy: AutopilotPolicy,
     level: AutopilotLevel,
-    savedPreferences?: AutopilotPreferences
+    savedProfiles?: Partial<AutopilotLevelProfiles>
 ): AutopilotPolicy {
-    return applyAutopilotLevel(policy, level, savedPreferences);
+    return applyAutopilotLevel(policy, level, savedProfiles);
 }
 
 /** Where an implicitly based new worktree starts. */

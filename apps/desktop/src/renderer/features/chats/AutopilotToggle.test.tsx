@@ -8,7 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { PlaceTransportProvider } from '../../daemon/usePlaceTransport';
 import { type AutopilotGitContext } from './AutopilotPopover';
 import { AutopilotToggle } from './AutopilotToggle';
-import { writeAutopilotPreferences } from './chatModeMemory';
+import { writeAutopilotProfile } from './chatModeMemory';
 
 import type { Transport } from '../../daemon/transport';
 
@@ -84,26 +84,39 @@ afterEach(() => {
 
 describe('AutopilotToggle', () => {
     it.each([
-        ['en', 'Autopilot', 'Safe, Review', 'Grill'],
-        ['es', 'Autopilot', 'Safe, Revisión', 'Grill'],
-        ['ru', 'Автопилот', 'Safe, Ревью', 'Grill'],
+        ['en', 'Autopilot', 'Review', 'Grill'],
+        ['es', 'Autopilot', 'Revisión', 'Grill'],
+        ['ru', 'Автопилот', 'Ревью', 'Grill'],
     ] as const)(
         'renders a single select pill summarizing active Autopilot features in %s',
-        async (locale, name, safeLabel, defaultOffLabel) => {
+        async (locale, name, reviewLabel, defaultOffLabel) => {
             const previous = getLocale();
             try {
                 setLocale(locale);
                 await draw(defaultAutopilotPolicy('safe'));
                 const main = () => container.querySelector(`button[aria-label="${name}"]`);
                 expect(container.querySelectorAll('button')).toHaveLength(1);
-                expect(main()?.textContent).toBe(safeLabel);
+                expect(main()?.textContent).toBe('Safe');
                 expect(main()?.querySelectorAll('svg')).toHaveLength(2);
+
+                await draw({ ...defaultAutopilotPolicy('safe'), grill: true });
+                expect(main()?.textContent).toBe('Safe');
 
                 await draw(defaultAutopilotPolicy('full'));
                 expect(main()?.textContent).toBe('Full');
 
+                await draw({ ...defaultAutopilotPolicy('full'), grill: true });
+                expect(main()?.textContent).toBe('Full');
+
                 await draw(defaultAutopilotPolicy('off'));
                 expect(main()?.textContent).toBe(defaultOffLabel);
+
+                await draw({
+                    ...defaultAutopilotPolicy('off'),
+                    grill: false,
+                    review: { code: true, visual: false },
+                });
+                expect(main()?.textContent).toBe(reviewLabel);
 
                 await draw({ ...defaultAutopilotPolicy('off'), grill: false });
                 expect(main()?.textContent).toBe('Off');
@@ -138,26 +151,38 @@ describe('AutopilotToggle', () => {
         await draw(off, onChange);
         await cmdClick(pill());
         expect(document.body.querySelector('[role="dialog"]')).toBeNull();
-        expect(onChange).toHaveBeenLastCalledWith(defaultAutopilotPolicy('full'));
+        expect(onChange).toHaveBeenLastCalledWith(
+            expect.objectContaining({
+                level: 'full',
+                grill: false,
+                review: { code: true, visual: false },
+                delivery: expect.objectContaining({ mode: 'merge-checkout' }),
+            })
+        );
 
-        // With saved preferences, Cmd+Click Off <-> Full preserves user choices filtered through the ceiling.
+        // With per-level profiles saved, Cmd+Click Off <-> Full restores each mode's own choices.
         const fullWithGrill: AutopilotPolicy = { ...fullTweaked, grill: true };
-        writeAutopilotPreferences({
+        writeAutopilotProfile('full', {
             grill: true,
             review: { code: true, visual: false },
             delivery: fullWithGrill.delivery,
         });
+        writeAutopilotProfile('off', {
+            grill: false,
+            review: { code: false, visual: false },
+            delivery: defaultAutopilotPolicy('off').delivery,
+        });
         await draw(fullWithGrill, onChange);
         await cmdClick(pill());
-        const clampedOff = onChange.mock.calls.at(-1)?.[0] as AutopilotPolicy;
-        expect(clampedOff).toMatchObject({
+        const savedOff = onChange.mock.calls.at(-1)?.[0] as AutopilotPolicy;
+        expect(savedOff).toMatchObject({
             level: 'off',
             lastActiveLevel: 'full',
-            grill: true,
-            review: { code: true, visual: false },
-            delivery: { mode: 'merge-checkout' },
+            grill: false,
+            review: { code: false, visual: false },
+            delivery: { mode: 'keep' },
         });
-        await draw(clampedOff, onChange);
+        await draw(savedOff, onChange);
         await cmdClick(pill());
         expect(onChange).toHaveBeenLastCalledWith(
             expect.objectContaining({
@@ -478,44 +503,71 @@ describe('AutopilotToggle', () => {
         expect(deliveryList.textContent).not.toContain('Push');
         expect(deliveryList.textContent).not.toContain('Pull Request to');
         await clickMenuItem('Main worktree (main)');
-        expect(onChange).toHaveBeenLastCalledWith(
-            expect.objectContaining({
-                level: 'off',
-                grill: true,
-                delivery: expect.objectContaining({ mode: 'merge-checkout' }),
-            })
-        );
+        const offMerged = onChange.mock.calls.at(-1)?.[0] as AutopilotPolicy;
+        expect(offMerged).toMatchObject({
+            level: 'off',
+            grill: true,
+            delivery: expect.objectContaining({ mode: 'merge-checkout' }),
+        });
 
+        await draw(offMerged, onChange, {
+            gitContext: { isRepository: true, hasRemote: false, isWorktree: true, targetBranch: 'main' },
+        });
         await clickCheckbox('Review code');
-        const offWithCodeReview = {
-            ...defaultAutopilotPolicy('off'),
-            lastActiveLevel: 'full' as const,
-            review: { code: true, visual: false },
-            delivery: { mode: 'merge-checkout' as const, triage: defaultAutopilotPolicy('off').delivery.triage },
-        };
+        const offWithCodeReview = onChange.mock.calls.at(-1)?.[0] as AutopilotPolicy;
         await draw(offWithCodeReview, onChange, {
             gitContext: { isRepository: true, hasRemote: false, isWorktree: true, targetBranch: 'main' },
         });
-        expect(onChange).toHaveBeenLastCalledWith(
-            expect.objectContaining({
-                level: 'off',
-                review: { code: true, visual: false },
-            })
-        );
-
-        // Moving to Safe remembers the chosen Grill, Review code, and Main worktree delivery instead of resetting them.
-        const safeStop = popover.querySelector<HTMLButtonElement>('button[data-stop="safe"]')!;
-        await act(async () => safeStop.click());
-        const safeRemembered = onChange.mock.calls.at(-1)?.[0] as AutopilotPolicy;
-        expect(safeRemembered).toMatchObject({
-            level: 'safe',
-            lastActiveLevel: 'safe',
-            grill: true,
+        expect(offWithCodeReview).toMatchObject({
+            level: 'off',
             review: { code: true, visual: false },
             delivery: { mode: 'merge-checkout' },
         });
 
-        await draw(safeRemembered, onChange, {
+        // Moving to Safe loads Safe's independent profile without inheriting Off's Grill/Review/Delivery edits.
+        const safeStop = popover.querySelector<HTMLButtonElement>('button[data-stop="safe"]')!;
+        await act(async () => safeStop.click());
+        const safeDefault = onChange.mock.calls.at(-1)?.[0] as AutopilotPolicy;
+        expect(safeDefault).toMatchObject({
+            level: 'safe',
+            lastActiveLevel: 'safe',
+            grill: false,
+            review: { code: true, visual: false },
+            delivery: { mode: 'keep', triage: { enabled: false, mergeWhenReady: false, autoReply: false } },
+        });
+
+        await draw(safeDefault, onChange, {
+            gitContext: {
+                isRepository: true,
+                hasRemote: true,
+                isWorktree: true,
+                targetBranch: 'main',
+                baseBranch: 'main',
+            },
+        });
+        await clickButton('Deliver');
+        await clickMenuItem('Pull Request to main');
+        const safeWithPr = onChange.mock.calls.at(-1)?.[0] as AutopilotPolicy;
+        expect(safeWithPr).toMatchObject({
+            level: 'safe',
+            delivery: { mode: 'pr', triage: { mergeWhenReady: false, autoReply: false } },
+        });
+
+        await draw(safeWithPr, onChange, {
+            gitContext: {
+                isRepository: true,
+                hasRemote: true,
+                isWorktree: true,
+                targetBranch: 'main',
+                baseBranch: 'main',
+            },
+        });
+        await clickCheckbox('Review visual');
+        const safeCustomized: AutopilotPolicy = {
+            ...safeWithPr,
+            review: { code: true, visual: true },
+        };
+        await draw(safeCustomized, onChange, {
             gitContext: {
                 isRepository: true,
                 hasRemote: true,
@@ -529,15 +581,15 @@ describe('AutopilotToggle', () => {
         const fullPromoted = onChange.mock.calls.at(-1)?.[0] as AutopilotPolicy;
         expect(fullPromoted).toMatchObject({
             level: 'full',
-            grill: true,
-            review: { code: true, visual: false },
+            grill: false,
+            review: { code: true, visual: true },
             delivery: expect.objectContaining({
                 mode: 'pr',
                 triage: expect.objectContaining({ mergeWhenReady: true }),
             }),
         });
 
-        // Sliding Full -> Off clamps PR to Current branch without erasing saved PR preference.
+        // Sliding Full -> Off restores Off's own profile (Grill on, Code review on, Main worktree).
         await draw(fullPromoted, onChange, {
             gitContext: {
                 isRepository: true,
@@ -550,17 +602,17 @@ describe('AutopilotToggle', () => {
         const offStop = popover.querySelector<HTMLButtonElement>('button[data-stop="off"]')!;
         const fullStop = popover.querySelector<HTMLButtonElement>('button[data-stop="full"]')!;
         await act(async () => offStop.click());
-        const filteredOff = onChange.mock.calls.at(-1)?.[0] as AutopilotPolicy;
-        expect(filteredOff).toMatchObject({
+        const restoredOff = onChange.mock.calls.at(-1)?.[0] as AutopilotPolicy;
+        expect(restoredOff).toMatchObject({
             level: 'off',
             lastActiveLevel: 'full',
             grill: true,
             review: { code: true, visual: false },
-            delivery: { mode: 'keep' },
+            delivery: { mode: 'merge-checkout' },
         });
 
-        // Sliding Off -> Safe restores Pull Request without auto-merge/auto-reply; Safe -> Full restores Pull Request & Merge.
-        await draw(filteredOff, onChange, {
+        // Sliding Off -> Safe restores Safe's own customized profile (Review visual on, PR without auto-merge).
+        await draw(restoredOff, onChange, {
             gitContext: {
                 isRepository: true,
                 hasRemote: true,
@@ -570,9 +622,11 @@ describe('AutopilotToggle', () => {
             },
         });
         await act(async () => safeStop.click());
-        const filteredSafe = onChange.mock.calls.at(-1)?.[0] as AutopilotPolicy;
-        expect(filteredSafe).toMatchObject({
+        const restoredSafe = onChange.mock.calls.at(-1)?.[0] as AutopilotPolicy;
+        expect(restoredSafe).toMatchObject({
             level: 'safe',
+            grill: false,
+            review: { code: true, visual: true },
             delivery: { mode: 'pr', triage: { mergeWhenReady: false, autoReply: false } },
         });
 
@@ -616,8 +670,8 @@ describe('AutopilotToggle', () => {
         expect(onChange).toHaveBeenLastCalledWith(
             expect.objectContaining({
                 level: 'full',
-                grill: true,
-                review: { code: true, visual: false },
+                grill: false,
+                review: { code: true, visual: true },
                 delivery: expect.objectContaining({
                     mode: 'pr',
                     triage: expect.objectContaining({ mergeWhenReady: true }),

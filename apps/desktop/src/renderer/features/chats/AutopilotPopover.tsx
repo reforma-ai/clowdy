@@ -13,7 +13,6 @@ import {
     type AutopilotDeliveryMode,
     type AutopilotLevel,
     type AutopilotPolicy,
-    type AutopilotPreferences,
     type AutopilotTriagePolicy,
     applyAutopilotLevel,
     clampAutopilotPolicyForLevel,
@@ -27,7 +26,7 @@ import { Dialog, PopoverContext, type Selection } from 'react-aria-components';
 
 import { useGitFacts } from '../changes/useGitFacts';
 import styles from './AutopilotPopover.module.css';
-import { readAutopilotPreferences, writeAutopilotPreferences } from './chatModeMemory';
+import { readAutopilotProfiles, writeAutopilotProfile } from './chatModeMemory';
 import { ReasoningSlider } from './ReasoningSlider';
 
 import type { ProjectId } from '@clowdy/protocol';
@@ -169,84 +168,93 @@ function AutopilotPopoverBody({
         onConfigureRole?.(roleId);
     };
 
-    const savePreferencePatch = (patch: Partial<AutopilotPreferences>) => {
-        const base = readAutopilotPreferences() ?? preferencesFromAutopilotPolicy(policy);
-        const next: AutopilotPreferences = {
-            grill: patch.grill ?? base.grill,
-            review: patch.review ?? base.review,
-            delivery: patch.delivery ?? base.delivery,
-        };
-        writeAutopilotPreferences(next);
-        return next;
+    const saveCurrentLevelAndApply = (nextRaw: AutopilotPolicy) => {
+        const clamped = clampAutopilotPolicyForLevel(nextRaw);
+        writeAutopilotProfile(clamped.level, preferencesFromAutopilotPolicy(clamped));
+        onChange(clamped);
+    };
+
+    const loadTargetBase = (targetLevel: AutopilotLevel): AutopilotPolicy => {
+        if (targetLevel === policy.level) {
+            return policy;
+        }
+        const profiles = readAutopilotProfiles();
+        if (!profiles[policy.level]) {
+            const current = preferencesFromAutopilotPolicy(policy);
+            writeAutopilotProfile(policy.level, current);
+            profiles[policy.level] = current;
+        }
+        return applyAutopilotLevel(policy, targetLevel, profiles);
     };
 
     const setLevel = (level: AutopilotLevel) => {
-        onChange(applyAutopilotLevel(policy, level, readAutopilotPreferences()));
+        onChange(loadTargetBase(level));
     };
 
     const toggleGrill = (checked: boolean) => {
-        savePreferencePatch({ grill: checked });
-        onChange(clampAutopilotPolicyForLevel({ ...policy, grill: checked }));
+        saveCurrentLevelAndApply({ ...policy, grill: checked });
     };
 
     const updateReview = (key: 'code' | 'visual', checked: boolean) => {
         const review = { ...policy.review, [key]: checked };
-        savePreferencePatch({ review });
-        onChange(clampAutopilotPolicyForLevel({ ...policy, review }));
+        saveCurrentLevelAndApply({ ...policy, review });
     };
 
     const selectDelivery = (mode: AutopilotDeliveryMode, mergeWhenReady?: boolean) => {
-        const savedTriage = resolveAutopilotTriage(
-            readAutopilotPreferences()?.delivery.triage ?? policy.delivery.triage
-        );
-        const autoReply =
-            mode === 'pr' && (policy.level === 'full' || Boolean(mergeWhenReady)) ? savedTriage.autoReply : false;
+        const targetLevel = promoteAutopilotPolicyLevel({
+            ...policy,
+            delivery: {
+                mode,
+                triage: {
+                    ...resolveAutopilotTriage(policy.delivery.triage),
+                    mergeWhenReady: mode === 'pr' ? Boolean(mergeWhenReady) : false,
+                },
+            },
+        }).level;
+        const targetBase = loadTargetBase(targetLevel);
+        const baseTriage = resolveAutopilotTriage(targetBase.delivery.triage);
         const nextDelivery = {
             mode,
             triage: resolveAutopilotTriage({
-                ...savedTriage,
-                autoReply,
+                ...baseTriage,
                 mergeWhenReady: mode === 'pr' ? Boolean(mergeWhenReady) : false,
             }),
         };
-        savePreferencePatch({ delivery: nextDelivery });
-        onChange(promoteAutopilotPolicyLevel({ ...policy, delivery: nextDelivery }));
+        saveCurrentLevelAndApply({ ...targetBase, delivery: nextDelivery });
     };
 
     const selectedTriageKeys = new Set(TRIAGE_KEYS.filter(key => triage[key]));
 
     const updateTriageSelection = (keys: Selection) => {
         const selected = keys === 'all' ? new Set<string>(TRIAGE_KEYS) : new Set([...keys].map(String));
-        const current = resolveAutopilotTriage(policy.delivery.triage);
+        const targetLevel = promoteAutopilotPolicyLevel({
+            ...policy,
+            delivery: {
+                mode: 'pr',
+                triage: {
+                    ...resolveAutopilotTriage(policy.delivery.triage),
+                    autoReply: selected.has('autoReply'),
+                },
+            },
+        }).level;
+        const targetBase = loadTargetBase(targetLevel);
+        const baseTriage = resolveAutopilotTriage(targetBase.delivery.triage);
         const nextTriage: AutopilotTriagePolicy = {
-            ...current,
+            ...baseTriage,
             conflicts: selected.has('conflicts'),
             ci: selected.has('ci'),
             bots: selected.has('bots'),
             humans: selected.has('humans'),
             autoReply: selected.has('autoReply'),
         };
-        const resolved = resolveAutopilotTriage(nextTriage);
-        const savedPrefs = readAutopilotPreferences();
-        savePreferencePatch({
+        saveCurrentLevelAndApply({
+            ...targetBase,
             delivery: {
+                ...targetBase.delivery,
                 mode: 'pr',
-                triage: {
-                    ...resolved,
-                    mergeWhenReady: savedPrefs?.delivery.triage.mergeWhenReady ?? resolved.mergeWhenReady,
-                },
+                triage: resolveAutopilotTriage(nextTriage),
             },
         });
-        onChange(
-            promoteAutopilotPolicyLevel({
-                ...policy,
-                delivery: {
-                    ...policy.delivery,
-                    mode: 'pr',
-                    triage: resolved,
-                },
-            })
-        );
     };
 
     return (

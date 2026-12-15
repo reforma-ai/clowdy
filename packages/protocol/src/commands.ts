@@ -102,6 +102,14 @@ export const autopilotPreferencesSchema = z
         delivery: autopilotPolicySchema.shape.delivery,
     })
     .strict();
+export const autopilotLevelProfilesSchema = z
+    .object({
+        off: autopilotPreferencesSchema,
+        safe: autopilotPreferencesSchema,
+        full: autopilotPreferencesSchema,
+    })
+    .partial()
+    .strict();
 const engine = z.string().min(1).max(64);
 const model = z.string().min(1).max(200);
 const chatWorkspaceChoice = z.union([

@@ -7,7 +7,7 @@ import { useRef, useState } from 'react';
 
 import { type AutopilotGitContext, AutopilotPopover } from './AutopilotPopover';
 import styles from './AutopilotToggle.module.css';
-import { readAutopilotPreferences } from './chatModeMemory';
+import { readAutopilotProfiles, writeAutopilotProfile } from './chatModeMemory';
 
 import type { ProjectId } from '@clowdy/protocol';
 import type { Place } from '../sidePanel/currentPlace';
@@ -27,31 +27,19 @@ export interface AutopilotToggleProps {
 }
 
 function formatPillLabel(policy: AutopilotPolicy): string {
-    const grillOn = Boolean(policy.grill);
-    const hasReview = policy.review.code || policy.review.visual;
-    const deliveryTag =
-        policy.delivery.mode === 'pr'
-            ? m.desktop_autopilot_tag_pr()
-            : policy.delivery.mode === 'merge-checkout'
-              ? m.desktop_autopilot_tag_merge()
-              : undefined;
-
-    if (policy.level === 'off') {
-        const parts = [
-            grillOn ? m.desktop_autopilot_grill() : undefined,
-            hasReview ? m.desktop_autopilot_review_section() : undefined,
-            deliveryTag,
-        ].filter(Boolean);
-        return parts.length > 0 ? parts.join(', ') : m.desktop_conversation_off();
+    if (policy.level === 'full') {
+        return m.desktop_autopilot_full();
+    }
+    if (policy.level === 'safe') {
+        return m.desktop_autopilot_safe();
     }
 
-    const base = policy.level === 'full' ? m.desktop_autopilot_full() : m.desktop_autopilot_safe();
-    const extras = [
-        grillOn ? m.desktop_autopilot_grill() : undefined,
-        policy.level === 'safe' && hasReview ? m.desktop_autopilot_review_section() : undefined,
-        policy.level === 'safe' ? deliveryTag : undefined,
+    const parts = [
+        policy.grill ? m.desktop_autopilot_grill() : undefined,
+        policy.review.code || policy.review.visual ? m.desktop_autopilot_review_section() : undefined,
+        policy.delivery.mode === 'merge-checkout' ? m.desktop_autopilot_tag_merge() : undefined,
     ].filter(Boolean);
-    return extras.length > 0 ? `${base}, ${extras.join(', ')}` : base;
+    return parts.length > 0 ? parts.join(', ') : m.desktop_conversation_off();
 }
 
 function formatTooltipSummary(policy: AutopilotPolicy): string {
@@ -83,7 +71,7 @@ function formatTooltipSummary(policy: AutopilotPolicy): string {
 }
 
 /**
- * Single pill button under the composer summarizing active Autopilot features (`Off` / `Grill` / `Safe` / `Full` + active switches) and opening the Autopilot configuration popover.
+ * Single pill button under the composer showing `Safe` / `Full` (or `Off` / active `Off` switches like `Grill`, `Review`, `Merge`) and opening the Autopilot configuration popover.
  * Cmd+Click (or Ctrl+Click) quickly toggles Off <-> the chat's last active Autopilot preset without opening the popover.
  */
 export function AutopilotToggle({
@@ -109,7 +97,15 @@ export function AutopilotToggle({
                 if (quickToggleRef.current) {
                     quickToggleRef.current = false;
                     setIsOpen(false);
-                    onChange(toggleAutopilotPolicy(policy, readAutopilotPreferences()));
+                    const profiles = readAutopilotProfiles();
+                    if (!profiles[policy.level]) {
+                        writeAutopilotProfile(policy.level, {
+                            grill: policy.grill ?? policy.level === 'off',
+                            review: policy.review,
+                            delivery: policy.delivery,
+                        });
+                    }
+                    onChange(toggleAutopilotPolicy(policy, readAutopilotProfiles()));
                     return;
                 }
                 setIsOpen(nextOpen);

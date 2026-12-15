@@ -2,12 +2,12 @@ import { defaultAutopilotPolicy } from '@clowdy/protocol';
 import { describe, expect, it } from 'vitest';
 
 import {
-    readAutopilotPreferences,
+    readAutopilotProfiles,
     readRememberedAutopilotPolicy,
     readRememberedMode,
     startingAutopilotPolicy,
     startingMode,
-    writeAutopilotPreferences,
+    writeAutopilotProfile,
     writeRememberedAutopilotPolicy,
     writeRememberedMode,
 } from './chatModeMemory';
@@ -101,26 +101,61 @@ describe('chatModeMemory', () => {
             defaultAutopilotPolicy('off')
         );
 
-        const prefs = {
+        const offPrefs = {
+            grill: false,
+            review: { code: true, visual: false },
+            delivery: { ...defaultAutopilotPolicy('off').delivery, mode: 'merge-checkout' as const },
+        };
+        const safePrefs = {
             grill: true,
             review: { code: true, visual: true },
+            delivery: {
+                mode: 'pr' as const,
+                triage: {
+                    enabled: true,
+                    conflicts: true,
+                    ci: true,
+                    bots: true,
+                    humans: false,
+                    comments: 'bots' as const,
+                    autoReply: true,
+                    mergeWhenReady: true,
+                },
+            },
+        };
+        const fullPrefs = {
+            grill: false,
+            review: { code: false, visual: true },
             delivery: defaultAutopilotPolicy('full').delivery,
         };
-        writeAutopilotPreferences(prefs, storage);
-        expect(readAutopilotPreferences(storage)).toEqual(prefs);
-
-        // Remembered preferences apply to new chats filtered to the starting level ceiling.
-        expect(startingAutopilotPolicy(undefined, 'off', undefined, undefined, prefs)).toMatchObject({
-            level: 'off',
-            grill: true,
-            review: { code: true, visual: true },
-            delivery: { mode: 'keep', triage: { enabled: false, autoReply: false, mergeWhenReady: false } },
+        writeAutopilotProfile('off', offPrefs, storage);
+        writeAutopilotProfile('safe', safePrefs, storage);
+        writeAutopilotProfile('full', fullPrefs, storage);
+        expect(readAutopilotProfiles(storage)).toEqual({
+            off: offPrefs,
+            safe: safePrefs,
+            full: fullPrefs,
         });
-        expect(startingAutopilotPolicy(undefined, 'safe', undefined, undefined, prefs)).toMatchObject({
+
+        const profiles = readAutopilotProfiles(storage);
+        // Remembered per-level profiles apply independently to new chats and clamp to each level's ceiling.
+        expect(startingAutopilotPolicy(undefined, 'off', undefined, undefined, profiles)).toMatchObject({
+            level: 'off',
+            grill: false,
+            review: { code: true, visual: false },
+            delivery: { mode: 'merge-checkout', triage: { enabled: false, autoReply: false, mergeWhenReady: false } },
+        });
+        expect(startingAutopilotPolicy(undefined, 'safe', undefined, undefined, profiles)).toMatchObject({
             level: 'safe',
             grill: true,
             review: { code: true, visual: true },
             delivery: { mode: 'pr', triage: { enabled: true, autoReply: false, mergeWhenReady: false } },
+        });
+        expect(startingAutopilotPolicy(undefined, 'full', undefined, undefined, profiles)).toMatchObject({
+            level: 'full',
+            grill: false,
+            review: { code: false, visual: true },
+            delivery: { mode: 'pr', triage: { enabled: true, autoReply: true, mergeWhenReady: true } },
         });
     });
 });

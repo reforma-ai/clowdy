@@ -1,9 +1,10 @@
 import {
     type AutopilotLevel,
+    type AutopilotLevelProfiles,
     type AutopilotPolicy,
     type AutopilotPreferences,
+    autopilotLevelProfilesSchema,
     autopilotPolicySchema,
-    autopilotPreferencesSchema,
     type ChatMode,
     clampAutopilotPolicyForLevel,
     defaultAutopilotPolicy,
@@ -15,7 +16,7 @@ import { browserStorage, type KeyValueStorage, readStored, writeStored } from '.
 
 const STORAGE_KEY = 'clowdy:chat-mode';
 const POLICY_STORAGE_KEY = 'clowdy:autopilot-policy';
-const PREFERENCES_STORAGE_KEY = 'clowdy:autopilot-preferences';
+const PROFILES_STORAGE_KEY = 'clowdy:autopilot-profiles';
 
 const MODES: readonly ChatMode[] = ['autopilot', 'default'];
 
@@ -47,41 +48,46 @@ function isLegacyPolicyCandidate(value: unknown): value is AutopilotPolicy {
     );
 }
 
-export function readAutopilotPreferences(
-    storage: KeyValueStorage | undefined = browserStorage()
-): AutopilotPreferences | undefined {
-    const raw = readStored(storage, PREFERENCES_STORAGE_KEY);
-    if (raw === undefined) return undefined;
-    try {
-        const rawObj: unknown = typeof raw === 'string' ? (raw ? JSON.parse(raw) : undefined) : raw;
-        const parsed = autopilotPreferencesSchema.safeParse(rawObj);
-        if (parsed.success) {
-            return {
-                grill: parsed.data.grill,
-                review: { ...parsed.data.review },
-                delivery: {
-                    mode: parsed.data.delivery.mode,
-                    triage: resolveAutopilotTriage(parsed.data.delivery.triage),
-                },
-            };
-        }
-        return undefined;
-    } catch {
-        return undefined;
-    }
-}
-
-export function writeAutopilotPreferences(
-    preferences: AutopilotPreferences,
-    storage: KeyValueStorage | undefined = browserStorage()
-): void {
-    writeStored(storage, PREFERENCES_STORAGE_KEY, {
+function normalizePreferences(preferences: AutopilotPreferences): AutopilotPreferences {
+    return {
         grill: preferences.grill,
         review: { ...preferences.review },
         delivery: {
             mode: preferences.delivery.mode,
             triage: resolveAutopilotTriage(preferences.delivery.triage),
         },
+    };
+}
+
+export function readAutopilotProfiles(
+    storage: KeyValueStorage | undefined = browserStorage()
+): Partial<AutopilotLevelProfiles> {
+    const raw = readStored(storage, PROFILES_STORAGE_KEY);
+    if (raw === undefined) return {};
+    try {
+        const rawObj: unknown = typeof raw === 'string' ? (raw ? JSON.parse(raw) : undefined) : raw;
+        const parsed = autopilotLevelProfilesSchema.safeParse(rawObj);
+        if (!parsed.success) return {};
+        const profiles: Partial<AutopilotLevelProfiles> = {};
+        for (const level of ['off', 'safe', 'full'] as const) {
+            const entry = parsed.data[level];
+            if (entry) profiles[level] = normalizePreferences(entry);
+        }
+        return profiles;
+    } catch {
+        return {};
+    }
+}
+
+export function writeAutopilotProfile(
+    level: AutopilotLevel,
+    preferences: AutopilotPreferences,
+    storage: KeyValueStorage | undefined = browserStorage()
+): void {
+    const current = readAutopilotProfiles(storage);
+    writeStored(storage, PROFILES_STORAGE_KEY, {
+        ...current,
+        [level]: normalizePreferences(preferences),
     });
 }
 
@@ -119,7 +125,7 @@ export function startingAutopilotPolicy(
     preferredLevel: AutopilotLevel | undefined,
     rememberedPolicy: AutopilotPolicy | undefined,
     rememberedMode?: ChatMode,
-    savedPreferences?: AutopilotPreferences
+    savedProfiles?: Partial<AutopilotLevelProfiles>
 ): AutopilotPolicy {
     const level: AutopilotLevel =
         preferredLevel !== undefined
@@ -134,16 +140,17 @@ export function startingAutopilotPolicy(
                   ? 'off'
                   : 'safe';
 
-    if (savedPreferences) {
+    const profile = savedProfiles?.[level];
+    if (profile) {
         const lastActiveLevel = level === 'off' ? (rememberedPolicy?.lastActiveLevel ?? 'safe') : level;
         return clampAutopilotPolicyForLevel({
             level,
             lastActiveLevel,
-            grill: savedPreferences.grill,
-            review: { ...savedPreferences.review },
+            grill: profile.grill,
+            review: { ...profile.review },
             delivery: {
-                mode: savedPreferences.delivery.mode,
-                triage: resolveAutopilotTriage(savedPreferences.delivery.triage),
+                mode: profile.delivery.mode,
+                triage: resolveAutopilotTriage(profile.delivery.triage),
             },
         });
     }

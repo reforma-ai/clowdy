@@ -49,7 +49,7 @@ import { ComposerQueue } from './ComposerQueue';
 import { ComposerSendSlot } from './ComposerSendSlot';
 import { ContextRing } from './ContextRing';
 import {
-    readAutopilotPreferences,
+    readAutopilotProfiles,
     readRememberedAutopilotPolicy,
     readRememberedMode,
     startingAutopilotPolicy,
@@ -422,7 +422,7 @@ export function Composer({
     const draftLocked = Boolean(start && (inFlight || checking || unresolved || discarding));
     // The mode a new chat starts in: what was picked on this page for this project, else the initial level/mode or the last pick.
     const [rememberedPolicy, setRememberedPolicy] = useState(readRememberedAutopilotPolicy);
-    const [rememberedPreferences, setRememberedPreferences] = useState(readAutopilotPreferences);
+    const [rememberedProfiles, setRememberedProfiles] = useState(readAutopilotProfiles);
     const [rememberedMode] = useState(readRememberedMode);
     const [pickedPolicy, setPickedPolicy] = useState<{ projectId: ProjectId | undefined; policy: AutopilotPolicy }>();
     const draftPolicy =
@@ -433,7 +433,7 @@ export function Composer({
                   start?.defaults?.autopilotLevel,
                   rememberedPolicy,
                   rememberedMode,
-                  rememberedPreferences
+                  rememberedProfiles
               );
     const draftMode = chatModeForAutopilotLevel(draftPolicy.level);
     // The chat a first message made, when sending the message then failed. It belongs to the project, the folder and the place in it (`where`: its worktree is fixed from
@@ -1951,7 +1951,7 @@ export function Composer({
 
                                     // Every pick is remembered, as the model's is, for the next new chat that has no mode of its project's.
                                     setRememberedPolicy(picked);
-                                    setRememberedPreferences(readAutopilotPreferences());
+                                    setRememberedProfiles(readAutopilotProfiles());
                                     writeRememberedAutopilotPolicy(picked);
                                 }}
                             />
