@@ -24,6 +24,7 @@ import { Dialog, PopoverContext, type Selection } from 'react-aria-components';
 
 import { useGitFacts } from '../changes/useGitFacts';
 import styles from './AutopilotPopover.module.css';
+import { readCustomAutopilotPreset } from './chatModeMemory';
 import { ReasoningSlider } from './ReasoningSlider';
 
 import type { ProjectId } from '@clowdy/protocol';
@@ -39,6 +40,7 @@ export interface AutopilotGitContext {
 
 export interface AutopilotPopoverProps {
     policy: AutopilotPolicy;
+    customPreset?: AutopilotPolicy;
     appliesLater?: boolean;
     onChange: (next: AutopilotPolicy) => void;
     gitContext?: AutopilotGitContext;
@@ -48,7 +50,7 @@ export interface AutopilotPopoverProps {
     onConfigureRole?: (roleId: 'review' | 'design') => void;
 }
 
-const LEVELS: readonly AutopilotLevel[] = ['off', 'safe', 'full'];
+const LEVELS: readonly AutopilotLevel[] = ['off', 'safe', 'full', 'custom'];
 const TRIAGE_KEYS = ['conflicts', 'ci', 'bots', 'humans', 'autoReply'] as const;
 
 const DEFAULT_GIT_CONTEXT: AutopilotGitContext = {
@@ -68,6 +70,7 @@ function activeBase(policy: AutopilotPolicy): AutopilotPolicy {
 
 function levelLabel(level: string): string {
     if (level === 'full') return m.desktop_autopilot_full();
+    if (level === 'custom') return m.desktop_autopilot_custom();
     if (level === 'safe') return m.desktop_autopilot_safe();
     return m.desktop_conversation_off();
 }
@@ -101,11 +104,13 @@ function CheckBoxIcon({ checked }: { checked: boolean }) {
 
 function AutopilotPopoverBody({
     policy,
+    customPreset,
     onChange,
     gitContext,
     onConfigureRole,
 }: {
     policy: AutopilotPolicy;
+    customPreset?: AutopilotPolicy;
     onChange: (next: AutopilotPolicy) => void;
     gitContext: AutopilotGitContext;
     onConfigureRole?: (roleId: 'review' | 'design') => void;
@@ -155,18 +160,20 @@ function AutopilotPopoverBody({
     };
 
     const setLevel = (level: AutopilotLevel) => {
-        onChange(applyAutopilotPreset(policy, level));
+        onChange(applyAutopilotPreset(policy, level, customPreset ?? readCustomAutopilotPreset()));
     };
 
     const toggleGrill = (checked: boolean) => {
-        onChange({ ...policy, grill: checked });
+        const next = { ...policy, grill: checked };
+        onChange(policy.level === 'off' ? next : enforceAutopilotLevel(next));
     };
 
     const updateReview = (key: 'code' | 'visual', checked: boolean) => {
-        onChange({
+        const next = {
             ...policy,
             review: { ...policy.review, [key]: checked },
-        });
+        };
+        onChange(policy.level === 'off' ? next : enforceAutopilotLevel(next));
     };
 
     const selectDelivery = (mode: AutopilotDeliveryMode, mergeWhenReady?: boolean) => {
@@ -423,6 +430,7 @@ function AutopilotPopoverBody({
 
 const AutopilotPopoverWithGit = observer(function AutopilotPopoverWithGit({
     policy,
+    customPreset,
     onChange,
     projectId,
     place,
@@ -454,6 +462,7 @@ const AutopilotPopoverWithGit = observer(function AutopilotPopoverWithGit({
     return (
         <AutopilotPopoverBody
             policy={policy}
+            customPreset={customPreset}
             onChange={onChange}
             gitContext={resolved}
             onConfigureRole={onConfigureRole}
@@ -463,6 +472,7 @@ const AutopilotPopoverWithGit = observer(function AutopilotPopoverWithGit({
 
 export function AutopilotPopover({
     policy,
+    customPreset,
     onChange,
     gitContext,
     projectId,
@@ -474,6 +484,7 @@ export function AutopilotPopover({
         return (
             <AutopilotPopoverWithGit
                 policy={policy}
+                customPreset={customPreset}
                 onChange={onChange}
                 projectId={projectId}
                 place={place}
@@ -486,6 +497,7 @@ export function AutopilotPopover({
     return (
         <AutopilotPopoverBody
             policy={policy}
+            customPreset={customPreset}
             onChange={onChange}
             gitContext={gitContext ?? DEFAULT_GIT_CONTEXT}
             onConfigureRole={onConfigureRole}

@@ -644,14 +644,19 @@ describe('granular Autopilot policies', () => {
             },
         };
         const { chat: updated } = h.ok('chat.setAutopilot', { chatId: made.id, policy: customSafe }) as { chat: Chat };
-        expect(updated.autopilotPolicy).toMatchObject(customSafe);
+        expect(updated.autopilotPolicy).toMatchObject({
+            level: 'custom',
+            lastActiveLevel: 'custom',
+            review: customSafe.review,
+            delivery: { mode: customSafe.delivery.mode, triage: { enabled: false } },
+        });
 
         // Switching to Off keeps customized review/delivery fields while setting legacy mode to default.
         const { chat: off } = h.ok('chat.setMode', { chatId: made.id, mode: 'default' }) as { chat: Chat };
         expect(off.mode).toBe('default');
         expect(off.autopilotPolicy).toMatchObject({
             level: 'off',
-            lastActiveLevel: 'safe',
+            lastActiveLevel: 'custom',
             review: customSafe.review,
             delivery: { mode: customSafe.delivery.mode, triage: { enabled: false } },
         });
@@ -834,16 +839,38 @@ describe('granular Autopilot policies', () => {
         );
 
         const safeChat = chat({ autopilotPolicy: defaultAutopilotPolicy('safe') });
+        const customSafeChat = chat({
+            autopilotPolicy: {
+                ...defaultAutopilotPolicy('custom'),
+                delivery: {
+                    mode: 'merge-checkout',
+                    triage: defaultAutopilotPolicy('safe').delivery.triage,
+                },
+            },
+        });
+        const customFullChat = chat({
+            autopilotPolicy: {
+                ...defaultAutopilotPolicy('custom'),
+                delivery: {
+                    mode: 'pr',
+                    triage: { ...defaultAutopilotPolicy('safe').delivery.triage, enabled: true, mergeWhenReady: true },
+                },
+            },
+        });
         const fullChat = chat({ autopilotPolicy: defaultAutopilotPolicy('full') });
         const offChat = chat({ autopilotPolicy: defaultAutopilotPolicy('off') });
 
         const rSafe = send(safeChat.id, 'Go').runId;
+        const rCustomSafe = send(customSafeChat.id, 'Go').runId;
+        const rCustomFull = send(customFullChat.id, 'Go').runId;
         const rFull = send(fullChat.id, 'Go').runId;
         const rOff = send(offChat.id, 'Go').runId;
 
         await waitFor(
             () =>
                 h.run(rSafe).status === 'succeeded' &&
+                h.run(rCustomSafe).status === 'succeeded' &&
+                h.run(rCustomFull).status === 'succeeded' &&
                 h.run(rFull).status === 'succeeded' &&
                 h.run(rOff).status === 'succeeded',
             'all policy turns to finish'
@@ -851,12 +878,14 @@ describe('granular Autopilot policies', () => {
 
         expect(seen).toEqual([
             { level: 'safe', permissionOverride: 'safe', hasApprove: false },
+            { level: 'safe', permissionOverride: 'safe', hasApprove: false },
+            { level: 'full', permissionOverride: 'full', hasApprove: true },
             { level: 'full', permissionOverride: 'full', hasApprove: true },
             { level: 'off', permissionOverride: undefined, hasApprove: true },
         ]);
     });
 
-    test('setChatAutopilot enforces Full level when unsafe delivery options are passed on Safe', async () => {
+    test('setChatAutopilot marks customized policies as Custom while respecting Full tier for unsafe delivery', async () => {
         const { h, chat } = await setup(stopsWith([]));
         const safePrChat = chat({ autopilotPolicy: defaultAutopilotPolicy('safe') });
 
@@ -875,7 +904,7 @@ describe('granular Autopilot policies', () => {
                 },
             },
         });
-        expect(updated.autopilotPolicy?.level).toBe('full');
-        expect(updated.autopilotPolicy?.lastActiveLevel).toBe('full');
+        expect(updated.autopilotPolicy?.level).toBe('custom');
+        expect(updated.autopilotPolicy?.lastActiveLevel).toBe('custom');
     });
 });

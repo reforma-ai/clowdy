@@ -3800,6 +3800,7 @@
     "desktop_conversation_personal_space_local_only": "Personal Space runs on this computer only",
     "desktop_autopilot_safe": "Safe",
     "desktop_autopilot_full": "Full",
+    "desktop_autopilot_custom": "Custom",
     "desktop_autopilot_configure_aria": "Configure Autopilot",
     "desktop_autopilot_grill": "Grill",
     "desktop_autopilot_review_section": "Review",

@@ -1,6 +1,11 @@
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { BROWSER_DISABLED_MESSAGE, mainFolder, resolveAutopilotTriage } from '@clowdy/protocol';
+import {
+    autopilotPermissionTier,
+    BROWSER_DISABLED_MESSAGE,
+    mainFolder,
+    resolveAutopilotTriage,
+} from '@clowdy/protocol';
 
 import { spellReference } from '../domain/taskReferences';
 import { CLOWDY_TAG_PREFIX, clowdyTagged } from '../engine/tags';
@@ -211,15 +216,17 @@ function autopilotPolicyLines(policy: AutopilotPolicy | undefined, mode: ChatMod
     }
 
     const level = policy?.level ?? 'safe';
+    const isFullTier = policy ? autopilotPermissionTier(policy) === 'full' : false;
+    const modeName = level === 'custom' ? 'Custom' : level === 'full' ? 'Full' : 'Safe';
     const grill = Boolean(policy?.grill);
     const lines: string[] = [
-        level === 'full'
+        isFullTier
             ? grill
-                ? 'Autopilot Full mode with Grill: use clowdy MCP ask_user (load via tool search if deferred; never native CLI question tools) to clarify open requirements or trade-offs before implementing, then continue independently with full tool and delivery authority below.'
-                : 'Autopilot Full mode: decide within the request and continue independently with full tool and delivery authority below. Consult an advisor sub-agent when useful; report choices and assumptions (note assumptions on tasks). Stop only for what only the user can provide, and say what.'
+                ? `Autopilot ${modeName} mode with Grill: use clowdy MCP ask_user (load via tool search if deferred; never native CLI question tools) to clarify open requirements or trade-offs before implementing, then continue independently with full tool and delivery authority below.`
+                : `Autopilot ${modeName} mode: decide within the request and continue independently with full tool and delivery authority below. Consult an advisor sub-agent when useful; report choices and assumptions (note assumptions on tasks). Stop only for what only the user can provide, and say what.`
             : grill
-              ? 'Autopilot Safe mode with Grill: use clowdy MCP ask_user (load via tool search if deferred; never native CLI question tools) to clarify open requirements or trade-offs before implementing, then proceed autonomously within the safety bounds below. Never force-push, rewrite shared history, or merge into protected release branches.'
-              : 'Autopilot Safe mode: decide within the request and continue without asking questions. Consult an advisor sub-agent when useful, including for a grill; report choices and assumptions (note assumptions on tasks). Never force-push, rewrite shared history, or merge into protected release branches. Stop only for what only the user can provide, and say what.',
+              ? `Autopilot ${modeName} mode with Grill: use clowdy MCP ask_user (load via tool search if deferred; never native CLI question tools) to clarify open requirements or trade-offs before implementing, then proceed autonomously within the safety bounds below. Never force-push, rewrite shared history, or merge into protected release branches.`
+              : `Autopilot ${modeName} mode: decide within the request and continue without asking questions. Consult an advisor sub-agent when useful, including for a grill; report choices and assumptions (note assumptions on tasks). Never force-push, rewrite shared history, or merge into protected release branches. Stop only for what only the user can provide, and say what.`,
     ];
 
     if (policy) {

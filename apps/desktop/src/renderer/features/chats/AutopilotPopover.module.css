@@ -114,13 +114,12 @@
 }
 
 .stops {
-    display: grid;
-    grid-template-columns: 1fr auto 1fr;
+    display: flex;
+    justify-content: space-between;
     align-items: center;
 }
 
 .stopLabel {
-    justify-self: center;
     padding: 0 var(--spacing-4);
     border: 0;
     background: transparent;
@@ -134,11 +133,11 @@
 }
 
 .stopLabel:first-child {
-    justify-self: start;
+    padding-inline-start: 0;
 }
 
 .stopLabel:last-child {
-    justify-self: end;
+    padding-inline-end: 0;
 }
 
 .stopLabel:hover,

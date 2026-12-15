@@ -1,6 +1,7 @@
 import { statSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import {
+    autopilotPermissionTier,
     deniedClaudeTools,
     deniedToolNames,
     isTerminalRunStatus,
@@ -892,7 +893,7 @@ export class RunDriver {
         const policy = runs.policyOf(run);
         const { sessionId } = await engine.fork({
             ...this.surroundings(run, getRunWork(store.db, runId), ownChat, {}, gitDir),
-            ...(policy.level !== 'off' && { permissionOverride: policy.level }),
+            ...(policy.level !== 'off' && { permissionOverride: autopilotPermissionTier(policy) }),
             sessionId: run.sessionId,
             ref,
             signal: signal ? AbortSignal.any([signal, this.stopping.signal]) : this.stopping.signal,
@@ -1082,9 +1083,9 @@ export class RunDriver {
             effort: run.effort,
             fast: run.fast,
             title: sessionTitle(store, run, prompt, () => this.deps.chatTitles.settled(run)),
-            ...(policy.level !== 'off' && { permissionOverride: policy.level }),
+            ...(policy.level !== 'off' && { permissionOverride: autopilotPermissionTier(policy) }),
             approve:
-                policy.level === 'safe'
+                policy.level !== 'off' && autopilotPermissionTier(policy) === 'safe'
                     ? undefined
                     : (request, approvalSignal) => runs.askApproval(runId, request, approvalSignal),
             signal: ended,

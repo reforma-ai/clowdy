@@ -13,7 +13,7 @@ export type NewChatWorktree = 'current' | 'main' | 'new';
 const WORKTREES: readonly NewChatWorktree[] = ['current', 'main', 'new'];
 
 const MODES: readonly ChatMode[] = ['autopilot', 'default'];
-const LEVELS: readonly AutopilotLevel[] = ['off', 'safe', 'full'];
+const LEVELS: readonly AutopilotLevel[] = ['off', 'safe', 'full', 'custom'];
 
 /**
  * What a new chat starts with (Settings > Chat > New chats), a preference of this computer: an agent and an Autopilot level, each

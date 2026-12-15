@@ -484,7 +484,7 @@ export function setChatMode(store: Store, chatId: string, mode: ChatMode): Chat 
 }
 
 /**
- * Updates the chat's granular Autopilot policy and keeps legacy `mode` synchronized (`off -> default`, `safe|full -> autopilot`).
+ * Updates the chat's granular Autopilot policy and keeps legacy `mode` synchronized (`off -> default`, `safe|full|custom -> autopilot`).
  * Like `setChatMode`, the session reads the policy on the next turn.
  */
 export function setChatAutopilot(store: Store, chatId: string, policy: AutopilotPolicy): Chat {
@@ -492,11 +492,12 @@ export function setChatAutopilot(store: Store, chatId: string, policy: Autopilot
         const chat = requireChat(store, chatId);
         const enforced = enforceAutopilotLevel(policy);
         const mode = chatModeForAutopilotLevel(enforced.level);
+        const previousActive =
+            chat.autopilotPolicy?.level && chat.autopilotPolicy.level !== 'off'
+                ? chat.autopilotPolicy.level
+                : (chat.autopilotPolicy?.lastActiveLevel ?? 'safe');
         const lastActiveLevel =
-            enforced.level === 'off'
-                ? (enforced.lastActiveLevel ??
-                  (chat.autopilotPolicy?.level === 'full' ? 'full' : (chat.autopilotPolicy?.lastActiveLevel ?? 'safe')))
-                : enforced.level;
+            enforced.level === 'off' ? (enforced.lastActiveLevel ?? previousActive) : enforced.level;
         const normalized: AutopilotPolicy = { ...enforced, lastActiveLevel };
 
         if (chat.mode === mode && JSON.stringify(chat.autopilotPolicy) === JSON.stringify(normalized)) {

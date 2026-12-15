@@ -3677,13 +3677,12 @@ export class FixtureTransport implements Transport {
                 if (!chat) return fail('not_found', 'No such chat');
 
                 const enforced = enforceAutopilotLevel(command.policy);
+                const previousActive =
+                    chat.autopilotPolicy?.level && chat.autopilotPolicy.level !== 'off'
+                        ? chat.autopilotPolicy.level
+                        : (chat.autopilotPolicy?.lastActiveLevel ?? 'safe');
                 const lastActiveLevel =
-                    enforced.level === 'off'
-                        ? (enforced.lastActiveLevel ??
-                          (chat.autopilotPolicy?.level === 'full'
-                              ? 'full'
-                              : (chat.autopilotPolicy?.lastActiveLevel ?? 'safe')))
-                        : enforced.level;
+                    enforced.level === 'off' ? (enforced.lastActiveLevel ?? previousActive) : enforced.level;
                 const normalized = { ...enforced, lastActiveLevel };
                 chat.autopilotPolicy = normalized;
                 chat.mode = chatModeForAutopilotLevel(normalized.level);

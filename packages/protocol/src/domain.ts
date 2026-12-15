@@ -19,7 +19,10 @@ export type ArtifactId = string;
 export type ChatMode = 'autopilot' | 'default';
 
 /** Top-level Autopilot state shown on the chat control. */
-export type AutopilotLevel = 'off' | 'safe' | 'full';
+export type AutopilotLevel = 'off' | 'safe' | 'full' | 'custom';
+
+/** Active Autopilot preset restored when toggling out of `off`. */
+export type ActiveAutopilotLevel = 'safe' | 'full' | 'custom';
 
 /** Where an Autopilot chat delivers verified work when finishing. */
 export type AutopilotDeliveryMode = 'keep' | 'merge-checkout' | 'pr';
@@ -108,7 +111,7 @@ export interface AutopilotDeliveryPolicy {
 export interface AutopilotPolicy {
     level: AutopilotLevel;
     /** Preserved active level restored when toggling from `off` back on. */
-    lastActiveLevel?: 'safe' | 'full';
+    lastActiveLevel?: ActiveAutopilotLevel;
     /** Clarify open decisions with the user via `ask_user` before acting. */
     grill?: boolean;
     review: AutopilotReviewPolicy;
@@ -122,12 +125,42 @@ export function policyRequiresFullLevel(policy: Pick<AutopilotPolicy, 'delivery'
     return triage.mergeWhenReady || (triage.humans && triage.autoReply);
 }
 
-/** Promote `safe` to `full` whenever unsafe delivery rules are enabled. */
+/** Effective CLI/tool permission boundary (`safe` vs `full`) for an active Autopilot policy. */
+export function autopilotPermissionTier(policy: Pick<AutopilotPolicy, 'level' | 'delivery'>): 'safe' | 'full' {
+    if (policy.level === 'full') return 'full';
+    if (policy.level === 'custom' && policyRequiresFullLevel(policy)) return 'full';
+    return 'safe';
+}
+
+/** True when `policy`'s switches and delivery settings match the exact `safe` or `full` built-in preset. */
+export function policyMatchesPreset(policy: AutopilotPolicy, preset: 'safe' | 'full'): boolean {
+    const expected = defaultAutopilotPolicy(preset);
+    if (Boolean(policy.grill) !== Boolean(expected.grill)) return false;
+    if (policy.review.code !== expected.review.code || policy.review.visual !== expected.review.visual) return false;
+    if (policy.delivery.mode !== expected.delivery.mode) return false;
+    if (policy.delivery.mode !== 'pr') return true;
+    const actualTriage = resolveAutopilotTriage(policy.delivery.triage);
+    const expectedTriage = resolveAutopilotTriage(expected.delivery.triage);
+    return (
+        actualTriage.conflicts === expectedTriage.conflicts &&
+        actualTriage.ci === expectedTriage.ci &&
+        actualTriage.bots === expectedTriage.bots &&
+        actualTriage.humans === expectedTriage.humans &&
+        actualTriage.autoReply === expectedTriage.autoReply &&
+        actualTriage.mergeWhenReady === expectedTriage.mergeWhenReady
+    );
+}
+
+/** Keep `level` aligned with whether an active policy still matches `safe`, `full`, or diverges into `custom`. */
 export function enforceAutopilotLevel(policy: AutopilotPolicy): AutopilotPolicy {
-    if (policy.level === 'safe' && policyRequiresFullLevel(policy)) {
-        return { ...policy, level: 'full', lastActiveLevel: 'full' };
-    }
-    return policy;
+    if (policy.level === 'off') return policy;
+    const nextLevel: ActiveAutopilotLevel = policyMatchesPreset(policy, 'safe')
+        ? 'safe'
+        : policyMatchesPreset(policy, 'full')
+          ? 'full'
+          : 'custom';
+    if (policy.level === nextLevel && policy.lastActiveLevel === nextLevel) return policy;
+    return { ...policy, level: nextLevel, lastActiveLevel: nextLevel };
 }
 
 export function defaultAutopilotPolicy(level: AutopilotLevel = 'safe'): AutopilotPolicy {
@@ -155,9 +188,9 @@ export function defaultAutopilotPolicy(level: AutopilotLevel = 'safe'): Autopilo
 
     return {
         level,
-        lastActiveLevel: 'safe',
+        lastActiveLevel: level === 'custom' ? 'custom' : 'safe',
         grill: level === 'off',
-        review: { code: level === 'safe', visual: false },
+        review: { code: level === 'safe' || level === 'custom', visual: level === 'custom' },
         delivery: {
             mode: 'keep',
             triage: {
@@ -188,20 +221,29 @@ export function resolveAutopilotPolicy(policy: AutopilotPolicy | undefined, mode
         return {
             ...policy,
             level: 'off',
-            lastActiveLevel: policy.level === 'full' ? 'full' : (policy.lastActiveLevel ?? 'safe'),
+            lastActiveLevel: policy.level,
             grill: true,
         };
     }
 
     if (mode === 'autopilot' && policy.level === 'off') {
+        const target = policy.lastActiveLevel ?? 'safe';
+        if (
+            (target === 'safe' || target === 'full') &&
+            !policy.review.code &&
+            !policy.review.visual &&
+            policy.delivery.mode === 'keep'
+        ) {
+            return defaultAutopilotPolicy(target);
+        }
         return enforceAutopilotLevel({
             ...policy,
-            level: policy.lastActiveLevel ?? 'safe',
+            level: target,
             grill: false,
         });
     }
 
-    return policy;
+    return mode === 'autopilot' ? enforceAutopilotLevel(policy) : policy;
 }
 
 export function normalizeAutopilotPolicy(policy: AutopilotPolicy | undefined): AutopilotPolicy | undefined {
@@ -245,13 +287,27 @@ export function toggleAutopilotPolicy(policy: AutopilotPolicy): AutopilotPolicy 
     };
 }
 
-export function applyAutopilotPreset(policy: AutopilotPolicy, level: AutopilotLevel): AutopilotPolicy {
+export function applyAutopilotPreset(
+    policy: AutopilotPolicy,
+    level: AutopilotLevel,
+    customPreset?: AutopilotPolicy
+): AutopilotPolicy {
     if (level === 'off') {
         return {
             ...policy,
             level: 'off',
             lastActiveLevel: policy.level === 'off' ? (policy.lastActiveLevel ?? 'safe') : policy.level,
             grill: true,
+        };
+    }
+
+    if (level === 'custom') {
+        const base = customPreset ?? defaultAutopilotPolicy('custom');
+        return {
+            ...base,
+            level: 'custom',
+            lastActiveLevel: 'custom',
+            grill: base.grill ?? false,
         };
     }
 

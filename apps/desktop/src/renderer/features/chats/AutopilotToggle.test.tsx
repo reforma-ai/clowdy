@@ -85,7 +85,7 @@ describe('AutopilotToggle', () => {
         ['en', 'Autopilot'],
         ['es', 'Autopilot'],
         ['ru', 'Автопилот'],
-    ] as const)('renders a single select pill with Off, Safe, Full statuses in %s', async (locale, name) => {
+    ] as const)('renders a single select pill with Off, Safe, Full, Custom statuses in %s', async (locale, name) => {
         const previous = getLocale();
         try {
             setLocale(locale);
@@ -98,6 +98,9 @@ describe('AutopilotToggle', () => {
             await draw(defaultAutopilotPolicy('full'));
             expect(main()?.textContent).toBe('Full');
 
+            await draw(defaultAutopilotPolicy('custom'));
+            expect(main()?.textContent).toBe('Custom');
+
             await draw(defaultAutopilotPolicy('off'));
             expect(main()?.textContent).toBe('Off');
         } finally {
@@ -108,7 +111,7 @@ describe('AutopilotToggle', () => {
     it('quick-toggles Off <-> last active policy on Cmd+Click without opening the popover', async () => {
         const onChange = vi.fn();
         const customized: AutopilotPolicy = {
-            ...defaultAutopilotPolicy('safe'),
+            ...defaultAutopilotPolicy('custom'),
             review: { code: true, visual: true },
             delivery: {
                 mode: 'merge-checkout',
@@ -122,7 +125,7 @@ describe('AutopilotToggle', () => {
         const off = onChange.mock.calls.at(-1)?.[0] as AutopilotPolicy;
         expect(off).toMatchObject({
             level: 'off',
-            lastActiveLevel: 'safe',
+            lastActiveLevel: 'custom',
             review: { code: true, visual: true },
             delivery: { mode: 'merge-checkout' },
         });
@@ -132,7 +135,7 @@ describe('AutopilotToggle', () => {
         expect(document.body.querySelector('[role="dialog"]')).toBeNull();
         expect(onChange).toHaveBeenLastCalledWith(
             expect.objectContaining({
-                level: 'safe',
+                level: 'custom',
                 review: { code: true, visual: true },
                 delivery: { mode: 'merge-checkout', triage: off.delivery.triage },
             })
@@ -330,7 +333,7 @@ describe('AutopilotToggle', () => {
         ).toBeDefined();
         expect(onChange).toHaveBeenLastCalledWith(
             expect.objectContaining({
-                level: 'safe',
+                level: 'custom',
                 delivery: expect.objectContaining({
                     triage: expect.objectContaining({ humans: true, autoReply: false }),
                 }),
@@ -366,8 +369,8 @@ describe('AutopilotToggle', () => {
         await clickMenuItem('Auto-reply to comments');
         expect(onChange).toHaveBeenLastCalledWith(
             expect.objectContaining({
-                level: 'full',
-                lastActiveLevel: 'full',
+                level: 'custom',
+                lastActiveLevel: 'custom',
                 delivery: expect.objectContaining({
                     triage: expect.objectContaining({ humans: true, autoReply: true }),
                 }),
@@ -383,7 +386,7 @@ describe('AutopilotToggle', () => {
         await clickMenuItem('Pull Request & Merge');
         expect(onChange).toHaveBeenLastCalledWith(
             expect.objectContaining({
-                level: 'full',
+                level: 'custom',
                 delivery: expect.objectContaining({
                     mode: 'pr',
                     triage: expect.objectContaining({ mergeWhenReady: true }),
@@ -426,7 +429,7 @@ describe('AutopilotToggle', () => {
         await clickMenuItem('Main worktree (main)');
         expect(onChange).toHaveBeenLastCalledWith(
             expect.objectContaining({
-                level: 'full',
+                level: 'custom',
                 grill: false,
                 delivery: expect.objectContaining({ mode: 'merge-checkout' }),
             })
@@ -440,10 +443,10 @@ describe('AutopilotToggle', () => {
             })
         );
 
-        const slider = popover.querySelector<HTMLElement>('[role="slider"]')!;
-        await act(async () => {
-            slider.dispatchEvent(new KeyboardEvent('keydown', { key: 'End', bubbles: true }));
-        });
+        const fullStop = [...popover.querySelectorAll<HTMLButtonElement>('button')].find(
+            button => button.textContent === 'Full'
+        )!;
+        await act(async () => fullStop.click());
         expect(onChange).toHaveBeenLastCalledWith({
             ...defaultAutopilotPolicy('full'),
             grill: false,
@@ -457,6 +460,19 @@ describe('AutopilotToggle', () => {
             ...defaultAutopilotPolicy('safe'),
             grill: false,
         });
+
+        // Pressing End lands on Custom (stop 4) and restores the globally saved Custom preset.
+        const slider = popover.querySelector<HTMLElement>('[role="slider"]')!;
+        await act(async () => {
+            slider.dispatchEvent(new KeyboardEvent('keydown', { key: 'End', bubbles: true }));
+        });
+        expect(onChange).toHaveBeenLastCalledWith(
+            expect.objectContaining({
+                level: 'custom',
+                lastActiveLevel: 'custom',
+                delivery: expect.objectContaining({ mode: 'merge-checkout' }),
+            })
+        );
 
         const offStop = [...popover.querySelectorAll<HTMLButtonElement>('button')].find(
             button => button.textContent === 'Off'
