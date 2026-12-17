@@ -1196,7 +1196,7 @@ describe('Composer', () => {
         it('leaves a press on a control to the control', async () => {
             await mount(accepted, runWith('running'));
 
-            expect((await mouseDown(button('Autopilot')!)).defaultPrevented).toBe(false);
+            expect((await mouseDown(button('Agent mode')!)).defaultPrevented).toBe(false);
             expect((await mouseDown(button('Stop')!)).defaultPrevented).toBe(false);
         });
     });
@@ -1205,10 +1205,10 @@ describe('Composer', () => {
         it('lets Autopilot change, which applies from the next message', async () => {
             await mount(accepted, runWith('running'));
 
-            expect(button('Autopilot')!.disabled).toBe(false);
+            expect(button('Agent mode')!.disabled).toBe(false);
 
             await act(async () => {
-                button('Autopilot')!.dispatchEvent(
+                button('Agent mode')!.dispatchEvent(
                     new MouseEvent('click', { bubbles: true, cancelable: true, metaKey: true })
                 );
             });
@@ -1228,17 +1228,17 @@ describe('Composer', () => {
             try {
                 await mount(accepted, runWith('running'));
                 await act(async () => {
-                    button('Autopilot')!.dispatchEvent(
+                    button('Agent mode')!.dispatchEvent(
                         new MouseEvent('click', { bubbles: true, cancelable: true, metaKey: true })
                     );
                 });
                 expect(info).not.toHaveBeenCalled();
 
-                await act(async () => button('Autopilot')!.click());
+                await act(async () => button('Agent mode')!.click());
 
                 const fullButton = [
                     ...document.body.querySelectorAll<HTMLButtonElement>('[role="dialog"] button'),
-                ].find(btn => btn.textContent === 'Full')!;
+                ].find(btn => btn.textContent === 'Autopilot')!;
                 await act(async () => fullButton.click());
                 expect(info).not.toHaveBeenCalled();
             } finally {
@@ -1249,7 +1249,7 @@ describe('Composer', () => {
         it('lets Autopilot change when it is not working', async () => {
             await mount(accepted, runWith('succeeded'));
 
-            expect(button('Autopilot')!.disabled).toBe(false);
+            expect(button('Agent mode')!.disabled).toBe(false);
         });
 
         it('turns the send button into Stop while nothing is typed, and Stop cancels the run', async () => {

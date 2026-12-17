@@ -159,7 +159,7 @@ describe('the card of a reply', () => {
         await mount({ chat, simplified: true });
         type('Question');
         expect(container.querySelector('[aria-label="Select model"]')).toBeNull();
-        expect(container.textContent).not.toContain('Autopilot');
+        expect(container.querySelector('[aria-label="Agent mode"]')).toBeNull();
         expect(sendButton().disabled).toBe(false);
     });
 

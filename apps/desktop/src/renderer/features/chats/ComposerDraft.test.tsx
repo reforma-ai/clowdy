@@ -429,7 +429,7 @@ describe('Composer without a chat', () => {
     it('starts the chat with Autopilot on', async () => {
         await mount(input => (input.type === 'chat.create' ? accepted({ chat: made }) : accepted()));
 
-        expect(container.textContent).toContain('Autopilot');
+        expect(container.textContent).toContain('Copilot');
     });
 
     it('is as tall as the page asks while empty, and one line otherwise', async () => {

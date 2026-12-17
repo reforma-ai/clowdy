@@ -18,7 +18,7 @@ import type { Transport } from '../../daemon/transport';
 let container: HTMLDivElement;
 let root: Root;
 
-const pill = () => container.querySelector<HTMLButtonElement>('button[aria-label="Autopilot"]')!;
+const pill = () => container.querySelector<HTMLButtonElement>('button[aria-label="Agent mode"]')!;
 
 const draw = (
     policy: AutopilotPolicy,
@@ -123,9 +123,9 @@ afterEach(async () => {
 
 describe('AutopilotToggle', () => {
     it.each([
-        ['en', 'Autopilot', 'Review', 'Grill', 'Manual'],
-        ['es', 'Autopilot', 'Revisión', 'Grill', 'Manual'],
-        ['ru', 'Автопилот', 'Ревью', 'Grill', 'Manual'],
+        ['en', 'Agent mode', 'Review', 'Grill', 'Manual'],
+        ['es', 'Modo de agente', 'Revisión', 'Grill', 'Manual'],
+        ['ru', 'Режим агента', 'Ревью', 'Grill', 'Manual'],
     ] as const)(
         'renders a single select pill summarizing active Autopilot features in %s',
         async (locale, name, reviewLabel, defaultOffLabel, manualLabel) => {
@@ -135,17 +135,17 @@ describe('AutopilotToggle', () => {
                 await draw(defaultAutopilotPolicy('safe'));
                 const main = () => container.querySelector(`button[aria-label="${name}"]`);
                 expect(container.querySelectorAll('button')).toHaveLength(1);
-                expect(main()?.textContent).toBe('Safe');
+                expect(main()?.textContent).toBe('Copilot');
                 expect(main()?.querySelectorAll('svg')).toHaveLength(2);
 
                 await draw({ ...defaultAutopilotPolicy('safe'), grill: true });
-                expect(main()?.textContent).toBe('Safe');
+                expect(main()?.textContent).toBe('Copilot');
 
                 await draw(defaultAutopilotPolicy('full'));
-                expect(main()?.textContent).toBe('Full');
+                expect(main()?.textContent).toBe('Autopilot');
 
                 await draw({ ...defaultAutopilotPolicy('full'), grill: true });
-                expect(main()?.textContent).toBe('Full');
+                expect(main()?.textContent).toBe('Autopilot');
 
                 await draw(defaultAutopilotPolicy('off'));
                 expect(main()?.textContent).toBe(defaultOffLabel);
@@ -299,8 +299,8 @@ describe('AutopilotToggle', () => {
         await act(async () => pill().click());
         const popover = document.body.querySelector('[role="dialog"]')!;
         expect(popover.textContent).toContain('Manual');
-        expect(popover.textContent).toContain('Safe');
-        expect(popover.textContent).toContain('Full');
+        expect(popover.textContent).toContain('Copilot');
+        expect(popover.textContent).toContain('Autopilot');
         expect(popover.textContent).toContain('Configure');
         expect(popover.textContent).toContain('Smart approval, Grill, Current branch');
         expect(popover.querySelector('input[type="checkbox"]')).toBeNull();
@@ -311,7 +311,7 @@ describe('AutopilotToggle', () => {
             fullStop.focus();
         });
         expect(document.querySelector('[role="tooltip"]')?.textContent).toBe(
-            'Full tool, site, and autonomous task permissions'
+            'Full autonomous mode with auto-merge and PR replies'
         );
 
         const slider = popover.querySelector<HTMLElement>('[role="slider"]')!;
@@ -335,7 +335,7 @@ describe('AutopilotToggle', () => {
             );
         });
         expect(document.querySelector('[role="tooltip"]')?.textContent).toBe(
-            'Full tool, site, and autonomous task permissions'
+            'Full autonomous mode with auto-merge and PR replies'
         );
         await act(async () => {
             slider.dispatchEvent(
@@ -441,8 +441,8 @@ describe('AutopilotToggle', () => {
             })
         );
 
-        // Full tab includes Pull Request & Merge and Auto-reply, with icons on each triage item.
-        await clickButton('Full', true);
+        // Autopilot tab includes Pull Request & Merge and Auto-reply, with icons on each triage item.
+        await clickButton('Autopilot', true);
         await clickButton('Deliver');
         const fullDeliveryList = [...document.body.querySelectorAll('[role="listbox"]')].at(-1)!;
         expect(fullDeliveryList.textContent).toContain('Pull Request & Merge');
@@ -521,7 +521,7 @@ describe('AutopilotToggle', () => {
 
         await draw(defaultAutopilotPolicy('full'), vi.fn(), { appliesLater: true });
         await reach();
-        expect(tooltip()).toContain('Full: Full access, Review code, Review visual, Pull Request & Merge');
+        expect(tooltip()).toContain('Autopilot: Full access, Review code, Review visual, Pull Request & Merge');
         expect(tooltip()).toContain('A change applies from the next message');
     });
 });

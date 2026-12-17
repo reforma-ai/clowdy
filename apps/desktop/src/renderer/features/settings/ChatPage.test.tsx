@@ -257,18 +257,18 @@ describe('ChatPage', () => {
     });
 
     it('saves new chat choices and clears them with Last used', async () => {
-        expect([select('Agent').textContent, select('Autopilot').textContent]).toEqual(['Last used', 'Last used']);
+        expect([select('Agent').textContent, select('Agent mode').textContent]).toEqual(['Last used', 'Last used']);
         await choose('Agent', 'Codex');
-        await choose('Autopilot', 'Manual');
+        await choose('Agent mode', 'Manual');
         expect([newChatDefaults.engine, newChatDefaults.mode, newChatDefaults.autopilotLevel]).toEqual([
             'codex',
             'default',
             'off',
         ]);
-        await choose('Autopilot', 'Full');
+        await choose('Agent mode', 'Autopilot');
         expect([newChatDefaults.mode, newChatDefaults.autopilotLevel]).toEqual(['autopilot', 'full']);
         await choose('Agent', 'Last used');
-        await choose('Autopilot', 'Last used');
+        await choose('Agent mode', 'Last used');
         expect([newChatDefaults.engine, newChatDefaults.mode, newChatDefaults.autopilotLevel]).toEqual([
             undefined,
             undefined,
@@ -315,7 +315,7 @@ describe('ChatPage', () => {
         expect(newChats).toBeDefined();
         const text = newChats.textContent ?? '';
         expect(text).not.toContain('Agent permissions');
-        const positions = ['Agent', 'Autopilot', 'Title provider'].map(label => text.indexOf(label));
+        const positions = ['Agent', 'Agent mode', 'Title provider'].map(label => text.indexOf(label));
         expect(positions.every(pos => pos >= 0)).toBe(true);
         expect(positions).toEqual([...positions].sort((a, b) => a - b));
 
@@ -330,8 +330,8 @@ describe('ChatPage', () => {
         expect(dialog).not.toBeNull();
         expect(dialog.textContent).toContain('Agent permissions');
         expect(dialog.textContent).toContain('Manual');
-        expect(dialog.textContent).toContain('Safe');
-        expect(dialog.textContent).toContain('Full');
+        expect(dialog.textContent).toContain('Copilot');
+        expect(dialog.textContent).toContain('Autopilot');
 
         const manualTab = [...dialog.querySelectorAll<HTMLButtonElement>('[role="radio"], button')].find(
             node => node.textContent?.trim() === 'Manual'
