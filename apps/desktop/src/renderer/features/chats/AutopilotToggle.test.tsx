@@ -123,12 +123,12 @@ afterEach(async () => {
 
 describe('AutopilotToggle', () => {
     it.each([
-        ['en', 'Agent mode', 'Review', 'Grill', 'Manual'],
-        ['es', 'Modo de agente', 'Revisión', 'Grill', 'Manual'],
-        ['ru', 'Режим агента', 'Ревью', 'Grill', 'Manual'],
+        ['en', 'Agent mode', 'Manual'],
+        ['es', 'Modo de agente', 'Manual'],
+        ['ru', 'Режим агента', 'Manual'],
     ] as const)(
-        'renders a single select pill summarizing active Autopilot features in %s',
-        async (locale, name, reviewLabel, defaultOffLabel, manualLabel) => {
+        'renders a single select pill showing the active mode label in %s',
+        async (locale, name, manualLabel) => {
             const previous = getLocale();
             try {
                 setLocale(locale);
@@ -148,14 +148,15 @@ describe('AutopilotToggle', () => {
                 expect(main()?.textContent).toBe('Autopilot');
 
                 await draw(defaultAutopilotPolicy('off'));
-                expect(main()?.textContent).toBe(defaultOffLabel);
+                expect(main()?.textContent).toBe(manualLabel);
 
                 await draw({
                     ...defaultAutopilotPolicy('off'),
                     grill: false,
                     review: { code: true, visual: false },
+                    delivery: { ...defaultAutopilotPolicy('off').delivery, mode: 'merge-checkout' },
                 });
-                expect(main()?.textContent).toBe(reviewLabel);
+                expect(main()?.textContent).toBe(manualLabel);
 
                 await draw({ ...defaultAutopilotPolicy('off'), grill: false });
                 expect(main()?.textContent).toBe(manualLabel);

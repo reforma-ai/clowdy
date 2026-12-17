@@ -34,29 +34,9 @@ export interface AutopilotToggleProps {
     onChange: (policy: AutopilotPolicy) => void;
 }
 
-function formatPillLabel(policy: AutopilotPolicy): string {
-    if (policy.level === 'full') {
-        return m.desktop_autopilot_full();
-    }
-    if (policy.level === 'safe') {
-        return m.desktop_autopilot_safe();
-    }
-
-    const parts = [
-        policy.grill ? m.desktop_autopilot_grill() : undefined,
-        policy.review.code || policy.review.visual ? m.desktop_autopilot_review_section() : undefined,
-        policy.delivery.mode === 'merge-checkout' ? m.desktop_autopilot_tag_merge() : undefined,
-    ].filter(Boolean);
-    return parts.length > 0 ? parts.join(', ') : m.desktop_autopilot_manual();
-}
-
-function formatTooltipSummary(policy: AutopilotPolicy): string {
-    return `${autopilotLevelLabel(policy.level)}: ${formatAutopilotPolicySummary(policy)}`;
-}
-
 /**
- * Single pill button under the composer showing `Safe` / `Full` (or `Manual` / active `Manual` switches like `Grill`, `Review`, `Merge`) and opening the Autopilot popover.
- * Cmd+Click (or Ctrl+Click) quickly toggles Manual <-> the chat's last active Autopilot preset without opening the popover.
+ * Single pill button under the composer showing `Manual` / `Copilot` / `Autopilot` and opening the Agent mode popover.
+ * Cmd+Click (or Ctrl+Click) quickly toggles Manual <-> the chat's last active mode without opening the popover.
  */
 export function AutopilotToggle({
     policy,
@@ -74,7 +54,7 @@ export function AutopilotToggle({
     const [isOpen, setIsOpen] = useState(false);
     const quickToggleRef = useRef(false);
     const name = m.desktop_conversation_autopilot();
-    const statusLabel = formatPillLabel(policy);
+    const statusLabel = autopilotLevelLabel(policy.level);
 
     return (
         <PopoverTrigger
@@ -108,7 +88,7 @@ export function AutopilotToggle({
                 aria-label={name}
                 tooltip={
                     <>
-                        <div>{formatTooltipSummary(policy)}</div>
+                        <div>{`${statusLabel}: ${formatAutopilotPolicySummary(policy)}`}</div>
                         {appliesLater && <div>{m.desktop_conversation_a_change_applies_from_the_next_message()}</div>}
                     </>
                 }
