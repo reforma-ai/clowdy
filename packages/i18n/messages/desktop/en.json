@@ -3904,5 +3904,8 @@
     "desktop_autopilot_summary_triage_bots": "bot comments",
     "desktop_autopilot_summary_triage_humans": "human comments",
     "desktop_autopilot_summary_triage_auto_reply": "auto-reply",
-    "desktop_autopilot_summary_permissions": "Runs with {permission}"
+    "desktop_autopilot_summary_permissions": "Runs with {permission}",
+    "desktop_autopilot_no_commit": "Don't commit",
+    "desktop_autopilot_no_commit_description": "Leave changes uncommitted in the working tree",
+    "desktop_autopilot_summary_none": "leaves changes uncommitted"
 }

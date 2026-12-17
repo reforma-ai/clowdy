@@ -426,8 +426,18 @@ describe('AutopilotToggle', () => {
         await clickButton('Manual', true);
         await clickButton('Deliver');
         const manualDeliveryList = [...document.body.querySelectorAll('[role="listbox"]')].at(-1)!;
+        expect(manualDeliveryList.textContent).toContain("Don't commit");
         expect(manualDeliveryList.textContent).toContain('Main worktree (next)');
         expect(manualDeliveryList.textContent).not.toContain('Pull Request');
+        await clickMenuItem("Don't commit");
+        expect(onProfilesChange).toHaveBeenLastCalledWith(
+            expect.objectContaining({
+                off: expect.objectContaining({
+                    delivery: expect.objectContaining({ mode: 'none' }),
+                }),
+            })
+        );
+        await clickButton('Deliver');
         await clickMenuItem('Main worktree (next)');
         await clickCheckbox('Review code');
 
@@ -514,6 +524,14 @@ describe('AutopilotToggle', () => {
                 pill().focus();
             });
         const tooltip = () => document.querySelector('[role="tooltip"]')?.textContent;
+
+        await draw({
+            ...defaultAutopilotPolicy('off'),
+            grill: false,
+            delivery: { ...defaultAutopilotPolicy('off').delivery, mode: 'none' },
+        });
+        await reach();
+        expect(tooltip()).toBe('Manual modeLeaves changes uncommitted. Runs with Smart approval.');
 
         await draw({
             ...defaultAutopilotPolicy('off'),

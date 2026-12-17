@@ -88,6 +88,9 @@ function deliveryClause(policy: AutopilotPolicy, gitContext?: AutopilotGitContex
     const showRemote = gitContext ? gitContext.hasRemote : true;
     const showMergeCheckout = gitContext ? gitContext.isWorktree : true;
 
+    if (policy.delivery.mode === 'none') {
+        return m.desktop_autopilot_summary_none();
+    }
     if (policy.delivery.mode === 'merge-checkout' && showMergeCheckout) {
         return m.desktop_autopilot_summary_merge({ branch: gitContext?.targetBranch || 'main' });
     }

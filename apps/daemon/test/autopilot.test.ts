@@ -856,6 +856,13 @@ describe('granular Autopilot policies', () => {
         });
         expect(offWithoutGrill).toContain('Autopilot is Off');
         expect(offWithoutGrill).not.toContain('Use clowdy MCP ask_user');
+
+        const noCommitPrompt = systemPrompt('default', project, '/tmp/demo', undefined, undefined, undefined, {
+            ...defaultAutopilotPolicy('off'),
+            delivery: { ...defaultAutopilotPolicy('off').delivery, mode: 'none' },
+        });
+        expect(noCommitPrompt).toContain('Delivery policy — Do not commit:');
+        expect(noCommitPrompt).toContain('do not commit');
     });
 
     test('Safe runs without askApproval while Full and Off pass expected permission options', async () => {

@@ -1058,6 +1058,15 @@ describe('autopilot policies', () => {
             }).level
         ).toBe('full');
 
+        const noCommit = {
+            ...defaultAutopilotPolicy('off'),
+            delivery: { ...defaultAutopilotPolicy('off').delivery, mode: 'none' as const },
+        };
+        expect(minimumAutopilotLevelForPolicy(noCommit)).toBe('off');
+        expect(clampAutopilotPolicyForLevel(noCommit).delivery.mode).toBe('none');
+        expect(clampAutopilotPolicyForLevel({ ...noCommit, level: 'safe' }).delivery.mode).toBe('none');
+        expect(clampAutopilotPolicyForLevel({ ...noCommit, level: 'full' }).delivery.mode).toBe('none');
+
         // Legacy `'custom'` records migrate cleanly to `'safe'` or `'full'`.
         expect(
             normalizeAutopilotPolicy({

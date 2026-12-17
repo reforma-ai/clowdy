@@ -139,6 +139,11 @@ function AutopilotConfigureContent({
 
     const deliveryItems = [
         {
+            id: 'none',
+            label: m.desktop_autopilot_no_commit(),
+            description: m.desktop_autopilot_no_commit_description(),
+        },
+        {
             id: 'keep',
             label: m.desktop_autopilot_keep_here(),
             description: m.desktop_autopilot_keep_here_description(),
@@ -371,11 +376,13 @@ function AutopilotConfigureContent({
                                     selectedKey={selectedDeliveryKey}
                                     onSelectionChange={(key: unknown) => {
                                         const mode: AutopilotDeliveryMode =
-                                            key === 'merge-checkout'
-                                                ? 'merge-checkout'
-                                                : key === 'pr' || key === 'pr-merge'
-                                                  ? 'pr'
-                                                  : 'keep';
+                                            key === 'none'
+                                                ? 'none'
+                                                : key === 'merge-checkout'
+                                                  ? 'merge-checkout'
+                                                  : key === 'pr' || key === 'pr-merge'
+                                                    ? 'pr'
+                                                    : 'keep';
                                         const mergeWhenReady = key === 'pr-merge';
                                         updateTabPolicy({
                                             ...tabPolicy,

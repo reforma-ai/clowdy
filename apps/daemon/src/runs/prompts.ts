@@ -199,6 +199,10 @@ function reviewPolicyLines(policy: AutopilotPolicy): string[] {
 
 function deliveryPolicyLines(policy: AutopilotPolicy, autoSync: boolean): string[] {
     switch (policy.delivery.mode) {
+        case 'none':
+            return [
+                'Delivery policy — Do not commit: leave verified changes uncommitted in the working tree; do not commit, push, merge into another branch, or open a pull request unless the user explicitly asks.',
+            ];
         case 'keep':
             return [
                 autoSync

@@ -4027,5 +4027,8 @@
     "desktop_autopilot_summary_triage_bots": "комменты ботов",
     "desktop_autopilot_summary_triage_humans": "комменты людей",
     "desktop_autopilot_summary_triage_auto_reply": "автоответ",
-    "desktop_autopilot_summary_permissions": "Права — {permission}"
+    "desktop_autopilot_summary_permissions": "Права — {permission}",
+    "desktop_autopilot_no_commit": "Не коммитить",
+    "desktop_autopilot_no_commit_description": "Оставлять изменения в рабочей папке без коммитов",
+    "desktop_autopilot_summary_none": "оставляет изменения без коммита"
 }

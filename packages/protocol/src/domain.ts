@@ -26,7 +26,7 @@ export type AutopilotLevel = 'off' | 'safe' | 'full';
 export type ActiveAutopilotLevel = 'safe' | 'full';
 
 /** Where an Autopilot chat delivers verified work when finishing. */
-export type AutopilotDeliveryMode = 'keep' | 'merge-checkout' | 'pr';
+export type AutopilotDeliveryMode = 'none' | 'keep' | 'merge-checkout' | 'pr';
 
 /** Which pull request review comments trigger triage in `Open PR` delivery mode. */
 export type AutopilotTriageComments = 'bots' | 'all';

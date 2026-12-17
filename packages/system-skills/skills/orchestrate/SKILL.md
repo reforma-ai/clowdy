@@ -110,7 +110,7 @@ Your call, as in any session: commit in the checkout, create a worktree or branc
 
 Never switch the branch of the checkout or worktree you work in (`git switch`, `git checkout`) unless the user explicitly asks: other chats share it. Only the placeholder branch of your own new worktree changes, by `clowdy worktree name`.
 
-Follow the chat's Delivery policy (`Keep here`, `Merge into target branch`, or `Open PR`) for what happens after local verification; when Delivery is `Off` or `Keep here`, commit verified work on the current branch/worktree (commits automatically push when Source Control Sync after commit is enabled) without merging or opening a PR unless explicitly asked. See [git](references/git.md).
+Follow the chat's Delivery policy (`Do not commit`, `Keep here`, `Merge into target branch`, or `Open PR`) for what happens after local verification; when Delivery is `Do not commit`, leave verified changes uncommitted in the working tree without committing, merging, or opening a PR unless explicitly asked; when Delivery is `Off` or `Keep here`, commit verified work on the current branch/worktree (commits automatically push when Source Control Sync after commit is enabled) without merging or opening a PR unless explicitly asked. See [git](references/git.md).
 
 ## Clowdy's own repository
 
