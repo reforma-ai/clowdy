@@ -9,7 +9,18 @@ import { Text } from '@clowdy/components/Text';
 import { ToggleButtonGroup, ToggleButtonGroupItem } from '@clowdy/components/ToggleButtonGroup';
 import * as m from '@clowdy/i18n/messages';
 import { ChevronDown } from '@clowdy/icons/10';
-import { EditSquare, Shield, ShieldCheck, Sliders, Unlock } from '@clowdy/icons/14';
+import {
+    EditSquare,
+    Merge,
+    Reply,
+    Robot,
+    Shield,
+    ShieldCheck,
+    Sliders,
+    TerminalSquare,
+    Unlock,
+    User,
+} from '@clowdy/icons/14';
 import {
     type AutopilotDeliveryMode,
     type AutopilotLevel,
@@ -64,12 +75,8 @@ function tabDescription(level: AutopilotLevel): string {
     return m.desktop_autopilot_tab_manual_description();
 }
 
-function allowedPermissionsForLevel(
-    level: AutopilotLevel,
-    current?: GlobalPermissionPresetId
-): GlobalPermissionPresetId[] {
-    const base: GlobalPermissionPresetId[] =
-        level === 'safe' ? ['accept-edits', 'auto'] : ['accept-edits', 'auto', 'full'];
+function allowedPermissionsForLevel(current?: GlobalPermissionPresetId): GlobalPermissionPresetId[] {
+    const base: GlobalPermissionPresetId[] = ['accept-edits', 'auto', 'full'];
     return current === 'ask' ? ['ask', ...base] : base;
 }
 
@@ -110,7 +117,7 @@ function AutopilotConfigureContent({
     const basePolicy = activePolicy ?? defaultAutopilotPolicy(activeTab);
     const tabPolicy = applyAutopilotLevel(basePolicy, activeTab, draftProfiles);
     const selectedPermission = tabPolicy.permissions ?? defaultAutopilotPermissions(activeTab);
-    const permissionChoices = allowedPermissionsForLevel(activeTab, selectedPermission).map(id => {
+    const permissionChoices = allowedPermissionsForLevel(selectedPermission).map(id => {
         const Icon = PERMISSION_ICONS[id];
         return {
             id,
@@ -464,24 +471,28 @@ function AutopilotConfigureContent({
                                             <MenuItem
                                                 id="conflicts"
                                                 shouldCloseOnSelect={false}
+                                                icon={<Merge aria-hidden="true" />}
                                                 endAffix={<SwitchIndicator isSelected={triage.conflicts} />}
                                                 text={m.desktop_autopilot_triage_conflicts_action()}
                                             />
                                             <MenuItem
                                                 id="ci"
                                                 shouldCloseOnSelect={false}
+                                                icon={<TerminalSquare aria-hidden="true" />}
                                                 endAffix={<SwitchIndicator isSelected={triage.ci} />}
                                                 text={m.desktop_autopilot_triage_ci_action()}
                                             />
                                             <MenuItem
                                                 id="bots"
                                                 shouldCloseOnSelect={false}
+                                                icon={<Robot aria-hidden="true" />}
                                                 endAffix={<SwitchIndicator isSelected={triage.bots} />}
                                                 text={m.desktop_autopilot_triage_bots_action()}
                                             />
                                             <MenuItem
                                                 id="humans"
                                                 shouldCloseOnSelect={false}
+                                                icon={<User aria-hidden="true" />}
                                                 endAffix={<SwitchIndicator isSelected={triage.humans} />}
                                                 text={m.desktop_autopilot_triage_humans_action()}
                                             />
@@ -491,6 +502,7 @@ function AutopilotConfigureContent({
                                                     <MenuItem
                                                         id="autoReply"
                                                         shouldCloseOnSelect={false}
+                                                        icon={<Reply aria-hidden="true" />}
                                                         endAffix={<SwitchIndicator isSelected={triage.autoReply} />}
                                                         text={m.desktop_autopilot_triage_auto_reply_action()}
                                                     />

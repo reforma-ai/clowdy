@@ -979,7 +979,7 @@ describe('autopilot policies', () => {
             review: { code: false, visual: true },
             delivery: { mode: 'pr', triage: { enabled: true, humans: true, autoReply: true, mergeWhenReady: true } },
         });
-        // Out-of-ceiling saved profiles are still clamped to the target mode's ceiling (including Safe permissions max 'auto').
+        // Out-of-ceiling delivery choices are still clamped to the target mode's ceiling, while Safe keeps Full access permissions.
         expect(applyAutopilotLevel(defaultAutopilotPolicy('full'), 'off', { off: fullPrefs })).toMatchObject({
             level: 'off',
             permissions: 'full',
@@ -989,7 +989,7 @@ describe('autopilot policies', () => {
         });
         expect(applyAutopilotLevel(defaultAutopilotPolicy('off'), 'safe', { safe: fullPrefs })).toMatchObject({
             level: 'safe',
-            permissions: 'auto',
+            permissions: 'full',
             delivery: { mode: 'pr', triage: { autoReply: false, mergeWhenReady: false } },
         });
 

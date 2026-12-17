@@ -945,7 +945,7 @@ describe('granular Autopilot policies', () => {
                 },
                 safe: {
                     ...preferencesFromAutopilotPolicy(defaultAutopilotPolicy('safe')),
-                    permissions: 'full', // Clamped down to 'auto' for Safe ceiling.
+                    permissions: 'full',
                     grill: true,
                     delivery: {
                         mode: 'pr',
@@ -964,13 +964,13 @@ describe('granular Autopilot policies', () => {
         }) as { profiles: Record<string, unknown> };
 
         expect(saved.profiles.safe).toMatchObject({
-            permissions: 'auto',
+            permissions: 'full',
             grill: true,
             delivery: { mode: 'pr', triage: { autoReply: false, mergeWhenReady: false } },
         });
         expect(rootSnapshot(h.daemon.services.store).autopilotProfiles).toMatchObject({
             off: { permissions: 'full', review: { code: true, visual: false } },
-            safe: { permissions: 'auto', grill: true, delivery: { mode: 'pr' } },
+            safe: { permissions: 'full', grill: true, delivery: { mode: 'pr' } },
         });
 
         const { task: t } = h.ok('task.create', { projectId: project.id, title: 'Inherit safe profile' }) as {
@@ -982,14 +982,14 @@ describe('granular Autopilot policies', () => {
         const createdChat = getChat(h.daemon.services.store.db, started.chatId);
         expect(createdChat?.autopilotPolicy).toMatchObject({
             level: 'safe',
-            permissions: 'auto',
+            permissions: 'full',
             grill: true,
             delivery: { mode: 'pr' },
         });
         expect(seen.length).toBeGreaterThanOrEqual(1);
-        expect(seen.every(entry => entry.permissionPreset === 'auto' && !entry.hasApprove)).toBe(true);
+        expect(seen.every(entry => entry.permissionPreset === 'full' && !entry.hasApprove)).toBe(true);
 
-        // Threads spawned under a Manual + Full access root chat must clamp to Safe's permission ceiling ('auto').
+        // Threads spawned under a Manual + Full access root chat inherit Full access permissions under Safe level.
         const manualFullChat = createChat(h.daemon.services.store, {
             projectId: project.id,
             mode: 'default',
@@ -1012,7 +1012,7 @@ describe('granular Autopilot policies', () => {
         });
         expect(h.daemon.services.runs.policyOf(childRun)).toMatchObject({
             level: 'safe',
-            permissions: 'auto',
+            permissions: 'full',
             grill: false,
         });
     });

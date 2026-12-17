@@ -382,12 +382,12 @@ describe('AutopilotToggle', () => {
         expect(modal.textContent).toContain('Automatically inspect UI in live app or browser');
         expect([...modal.querySelectorAll('button')].some(button => button.textContent?.trim() === 'Done')).toBe(false);
 
-        // Active Safe tab omits Full access and Pull Request & Merge.
+        // Active Safe tab allows Full access while omitting Pull Request & Merge.
         await clickButton('Agent permissions');
         const safePermList = [...document.body.querySelectorAll('[role="listbox"]')].at(-1)!;
         expect(safePermList.textContent).toContain('Accept edits');
         expect(safePermList.textContent).toContain('Smart approval');
-        expect(safePermList.textContent).not.toContain('Full access');
+        expect(safePermList.textContent).toContain('Full access');
         await clickMenuItem('Accept edits');
 
         expect(onChange).toHaveBeenLastCalledWith(
@@ -441,7 +441,7 @@ describe('AutopilotToggle', () => {
             })
         );
 
-        // Full tab includes Pull Request & Merge and Auto-reply.
+        // Full tab includes Pull Request & Merge and Auto-reply, with icons on each triage item.
         await clickButton('Full', true);
         await clickButton('Deliver');
         const fullDeliveryList = [...document.body.querySelectorAll('[role="listbox"]')].at(-1)!;
@@ -452,6 +452,9 @@ describe('AutopilotToggle', () => {
         await clickButton('Triage');
         const fullTriageMenu = [...document.body.querySelectorAll('[role="menu"]')].at(-1)!;
         expect(fullTriageMenu.textContent).toContain('Auto-reply to comments');
+        const fullTriageItems = [...fullTriageMenu.querySelectorAll('[role="menuitemcheckbox"]')];
+        expect(fullTriageItems).toHaveLength(5);
+        expect(fullTriageItems.every(item => item.querySelector('svg') !== null)).toBe(true);
         await act(async () => {
             fullTriageMenu.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
         });

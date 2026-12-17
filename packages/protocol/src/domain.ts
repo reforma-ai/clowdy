@@ -206,15 +206,12 @@ export function clampAutopilotPolicyForLevel(policy: AutopilotPolicy): Autopilot
     }
 
     if (policy.level === 'safe') {
-        const permissions: GlobalPermissionPresetId | undefined =
-            policy.permissions === 'full' ? 'auto' : policy.permissions;
         const triage: ResolvedAutopilotTriage = {
             ...resolved,
             autoReply: false,
             mergeWhenReady: false,
         };
         const unchanged =
-            permissions === policy.permissions &&
             !policy.delivery.triage.autoReply &&
             !policy.delivery.triage.mergeWhenReady &&
             policy.delivery.triage.enabled === triage.enabled &&
@@ -226,7 +223,6 @@ export function clampAutopilotPolicyForLevel(policy: AutopilotPolicy): Autopilot
             ? policy
             : {
                   ...policy,
-                  ...(permissions !== undefined && { permissions }),
                   delivery: { mode: policy.delivery.mode, triage },
               };
     }
