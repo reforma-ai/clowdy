@@ -412,6 +412,51 @@ describe("the card of an agent's own sub-agent", () => {
         expect(text()).toBe('Agent finished');
         expect(opener()).not.toBeNull();
     });
+
+    it('draws an Antigravity invoke_subagent call as a sub-agent card instead of raw tool JSON', async () => {
+        await draw([
+            {
+                kind: 'tool',
+                toolCallId: 'tc-agy',
+                name: 'invoke_subagent',
+                input: { Role: 'Test Subagent', TypeName: 'research', Prompt: 'Read package.json', Model: 'flash' },
+                state: 'running',
+            },
+        ]);
+
+        expect(text()).toBe('Running Test SubagentStarting…');
+        expect(opener()).toBeNull();
+
+        await draw([
+            {
+                kind: 'tool',
+                toolCallId: 'tc-agy',
+                name: 'invoke_subagent',
+                input: { Role: 'Test Subagent', TypeName: 'research', Prompt: 'Read package.json', Model: 'flash' },
+                state: 'done',
+                output: 'Confirmed: ran as a sub-agent',
+            },
+        ]);
+
+        expect(text()).toBe('Test Subagent finishedConfirmed: ran as a sub-agent');
+        expect(card().getAttribute('data-outcome')).toBe('finished');
+        expect(opener()).toBeNull();
+
+        await draw([
+            {
+                kind: 'tool',
+                toolCallId: 'tc-agy-err',
+                name: 'invoke_subagent',
+                input: { TypeName: 'research', Prompt: 'Read package.json' },
+                state: 'error',
+                error: 'Subagent failed',
+            },
+        ]);
+
+        expect(text()).toBe('Research agent failedSubagent failed');
+        expect(card().getAttribute('data-outcome')).toBe('failed');
+        expect(opener()).toBeNull();
+    });
 });
 
 describe('the card family', () => {

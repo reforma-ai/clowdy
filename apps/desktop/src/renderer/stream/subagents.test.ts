@@ -37,7 +37,7 @@ const item = (seq: number, body: StreamItemBody): StreamItem => ({ id: `i-${seq}
 
 describe('what a sub-agent call is called', () => {
     it('knows the sub-agent tools of the agents, and nothing else', () => {
-        expect(['Agent', 'Task', 'spawnAgent', 'spawn_subagent'].every(isSubagentTool)).toBe(true);
+        expect(['Agent', 'Task', 'spawnAgent', 'spawn_subagent', 'invoke_subagent'].every(isSubagentTool)).toBe(true);
         expect(['agent', 'Read'].some(isSubagentTool)).toBe(false);
     });
 
@@ -46,6 +46,9 @@ describe('what a sub-agent call is called', () => {
         expect(subagentLabel(subagentName({ subagent_type: 'statusline-setup' }))).toBe('Statusline-setup');
         expect(subagentLabel(subagentName({ subagent_type: 'general-purpose' }))).toBe('General');
         expect(subagentLabel(subagentName({ agent_type: 'reviewer' }))).toBe('Reviewer');
+        expect(subagentLabel(subagentName({ Role: 'Test Subagent', TypeName: 'research' }))).toBe('Test Subagent');
+        expect(subagentLabel(subagentName({ Role: '  ', TypeName: 'research' }))).toBe('Research');
+        expect(subagentLabel(subagentName({ TypeName: 'research' }))).toBe('Research');
         expect(subagentLabel(subagentName({ prompt: 'Do it' }))).toBeUndefined();
     });
 
@@ -114,6 +117,14 @@ describe('how a sub-agent ended', () => {
     it('reports the last words of one that finished and why one that failed did, and nothing more for one that was interrupted', () => {
         expect(agentReport('finished', call('done'), run('c', { result: ' Found it. ' }))).toBe('Found it.');
         expect(agentReport('finished', call('done'), undefined)).toBeUndefined();
+        expect(agentReport('finished', { ...call('done'), output: ' Call output. ' }, undefined)).toBe('Call output.');
+        expect(agentReport('finished', { ...call('done'), output: '   ' }, undefined)).toBeUndefined();
+        expect(
+            agentReport('finished', { ...call('done'), output: { result: 'ignored' } as unknown as string }, undefined)
+        ).toBeUndefined();
+        expect(
+            agentReport('finished', { ...call('done'), output: 'Call output' }, run('c', { result: undefined }))
+        ).toBeUndefined();
         expect(agentReport('failed', call('error', 'Call error'), run('c', { error: 'Run error' }))).toBe('Run error');
         expect(agentReport('failed', call('error', 'Call error'), undefined)).toBe('Call error');
         // A child whose error is empty leaves the call's.
@@ -131,7 +142,7 @@ describe('the first message of a sub-agent page', () => {
     const call = (input: unknown, id = 'call-1'): StreamItem =>
         item(2, { kind: 'tool', toolCallId: id, name: 'Agent', input, state: 'running' });
 
-    it("reads the prompt of a call as Claude's and the v2 card's `prompt`, or the `message` of Codex's", () => {
+    it("reads the prompt of a call as Claude's and the v2 card's `prompt`, Codex's `message`, or Antigravity's `Prompt`", () => {
         expect(
             callPrompt({
                 subagent_type: 'Explore',
@@ -140,6 +151,8 @@ describe('the first message of a sub-agent page', () => {
             })
         ).toBe('Find the steps.\nThen list them.');
         expect(callPrompt({ message: 'Look around' })).toBe('Look around');
+        expect(callPrompt({ prompt: '  ', Prompt: ' Read package.json ' })).toBe('Read package.json');
+        expect(callPrompt({ Prompt: ' Read package.json ' })).toBe('Read package.json');
         expect(callPrompt({ description: 'Only a name' })).toBeUndefined();
         expect(callPrompt({ prompt: '  ' })).toBeUndefined();
         expect(callPrompt('prompt')).toBeUndefined();

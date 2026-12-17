@@ -3,14 +3,14 @@ import { basename } from '@clowdy/lib';
 import { isTerminalRunStatus, STOPPED_TOOL } from '@clowdy/protocol';
 
 import { COMPACT_TOOL } from './compaction';
-import { describeTool, firstString } from './toolView';
+import { describeTool, isRecord } from './toolView';
 
 import type { Chat, Run, StreamItem, StreamItemBody, ThreadOutcome } from '@clowdy/protocol';
 
 type ToolBody = Extract<StreamItemBody, { kind: 'tool' }>;
 
-/** The tools agents start their own sub-agents with: Claude's `Agent` (once `Task`), Codex's `spawnAgent`, and the common `spawn_subagent`. */
-const SUBAGENT_TOOLS = new Set(['Agent', 'Task', 'spawnAgent', 'spawn_subagent']);
+/** The tools agents start their own sub-agents with: Claude's `Agent` (once `Task`), Codex's `spawnAgent`, Antigravity's `invoke_subagent`, and the common `spawn_subagent`. */
+const SUBAGENT_TOOLS = new Set(['Agent', 'Task', 'spawnAgent', 'spawn_subagent', 'invoke_subagent']);
 
 export const isSubagentTool = (name: string): boolean => SUBAGENT_TOOLS.has(name);
 
@@ -40,9 +40,25 @@ export function agentPurpose(run: Pick<Run, 'summary'>): string | undefined {
     return purpose === '' ? undefined : purpose;
 }
 
-/** The agent type a sub-agent call asks for, from its input: Claude's `subagent_type` or `name`, Codex's and others' `agent_type`. */
+/** The first of `keys` that holds a non-blank string, trimmed. */
+function firstTrimmed(value: unknown, keys: readonly string[]): string | undefined {
+    if (!isRecord(value)) return undefined;
+
+    for (const key of keys) {
+        const found = value[key];
+
+        if (typeof found === 'string') {
+            const trimmed = found.trim();
+            if (trimmed !== '') return trimmed;
+        }
+    }
+
+    return undefined;
+}
+
+/** The agent type or role a sub-agent call asks for, from its input: Claude's `subagent_type` or `name`, Codex's `agent_type`, Antigravity's `Role` or `TypeName`. */
 export function subagentName(input: unknown): string | undefined {
-    return firstString(input, ['name', 'subagent_type', 'agent_type', 'agentType']);
+    return firstTrimmed(input, ['name', 'subagent_type', 'agent_type', 'agentType', 'Role', 'TypeName']);
 }
 
 /** The label as a name: `General` is `General agent`, and a label that already says agent stays as it is. */
@@ -134,15 +150,19 @@ export function agentOutcome(
     return active ? undefined : 'interrupted';
 }
 
-/** What a sub-agent that stopped reports: the child's last words when it finished, why it failed when it did; an interrupted one says nothing more than the title does. */
+/** What a sub-agent that stopped reports: the child's last words when it finished (or the call's output when no child run exists), why it failed when it did; an interrupted one says nothing more than the title does. */
 export function agentReport(
     outcome: ThreadOutcome | undefined,
-    call: Pick<ToolBody, 'error'>,
+    call: Pick<ToolBody, 'error' | 'output'>,
     child: Pick<Run, 'result' | 'error'> | undefined
 ): string | undefined {
     const text =
         outcome === 'finished'
-            ? child?.result
+            ? child
+                ? child.result
+                : typeof call.output === 'string'
+                  ? call.output
+                  : undefined
             : outcome === 'failed'
               ? [child?.error, call.error].find(reason => reason?.trim())
               : undefined;
@@ -167,9 +187,9 @@ export function childOfCall(runs: Iterable<Run>, toolCallId: string, parentRunId
     return found;
 }
 
-/** What a sub-agent call asked of the sub-agent: Claude's `prompt` (which the synthetic call of ACP v2 carries too), or the `message` of Codex's spawn call. */
+/** What a sub-agent call asked of the sub-agent: Claude's `prompt` (which the synthetic call of ACP v2 carries too), Codex's `message`, or Antigravity's `Prompt`. */
 export function callPrompt(input: unknown): string | undefined {
-    return firstString(input, ['prompt', 'message'])?.trim() || undefined;
+    return firstTrimmed(input, ['prompt', 'message', 'Prompt']);
 }
 
 /** Whether a stream begins with what its parent asked of it: the first message of a thread, which is also the first item of a native sub-agent's stream. */
