@@ -215,12 +215,19 @@ function deliveryPolicyLines(policy: AutopilotPolicy, autoSync: boolean): string
                     ? 'Delivery policy — Keep here: commit verified work on the current branch/worktree (commits automatically push to origin via Sync after commit settings); do not merge into another branch or open a pull request unless the user explicitly asks.'
                     : 'Delivery policy — Keep here: commit verified work locally on the current branch/worktree; do not push, merge into another branch, or open a pull request unless the user explicitly asks.',
             ];
-        case 'merge-checkout':
+        case 'merge-checkout': {
+            const checkPhrase =
+                policy.tests !== false ? 'after checks and enabled review pass' : 'after any enabled review passes';
+            const protectedFallback =
+                policy.level === 'off'
+                    ? 'If that target branch is protected on the remote (or is the repository’s protected base branch), do not merge into it locally — keep the commit on your branch and note that the target branch is protected.'
+                    : policy.level === 'safe'
+                      ? 'If that target branch is protected on the remote (or is the repository’s protected base branch), do not merge into it locally — instead push your branch and open a pull request targeting it (do not merge the PR yourself).'
+                      : 'If that target branch is protected on the remote (or is the repository’s protected base branch), do not merge into it locally — instead push your branch, open a pull request targeting it, and link it with `chat_pr_link` (auto-merge when ready if repository rules allow).';
             return [
-                policy.tests !== false
-                    ? 'Delivery policy — Merge into target branch: after checks and enabled review pass, merge your worktree branch into the main checkout’s active working branch (never alter uncommitted changes there, and stop if conflicts or dirty files prevent a clean merge); do not open a pull request unless asked.'
-                    : 'Delivery policy — Merge into target branch: after any enabled review passes, merge your worktree branch into the main checkout’s active working branch (never alter uncommitted changes there, and stop if conflicts or dirty files prevent a clean merge); do not open a pull request unless asked.',
+                `Delivery policy — Merge into target branch: ${checkPhrase}, deliver to the main checkout’s active working branch. ${protectedFallback} Otherwise, merge your worktree branch into it locally (never alter uncommitted changes there, and stop if conflicts or dirty files prevent a clean merge) and do not open a pull request unless asked.`,
             ];
+        }
         case 'pr': {
             const triage = resolveAutopilotTriage(policy.delivery.triage);
             const lines = [
@@ -249,7 +256,9 @@ function deliveryPolicyLines(policy: AutopilotPolicy, autoSync: boolean): string
 }
 
 function autopilotPolicyLines(policy: AutopilotPolicy | undefined, mode: ChatMode, autoSync = true): string[] {
-    const effective = policy ? clampAutopilotPolicyForLevel(policy) : undefined;
+    const effective = policy
+        ? clampAutopilotPolicyForLevel(mode === 'default' ? { ...policy, level: 'off' } : policy)
+        : undefined;
     if (mode === 'default' || effective?.level === 'off') {
         const grillEnabled = effective?.grill !== false;
         const lines: string[] = [
@@ -280,8 +289,8 @@ function autopilotPolicyLines(policy: AutopilotPolicy | undefined, mode: ChatMod
                 ? `Autopilot ${modeName} mode with Grill: use clowdy MCP ask_user (load via tool search if deferred; never native CLI question tools) to clarify open requirements or trade-offs before implementing, then continue independently with full tool and delivery authority below.`
                 : `Autopilot ${modeName} mode: decide within the request and continue independently with full tool and delivery authority below. Consult an advisor sub-agent when useful; report choices and assumptions (note assumptions on tasks). Stop only for what only the user can provide, and say what.`
             : grill
-              ? `Autopilot ${modeName} mode with Grill: use clowdy MCP ask_user (load via tool search if deferred; never native CLI question tools) to clarify open requirements or trade-offs before implementing, then proceed autonomously within the safety bounds below. Never force-push, rewrite shared history, or merge into protected release branches.`
-              : `Autopilot ${modeName} mode: decide within the request and continue without asking questions. Consult an advisor sub-agent when useful, including for a grill; report choices and assumptions (note assumptions on tasks). Never force-push, rewrite shared history, or merge into protected release branches. Stop only for what only the user can provide, and say what.`,
+              ? `Autopilot ${modeName} mode with Grill: use clowdy MCP ask_user (load via tool search if deferred; never native CLI question tools) to clarify open requirements or trade-offs before implementing, then proceed autonomously within the safety bounds below. Never force-push, rewrite shared history, or push directly to or bypass protection rules on protected remote branches.`
+              : `Autopilot ${modeName} mode: decide within the request and continue without asking questions. Consult an advisor sub-agent when useful, including for a grill; report choices and assumptions (note assumptions on tasks). Never force-push, rewrite shared history, or push directly to or bypass protection rules on protected remote branches. Stop only for what only the user can provide, and say what.`,
     ];
 
     if (effective) {

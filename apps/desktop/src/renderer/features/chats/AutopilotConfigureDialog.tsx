@@ -125,6 +125,10 @@ function AutopilotConfigureContent({
     const showDelivery = gitContext ? gitContext.isRepository : true;
     const showMergeCheckout = gitContext ? gitContext.isWorktree : true;
     const showRemoteOptions = gitContext ? gitContext.hasRemote : true;
+    const targetBranch = gitContext?.targetBranch || 'main';
+    const baseBranch = gitContext?.baseBranch || 'main';
+    const targetIsBaseWithRemote =
+        showMergeCheckout && showRemoteOptions && Boolean(gitContext?.targetBranch) && targetBranch === baseBranch;
     const visibleDeliveryMode: AutopilotDeliveryMode =
         tabPolicy.delivery.mode === 'merge-checkout' && !showMergeCheckout
             ? 'keep'
@@ -136,6 +140,12 @@ function AutopilotConfigureContent({
     const fullTriageSummary =
         triageTags(triage).length > 0 ? triageTags(triage).join(', ') : m.desktop_conversation_off();
     const triageSummary = triageSummaryLabel(triage);
+    const mergeProtectedNote =
+        activeTab === 'off'
+            ? m.desktop_autopilot_merge_protected_off({ branch: targetBranch })
+            : activeTab === 'safe'
+              ? m.desktop_autopilot_merge_protected_safe({ branch: targetBranch })
+              : m.desktop_autopilot_merge_protected_full({ branch: targetBranch });
 
     const deliveryItems = [
         {
@@ -152,10 +162,10 @@ function AutopilotConfigureContent({
             ? [
                   {
                       id: 'merge-checkout',
-                      label: m.desktop_autopilot_merge_into({ branch: gitContext?.targetBranch || 'main' }),
-                      description: m.desktop_autopilot_merge_into_description({
-                          branch: gitContext?.targetBranch || 'main',
-                      }),
+                      label: m.desktop_autopilot_merge_into({ branch: targetBranch }),
+                      description: targetIsBaseWithRemote
+                          ? mergeProtectedNote
+                          : m.desktop_autopilot_merge_into_description({ branch: targetBranch }),
                   },
               ]
             : []),
@@ -163,7 +173,7 @@ function AutopilotConfigureContent({
             ? [
                   {
                       id: 'pr',
-                      label: m.desktop_autopilot_open_pr({ branch: gitContext?.baseBranch || 'main' }),
+                      label: m.desktop_autopilot_open_pr({ branch: baseBranch }),
                       description: m.desktop_autopilot_open_pr_description(),
                   },
                   ...(activeTab === 'full'
@@ -345,6 +355,11 @@ function AutopilotConfigureContent({
                                 <Text variant="xs" color="secondary">
                                     {m.desktop_autopilot_delivery_description()}
                                 </Text>
+                                {targetIsBaseWithRemote && visibleDeliveryMode === 'merge-checkout' && (
+                                    <Text variant="xs" color="warning">
+                                        {mergeProtectedNote}
+                                    </Text>
+                                )}
                             </div>
                             <div className={styles.controlWrap}>
                                 <Select

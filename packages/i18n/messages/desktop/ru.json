@@ -4033,5 +4033,8 @@
     "desktop_autopilot_summary_none": "оставляет изменения без коммита",
     "desktop_autopilot_run_tests": "Запускать тесты",
     "desktop_autopilot_run_tests_description": "Проверять изменения тестами и проверками перед завершением",
-    "desktop_autopilot_summary_no_tests": "не запускает тесты"
+    "desktop_autopilot_summary_no_tests": "не запускает тесты",
+    "desktop_autopilot_merge_protected_off": "Основной worktree на {branch}; если ветка защищена, коммит останется на текущей",
+    "desktop_autopilot_merge_protected_safe": "Основной worktree на {branch}; если ветка защищена, откроется Pull Request",
+    "desktop_autopilot_merge_protected_full": "Основной worktree на {branch}; если ветка защищена, откроет и вольёт Pull Request"
 }

@@ -877,6 +877,44 @@ describe('granular Autopilot policies', () => {
         expect(skipTestsPrompt).toContain('Testing policy — Run tests disabled:');
         expect(skipTestsPrompt).toContain('Review policy — Code review disabled: skip separate review rounds');
         expect(skipTestsPrompt).not.toContain('verify with tests');
+
+        expect(safePrompt).toContain('push directly to or bypass protection rules on protected remote branches');
+        expect(safePrompt).not.toContain('merge into protected release branches');
+
+        const manualMergePrompt = systemPrompt('default', project, '/tmp/demo', undefined, undefined, undefined, {
+            ...defaultAutopilotPolicy('off'),
+            delivery: { ...defaultAutopilotPolicy('off').delivery, mode: 'merge-checkout' },
+        });
+        expect(manualMergePrompt).toContain('Delivery policy — Merge into target branch:');
+        expect(manualMergePrompt).toContain('keep the commit on your branch');
+
+        const safeMergePrompt = systemPrompt('autopilot', project, '/tmp/demo', undefined, undefined, undefined, {
+            ...defaultAutopilotPolicy('safe'),
+            delivery: { ...defaultAutopilotPolicy('safe').delivery, mode: 'merge-checkout' },
+        });
+        expect(safeMergePrompt).toContain('open a pull request targeting it (do not merge the PR yourself)');
+
+        const fullMergePrompt = systemPrompt('autopilot', project, '/tmp/demo', undefined, undefined, undefined, {
+            ...defaultAutopilotPolicy('full'),
+            delivery: { ...defaultAutopilotPolicy('full').delivery, mode: 'merge-checkout' },
+        });
+        expect(fullMergePrompt).toContain('link it with `chat_pr_link`');
+
+        // Defense-in-depth: default chat mode clamps delivery ceiling even if policy carries a higher level.
+        const defaultModeHighPolicyPrompt = systemPrompt(
+            'default',
+            project,
+            '/tmp/demo',
+            undefined,
+            undefined,
+            undefined,
+            {
+                ...defaultAutopilotPolicy('full'),
+                delivery: { ...defaultAutopilotPolicy('full').delivery, mode: 'merge-checkout' },
+            }
+        );
+        expect(defaultModeHighPolicyPrompt).toContain('keep the commit on your branch');
+        expect(defaultModeHighPolicyPrompt).not.toContain('open a pull request targeting it');
     });
 
     test('Safe runs without askApproval while Full and Off pass expected permission options', async () => {

@@ -3915,5 +3915,8 @@
     "desktop_autopilot_summary_none": "leaves changes uncommitted",
     "desktop_autopilot_run_tests": "Run tests",
     "desktop_autopilot_run_tests_description": "Verify changes with tests and checks before finishing",
-    "desktop_autopilot_summary_no_tests": "skips tests"
+    "desktop_autopilot_summary_no_tests": "skips tests",
+    "desktop_autopilot_merge_protected_off": "Main worktree is on {branch}; if it is protected, commits stay on your branch",
+    "desktop_autopilot_merge_protected_safe": "Main worktree is on {branch}; if it is protected, opens a Pull Request instead",
+    "desktop_autopilot_merge_protected_full": "Main worktree is on {branch}; if it is protected, opens and merges a Pull Request instead"
 }

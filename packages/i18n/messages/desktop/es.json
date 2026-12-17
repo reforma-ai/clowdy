@@ -3918,5 +3918,8 @@
     "desktop_autopilot_summary_none": "deja los cambios sin confirmar",
     "desktop_autopilot_run_tests": "Ejecutar pruebas",
     "desktop_autopilot_run_tests_description": "Verificar los cambios con pruebas y comprobaciones antes de terminar",
-    "desktop_autopilot_summary_no_tests": "omite pruebas"
+    "desktop_autopilot_summary_no_tests": "omite pruebas",
+    "desktop_autopilot_merge_protected_off": "El worktree principal está en {branch}; si la rama está protegida, los commits se quedan en tu rama",
+    "desktop_autopilot_merge_protected_safe": "El worktree principal está en {branch}; si la rama está protegida, abrirá un Pull Request",
+    "desktop_autopilot_merge_protected_full": "El worktree principal está en {branch}; si la rama está protegida, abrirá y fusionará un Pull Request"
 }

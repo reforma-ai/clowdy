@@ -557,4 +557,149 @@ describe('AutopilotToggle', () => {
         );
         expect(tooltip()).toContain('A change applies from the next message');
     });
+
+    it('warns per mode when Main worktree delivery targets the base branch on a remote repo', async () => {
+        const offDefaults = defaultAutopilotPolicy('off');
+        const safeDefaults = defaultAutopilotPolicy('safe');
+        const fullDefaults = defaultAutopilotPolicy('full');
+        const policy: AutopilotPolicy = {
+            ...safeDefaults,
+            delivery: { ...safeDefaults.delivery, mode: 'merge-checkout' },
+        };
+        const profiles: Partial<AutopilotLevelProfiles> = {
+            off: {
+                permissions: offDefaults.permissions ?? 'auto',
+                grill: offDefaults.grill ?? true,
+                tests: offDefaults.tests ?? true,
+                review: offDefaults.review,
+                delivery: { ...offDefaults.delivery, mode: 'merge-checkout' },
+            },
+            safe: {
+                permissions: safeDefaults.permissions ?? 'full',
+                grill: safeDefaults.grill ?? false,
+                tests: safeDefaults.tests ?? true,
+                review: safeDefaults.review,
+                delivery: { ...safeDefaults.delivery, mode: 'merge-checkout' },
+            },
+            full: {
+                permissions: fullDefaults.permissions ?? 'full',
+                grill: fullDefaults.grill ?? false,
+                tests: fullDefaults.tests ?? true,
+                review: fullDefaults.review,
+                delivery: { ...fullDefaults.delivery, mode: 'merge-checkout' },
+            },
+        };
+
+        await draw(policy, vi.fn(), {
+            gitContext: {
+                isRepository: true,
+                hasRemote: true,
+                isWorktree: true,
+                targetBranch: 'main',
+                baseBranch: 'main',
+            },
+            profiles,
+        });
+
+        await act(async () => pill().click());
+        await clickButton('Configure');
+        await act(async () => undefined);
+
+        const modal = document.body.querySelector('[role="dialog"]')!;
+        expect(modal.textContent).toContain(
+            'Main worktree is on main; if it is protected, opens a Pull Request instead'
+        );
+
+        await clickButton('Deliver');
+        const list = [...document.body.querySelectorAll('[role="listbox"]')].at(-1)!;
+        expect(list.textContent).toContain(
+            'Main worktree is on main; if it is protected, opens a Pull Request instead'
+        );
+        await act(async () => {
+            list.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+        });
+
+        await clickButton('Manual', true);
+        expect(modal.textContent).toContain(
+            'Main worktree is on main; if it is protected, commits stay on your branch'
+        );
+
+        await clickButton('Autopilot', true);
+        expect(modal.textContent).toContain(
+            'Main worktree is on main; if it is protected, opens and merges a Pull Request instead'
+        );
+
+        for (const openModal of [...Modal.opened].reverse()) await act(async () => openModal.close(false));
+
+        await draw(policy, vi.fn(), {
+            gitContext: {
+                isRepository: true,
+                hasRemote: true,
+                isWorktree: true,
+                targetBranch: 'next',
+                baseBranch: 'main',
+            },
+            profiles,
+        });
+        await act(async () => pill().click());
+        await clickButton('Configure');
+        await act(async () => undefined);
+
+        const nextModal = document.body.querySelector('[role="dialog"]')!;
+        expect(nextModal.textContent).not.toContain('Main worktree is on');
+
+        for (const openModal of [...Modal.opened].reverse()) await act(async () => openModal.close(false));
+
+        // Local-only repo (hasRemote: false): no protected-remote warning even when targeting baseBranch.
+        await draw(policy, vi.fn(), {
+            gitContext: {
+                isRepository: true,
+                hasRemote: false,
+                isWorktree: true,
+                targetBranch: 'main',
+                baseBranch: 'main',
+            },
+            profiles,
+        });
+        await act(async () => pill().click());
+        await clickButton('Configure');
+        await act(async () => undefined);
+        expect(document.body.querySelector('[role="dialog"]')!.textContent).not.toContain('Main worktree is on');
+
+        for (const openModal of [...Modal.opened].reverse()) await act(async () => openModal.close(false));
+
+        // Undefined targetBranch / omitted gitContext: do not assume main worktree targets baseBranch.
+        await draw(policy, vi.fn(), { profiles });
+        await act(async () => pill().click());
+        await clickButton('Configure');
+        await act(async () => undefined);
+        expect(document.body.querySelector('[role="dialog"]')!.textContent).not.toContain('Main worktree is on');
+
+        for (const openModal of [...Modal.opened].reverse()) await act(async () => openModal.close(false));
+
+        // Different delivery mode selected: inline warning hidden, but Deliver dropdown option explains protected fallback.
+        const keepPolicy: AutopilotPolicy = {
+            ...safeDefaults,
+            delivery: { ...safeDefaults.delivery, mode: 'keep' },
+        };
+        await draw(keepPolicy, vi.fn(), {
+            gitContext: {
+                isRepository: true,
+                hasRemote: true,
+                isWorktree: true,
+                targetBranch: 'main',
+                baseBranch: 'main',
+            },
+            profiles: { ...profiles, safe: { ...profiles.safe!, delivery: keepPolicy.delivery } },
+        });
+        await act(async () => pill().click());
+        await clickButton('Configure');
+        await act(async () => undefined);
+        expect(document.body.querySelector('[role="dialog"]')!.textContent).not.toContain('Main worktree is on');
+        await clickButton('Deliver');
+        const keepList = [...document.body.querySelectorAll('[role="listbox"]')].at(-1)!;
+        expect(keepList.textContent).toContain(
+            'Main worktree is on main; if it is protected, opens a Pull Request instead'
+        );
+    });
 });
