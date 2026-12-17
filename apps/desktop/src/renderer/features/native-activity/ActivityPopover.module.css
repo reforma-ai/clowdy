@@ -1,7 +1,12 @@
 @reference '@clowdy/styles/rulesets';
 
-.viewport {
-    padding: var(--spacing-16);
+.viewportFlush {
+    padding: 0;
+    background: transparent;
+}
+
+.viewportPadded {
+    padding: 20px;
     background: transparent;
 }
 
@@ -10,56 +15,21 @@
 
     display: flex;
     flex-direction: column;
-    width: 21.75rem;
+    width: 18rem;
     border-radius: calc(var(--radius-lg) * var(--squircle-radius-factor));
     corner-shape: superellipse(var(--squircle-value));
     background: var(--color-surface-float);
     color: var(--color-text);
     border: 1px solid var(--color-surface-border);
-    box-shadow: var(--shadow-float);
+    box-shadow: 0 4px 14px color-mix(in srgb, var(--color-black) 22%, transparent);
     overflow: hidden;
+}
+
+/* On macOS, Electron draws the native WindowServer shadow cleanly outside the bounds with zero edge clipping. */
+.cardFlush {
+    box-shadow: none;
 }
 
 :global(.dark) .card {
     border-color: color-mix(in srgb, var(--color-white) 12%, transparent);
-}
-
-.header {
-    display: flex;
-    align-items: center;
-    gap: var(--spacing-8);
-    padding: var(--spacing-10) var(--spacing-12);
-    border-bottom: 1px solid var(--color-secondary-muted);
-}
-
-.brand {
-    display: inline-flex;
-    align-items: center;
-    gap: var(--spacing-8);
-    min-width: 0;
-}
-
-.counts {
-    display: inline-flex;
-    align-items: center;
-    gap: var(--spacing-8);
-    margin-inline-start: auto;
-}
-
-.countItem {
-    display: inline-flex;
-    align-items: center;
-    gap: var(--spacing-4);
-    font-variant-numeric: tabular-nums;
-}
-
-.countDot {
-    width: var(--spacing-sm);
-    height: var(--spacing-sm);
-}
-
-.penIcon {
-    color: var(--color-text-secondary);
-    display: inline-flex;
-    align-items: center;
 }

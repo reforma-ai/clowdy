@@ -10,39 +10,41 @@ import type { NativeActivityAnchor, NativeActivityPopoverSize } from '../shared/
 
 export const ACTIVITY_POPOVER_URL = `${APP_ORIGIN}/ask-overlay.html`;
 export const ACTIVITY_POPOVER_NAME = 'clowdy-activity-popover';
-export const POPOVER_SHADOW_PAD = 16;
+export const WIN32_POPOVER_SHADOW_PAD = 20;
+export const POPOVER_SHADOW_PAD = process.platform === 'darwin' ? 0 : WIN32_POPOVER_SHADOW_PAD;
 const ANCHOR_GAP = 6;
 const SCREEN_MARGIN = 8;
 const BLUR_REOPEN_GUARD_MS = 200;
-const DEFAULT_SIZE: NativeActivityPopoverSize = { width: 348, height: 220 };
+const DEFAULT_SIZE: NativeActivityPopoverSize = { width: 288, height: 180 };
 
-/** Positions the popover window (including transparent shadow padding) inside `workArea` below or above `anchor`. */
+/** Positions the popover window inside `workArea` below or above `anchor`. */
 export function computePopoverBounds(
     anchor: NativeActivityAnchor,
     contentSize: NativeActivityPopoverSize,
-    workArea: Rectangle
+    workArea: Rectangle,
+    shadowPad = POPOVER_SHADOW_PAD
 ): Rectangle {
-    const width = contentSize.width + POPOVER_SHADOW_PAD * 2;
-    const height = contentSize.height + POPOVER_SHADOW_PAD * 2;
+    const width = contentSize.width + shadowPad * 2;
+    const height = contentSize.height + shadowPad * 2;
 
     const rawX =
         anchor.source === 'notch'
             ? Math.round(anchor.x + anchor.width / 2 - width / 2)
-            : Math.round(anchor.x + anchor.width - contentSize.width - POPOVER_SHADOW_PAD);
+            : Math.round(anchor.x + anchor.width - contentSize.width - shadowPad);
 
-    const minX = workArea.x + SCREEN_MARGIN - POPOVER_SHADOW_PAD;
-    const maxX = Math.max(minX, workArea.x + workArea.width - width + POPOVER_SHADOW_PAD - SCREEN_MARGIN);
+    const minX = workArea.x + SCREEN_MARGIN - shadowPad;
+    const maxX = Math.max(minX, workArea.x + workArea.width - width + shadowPad - SCREEN_MARGIN);
     const x = Math.min(Math.max(rawX, minX), maxX);
 
     const anchorCenterY = anchor.y + anchor.height / 2;
     const workAreaCenterY = workArea.y + workArea.height / 2;
     const rawY =
         anchorCenterY <= workAreaCenterY
-            ? Math.round(anchor.y + anchor.height + ANCHOR_GAP - POPOVER_SHADOW_PAD)
-            : Math.round(anchor.y - ANCHOR_GAP - contentSize.height - POPOVER_SHADOW_PAD);
+            ? Math.round(anchor.y + anchor.height + ANCHOR_GAP - shadowPad)
+            : Math.round(anchor.y - ANCHOR_GAP - contentSize.height - shadowPad);
 
-    const minY = workArea.y + ANCHOR_GAP - POPOVER_SHADOW_PAD;
-    const maxY = Math.max(minY, workArea.y + workArea.height - height + POPOVER_SHADOW_PAD - ANCHOR_GAP);
+    const minY = workArea.y + ANCHOR_GAP - shadowPad;
+    const maxY = Math.max(minY, workArea.y + workArea.height - height + shadowPad - ANCHOR_GAP);
     const y = Math.min(Math.max(rawY, minY), maxY);
 
     return { x, y, width, height };
@@ -122,7 +124,7 @@ export class ActivityPopoverController {
                 show: false,
                 frame: false,
                 transparent: true,
-                hasShadow: false,
+                hasShadow: process.platform === 'darwin',
                 skipTaskbar: true,
                 resizable: false,
                 movable: false,
@@ -153,6 +155,7 @@ export class ActivityPopoverController {
         this.#size = size;
         if (this.#open && this.#anchor && this.#child && !this.#child.isDestroyed()) {
             this.#child.setBounds(computePopoverBounds(this.#anchor, this.#size, this.getWorkArea(this.#anchor)));
+            if (process.platform === 'darwin') this.#child.invalidateShadow?.();
         }
     }
 
@@ -187,6 +190,7 @@ export class ActivityPopoverController {
             ...(process.platform === 'darwin' && { skipTransformProcessType: true }),
         });
         child.setBounds(computePopoverBounds(anchor, this.#size, this.getWorkArea(anchor)));
+        if (process.platform === 'darwin') child.invalidateShadow?.();
         child.show();
         child.focus();
     }

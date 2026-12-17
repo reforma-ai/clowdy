@@ -15,6 +15,7 @@ const {
     ActivityPopoverController,
     computePopoverBounds,
     POPOVER_SHADOW_PAD,
+    WIN32_POPOVER_SHADOW_PAD,
 } = await import('./activityPopover');
 
 function fakeWindow(id = 10) {
@@ -61,31 +62,35 @@ describe('activity popover', () => {
         const workArea = { x: 0, y: 32, width: 1728, height: 1085 };
         const notchBounds = computePopoverBounds(
             { x: 956, y: 0, width: 62, height: 32, source: 'notch' },
-            { width: 348, height: 240 },
-            workArea
+            { width: 288, height: 240 },
+            workArea,
+            0
         );
         expect(notchBounds).toEqual({
-            x: 956 + 31 - (348 + POPOVER_SHADOW_PAD * 2) / 2,
-            y: 32 + 6 - POPOVER_SHADOW_PAD,
-            width: 348 + POPOVER_SHADOW_PAD * 2,
-            height: 240 + POPOVER_SHADOW_PAD * 2,
+            x: 956 + 31 - 144,
+            y: 32 + 6,
+            width: 288,
+            height: 240,
         });
 
         // Tray near right screen edge stays inside workArea.
         const trayBounds = computePopoverBounds(
             { x: 1690, y: 0, width: 34, height: 32, source: 'tray' },
-            { width: 348, height: 240 },
-            workArea
+            { width: 288, height: 240 },
+            workArea,
+            WIN32_POPOVER_SHADOW_PAD
         );
-        expect(trayBounds.x + trayBounds.width - POPOVER_SHADOW_PAD).toBeLessThanOrEqual(1720);
+        expect(trayBounds.x + trayBounds.width - WIN32_POPOVER_SHADOW_PAD).toBeLessThanOrEqual(1720);
 
         // Windows bottom taskbar places the popover above the anchor.
         const winBounds = computePopoverBounds(
             { x: 1500, y: 1040, width: 32, height: 40, source: 'tray' },
-            { width: 348, height: 240 },
-            { x: 0, y: 0, width: 1920, height: 1040 }
+            { width: 288, height: 240 },
+            { x: 0, y: 0, width: 1920, height: 1040 },
+            WIN32_POPOVER_SHADOW_PAD
         );
-        expect(winBounds.y + winBounds.height - POPOVER_SHADOW_PAD).toBe(1040 - 6);
+        expect(winBounds.y + winBounds.height - WIN32_POPOVER_SHADOW_PAD).toBe(1040 - 6);
+        expect(POPOVER_SHADOW_PAD).toBe(process.platform === 'darwin' ? 0 : WIN32_POPOVER_SHADOW_PAD);
     });
 
     it('authorizes only the fixed same-origin popup for the owner and guards blur-then-click toggles', () => {

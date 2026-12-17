@@ -65,10 +65,9 @@ describe('NativeActivityPopover', () => {
             popup!.dispatchEvent(new popup!.Event('load'));
         });
 
-        const openButton = popup.document.querySelector('button');
-        expect(openButton?.textContent).toBe('Open');
-        await act(async () => openButton!.click());
-        expect(openApp).toHaveBeenCalledOnce();
+        expect(popup.document.querySelector('[role="menu"]')).not.toBeNull();
+        expect(popup.document.body.textContent).not.toContain('Open');
+        expect(openApp).not.toHaveBeenCalled();
 
         await act(async () => {
             popup!.dispatchEvent(new popup!.KeyboardEvent('keydown', { key: 'Escape' }));
