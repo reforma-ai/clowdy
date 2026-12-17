@@ -2,8 +2,8 @@ import { useState } from 'react';
 
 import { isImageView } from './imageViews';
 import { ReasoningLine } from './ReasoningLine';
-import { activityIcon, TOOL_ICONS, ToolCard } from './ToolCard';
-import { clowdyGroupOf, summarizeTools, toolGroupIcon } from './toolGroups';
+import { activityIcon, gitActivityIcon, TOOL_ICONS, ToolCard } from './ToolCard';
+import { clowdyGroupOf, gitGroupIcon, summarizeTools, toolGroupIcon } from './toolGroups';
 import { ViewedImages } from './ViewedImages';
 import { Worked } from './Worked';
 import { WorkingLine } from './WorkingLine';
@@ -41,9 +41,14 @@ export function ToolGroup({ items, live = false }: ToolGroupProps) {
     const [open, setOpen] = useState(false);
     const calls = items.flatMap(item => (item.body.kind === 'tool' ? [item.body] : []));
     const running = live && !open ? calls.findLast(call => call.state === 'running') : undefined;
-    // Clowdy's own commands (`clowdy thread tell`) have the icon of their group, as their rows do, and not the terminal's.
+    // Clowdy's own commands (`clowdy thread tell`) and Git commands have their own icons, as their rows do, and not the terminal's.
     const clowdyGroup = clowdyGroupOf(calls);
-    const Icon = clowdyGroup ? activityIcon(clowdyGroup) : TOOL_ICONS[toolGroupIcon(calls)];
+    const gitIcon = clowdyGroup ? undefined : gitGroupIcon(calls);
+    const Icon = clowdyGroup
+        ? activityIcon(clowdyGroup)
+        : gitIcon
+          ? gitActivityIcon(gitIcon)
+          : TOOL_ICONS[toolGroupIcon(calls)];
 
     return (
         <>

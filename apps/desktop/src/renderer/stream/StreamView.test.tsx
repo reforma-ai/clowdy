@@ -874,7 +874,7 @@ describe('runs of tool calls', () => {
         expect(container.querySelectorAll('button[aria-expanded]').length).toBeGreaterThanOrEqual(3);
         expect(container.textContent).not.toContain('bun run build');
         expect(container.textContent).not.toContain('git status');
-        expect(status()?.textContent).toContain('git diff');
+        expect(status()?.textContent).toContain('Git diff');
     });
 
     it('hides the tool preview when the group opens and restores it when the group closes', async () => {

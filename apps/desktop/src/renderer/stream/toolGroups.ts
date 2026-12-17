@@ -2,6 +2,7 @@ import * as m from '@clowdy/i18n/messages';
 import { capitalize } from '@clowdy/lib';
 
 import { clowdyCommand } from './clowdyActivity';
+import { type GitIcon, gitCommand } from './gitActivity';
 import { isImageView } from './imageViews';
 import { browserOperations, classifyTool, describeTool, isBrowserCall } from './toolView';
 
@@ -106,6 +107,18 @@ export function clowdyGroupOf(calls: readonly ToolBody[]): string | undefined {
     const groups = new Set(calls.map(call => clowdyCommand(call.name, call.input)?.group));
 
     return groups.size === 1 ? [...groups][0] : undefined;
+}
+
+/** The Git icon of a run when every call in it is a Git command: their shared icon if uniform, else the VCS icon. */
+export function gitGroupIcon(calls: readonly ToolBody[]): GitIcon | undefined {
+    if (!calls.length) return undefined;
+    const icons = new Set<GitIcon>();
+    for (const call of calls) {
+        const git = gitCommand(call.name, call.input);
+        if (!git) return undefined;
+        icons.add(git.icon);
+    }
+    return icons.size === 1 ? [...icons][0] : 'status';
 }
 
 /**
