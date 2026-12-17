@@ -1,8 +1,9 @@
 import { Button } from '@clowdy/components/Button';
 import { Popover, PopoverTrigger } from '@clowdy/components/Popover';
 import * as m from '@clowdy/i18n/messages';
-import { Autopilot, ChevronDown } from '@clowdy/icons/14';
+import { Autopilot, ChevronDown, HandStop, RocketBordered } from '@clowdy/icons/14';
 import {
+    type AutopilotLevel,
     type AutopilotLevelProfiles,
     type AutopilotPolicy,
     preferencesFromAutopilotPolicy,
@@ -34,6 +35,12 @@ export interface AutopilotToggleProps {
     onChange: (policy: AutopilotPolicy) => void;
 }
 
+const MODE_ICON = {
+    off: HandStop,
+    safe: Autopilot,
+    full: RocketBordered,
+} as const satisfies Record<AutopilotLevel, typeof Autopilot>;
+
 /**
  * Single pill button under the composer showing `Manual` / `Copilot` / `Autopilot` and opening the Agent mode popover.
  * Cmd+Click (or Ctrl+Click) quickly toggles Manual <-> the chat's last active mode without opening the popover.
@@ -55,6 +62,7 @@ export function AutopilotToggle({
     const quickToggleRef = useRef(false);
     const name = m.desktop_conversation_autopilot();
     const statusLabel = autopilotLevelLabel(policy.level);
+    const ModeIcon = MODE_ICON[policy.level];
 
     return (
         <PopoverTrigger
@@ -103,7 +111,7 @@ export function AutopilotToggle({
                     quickToggleRef.current = event.metaKey || event.ctrlKey;
                 }}
             >
-                <Autopilot aria-hidden="true" className={styles.icon} />
+                <ModeIcon aria-hidden="true" className={styles.icon} />
                 <span className={styles.value}>{statusLabel}</span>
                 <ChevronDown size={10} aria-hidden="true" className={styles.chevron} />
             </Button>

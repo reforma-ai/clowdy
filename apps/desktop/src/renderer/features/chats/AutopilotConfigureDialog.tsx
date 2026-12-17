@@ -235,42 +235,6 @@ function AutopilotConfigureContent({
                     <div className={styles.row}>
                         <div className={styles.rowHeading}>
                             <Text variant="md" weight="medium">
-                                {m.desktop_settings_copy_agent_permissions()}
-                            </Text>
-                            <Text variant="xs" color="secondary">
-                                {m.desktop_settings_extra_what_agents_may_do_without_asking_you()}
-                            </Text>
-                        </div>
-                        <div className={styles.controlWrap}>
-                            <Select
-                                size="sm"
-                                variant="filled"
-                                aria-label={m.desktop_settings_copy_agent_permissions()}
-                                popoverClassName={styles.selectPopover}
-                                valueDisplay="text"
-                                items={permissionChoices}
-                                selectedKey={selectedPermission}
-                                onSelectionChange={(key: unknown) => {
-                                    if (key === 'ask' || key === 'accept-edits' || key === 'auto' || key === 'full') {
-                                        updateTabPolicy({ ...tabPolicy, permissions: key });
-                                    }
-                                }}
-                            >
-                                {item => (
-                                    <ListBoxItem id={item.id} text={item.label} icon={item.icon} stacked>
-                                        <Text slot="label">{item.label}</Text>
-                                        <Text slot="description" className={styles.optionDescription}>
-                                            {item.description}
-                                        </Text>
-                                    </ListBoxItem>
-                                )}
-                            </Select>
-                        </div>
-                    </div>
-
-                    <div className={styles.row}>
-                        <div className={styles.rowHeading}>
-                            <Text variant="md" weight="medium">
                                 {m.desktop_autopilot_grill()}
                             </Text>
                             <Text variant="xs" color="secondary">
@@ -516,6 +480,42 @@ function AutopilotConfigureContent({
                             </div>
                         </div>
                     )}
+
+                    <div className={styles.row}>
+                        <div className={styles.rowHeading}>
+                            <Text variant="md" weight="medium">
+                                {m.desktop_settings_copy_agent_permissions()}
+                            </Text>
+                            <Text variant="xs" color="secondary">
+                                {m.desktop_settings_extra_what_agents_may_do_without_asking_you()}
+                            </Text>
+                        </div>
+                        <div className={styles.controlWrap}>
+                            <Select
+                                size="sm"
+                                variant="filled"
+                                aria-label={m.desktop_settings_copy_agent_permissions()}
+                                popoverClassName={styles.selectPopover}
+                                valueDisplay="text"
+                                items={permissionChoices}
+                                selectedKey={selectedPermission}
+                                onSelectionChange={(key: unknown) => {
+                                    if (key === 'ask' || key === 'accept-edits' || key === 'auto' || key === 'full') {
+                                        updateTabPolicy({ ...tabPolicy, permissions: key });
+                                    }
+                                }}
+                            >
+                                {item => (
+                                    <ListBoxItem id={item.id} text={item.label} icon={item.icon} stacked>
+                                        <Text slot="label">{item.label}</Text>
+                                        <Text slot="description" className={styles.optionDescription}>
+                                            {item.description}
+                                        </Text>
+                                    </ListBoxItem>
+                                )}
+                            </Select>
+                        </div>
+                    </div>
                 </div>
             </div>
         </DialogLayout>

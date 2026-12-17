@@ -137,18 +137,22 @@ describe('AutopilotToggle', () => {
                 expect(container.querySelectorAll('button')).toHaveLength(1);
                 expect(main()?.textContent).toBe('Copilot');
                 expect(main()?.querySelectorAll('svg')).toHaveLength(2);
+                const safeIcon = main()?.querySelector('svg')?.innerHTML;
 
                 await draw({ ...defaultAutopilotPolicy('safe'), grill: true });
                 expect(main()?.textContent).toBe('Copilot');
 
                 await draw(defaultAutopilotPolicy('full'));
                 expect(main()?.textContent).toBe('Autopilot');
+                const fullIcon = main()?.querySelector('svg')?.innerHTML;
 
                 await draw({ ...defaultAutopilotPolicy('full'), grill: true });
                 expect(main()?.textContent).toBe('Autopilot');
 
                 await draw(defaultAutopilotPolicy('off'));
                 expect(main()?.textContent).toBe(manualLabel);
+                const offIcon = main()?.querySelector('svg')?.innerHTML;
+                expect(new Set([safeIcon, fullIcon, offIcon]).size).toBe(3);
 
                 await draw({
                     ...defaultAutopilotPolicy('off'),
@@ -382,6 +386,8 @@ describe('AutopilotToggle', () => {
         expect(modal.textContent).toContain('Agent permissions');
         expect(modal.textContent).toContain('Automatically check changes with a review agent');
         expect(modal.textContent).toContain('Automatically inspect UI in live app or browser');
+        expect(modal.textContent).toContain('Deliver');
+        expect(modal.textContent!.indexOf('Deliver')).toBeLessThan(modal.textContent!.indexOf('Agent permissions'));
         expect([...modal.querySelectorAll('button')].some(button => button.textContent?.trim() === 'Done')).toBe(false);
 
         // Active Safe tab allows Full access while omitting Pull Request & Merge.
