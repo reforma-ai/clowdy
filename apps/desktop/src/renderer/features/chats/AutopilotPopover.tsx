@@ -1,6 +1,5 @@
 import { Button } from '@clowdy/components/Button';
 import { OverlayTriggerStateContext } from '@clowdy/components/Popover';
-import { Separator } from '@clowdy/components/Separator';
 import { Text } from '@clowdy/components/Text';
 import { Tooltip } from '@clowdy/components/Tooltip';
 import * as m from '@clowdy/i18n/messages';
@@ -21,8 +20,9 @@ import { openAutopilotConfigureDialog } from './AutopilotConfigureDialog';
 import styles from './AutopilotPopover.module.css';
 import {
     type AutopilotGitContext,
-    autopilotLevelHint,
     autopilotLevelLabel,
+    autopilotModeDescription,
+    autopilotModeTitle,
     formatAutopilotPolicySummary,
 } from './autopilotPolicyDisplay';
 import { readAutopilotProfiles, writeAutopilotProfile } from './chatModeMemory';
@@ -112,6 +112,7 @@ function AutopilotPopoverBody({
         });
     };
 
+    const shownLevel = previewLevel ?? policy.level;
     const previewedPolicy =
         previewLevel && previewLevel !== policy.level
             ? applyAutopilotLevel(policy, previewLevel, resolveProfiles())
@@ -119,19 +120,24 @@ function AutopilotPopoverBody({
 
     return (
         <Dialog aria-label={m.desktop_conversation_autopilot()} className={styles.root}>
-            <div className={styles.headerRow}>
-                <Text variant="sm" weight="medium" color="secondary">
-                    {m.desktop_conversation_autopilot()}
+            <div className={styles.headerBlock}>
+                <div className={styles.headerRow}>
+                    <Text as="h3" variant="md" weight="semibold" className={styles.title}>
+                        {autopilotModeTitle(shownLevel)}
+                    </Text>
+                    <Button size="sm" variant="filled" color="secondary" onPress={openConfigure}>
+                        <Sliders aria-hidden="true" />
+                        {m.desktop_autopilot_configure_role()}
+                    </Button>
+                </div>
+                <Text as="p" variant="xs" color="secondary" className={styles.summary}>
+                    {formatAutopilotPolicySummary(previewedPolicy, gitContext)}
                 </Text>
-                <Button size="xs" variant="filling" color="secondary" onPress={openConfigure}>
-                    <Sliders aria-hidden="true" />
-                    {m.desktop_autopilot_configure_role()}
-                </Button>
             </div>
 
             <div className={styles.sliderSection}>
                 <Tooltip
-                    content={autopilotLevelHint(previewLevel ?? policy.level)}
+                    content={autopilotModeDescription(shownLevel)}
                     placement="top"
                     wrapTrigger
                     isOpen={previewLevel !== undefined || sliderHoverOpen}
@@ -146,18 +152,24 @@ function AutopilotPopoverBody({
                         onPreviewChange={level => setPreviewLevel(level as AutopilotLevel | undefined)}
                         aria-label={m.desktop_conversation_autopilot()}
                         formatValue={autopilotLevelLabel}
-                        inactive={(previewLevel ?? policy.level) === 'off'}
+                        inactive={shownLevel === 'off'}
                     />
                 </Tooltip>
                 <div className={styles.stops}>
                     {LEVELS.map(level => (
-                        <Tooltip key={level} content={autopilotLevelHint(level)} placement="top" delay={250} warmUp>
+                        <Tooltip
+                            key={level}
+                            content={autopilotModeDescription(level)}
+                            placement="top"
+                            delay={250}
+                            warmUp
+                        >
                             <button
                                 key={level}
                                 type="button"
                                 className={styles.stopLabel}
                                 data-stop={level}
-                                data-selected={(previewLevel ?? policy.level) === level || undefined}
+                                data-selected={shownLevel === level || undefined}
                                 onClick={() => setLevel(level)}
                             >
                                 {autopilotLevelLabel(level)}
@@ -166,12 +178,6 @@ function AutopilotPopoverBody({
                     ))}
                 </div>
             </div>
-
-            <Separator spacing={0} />
-
-            <Text as="p" variant="xs" color="secondary" className={styles.summary}>
-                {formatAutopilotPolicySummary(previewedPolicy, gitContext)}
-            </Text>
         </Dialog>
     );
 }

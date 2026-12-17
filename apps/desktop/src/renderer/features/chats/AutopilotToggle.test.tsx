@@ -299,11 +299,14 @@ describe('AutopilotToggle', () => {
 
         await act(async () => pill().click());
         const popover = document.body.querySelector('[role="dialog"]')!;
+        expect(popover.querySelector('h3')?.textContent).toBe('Manual mode');
         expect(popover.textContent).toContain('Manual');
         expect(popover.textContent).toContain('Copilot');
         expect(popover.textContent).toContain('Autopilot');
         expect(popover.textContent).toContain('Configure');
-        expect(popover.textContent).toContain('Smart approval, Grill, Current branch');
+        expect(popover.textContent).toContain(
+            'Clarifies first and commits to current branch. Runs with Smart approval.'
+        );
         expect(popover.querySelector('input[type="checkbox"]')).toBeNull();
 
         const fullStop = popover.querySelector<HTMLButtonElement>('button[data-stop="full"]')!;
@@ -312,7 +315,7 @@ describe('AutopilotToggle', () => {
             fullStop.focus();
         });
         expect(document.querySelector('[role="tooltip"]')?.textContent).toBe(
-            'Full autonomous mode with auto-merge and PR replies'
+            'Runs autonomously including auto-merge and PR replies'
         );
 
         const slider = popover.querySelector<HTMLElement>('[role="slider"]')!;
@@ -336,7 +339,7 @@ describe('AutopilotToggle', () => {
             );
         });
         expect(document.querySelector('[role="tooltip"]')?.textContent).toBe(
-            'Full autonomous mode with auto-merge and PR replies'
+            'Runs autonomously including auto-merge and PR replies'
         );
         await act(async () => {
             slider.dispatchEvent(
@@ -517,12 +520,16 @@ describe('AutopilotToggle', () => {
             review: { code: true, visual: false },
         });
         await reach();
-        expect(tooltip()).toBe('Manual: Smart approval, Grill, Review code, Current branch');
+        expect(tooltip()).toBe(
+            'Manual modeClarifies first, auto-reviews code, and commits to current branch. Runs with Smart approval.'
+        );
         expect(tooltip()).not.toContain('next message');
 
         await draw(defaultAutopilotPolicy('full'), vi.fn(), { appliesLater: true });
         await reach();
-        expect(tooltip()).toContain('Autopilot: Full access, Review code, Review visual, Pull Request & Merge');
+        expect(tooltip()).toContain(
+            'Autopilot modeAuto-reviews code and UI and opens and merges PR with full triage and auto-reply. Runs with Full access.'
+        );
         expect(tooltip()).toContain('A change applies from the next message');
     });
 });

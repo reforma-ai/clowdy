@@ -1,3 +1,4 @@
+import { getLocale } from '@clowdy/i18n';
 import * as m from '@clowdy/i18n/messages';
 import {
     type AutopilotPolicy,
@@ -17,16 +18,22 @@ export interface AutopilotGitContext {
     baseBranch?: string;
 }
 
+export function autopilotModeTitle(level: string): string {
+    if (level === 'full') return m.desktop_autopilot_mode_full();
+    if (level === 'safe') return m.desktop_autopilot_mode_safe();
+    return m.desktop_autopilot_mode_manual();
+}
+
 export function autopilotLevelLabel(level: string): string {
     if (level === 'full') return m.desktop_autopilot_full();
     if (level === 'safe') return m.desktop_autopilot_safe();
     return m.desktop_autopilot_manual();
 }
 
-export function autopilotLevelHint(level: string): string {
-    if (level === 'full') return m.desktop_autopilot_hint_full();
-    if (level === 'safe') return m.desktop_autopilot_hint_safe();
-    return m.desktop_autopilot_hint_off();
+export function autopilotModeDescription(level: string): string {
+    if (level === 'full') return m.desktop_autopilot_tab_full_description();
+    if (level === 'safe') return m.desktop_autopilot_tab_safe_description();
+    return m.desktop_autopilot_tab_manual_description();
 }
 
 export function autopilotPermissionName(id: GlobalPermissionPresetId): string {
@@ -60,38 +67,70 @@ export function triageSummaryLabel(triage: ReturnType<typeof resolveAutopilotTri
     return triageTags(triage).join(', ');
 }
 
-export function formatAutopilotPolicySummary(policy: AutopilotPolicy, gitContext?: AutopilotGitContext): string {
-    const permissions = policy.permissions ?? defaultAutopilotPermissions(policy.level);
-    const parts: string[] = [autopilotPermissionName(permissions)];
+function joinClauses(parts: readonly string[]): string {
+    return new Intl.ListFormat(getLocale(), { style: 'long', type: 'conjunction' }).format(parts);
+}
 
-    if (policy.grill) {
-        parts.push(m.desktop_autopilot_grill());
-    }
-    if (policy.review.code) {
-        parts.push(m.desktop_autopilot_code_review());
-    }
-    if (policy.review.visual) {
-        parts.push(m.desktop_autopilot_visual_review());
-    }
+function capitalizeSentence(text: string): string {
+    const [first, ...rest] = [...text];
+    return first ? `${first.toLocaleUpperCase(getLocale())}${rest.join('')}` : text;
+}
 
-    const showDelivery = gitContext ? gitContext.isRepository : true;
+function reviewClause(policy: AutopilotPolicy): string | undefined {
+    if (policy.review.code && policy.review.visual) return m.desktop_autopilot_summary_review_both();
+    if (policy.review.code) return m.desktop_autopilot_summary_review_code();
+    if (policy.review.visual) return m.desktop_autopilot_summary_review_visual();
+    return undefined;
+}
+
+function deliveryClause(policy: AutopilotPolicy, gitContext?: AutopilotGitContext): string | undefined {
+    if (gitContext && !gitContext.isRepository) return undefined;
     const showRemote = gitContext ? gitContext.hasRemote : true;
     const showMergeCheckout = gitContext ? gitContext.isWorktree : true;
 
-    if (showDelivery) {
-        const triage = resolveAutopilotTriage(policy.delivery.triage);
-        if (policy.delivery.mode === 'merge-checkout' && showMergeCheckout) {
-            parts.push(m.desktop_autopilot_merge_into({ branch: gitContext?.targetBranch || 'main' }));
-        } else if (policy.delivery.mode === 'pr' && showRemote) {
-            const base = triage.mergeWhenReady
-                ? m.desktop_autopilot_open_and_auto_merge_pr()
-                : m.desktop_autopilot_open_pr({ branch: gitContext?.baseBranch || 'main' });
-            const triageText = triageTags(triage);
-            parts.push(triageText.length > 0 ? `${base} (${triageSummaryLabel(triage)})` : base);
-        } else {
-            parts.push(m.desktop_autopilot_keep_here());
-        }
+    if (policy.delivery.mode === 'merge-checkout' && showMergeCheckout) {
+        return m.desktop_autopilot_summary_merge({ branch: gitContext?.targetBranch || 'main' });
     }
+    if (policy.delivery.mode === 'pr' && showRemote) {
+        const triage = resolveAutopilotTriage(policy.delivery.triage);
+        const base = triage.mergeWhenReady
+            ? m.desktop_autopilot_summary_pr_merge()
+            : m.desktop_autopilot_summary_pr({ branch: gitContext?.baseBranch || 'main' });
+        if (!triage.enabled) return base;
+        if (triage.conflicts && triage.ci && triage.bots && triage.humans) {
+            return triage.autoReply
+                ? m.desktop_autopilot_summary_pr_triage_all_reply({ base })
+                : m.desktop_autopilot_summary_pr_triage_all({ base });
+        }
+        const items: (string | undefined)[] = [
+            triage.conflicts ? m.desktop_autopilot_summary_triage_conflicts() : undefined,
+            triage.ci ? m.desktop_autopilot_summary_triage_ci() : undefined,
+            triage.bots ? m.desktop_autopilot_summary_triage_bots() : undefined,
+            triage.humans ? m.desktop_autopilot_summary_triage_humans() : undefined,
+            triage.autoReply ? m.desktop_autopilot_summary_triage_auto_reply() : undefined,
+        ];
+        const activeItems = items.filter((item): item is string => item !== undefined);
+        return activeItems.length > 0
+            ? m.desktop_autopilot_summary_pr_triage_list({ base, items: joinClauses(activeItems) })
+            : base;
+    }
+    return m.desktop_autopilot_summary_keep();
+}
 
-    return parts.join(', ');
+export function formatAutopilotPolicySummary(policy: AutopilotPolicy, gitContext?: AutopilotGitContext): string {
+    const permissions = policy.permissions ?? defaultAutopilotPermissions(policy.level);
+    const permissionPhrase = m.desktop_autopilot_summary_permissions({
+        permission: autopilotPermissionName(permissions),
+    });
+    const rawClauses: (string | undefined)[] = [
+        policy.grill ? m.desktop_autopilot_summary_clarifies() : undefined,
+        reviewClause(policy),
+        deliveryClause(policy, gitContext),
+    ];
+    const clauses = rawClauses.filter((clause): clause is string => clause !== undefined);
+
+    if (clauses.length === 0) {
+        return permissionPhrase;
+    }
+    return `${capitalizeSentence(joinClauses(clauses))}. ${permissionPhrase}.`;
 }

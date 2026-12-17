@@ -12,7 +12,7 @@ import { useRef, useState } from 'react';
 
 import { type AutopilotGitContext, AutopilotPopover } from './AutopilotPopover';
 import styles from './AutopilotToggle.module.css';
-import { autopilotLevelLabel, formatAutopilotPolicySummary } from './autopilotPolicyDisplay';
+import { autopilotLevelLabel, autopilotModeTitle, formatAutopilotPolicySummary } from './autopilotPolicyDisplay';
 import { readAutopilotProfiles, writeAutopilotProfile } from './chatModeMemory';
 
 import type { ProjectId } from '@clowdy/protocol';
@@ -88,7 +88,8 @@ export function AutopilotToggle({
                 aria-label={name}
                 tooltip={
                     <>
-                        <div>{`${statusLabel}: ${formatAutopilotPolicySummary(policy)}`}</div>
+                        <div>{autopilotModeTitle(policy.level)}</div>
+                        <div>{formatAutopilotPolicySummary(policy)}</div>
                         {appliesLater && <div>{m.desktop_conversation_a_change_applies_from_the_next_message()}</div>}
                     </>
                 }

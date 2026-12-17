@@ -41,6 +41,7 @@ import styles from './AutopilotConfigureDialog.module.css';
 import {
     type AutopilotGitContext,
     autopilotLevelLabel,
+    autopilotModeDescription,
     autopilotPermissionDescription,
     autopilotPermissionName,
     triageSummaryLabel,
@@ -68,12 +69,6 @@ const PERMISSION_ICONS = {
     auto: ShieldCheck,
     full: Unlock,
 } satisfies Record<GlobalPermissionPresetId, typeof EditSquare>;
-
-function tabDescription(level: AutopilotLevel): string {
-    if (level === 'full') return m.desktop_autopilot_tab_full_description();
-    if (level === 'safe') return m.desktop_autopilot_tab_safe_description();
-    return m.desktop_autopilot_tab_manual_description();
-}
 
 function allowedPermissionsForLevel(current?: GlobalPermissionPresetId): GlobalPermissionPresetId[] {
     const base: GlobalPermissionPresetId[] = ['accept-edits', 'auto', 'full'];
@@ -228,7 +223,7 @@ function AutopilotConfigureContent({
                 </ToggleButtonGroup>
 
                 <Text as="p" variant="sm" color="secondary" className={styles.tabDescription}>
-                    {tabDescription(activeTab)}
+                    {autopilotModeDescription(activeTab)}
                 </Text>
 
                 <div className={styles.card}>
