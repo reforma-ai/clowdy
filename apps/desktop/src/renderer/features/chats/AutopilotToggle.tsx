@@ -88,7 +88,7 @@ export function AutopilotToggle({
                 aria-label={name}
                 tooltip={
                     <>
-                        <div>{autopilotModeTitle(policy.level)}</div>
+                        <div className={styles.tooltipTitle}>{autopilotModeTitle(policy.level)}</div>
                         <div>{formatAutopilotPolicySummary(policy)}</div>
                         {appliesLater && <div>{m.desktop_conversation_a_change_applies_from_the_next_message()}</div>}
                     </>

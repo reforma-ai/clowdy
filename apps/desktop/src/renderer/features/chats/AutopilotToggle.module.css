@@ -64,3 +64,7 @@
 .popover {
     max-width: min(calc(100vw - var(--spacing-16)), 23rem);
 }
+
+.tooltipTitle {
+    font-weight: 500;
+}
