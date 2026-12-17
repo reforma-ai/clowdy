@@ -121,8 +121,10 @@ function deliveryClause(policy: AutopilotPolicy, gitContext?: AutopilotGitContex
 
 export function formatAutopilotPolicySummary(policy: AutopilotPolicy, gitContext?: AutopilotGitContext): string {
     const grillEnabled = policy.grill ?? policy.level === 'off';
+    const testsEnabled = policy.tests !== false;
     const rawClauses: (string | undefined)[] = [
         grillEnabled ? m.desktop_autopilot_summary_clarifies() : m.desktop_autopilot_summary_no_clarify(),
+        testsEnabled ? undefined : m.desktop_autopilot_summary_no_tests(),
         reviewClause(policy),
         deliveryClause(policy, gitContext),
     ];

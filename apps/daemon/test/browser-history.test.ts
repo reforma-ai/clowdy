@@ -23,8 +23,8 @@ async function setup() {
     const h = await startHarness();
     harnesses.push(h);
     const project = h.openRepo();
-    const first = (h.ok('chat.create', { projectId: project.id }) as { chat: Chat }).chat;
-    const second = (h.ok('chat.create', { projectId: project.id }) as { chat: Chat }).chat;
+    const first = (h.ok('chat.create', { projectId: project.id, mode: 'autopilot' }) as { chat: Chat }).chat;
+    const second = (h.ok('chat.create', { projectId: project.id, mode: 'autopilot' }) as { chat: Chat }).chat;
     const runId = (h.ok('chat.send', { chatId: first.id, text: 'first' }) as { runId: string }).runId;
     const otherRunId = (h.ok('chat.send', { chatId: second.id, text: 'second' }) as { runId: string }).runId;
     await waitFor(() => h.run(runId).status === 'succeeded' && h.run(otherRunId).status === 'succeeded', 'turns');

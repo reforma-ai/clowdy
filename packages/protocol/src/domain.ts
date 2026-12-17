@@ -117,6 +117,8 @@ export interface AutopilotPolicy {
     permissions?: GlobalPermissionPresetId;
     /** Clarify open decisions with the user via `ask_user` before acting. */
     grill?: boolean;
+    /** Run tests and direct checks before finishing (defaults to `true`). */
+    tests?: boolean;
     review: AutopilotReviewPolicy;
     delivery: AutopilotDeliveryPolicy;
 }
@@ -125,6 +127,7 @@ export interface AutopilotPolicy {
 export interface AutopilotPreferences {
     permissions?: GlobalPermissionPresetId;
     grill: boolean;
+    tests?: boolean;
     review: AutopilotReviewPolicy;
     delivery: AutopilotDeliveryPolicy;
 }
@@ -171,6 +174,7 @@ export function preferencesFromAutopilotPolicy(policy: AutopilotPolicy): Autopil
     return {
         permissions: policy.permissions ?? defaultAutopilotPermissions(policy.level),
         grill: policy.grill ?? policy.level === 'off',
+        tests: policy.tests ?? true,
         review: { ...policy.review },
         delivery: {
             mode: policy.delivery.mode,
@@ -259,6 +263,7 @@ export function defaultAutopilotPolicy(level: AutopilotLevel = 'off'): Autopilot
             lastActiveLevel: 'full',
             permissions: 'full',
             grill: false,
+            tests: true,
             review: { code: true, visual: true },
             delivery: {
                 mode: 'pr',
@@ -282,6 +287,7 @@ export function defaultAutopilotPolicy(level: AutopilotLevel = 'off'): Autopilot
             lastActiveLevel: 'safe',
             permissions: 'full',
             grill: false,
+            tests: true,
             review: { code: true, visual: false },
             delivery: {
                 mode: 'pr',
@@ -304,6 +310,7 @@ export function defaultAutopilotPolicy(level: AutopilotLevel = 'off'): Autopilot
         lastActiveLevel: 'safe',
         permissions: 'auto',
         grill: true,
+        tests: true,
         review: { code: false, visual: false },
         delivery: {
             mode: 'keep',
@@ -344,7 +351,13 @@ export function resolveAutopilotPolicy(policy: AutopilotPolicy | undefined, mode
 
     if (mode === 'autopilot' && clean.level === 'off') {
         const target = clean.lastActiveLevel ?? 'safe';
-        if (!clean.review.code && !clean.review.visual && clean.delivery.mode === 'keep' && clean.grill !== false) {
+        if (
+            !clean.review.code &&
+            !clean.review.visual &&
+            clean.delivery.mode === 'keep' &&
+            clean.grill !== false &&
+            clean.tests !== false
+        ) {
             return defaultAutopilotPolicy(target);
         }
         return clampAutopilotPolicyForLevel({
@@ -372,11 +385,13 @@ export function normalizeAutopilotPolicy(policy: AutopilotPolicy | undefined): A
                 : coerceActiveLevel(policy.lastActiveLevel, { delivery })
             : level;
     const grill = policy.grill ?? level === 'off';
+    const tests = policy.tests ?? true;
     const base: AutopilotPolicy = {
         ...policy,
         level,
         ...(lastActiveLevel !== undefined && { lastActiveLevel }),
         grill,
+        tests,
         delivery,
     };
     const clamped = clampAutopilotPolicyForLevel(base);
@@ -385,6 +400,7 @@ export function normalizeAutopilotPolicy(policy: AutopilotPolicy | undefined): A
         clamped.lastActiveLevel === policy.lastActiveLevel &&
         clamped.permissions === policy.permissions &&
         clamped.grill === policy.grill &&
+        clamped.tests === policy.tests &&
         clamped.delivery.mode === policy.delivery.mode &&
         clamped.delivery.triage.conflicts === policy.delivery.triage.conflicts &&
         clamped.delivery.triage.ci === policy.delivery.triage.ci &&
@@ -416,6 +432,7 @@ export function applyAutopilotLevel(
         lastActiveLevel,
         permissions: profile.permissions ?? defaultAutopilotPermissions(targetLevel),
         grill: profile.grill,
+        tests: profile.tests ?? true,
         review: { ...profile.review },
         delivery: {
             mode: profile.delivery.mode,

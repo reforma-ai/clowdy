@@ -999,6 +999,13 @@ describe('autopilot policies', () => {
         expect(defaultAutopilotPolicy('off').grill).toBe(true);
         expect(defaultAutopilotPolicy('safe').grill).toBe(false);
         expect(defaultAutopilotPolicy('full').grill).toBe(false);
+        expect(defaultAutopilotPolicy('off').tests).toBe(true);
+        expect(defaultAutopilotPolicy('safe').tests).toBe(true);
+        expect(defaultAutopilotPolicy('full').tests).toBe(true);
+        const noTestsSafe = applyAutopilotLevel(defaultAutopilotPolicy('off'), 'safe', {
+            safe: { ...preferencesFromAutopilotPolicy(defaultAutopilotPolicy('safe')), tests: false },
+        });
+        expect(noTestsSafe.tests).toBe(false);
         expect(defaultAutopilotPolicy('off').delivery).toEqual({
             mode: 'keep',
             triage: {

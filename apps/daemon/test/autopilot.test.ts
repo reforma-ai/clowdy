@@ -867,6 +867,16 @@ describe('granular Autopilot policies', () => {
         });
         expect(noCommitPrompt).toContain('Delivery policy — Do not commit:');
         expect(noCommitPrompt).toContain('do not commit');
+        expect(noCommitPrompt).toContain('Testing policy — Run tests enabled:');
+
+        const skipTestsPrompt = systemPrompt('autopilot', project, '/tmp/demo', undefined, undefined, undefined, {
+            ...defaultAutopilotPolicy('safe'),
+            tests: false,
+            review: { code: false, visual: false },
+        });
+        expect(skipTestsPrompt).toContain('Testing policy — Run tests disabled:');
+        expect(skipTestsPrompt).toContain('Review policy — Code review disabled: skip separate review rounds');
+        expect(skipTestsPrompt).not.toContain('verify with tests');
     });
 
     test('Safe runs without askApproval while Full and Off pass expected permission options', async () => {

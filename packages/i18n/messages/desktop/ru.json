@@ -4030,5 +4030,8 @@
     "desktop_autopilot_summary_triage_auto_reply": "автоответ",
     "desktop_autopilot_no_commit": "Не коммитить",
     "desktop_autopilot_no_commit_description": "Оставлять изменения в рабочей папке без коммитов",
-    "desktop_autopilot_summary_none": "оставляет изменения без коммита"
+    "desktop_autopilot_summary_none": "оставляет изменения без коммита",
+    "desktop_autopilot_run_tests": "Запускать тесты",
+    "desktop_autopilot_run_tests_description": "Проверять изменения тестами и проверками перед завершением",
+    "desktop_autopilot_summary_no_tests": "не запускает тесты"
 }

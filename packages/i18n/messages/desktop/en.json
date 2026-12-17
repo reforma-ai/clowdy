@@ -235,6 +235,11 @@
     "desktop_settings_copy_hidden": "Hidden",
     "desktop_settings_copy_in_the_app_header": "In the app (header)",
     "desktop_settings_copy_in_menu_bar": "In menu bar",
+    "desktop_settings_copy_in_system_tray": "In system tray",
+    "desktop_settings_copy_next_to_the_notch": "Next to the notch",
+    "desktop_settings_copy_dynamic_island": "Dynamic Island",
+    "desktop_settings_extra_hide_activity_when_idle": "Hide when idle",
+    "desktop_settings_extra_hide_activity_when_idle_description": "Show the indicator only while agents work or chats need attention",
     "desktop_settings_copy_system_notification": "System notification",
     "desktop_settings_copy_in_app_toast": "In-app toast",
     "desktop_settings_copy_chats": "Chats",
@@ -3907,5 +3912,8 @@
     "desktop_autopilot_summary_triage_auto_reply": "auto-reply",
     "desktop_autopilot_no_commit": "Don't commit",
     "desktop_autopilot_no_commit_description": "Leave changes uncommitted in the working tree",
-    "desktop_autopilot_summary_none": "leaves changes uncommitted"
+    "desktop_autopilot_summary_none": "leaves changes uncommitted",
+    "desktop_autopilot_run_tests": "Run tests",
+    "desktop_autopilot_run_tests_description": "Verify changes with tests and checks before finishing",
+    "desktop_autopilot_summary_no_tests": "skips tests"
 }

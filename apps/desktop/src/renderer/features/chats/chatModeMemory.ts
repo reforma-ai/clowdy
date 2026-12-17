@@ -53,6 +53,7 @@ function normalizePreferences(preferences: AutopilotPreferences): AutopilotPrefe
     return {
         ...(preferences.permissions !== undefined && { permissions: preferences.permissions }),
         grill: preferences.grill,
+        tests: preferences.tests ?? true,
         review: { ...preferences.review },
         delivery: {
             mode: preferences.delivery.mode,
@@ -150,6 +151,7 @@ export function startingAutopilotPolicy(
             lastActiveLevel,
             permissions: profile.permissions ?? defaultAutopilotPermissions(level),
             grill: profile.grill,
+            tests: profile.tests ?? true,
             review: { ...profile.review },
             delivery: {
                 mode: profile.delivery.mode,

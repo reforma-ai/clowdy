@@ -3915,5 +3915,8 @@
     "desktop_autopilot_summary_triage_auto_reply": "respuesta automática",
     "desktop_autopilot_no_commit": "No hacer commits",
     "desktop_autopilot_no_commit_description": "Dejar los cambios sin confirmar en el árbol de trabajo",
-    "desktop_autopilot_summary_none": "deja los cambios sin confirmar"
+    "desktop_autopilot_summary_none": "deja los cambios sin confirmar",
+    "desktop_autopilot_run_tests": "Ejecutar pruebas",
+    "desktop_autopilot_run_tests_description": "Verificar los cambios con pruebas y comprobaciones antes de terminar",
+    "desktop_autopilot_summary_no_tests": "omite pruebas"
 }

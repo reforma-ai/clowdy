@@ -71,6 +71,7 @@ export const autopilotPolicySchema = z
         lastActiveLevel: z.enum(['safe', 'full']).optional(),
         permissions: z.enum(GLOBAL_PERMISSION_PRESETS).optional(),
         grill: z.boolean().optional(),
+        tests: z.boolean().optional(),
         review: z
             .object({
                 code: z.boolean(),
@@ -100,6 +101,7 @@ export const autopilotPreferencesSchema = z
     .object({
         permissions: z.enum(GLOBAL_PERMISSION_PRESETS).optional(),
         grill: z.boolean(),
+        tests: z.boolean().optional(),
         review: autopilotPolicySchema.shape.review,
         delivery: autopilotPolicySchema.shape.delivery,
     })

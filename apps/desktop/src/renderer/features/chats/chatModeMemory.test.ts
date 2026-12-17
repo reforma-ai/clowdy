@@ -107,12 +107,14 @@ describe('chatModeMemory', () => {
         const offPrefs = {
             permissions: 'full' as const,
             grill: false,
+            tests: true,
             review: { code: true, visual: false },
             delivery: { ...defaultAutopilotPolicy('off').delivery, mode: 'merge-checkout' as const },
         };
         const safePrefs = {
             permissions: 'full' as const,
             grill: true,
+            tests: false,
             review: { code: true, visual: true },
             delivery: {
                 mode: 'pr' as const,
@@ -131,6 +133,7 @@ describe('chatModeMemory', () => {
         const fullPrefs = {
             permissions: 'full' as const,
             grill: false,
+            tests: true,
             review: { code: false, visual: true },
             delivery: defaultAutopilotPolicy('full').delivery,
         };
@@ -149,6 +152,7 @@ describe('chatModeMemory', () => {
             level: 'off',
             permissions: 'full',
             grill: false,
+            tests: true,
             review: { code: true, visual: false },
             delivery: { mode: 'merge-checkout', triage: { enabled: false, autoReply: false, mergeWhenReady: false } },
         });
@@ -156,6 +160,7 @@ describe('chatModeMemory', () => {
             level: 'safe',
             permissions: 'full',
             grill: true,
+            tests: false,
             review: { code: true, visual: true },
             delivery: { mode: 'pr', triage: { enabled: true, autoReply: false, mergeWhenReady: false } },
         });
@@ -163,6 +168,7 @@ describe('chatModeMemory', () => {
             level: 'full',
             permissions: 'full',
             grill: false,
+            tests: true,
             review: { code: false, visual: true },
             delivery: { mode: 'pr', triage: { enabled: true, autoReply: true, mergeWhenReady: true } },
         });

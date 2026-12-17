@@ -444,11 +444,13 @@ describe('AutopilotToggle', () => {
         await clickButton('Deliver');
         await clickMenuItem('Main worktree (next)');
         await clickCheckbox('Review code');
+        await clickCheckbox('Run tests');
 
         expect(onChange.mock.calls.length).toBe(onChangeCallsBeforeManual);
         expect(onProfilesChange).toHaveBeenLastCalledWith(
             expect.objectContaining({
                 off: expect.objectContaining({
+                    tests: false,
                     review: { code: true, visual: false },
                     delivery: expect.objectContaining({ mode: 'merge-checkout' }),
                 }),
@@ -539,11 +541,12 @@ describe('AutopilotToggle', () => {
 
         await draw({
             ...defaultAutopilotPolicy('off'),
+            tests: false,
             review: { code: true, visual: false },
         });
         await reach();
         expect(tooltip()).toBe(
-            'Manual modeGrills decisions with you, auto-reviews code, and commits to current branch'
+            'Manual modeGrills decisions with you, skips tests, auto-reviews code, and commits to current branch'
         );
         expect(tooltip()).not.toContain('next message');
 

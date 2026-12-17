@@ -251,6 +251,23 @@ function AutopilotConfigureContent({
 
                     <div className={styles.row}>
                         <div className={styles.rowHeading}>
+                            <Text variant="md" weight="medium">
+                                {m.desktop_autopilot_run_tests()}
+                            </Text>
+                            <Text variant="xs" color="secondary">
+                                {m.desktop_autopilot_run_tests_description()}
+                            </Text>
+                        </div>
+                        <Switch
+                            size="sm"
+                            aria-label={m.desktop_autopilot_run_tests()}
+                            isSelected={tabPolicy.tests !== false}
+                            onChange={checked => updateTabPolicy({ ...tabPolicy, tests: checked })}
+                        />
+                    </div>
+
+                    <div className={styles.row}>
+                        <div className={styles.rowHeading}>
                             <div className={styles.labelGroup}>
                                 <Text variant="md" weight="medium">
                                     {m.desktop_autopilot_code_review()}

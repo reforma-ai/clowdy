@@ -187,10 +187,16 @@ function projectFacts(project: Project, cwd: string, worktreeOf?: string): strin
 }
 
 function reviewPolicyLines(policy: AutopilotPolicy): string[] {
+    const testsEnabled = policy.tests !== false;
     return [
+        testsEnabled
+            ? 'Testing policy — Run tests enabled: verify your changes with focused tests and direct checks before finishing.'
+            : 'Testing policy — Run tests disabled: do not run tests, typechecks, or linters unless the user explicitly asks; optimize for speed and note in your report that automated checks were skipped.',
         policy.review.code
             ? 'Review policy — Code review enabled: before finishing implementation work, run an independent review (`review` role) and fix valid findings.'
-            : 'Review policy — Code review disabled: verify with tests and direct checks without adding a separate review round unless asked.',
+            : testsEnabled
+              ? 'Review policy — Code review disabled: verify with tests and direct checks without adding a separate review round unless asked.'
+              : 'Review policy — Code review disabled: skip separate review rounds unless asked.',
         policy.review.visual
             ? 'Review policy — Visual review enabled: inspect affected UI in the live app or browser (`design` or `qa` role, reading `DESIGN.md` and `orchestrate/references/visual-review.md` when available) across states and layouts.'
             : 'Review policy — Visual review disabled: do not autonomously open the browser or external sites to inspect UI; note any unchecked visual behavior in your report unless the user explicitly asks you to open a URL.',
@@ -211,7 +217,9 @@ function deliveryPolicyLines(policy: AutopilotPolicy, autoSync: boolean): string
             ];
         case 'merge-checkout':
             return [
-                'Delivery policy — Merge into target branch: after checks and enabled review pass, merge your worktree branch into the main checkout’s active working branch (never alter uncommitted changes there, and stop if conflicts or dirty files prevent a clean merge); do not open a pull request unless asked.',
+                policy.tests !== false
+                    ? 'Delivery policy — Merge into target branch: after checks and enabled review pass, merge your worktree branch into the main checkout’s active working branch (never alter uncommitted changes there, and stop if conflicts or dirty files prevent a clean merge); do not open a pull request unless asked.'
+                    : 'Delivery policy — Merge into target branch: after any enabled review passes, merge your worktree branch into the main checkout’s active working branch (never alter uncommitted changes there, and stop if conflicts or dirty files prevent a clean merge); do not open a pull request unless asked.',
             ];
         case 'pr': {
             const triage = resolveAutopilotTriage(policy.delivery.triage);
