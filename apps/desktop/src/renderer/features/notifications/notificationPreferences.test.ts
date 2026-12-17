@@ -69,6 +69,20 @@ describe('notification preferences', () => {
         expect(new NotificationPreferences(storage).effectiveIndicator(true)).toBe('menu-bar');
     });
 
+    it('falls back cleanly for notch and dynamic-island placements and persists hideIdleActivity', () => {
+        const storage = memory();
+        const p = new NotificationPreferences(storage);
+        expect(p.hideIdleActivity).toBe(true);
+        p.setHideIdleActivity(false);
+        expect(new NotificationPreferences(storage).hideIdleActivity).toBe(false);
+
+        p.setIndicator('dynamic-island');
+        expect(p.effectiveIndicator({ tray: true, notch: true, dynamicIsland: true })).toBe('dynamic-island');
+        expect(p.effectiveIndicator({ tray: true, notch: true, dynamicIsland: false })).toBe('notch');
+        expect(p.effectiveIndicator({ tray: true, notch: false, dynamicIsland: false })).toBe('menu-bar');
+        expect(p.effectiveIndicator({ tray: false, notch: false, dynamicIsland: false })).toBe('header');
+    });
+
     it.each(['sound-and-notification', 'sound', 'notification', 'off'] as const)(
         'restores current open chat choice %s',
         choice => {

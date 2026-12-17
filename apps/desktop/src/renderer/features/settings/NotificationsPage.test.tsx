@@ -18,6 +18,8 @@ let preview: SoundPreview;
 
 beforeEach(() => {
     notificationPreferences.setIndicator('header');
+    notificationPreferences.setHideIdleActivity(true);
+    notificationPreferences.setCapabilities({ tray: false, notch: false, dynamicIsland: false });
     notificationPreferences.setDelivery('system');
     notificationPreferences.setCompletionSound('notification-3');
     notificationPreferences.setAttentionSound('notification-6');
@@ -60,23 +62,51 @@ function draw() {
 
 describe('notification settings', () => {
     it.each([
-        ['darwin', true, true],
-        ['darwin', false, false],
-        ['win32', true, true],
-        ['win32', false, false],
-        ['linux', true, false],
-    ] as const)('limits native placement on %s with bridge %s', async (platform, bridge, supported) => {
+        ['darwin', true, true, 'In menu bar'],
+        ['darwin', false, false, 'In menu bar'],
+        ['win32', true, true, 'In system tray'],
+        ['win32', false, false, 'In system tray'],
+        ['linux', true, false, 'In menu bar'],
+    ] as const)('limits native placement on %s with bridge %s', async (platform, bridge, supported, nativeLabel) => {
         Object.defineProperty(window, 'desktop', {
             configurable: true,
             value: { platform, ...(bridge && { nativeActivity: {} }) },
         });
         notificationPreferences.setIndicator('menu-bar');
         await draw();
-        await press(trigger(supported ? 'In menu bar' : 'In the app (header)'));
-        expect(!!row('In menu bar')).toBe(supported);
+        await press(trigger(supported ? nativeLabel : 'In the app (header)'));
+        expect(!!row(nativeLabel)).toBe(supported);
         await press(row('Hidden'));
         expect(notificationPreferences.indicator).toBe('hidden');
         expect(notificationPreferences.delivery).toBe('system');
+    });
+
+    it('offers Next to the notch when supported and toggles Hide when idle', async () => {
+        Object.defineProperty(window, 'desktop', {
+            configurable: true,
+            value: {
+                platform: 'darwin',
+                nativeActivity: {
+                    capabilities: vi.fn().mockResolvedValue({ tray: true, notch: true, dynamicIsland: false }),
+                    onCapabilitiesChange: () => () => {},
+                },
+            },
+        });
+        await draw();
+        await vi.waitFor(() => {
+            expect(notificationPreferences.capabilities.notch).toBe(true);
+        });
+        await press(trigger('In the app (header)'));
+        expect(row('Next to the notch')).toBeDefined();
+        expect(row('Dynamic Island')).toBeUndefined();
+        await press(row('Next to the notch'));
+        expect(notificationPreferences.indicator).toBe('notch');
+
+        const toggle = element.querySelector<HTMLInputElement>('input[type="checkbox"][aria-label="Hide when idle"]');
+        expect(toggle).not.toBeNull();
+        expect(toggle!.checked).toBe(true);
+        await act(async () => toggle!.click());
+        expect(notificationPreferences.hideIdleActivity).toBe(false);
     });
 
     it('updates the delivery guidance when the notification type changes', async () => {

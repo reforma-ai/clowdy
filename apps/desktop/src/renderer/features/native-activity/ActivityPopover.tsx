@@ -10,7 +10,7 @@ import { createPortal } from 'react-dom';
 import { StatusDot } from '../../shared/StatusDot';
 import { ActivityMenuBody } from '../../shell/ActivityStatus';
 import { useRootStore } from '../../stores';
-import { notificationPreferences } from '../notifications/notificationPreferences';
+import { isNativePlacement, notificationPreferences } from '../notifications/notificationPreferences';
 import styles from './ActivityPopover.module.css';
 
 const POPOVER_URL = 'app://clowdy/ask-overlay.html';
@@ -36,7 +36,7 @@ export const NativeActivityPopover = observer(function NativeActivityPopover() {
     const root = useRootStore();
     const { activity } = root;
     const bridge = window.desktop?.nativeActivity;
-    const enabled = notificationPreferences.effectiveIndicator() === 'menu-bar' && !!bridge?.setPopoverSize;
+    const enabled = isNativePlacement(notificationPreferences.effectiveIndicator()) && !!bridge?.setPopoverSize;
     const [child, setChild] = useState<Window | null>(null);
     const cardRef = useRef<HTMLDivElement>(null);
 

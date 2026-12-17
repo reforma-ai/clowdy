@@ -182,7 +182,10 @@ export class ActivityPopoverController {
         this.#open = true;
         this.#lastBlurSource = undefined;
         child.setAlwaysOnTop(true, 'pop-up-menu');
-        child.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
+        child.setVisibleOnAllWorkspaces(true, {
+            visibleOnFullScreen: true,
+            ...(process.platform === 'darwin' && { skipTransformProcessType: true }),
+        });
         child.setBounds(computePopoverBounds(anchor, this.#size, this.getWorkArea(anchor)));
         child.show();
         child.focus();

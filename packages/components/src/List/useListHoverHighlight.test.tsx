@@ -1,5 +1,7 @@
 // @vitest-environment happy-dom
+import { Window as HappyWindow } from 'happy-dom';
 import { act, useRef } from 'react';
+import { createPortal } from 'react-dom';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
@@ -178,5 +180,52 @@ describe('useListHoverHighlight', () => {
         await frame();
 
         expect(plate().shown).toBe(false);
+    });
+
+    it('tracks hover inside a child-window portal using the portal document and realm constructors', async () => {
+        const popup = new HappyWindow();
+        const portalHost = popup.document.createElement('div');
+
+        popup.document.body.append(portalHost);
+
+        function PortalRows() {
+            const ref = useRef<HTMLDivElement>(null);
+
+            useListHoverHighlight(ref, true, '[data-row]');
+
+            return createPortal(
+                <div ref={ref}>
+                    <div id="portal-a" data-row>
+                        a
+                    </div>
+                </div>,
+                portalHost
+            );
+        }
+
+        const portalContainer = document.createElement('div');
+        const portalRoot = createRoot(portalContainer);
+
+        try {
+            await act(async () => portalRoot.render(<PortalRows />));
+
+            const portalRow = popup.document.getElementById('portal-a')!;
+            const portalList = portalHost.firstElementChild as HTMLElement;
+
+            portalRow.getBoundingClientRect = () =>
+                ({ top: 24, left: 0, width: 100, height: 30, right: 100, bottom: 54 }) as DOMRect;
+            popup.document.elementFromPoint = () => portalRow;
+
+            portalList.dispatchEvent(new popup.PointerEvent('pointerenter', { clientX: 5, clientY: 30 }));
+            expect(portalList.style.getPropertyValue('--clowdy-listbox-highlight-opacity')).toBe('1');
+            expect(portalList.style.getPropertyValue('--clowdy-listbox-highlight-top')).toBe('24px');
+
+            portalList.dispatchEvent(new popup.PointerEvent('pointerleave', { relatedTarget: portalHost }));
+            expect(portalList.style.getPropertyValue('--clowdy-listbox-highlight-opacity')).toBe('0');
+        } finally {
+            act(() => portalRoot.unmount());
+            portalContainer.remove();
+            await popup.happyDOM.close();
+        }
     });
 });

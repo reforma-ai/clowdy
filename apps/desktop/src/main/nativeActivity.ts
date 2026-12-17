@@ -2,11 +2,22 @@ import path from 'node:path';
 import * as m from '@clowdy/i18n/messages';
 import { app, Menu, nativeImage, nativeTheme, Tray } from 'electron';
 
-import { encodePng, nativeActivityLabel, renderActivityBadge } from './nativeActivityBadge';
+import {
+    type ActivityIndicatorItem,
+    encodePng,
+    nativeActivityLabel,
+    renderActivityBadge,
+    topActivityIndicators,
+} from './nativeActivityBadge';
 import { NATIVE_ACTIVITY_ICON } from './nativeActivityIcon';
 
 import type { MenuItemConstructorOptions } from 'electron';
-import type { NativeActivityAnchor, NativeActivitySnapshot, NativeActivityTarget } from '../shared/nativeActivity';
+import type {
+    NativeActivityAnchor,
+    NativeActivityCapabilities,
+    NativeActivitySnapshot,
+    NativeActivityTarget,
+} from '../shared/nativeActivity';
 import type { BadgeLook, MenuBarAppearance } from './nativeActivityBadge';
 
 /** The real brand foreground is a template on macOS, so macOS chooses contrast independently of the app theme. */
@@ -46,6 +57,20 @@ export type StatusAppearanceAddon = {
     watch: (listener: (appearance: MenuBarAppearance) => void) => (() => void) | undefined;
 };
 
+export interface NotchWingController {
+    update: (payload: { visible: boolean; idle: boolean; indicators: ActivityIndicatorItem[] }) => void;
+    dispose: () => void;
+}
+
+export interface NotchActivityAddon {
+    hasNotch: () => boolean;
+    create: (callbacks: {
+        onClick: (anchor: { x: number; y: number; width: number; height: number }) => void;
+        onRightClick: (anchor: { x: number; y: number; width: number; height: number }) => void;
+        onAvailabilityChange: (available: boolean) => void;
+    }) => NotchWingController;
+}
+
 /** `native/statusAppearance.mm`. Missing or failing (a build without it, an AppKit that refuses) leaves the appearance
  * unknown, and the badge is then a monochrome template rather than a guess from a theme. */
 function loadStatusAppearance(): StatusAppearanceAddon | undefined {
@@ -61,16 +86,33 @@ function loadStatusAppearance(): StatusAppearanceAddon | undefined {
     }
 }
 
+/** `native/notchActivity.mm`. Returns undefined on non-macOS or when the native addon was not built. */
+function loadNotchActivity(): NotchActivityAddon | undefined {
+    if (process.platform !== 'darwin') return;
+    try {
+        return require(
+            app.isPackaged
+                ? path.join(process.resourcesPath, 'notch-activity.node')
+                : path.join(app.getAppPath(), 'runtime', `darwin-${process.arch}`, 'notch-activity.node')
+        ) as NotchActivityAddon;
+    } catch (error) {
+        console.warn('Notch activity wing is unavailable; falling back to the menu bar tray:', error);
+    }
+}
+
 /** The window retains its renderer while hidden; it remains the sole owner of unread and draft state. */
 export class NativeActivity {
     #tray: Tray | undefined;
+    #notch: NotchWingController | undefined;
+    #notchAddonLoaded = false;
+    #notchAddonCache: NotchActivityAddon | undefined;
     #contextMenu: Menu | undefined;
     #snapshot: NativeActivitySnapshot | undefined;
     /** What the tray image shows, so an unchanged badge is not redrawn. */
     #shown: string | undefined;
     #appearance: MenuBarAppearance | undefined;
     #stopWatching: (() => void) | undefined;
-    #themeListener: (() => void) | undefined;
+    #stopThemeWatch: (() => void) | undefined;
 
     constructor(
         private readonly actions: {
@@ -78,18 +120,27 @@ export class NativeActivity {
             openSettings?: () => void;
             togglePopover?: (anchor: NativeActivityAnchor) => void;
             hidePopover?: () => void;
+            onCapabilitiesChange?: (capabilities: NativeActivityCapabilities) => void;
             quit: () => void;
         },
-        private readonly loadAddon: () => StatusAppearanceAddon | undefined = loadStatusAppearance
+        private readonly loadAddon: () => StatusAppearanceAddon | undefined = loadStatusAppearance,
+        private readonly loadNotchAddon: () => NotchActivityAddon | undefined = loadNotchActivity
     ) {}
 
+    capabilities(): NativeActivityCapabilities {
+        return {
+            tray: true,
+            notch: this.#hasNotch(),
+            dynamicIsland: false,
+        };
+    }
+
     refreshLocale(): void {
-        if (this.#tray) this.#contextMenu = this.#buildContextMenu();
         if (this.#snapshot) this.update(this.#snapshot);
     }
 
     get enabled(): boolean {
-        return !!this.#tray;
+        return !!(this.#snapshot?.enabled && (this.#tray || this.#notch));
     }
 
     update(snapshot: NativeActivitySnapshot): void {
@@ -98,9 +149,42 @@ export class NativeActivity {
             this.dispose();
             return;
         }
-        const tray = this.#tray ?? this.#create();
-        this.#contextMenu ??= this.#buildContextMenu();
-        this.#draw();
+        this.#contextMenu = this.#buildContextMenu();
+
+        const desired = snapshot.placement ?? 'menu-bar';
+        const wantsNotch = desired === 'notch';
+        const notchAvailable = wantsNotch && this.#hasNotch();
+
+        if (notchAvailable) {
+            const notch = this.#ensureNotch();
+            if (notch) {
+                if (this.#tray) {
+                    this.actions.hidePopover?.();
+                    this.#disposeTray();
+                }
+                const indicators = topActivityIndicators(snapshot.counts, 2);
+                const idle = indicators.length === 0;
+                notch.update({
+                    visible: !(snapshot.hideWhenIdle && idle),
+                    idle,
+                    indicators,
+                });
+                return;
+            }
+        }
+
+        // Keep the notch screen observer alive when `'notch'` is selected while clamshelled / external-only,
+        // so opening the laptop lid switches automatically from the tray back to the notch wing.
+        if (wantsNotch) {
+            if (!this.#tray && this.#notch) this.actions.hidePopover?.();
+            this.#ensureNotch()?.update({ visible: false, idle: true, indicators: [] });
+        } else {
+            if (this.#notch) this.actions.hidePopover?.();
+            this.#disposeNotch();
+        }
+
+        const tray = this.#tray ?? this.#createTray();
+        this.#drawTray();
         tray.setToolTip(
             snapshot.status === 'ready'
                 ? `Clowdy: ${nativeActivityLabel(snapshot.counts)}`
@@ -110,19 +194,63 @@ export class NativeActivity {
         );
     }
 
+    #resolveNotchAddon(): NotchActivityAddon | undefined {
+        if (!this.#notchAddonLoaded) {
+            this.#notchAddonLoaded = true;
+            this.#notchAddonCache = this.loadNotchAddon();
+        }
+        return this.#notchAddonCache;
+    }
+
+    #hasNotch(): boolean {
+        try {
+            return !!this.#resolveNotchAddon()?.hasNotch();
+        } catch {
+            return false;
+        }
+    }
+
+    #ensureNotch(): NotchWingController | undefined {
+        if (this.#notch) return this.#notch;
+        const addon = this.#resolveNotchAddon();
+        if (!addon) return;
+        try {
+            this.#notch = addon.create({
+                onClick: anchor => {
+                    if (this.actions.togglePopover) {
+                        this.actions.togglePopover({ ...anchor, source: 'notch' });
+                    } else {
+                        this.actions.open();
+                    }
+                },
+                onRightClick: () => {
+                    this.actions.hidePopover?.();
+                    this.#contextMenu?.popup();
+                },
+                onAvailabilityChange: () => {
+                    this.actions.onCapabilitiesChange?.(this.capabilities());
+                    if (this.#snapshot) this.update(this.#snapshot);
+                },
+            });
+        } catch (error) {
+            console.warn('Could not initialize notch activity wing:', error);
+            this.#notch = undefined;
+        }
+        return this.#notch;
+    }
+
     #buildContextMenu(): Menu {
         const items: MenuItemConstructorOptions[] = [{ label: m.main_open_clowdy(), click: () => this.actions.open() }];
         if (this.actions.openSettings) {
-            items.push({ label: 'Notification settings', click: () => this.actions.openSettings?.() });
+            items.push({ label: m.main_notification_settings(), click: () => this.actions.openSettings?.() });
         }
         items.push({ type: 'separator' }, { label: m.main_quit_clowdy(), click: () => this.actions.quit() });
         return Menu.buildFromTemplate(items);
     }
 
-    #create(): Tray {
+    #createTray(): Tray {
         const tray = new Tray(idleTrayIcon(nativeTheme.shouldUseDarkColors));
         this.#tray = tray;
-        this.#contextMenu = this.#buildContextMenu();
         tray.on('click', (_event, bounds) => {
             if (this.actions.togglePopover) {
                 this.actions.togglePopover({ ...bounds, source: 'tray' });
@@ -134,23 +262,25 @@ export class NativeActivity {
             this.actions.hidePopover?.();
             if (this.#contextMenu) tray.popUpContextMenu(this.#contextMenu);
         });
-        if (process.platform !== 'darwin' && typeof nativeTheme.on === 'function') {
-            this.#themeListener = () => this.#draw();
-            nativeTheme.on('updated', this.#themeListener);
-        }
-        // The status item exists now, so the addon can find its button.
-        try {
-            this.#stopWatching = this.loadAddon()?.watch(appearance => {
-                this.#appearance = appearance;
-                this.#draw();
-            });
-        } catch (error) {
-            console.warn('Menu bar appearance is unavailable; the badge is a monochrome template:', error);
+        if (process.platform === 'darwin') {
+            // The status item exists now, so the addon can find its button.
+            try {
+                this.#stopWatching = this.loadAddon()?.watch(appearance => {
+                    this.#appearance = appearance;
+                    this.#drawTray();
+                });
+            } catch (error) {
+                console.warn('Menu bar appearance is unavailable; the badge is a monochrome template:', error);
+            }
+        } else {
+            const onThemeUpdated = () => this.#drawTray();
+            nativeTheme.on('updated', onThemeUpdated);
+            this.#stopThemeWatch = () => nativeTheme.off('updated', onThemeUpdated);
         }
         return tray;
     }
 
-    #draw(): void {
+    #drawTray(): void {
         const tray = this.#tray;
         const counts = this.#snapshot?.counts;
         if (!tray || !counts) return;
@@ -174,18 +304,27 @@ export class NativeActivity {
         });
     }
 
-    dispose(): void {
-        this.actions.hidePopover?.();
+    #disposeTray(): void {
         this.#stopWatching?.();
         this.#stopWatching = undefined;
-        if (this.#themeListener) {
-            nativeTheme.off?.('updated', this.#themeListener);
-            this.#themeListener = undefined;
-        }
+        this.#stopThemeWatch?.();
+        this.#stopThemeWatch = undefined;
         this.#tray?.destroy();
         this.#tray = undefined;
-        this.#contextMenu = undefined;
         this.#shown = undefined;
         this.#appearance = undefined;
+    }
+
+    #disposeNotch(): void {
+        this.#notch?.dispose();
+        this.#notch = undefined;
+    }
+
+    dispose(): void {
+        this.actions.hidePopover?.();
+        this.#disposeTray();
+        this.#disposeNotch();
+        this.#contextMenu = undefined;
+        this.#snapshot = undefined;
     }
 }

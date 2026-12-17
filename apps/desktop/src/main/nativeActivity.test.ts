@@ -50,6 +50,7 @@ const fakeImage = (): FakeImage & Record<string, unknown> => {
 };
 const theme = Object.assign(new EventEmitter(), { shouldUseDarkColors: true });
 let lastMenuTemplate: Array<{ label?: string; click?: () => void }> = [];
+let lastMenu: (EventEmitter & { popup: ReturnType<typeof vi.fn> }) | undefined;
 vi.mock('electron', () => ({
     app: { isPackaged: false, getAppPath: () => '/nowhere' },
     nativeImage: {
@@ -61,7 +62,8 @@ vi.mock('electron', () => ({
     Menu: {
         buildFromTemplate: (template: Array<{ label?: string; click?: () => void }>) => {
             lastMenuTemplate = template;
-            return new EventEmitter();
+            lastMenu = Object.assign(new EventEmitter(), { popup: vi.fn() });
+            return lastMenu;
         },
     },
     Tray: FakeTray,
@@ -233,5 +235,85 @@ describe('native activity tray', () => {
         } finally {
             Object.defineProperty(process, 'platform', originalPlatform);
         }
+    });
+
+    it('uses the notch wing when available, hides when idle if configured, and falls back to tray when unavailable', () => {
+        let notchAvailable = true;
+        const updates: Array<{ visible: boolean; idle: boolean; indicators: Array<{ kind: string; count: number }> }> =
+            [];
+        let callbacks:
+            | {
+                  onClick: (anchor: { x: number; y: number; width: number; height: number }) => void;
+                  onRightClick: (anchor: { x: number; y: number; width: number; height: number }) => void;
+                  onAvailabilityChange: (available: boolean) => void;
+              }
+            | undefined;
+        let disposed = 0;
+        const togglePopover = vi.fn();
+        const hidePopover = vi.fn();
+        const onCapabilitiesChange = vi.fn();
+
+        const native = new NativeActivity(
+            { open: () => {}, togglePopover, hidePopover, onCapabilitiesChange, quit: () => {} },
+            () => undefined,
+            () => ({
+                hasNotch: () => notchAvailable,
+                create: cbs => {
+                    callbacks = cbs;
+                    return {
+                        update: payload => updates.push(payload),
+                        dispose: () => {
+                            disposed++;
+                        },
+                    };
+                },
+            })
+        );
+
+        expect(native.capabilities()).toEqual({ tray: true, notch: true, dynamicIsland: false });
+
+        native.update({
+            ...snapshot({ working: 2, unread: 1, attention: 1, drafts: 3 }),
+            placement: 'notch',
+            hideWhenIdle: true,
+        });
+        expect(trays).toHaveLength(0);
+        expect(updates.at(-1)).toEqual({
+            visible: true,
+            idle: false,
+            indicators: [
+                { kind: 'attention', count: 1 },
+                { kind: 'working', count: 2 },
+            ],
+        });
+
+        callbacks!.onClick({ x: 956, y: 0, width: 62, height: 32 });
+        expect(togglePopover).toHaveBeenCalledWith({ x: 956, y: 0, width: 62, height: 32, source: 'notch' });
+
+        callbacks!.onRightClick({ x: 956, y: 0, width: 62, height: 32 });
+        expect(hidePopover).toHaveBeenCalledOnce();
+        expect(lastMenu!.popup).toHaveBeenCalledOnce();
+
+        // Idle hides the wing when hideWhenIdle is true, keeps it visible when false.
+        native.update({ ...snapshot({}), placement: 'notch', hideWhenIdle: true });
+        expect(updates.at(-1)).toEqual({ visible: false, idle: true, indicators: [] });
+
+        native.update({ ...snapshot({}), placement: 'notch', hideWhenIdle: false });
+        expect(updates.at(-1)).toEqual({ visible: true, idle: true, indicators: [] });
+
+        // Clamshell / external-only display: falls back to the tray automatically and restores when reopened.
+        notchAvailable = false;
+        callbacks!.onAvailabilityChange(false);
+        expect(onCapabilitiesChange).toHaveBeenCalledWith({ tray: true, notch: false, dynamicIsland: false });
+        expect(trays).toHaveLength(1);
+        expect(updates.at(-1)).toEqual({ visible: false, idle: true, indicators: [] });
+
+        notchAvailable = true;
+        callbacks!.onAvailabilityChange(true);
+        expect(trays[0].destroyed).toBe(true);
+        expect(updates.at(-1)).toEqual({ visible: true, idle: true, indicators: [] });
+
+        native.dispose();
+        expect(disposed).toBe(1);
     });
 });

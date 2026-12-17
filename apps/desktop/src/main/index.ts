@@ -156,6 +156,11 @@ const nativeActivity = new NativeActivity({
     openSettings: () => showActivityWindow({ settings: 'notifications' }),
     togglePopover: anchor => activityPopover.toggle(anchor),
     hidePopover: () => activityPopover.hide(),
+    onCapabilitiesChange: capabilities => {
+        if (activityWindow && !activityWindow.isDestroyed()) {
+            activityWindow.webContents.send(IPC_CHANNELS.nativeActivityCapabilitiesChanged, capabilities);
+        }
+    },
     quit: () => app.quit(),
 });
 let quitRequested = false;
@@ -274,6 +279,11 @@ function start(): void {
             nativeActivity.update(snapshot);
             // Turning the setting off must not leave an unreachable hidden window.
             if (!snapshot.enabled && !window.isVisible()) window.close();
+        });
+        ipcMain.handle(IPC_CHANNELS.nativeActivityCapabilities, event => {
+            if (event.senderFrame !== event.sender.mainFrame || !isTrustedUrl(event.senderFrame?.url, trustedOrigin))
+                throw new Error('Untrusted activity capabilities query');
+            return nativeActivity.capabilities();
         });
         activityPopover.registerIpc(ipcMain, trustedOrigin);
         app.on('will-quit', () => {

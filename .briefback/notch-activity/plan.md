@@ -59,7 +59,7 @@
 
 **Done when:** Clicking the `Tray` icon toggles the unified React activity dropdown anchored to the tray bounds (even when the main window is hidden), right-clicking shows the context menu, and the badge shows at most 2 non-zero indicators in `drafts / unread / attention / working` order.
 **Verify:** `bun --cwd apps/desktop run test && bun --cwd apps/desktop run lint && bun --cwd apps/desktop run typecheck`
-**Commits:** None yet.
+**Commits:** `407ea248a` feat(desktop): unify tray activity popover and cap indicators to two; checked: biome (22 files), typecheck, vitest (11 files, 81 tests); not checked: live Electron tray click/blur rendering.
 
 ## Stage 2 — Native macOS notch wing addon, settings & clamshell/fullscreen fallback
 
@@ -67,10 +67,10 @@
 
 **This stage:** Add a native macOS AppKit/SwiftUI (`notch-activity.node`) right-of-notch overlay addon built by `scripts/native-scroll.ts` and shipped by `electron-builder.ts`, integrate `Next to the notch` + `Hide when idle` settings into `NotificationsPage` and `NotificationPreferences`, and wire `NativeActivity` to drive the notch wing (with automatic menu bar fallback when no notched screen is active and automatic hiding in fullscreen).
 
-- [ ] Complete
-  - [ ] Native `apps/desktop/native/notchActivity.mm` (plus Swift/AppKit wing or pure AppKit/CoreGraphics `NSPanel` wing) exposing screen notch detection, `update(state)`, `dispose()`, click bounds callback, and right-click callback; builds as `notch-activity.node`
-  - [ ] `NotificationPreferences` supports `'notch'` (and capability-gated placement), `hideIdleActivity` (`clowdy:activity-hide-idle`, default `true`), and `NotificationsPage` exposes the options
-  - [ ] `NativeActivity` activates the notch wing when placement is `'notch'` and a notched screen is present, falls back to the `Tray` when no notched screen is present, and toggles the unified Stage 1 popover below the notch on click
+- [x] Complete
+  - [x] Native `apps/desktop/native/notchActivity.mm` (plus Swift/AppKit wing or pure AppKit/CoreGraphics `NSPanel` wing) exposing screen notch detection, `update(state)`, `dispose()`, click bounds callback, and right-click callback; builds as `notch-activity.node`
+  - [x] `NotificationPreferences` supports `'notch'` (and capability-gated placement), `hideIdleActivity` (`clowdy:activity-hide-idle`, default `true`), and `NotificationsPage` exposes the options
+  - [x] `NativeActivity` activates the notch wing when placement is `'notch'` and a notched screen is present, falls back to the `Tray` when no notched screen is present, and toggles the unified Stage 1 popover below the notch on click
 
 **Read**
 

@@ -280,6 +280,25 @@ const desktop: DesktopBridge = {
                     ipcRenderer.on(IPC_CHANNELS.nativeActivityOpenSettings, handler);
                     return () => void ipcRenderer.removeListener(IPC_CHANNELS.nativeActivityOpenSettings, handler);
                 },
+                capabilities: () => ipcRenderer.invoke(IPC_CHANNELS.nativeActivityCapabilities),
+                onCapabilitiesChange: listener => {
+                    const handler = (
+                        _event: Electron.IpcRendererEvent,
+                        value: import('../shared/nativeActivity').NativeActivityCapabilities
+                    ) => {
+                        if (
+                            typeof value === 'object' &&
+                            value !== null &&
+                            typeof value.tray === 'boolean' &&
+                            typeof value.notch === 'boolean' &&
+                            typeof value.dynamicIsland === 'boolean'
+                        )
+                            listener(value);
+                    };
+                    ipcRenderer.on(IPC_CHANNELS.nativeActivityCapabilitiesChanged, handler);
+                    return () =>
+                        void ipcRenderer.removeListener(IPC_CHANNELS.nativeActivityCapabilitiesChanged, handler);
+                },
                 setPopoverSize: size => ipcRenderer.invoke(IPC_CHANNELS.activityPopoverSize, size),
                 hidePopover: () => ipcRenderer.invoke(IPC_CHANNELS.activityPopoverHide),
                 openApp: options => ipcRenderer.invoke(IPC_CHANNELS.activityPopoverOpenApp, options),

@@ -72,4 +72,45 @@ describe('native activity publisher', () => {
             Object.defineProperty(window, 'desktop', { configurable: true, value: previous });
         }
     });
+
+    it('keeps publishing notch placement while clamshelled so main can restore on lid open', async () => {
+        const updates: NativeActivitySnapshot[] = [];
+        let emitCapabilities: ((caps: { tray: boolean; notch: boolean; dynamicIsland: boolean }) => void) | undefined;
+        const previous = window.desktop;
+        Object.defineProperty(window, 'desktop', {
+            configurable: true,
+            value: {
+                platform: 'darwin',
+                nativeActivity: {
+                    update: async (snapshot: NativeActivitySnapshot) => {
+                        updates.push(snapshot);
+                    },
+                    onOpen: () => () => {},
+                    capabilities: async () => ({ tray: true, notch: true, dynamicIsland: false }),
+                    onCapabilitiesChange: (
+                        listener: (caps: { tray: boolean; notch: boolean; dynamicIsland: boolean }) => void
+                    ) => {
+                        emitCapabilities = listener;
+                        return () => {};
+                    },
+                },
+            },
+        });
+        const root = new RootStore(new FixtureTransport(), { storage: { getItem: () => null, setItem: () => {} } });
+        notificationPreferences.setCapabilities({ tray: true, notch: true, dynamicIsland: false });
+        notificationPreferences.setIndicator('notch');
+        const stop = watchNativeActivity(root);
+        try {
+            await vi.waitFor(() => expect(updates.at(-1)).toMatchObject({ enabled: true, placement: 'notch' }));
+            emitCapabilities?.({ tray: true, notch: false, dynamicIsland: false });
+            await vi.waitFor(() => expect(notificationPreferences.effectiveIndicator()).toBe('menu-bar'));
+            expect(updates.at(-1)).toMatchObject({ enabled: true, placement: 'notch' });
+        } finally {
+            stop();
+            root.dispose();
+            notificationPreferences.setIndicator('header');
+            notificationPreferences.setCapabilities({ tray: false, notch: false, dynamicIsland: false });
+            Object.defineProperty(window, 'desktop', { configurable: true, value: previous });
+        }
+    });
 });

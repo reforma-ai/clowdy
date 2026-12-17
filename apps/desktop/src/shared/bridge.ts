@@ -17,6 +17,8 @@ export const IPC_CHANNELS = {
     nativeActivity: 'desktop:native-activity',
     nativeActivityOpen: 'desktop:native-activity-open',
     nativeActivityOpenSettings: 'desktop:native-activity-open-settings',
+    nativeActivityCapabilities: 'desktop:native-activity-capabilities',
+    nativeActivityCapabilitiesChanged: 'desktop:native-activity-capabilities-changed',
     activityPopoverSize: 'desktop:activity-popover-size',
     activityPopoverHide: 'desktop:activity-popover-hide',
     activityPopoverOpenApp: 'desktop:activity-popover-open-app',
@@ -277,6 +279,10 @@ export interface DesktopBridge {
         update: (snapshot: import('./nativeActivity').NativeActivitySnapshot) => Promise<void>;
         onOpen: (listener: (target: import('./nativeActivity').NativeActivityTarget) => void) => () => void;
         onOpenSettings?: (listener: () => void) => () => void;
+        capabilities?: () => Promise<import('./nativeActivity').NativeActivityCapabilities>;
+        onCapabilitiesChange?: (
+            listener: (capabilities: import('./nativeActivity').NativeActivityCapabilities) => void
+        ) => () => void;
         setPopoverSize?: (size: import('./nativeActivity').NativeActivityPopoverSize | null) => Promise<void>;
         hidePopover?: () => Promise<void>;
         openApp?: (options?: { settings?: 'notifications' }) => Promise<void>;

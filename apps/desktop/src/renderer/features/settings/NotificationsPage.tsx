@@ -7,14 +7,11 @@ import { Switch } from '@clowdy/components/Switch';
 import * as m from '@clowdy/i18n/messages';
 import { Play, Stop } from '@clowdy/icons/12';
 import { observer } from 'mobx-react-lite';
+import { useEffect } from 'react';
 
 import { TEST_NOTIFICATION_ID } from '../../../shared/bridge';
 import { reportTestNotificationFailure } from '../notifications/notificationErrors';
-import {
-    notificationPreferences,
-    SOUND_OPTIONS,
-    supportsMenuBarActivity,
-} from '../notifications/notificationPreferences';
+import { notificationPreferences, SOUND_OPTIONS } from '../notifications/notificationPreferences';
 import { type SoundPreview, soundPreview } from '../notifications/soundPreview';
 
 const INDICATOR_OPTIONS = [
@@ -33,7 +30,21 @@ const INDICATOR_OPTIONS = [
     {
         id: 'menu-bar',
         get label() {
-            return m.desktop_settings_copy_in_menu_bar();
+            return window.desktop?.platform === 'win32'
+                ? m.desktop_settings_copy_in_system_tray()
+                : m.desktop_settings_copy_in_menu_bar();
+        },
+    },
+    {
+        id: 'notch',
+        get label() {
+            return m.desktop_settings_copy_next_to_the_notch();
+        },
+    },
+    {
+        id: 'dynamic-island',
+        get label() {
+            return m.desktop_settings_copy_dynamic_island();
         },
     },
 ] as const;
@@ -112,14 +123,35 @@ export const NotificationsPage = observer(function NotificationsPage({
     preview?: SoundPreview;
 }) {
     const preferences = notificationPreferences;
-    const menuBarSupported = supportsMenuBarActivity();
-    const indicatorOptions = INDICATOR_OPTIONS.filter(option => option.id !== 'menu-bar' || menuBarSupported);
+    useEffect(() => {
+        const bridge = window.desktop?.nativeActivity;
+        if (!bridge?.capabilities) return;
+        let active = true;
+        void bridge.capabilities().then(caps => {
+            if (active && caps) preferences.setCapabilities(caps);
+        });
+        const stop = bridge.onCapabilitiesChange?.(caps => preferences.setCapabilities(caps));
+        return () => {
+            active = false;
+            stop?.();
+        };
+    }, [preferences]);
+
+    const capabilities = preferences.resolvedCapabilities();
+    const indicatorOptions = INDICATOR_OPTIONS.filter(option => {
+        if (option.id === 'menu-bar') return capabilities.tray;
+        if (option.id === 'notch') return capabilities.notch;
+        if (option.id === 'dynamic-island') return capabilities.dynamicIsland;
+        return true;
+    });
+    const effective = preferences.effectiveIndicator(capabilities);
+    const showsIdleSwitch = effective === 'notch' || effective === 'dynamic-island';
     return (
         <SettingsLayout.Page
             description={m.desktop_settings_extra_choose_how_clowdy_notifies_you_about_agent_activity()}
         >
             <SettingsLayout.Section title={m.desktop_settings_extra_activity_indicator()}>
-                <SettingsLayout.Card>
+                <SettingsLayout.Card divided={showsIdleSwitch}>
                     <SettingsLayout.Row
                         title={m.desktop_settings_extra_show_activity()}
                         description={m.desktop_settings_extra_show_running_agents_and_unread_chats()}
@@ -128,7 +160,7 @@ export const NotificationsPage = observer(function NotificationsPage({
                             aria-label={m.desktop_settings_extra_show_activity()}
                             size="sm"
                             items={indicatorOptions}
-                            selectedKey={preferences.effectiveIndicator(menuBarSupported)}
+                            selectedKey={effective}
                             onSelectionChange={(key: unknown) => {
                                 const choice = indicatorOptions.find(option => option.id === key);
                                 if (choice) preferences.setIndicator(choice.id);
@@ -137,6 +169,18 @@ export const NotificationsPage = observer(function NotificationsPage({
                             {option => <ListBoxItem id={option.id} text={option.label} />}
                         </Select>
                     </SettingsLayout.Row>
+                    {showsIdleSwitch && (
+                        <SettingsLayout.Row
+                            title={m.desktop_settings_extra_hide_activity_when_idle()}
+                            description={m.desktop_settings_extra_hide_activity_when_idle_description()}
+                        >
+                            <Switch
+                                aria-label={m.desktop_settings_extra_hide_activity_when_idle()}
+                                isSelected={preferences.hideIdleActivity}
+                                onChange={selected => preferences.setHideIdleActivity(selected)}
+                            />
+                        </SettingsLayout.Row>
+                    )}
                 </SettingsLayout.Card>
             </SettingsLayout.Section>
             <SettingsLayout.Section

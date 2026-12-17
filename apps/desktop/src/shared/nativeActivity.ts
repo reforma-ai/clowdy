@@ -41,9 +41,19 @@ export function parseNativeActivityPopoverSize(value: unknown): NativeActivityPo
     return { width: roundedWidth, height: roundedHeight };
 }
 
+export type NativeActivityPlacement = 'menu-bar' | 'notch' | 'dynamic-island';
+
+export interface NativeActivityCapabilities {
+    tray: boolean;
+    notch: boolean;
+    dynamicIsland: boolean;
+}
+
 export interface NativeActivitySnapshot {
     version: 1;
     enabled: boolean;
+    placement?: NativeActivityPlacement;
+    hideWhenIdle?: boolean;
     status: 'loading' | 'ready' | 'unavailable';
     counts: { working: number; unread: number; attention: number; drafts: number };
     groups: { projectId: string; name: string; entries: NativeActivityEntry[] }[];
@@ -65,6 +75,14 @@ export function parseNativeActivityTarget(value: unknown): NativeActivityTarget 
 }
 export function parseNativeActivitySnapshot(value: unknown): NativeActivitySnapshot | undefined {
     if (!record(value) || value.version !== 1 || typeof value.enabled !== 'boolean') return;
+    if (
+        value.placement !== undefined &&
+        value.placement !== 'menu-bar' &&
+        value.placement !== 'notch' &&
+        value.placement !== 'dynamic-island'
+    )
+        return;
+    if (value.hideWhenIdle !== undefined && typeof value.hideWhenIdle !== 'boolean') return;
     if (value.status !== 'loading' && value.status !== 'ready' && value.status !== 'unavailable') return;
     if (!record(value.counts) || !Array.isArray(value.groups) || value.groups.length > 1000) return;
     const counts = value.counts;
@@ -103,6 +121,8 @@ export function parseNativeActivitySnapshot(value: unknown): NativeActivitySnaps
     return {
         version: 1,
         enabled: value.enabled,
+        ...(value.placement !== undefined && { placement: value.placement }),
+        ...(value.hideWhenIdle !== undefined && { hideWhenIdle: value.hideWhenIdle }),
         status: value.status,
         counts: {
             working: counts.working as number,

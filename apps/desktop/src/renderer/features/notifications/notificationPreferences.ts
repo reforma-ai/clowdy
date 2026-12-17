@@ -3,7 +3,13 @@ import { makeAutoObservable } from 'mobx';
 
 import { browserStorage, type KeyValueStorage, readStored, writeStored } from '../../stores/storage';
 
-export type IndicatorPlacement = 'header' | 'hidden' | 'menu-bar';
+import type { NativeActivityCapabilities } from '../../../shared/nativeActivity';
+
+export type IndicatorPlacement = 'header' | 'hidden' | 'menu-bar' | 'notch' | 'dynamic-island';
+export const isNativePlacement = (
+    placement: IndicatorPlacement
+): placement is 'menu-bar' | 'notch' | 'dynamic-island' =>
+    placement === 'menu-bar' || placement === 'notch' || placement === 'dynamic-island';
 export type NotificationDelivery = 'system' | 'toast';
 export type NotificationScope = 'chats' | 'chats-and-threads' | 'attention' | 'none';
 /** What an event in the chat that is open and focused does: nothing, or a sound, a notification, or both. */
@@ -83,6 +89,7 @@ type SoundId = (typeof SOUND_OPTIONS)[number]['id'];
 const KEYS = {
     intermediateReply: 'clowdy:notifications-intermediate-reply',
     placement: 'clowdy:activity-placement',
+    hideIdleActivity: 'clowdy:activity-hide-idle',
     scope: 'clowdy:notifications-scope',
     delivery: 'clowdy:notifications-delivery',
     completionSound: 'clowdy:notifications-completion-sound',
@@ -112,6 +119,8 @@ export function supportsMenuBarActivity(): boolean {
 export class NotificationPreferences {
     intermediateReply: boolean;
     indicator: IndicatorPlacement;
+    hideIdleActivity: boolean;
+    capabilities: NativeActivityCapabilities = { tray: false, notch: false, dynamicIsland: false };
     scope: NotificationScope;
     delivery: NotificationDelivery;
     completionSound: string;
@@ -122,7 +131,13 @@ export class NotificationPreferences {
     constructor(storage?: KeyValueStorage) {
         this.#storage = storage;
         this.intermediateReply = readStored(storage, KEYS.intermediateReply) === true;
-        this.indicator = storedChoice(storage, KEYS.placement, ['header', 'hidden', 'menu-bar'], 'header');
+        this.indicator = storedChoice(
+            storage,
+            KEYS.placement,
+            ['header', 'hidden', 'menu-bar', 'notch', 'dynamic-island'],
+            'header'
+        );
+        this.hideIdleActivity = readStored(storage, KEYS.hideIdleActivity) !== false;
         this.scope = storedChoice(storage, KEYS.scope, ['chats', 'chats-and-threads', 'attention', 'none'], 'chats');
         this.delivery = storedChoice(storage, KEYS.delivery, ['system', 'toast'], 'toast');
         const sounds = SOUND_OPTIONS.map(option => option.id);
@@ -137,9 +152,37 @@ export class NotificationPreferences {
         makeAutoObservable(this);
     }
 
-    effectiveIndicator(menuBarSupported = supportsMenuBarActivity()): IndicatorPlacement {
-        if (this.indicator !== 'menu-bar' || menuBarSupported) return this.indicator;
-        return 'header';
+    resolvedCapabilities(support?: boolean | NativeActivityCapabilities): NativeActivityCapabilities {
+        if (typeof support === 'boolean') return { tray: support, notch: false, dynamicIsland: false };
+        if (support) return support;
+        return {
+            tray: this.capabilities.tray || supportsMenuBarActivity(),
+            notch: this.capabilities.notch,
+            dynamicIsland: this.capabilities.dynamicIsland,
+        };
+    }
+
+    effectiveIndicator(support?: boolean | NativeActivityCapabilities): IndicatorPlacement {
+        const caps = this.resolvedCapabilities(support);
+        if (this.indicator === 'dynamic-island') {
+            if (caps.dynamicIsland) return 'dynamic-island';
+            if (caps.notch) return 'notch';
+            return caps.tray ? 'menu-bar' : 'header';
+        }
+        if (this.indicator === 'notch') {
+            if (caps.notch) return 'notch';
+            return caps.tray ? 'menu-bar' : 'header';
+        }
+        if (this.indicator === 'menu-bar') return caps.tray ? 'menu-bar' : 'header';
+        return this.indicator;
+    }
+
+    setCapabilities(capabilities: NativeActivityCapabilities): void {
+        this.capabilities = capabilities;
+    }
+    setHideIdleActivity(value: boolean): void {
+        this.hideIdleActivity = value;
+        writeStored(this.#storage, KEYS.hideIdleActivity, value);
     }
     setIntermediateReply(value: boolean): void {
         this.intermediateReply = value;

@@ -10,9 +10,12 @@ const SCROLL_IDLE_MS = 150;
 
 function scrollPort(node: HTMLElement): HTMLElement {
     let current = node.parentElement;
+    const doc = node.ownerDocument;
+    const docEl = doc.documentElement;
+    const getStyle = doc.defaultView?.getComputedStyle ?? getComputedStyle;
 
-    while (current && current !== document.documentElement) {
-        const overflow = getComputedStyle(current).overflowY;
+    while (current && current !== docEl) {
+        const overflow = getStyle(current).overflowY;
 
         if (overflow === 'auto' || overflow === 'scroll') {
             return current;
@@ -26,19 +29,33 @@ function scrollPort(node: HTMLElement): HTMLElement {
 
 type ListTarget = RefObject<HTMLElement | null> | HTMLElement | null;
 
+type RealmView = Window & { Element?: typeof Element; Node?: typeof Node };
+
+function isElement(value: unknown, view: RealmView | null): value is Element {
+    return value instanceof Element || (!!view?.Element && value instanceof view.Element);
+}
+
+function isNode(value: unknown, view: RealmView | null): value is Node {
+    return value instanceof Node || (!!view?.Node && value instanceof view.Node);
+}
+
 function resolveList(target: ListTarget): HTMLElement | null {
-    if (target instanceof HTMLElement) {
-        return target;
+    if (!target) {
+        return null;
     }
 
-    return target?.current ?? null;
+    if (typeof target === 'object' && 'current' in target) {
+        return target.current ?? null;
+    }
+
+    return target;
 }
 
 /**
  * Slides one highlight plate across list/menu rows (hover + keyboard), instead of painting each row.
  */
 export function useListHoverHighlight(list: ListTarget, enabled: boolean, itemSelector: string = DEFAULT_ITEM) {
-    const listEl = list instanceof HTMLElement ? list : null;
+    const listEl = list && typeof list === 'object' && !('current' in list) ? list : null;
 
     useEffect(() => {
         const root = resolveList(list);
@@ -46,6 +63,12 @@ export function useListHoverHighlight(list: ListTarget, enabled: boolean, itemSe
         if (!root || !enabled) {
             return;
         }
+
+        const doc = root.ownerDocument;
+        const win = doc.defaultView as RealmView | null;
+        const raf = win?.requestAnimationFrame?.bind(win) ?? requestAnimationFrame;
+        const setTimer = win?.setTimeout?.bind(win) ?? window.setTimeout.bind(window);
+        const clearTimer = win?.clearTimeout?.bind(win) ?? window.clearTimeout.bind(window);
 
         let followKeyboard = false;
         let scrolling = false;
@@ -56,7 +79,7 @@ export function useListHoverHighlight(list: ListTarget, enabled: boolean, itemSe
         let hasPointer = false;
 
         const rowFrom = (target: EventTarget | null) => {
-            if (!(target instanceof Element)) {
+            if (!isElement(target, win)) {
                 return null;
             }
 
@@ -138,7 +161,7 @@ export function useListHoverHighlight(list: ListTarget, enabled: boolean, itemSe
             root.style.setProperty('--clowdy-listbox-highlight-opacity', '1');
 
             if (appeared) {
-                requestAnimationFrame(() => {
+                raf(() => {
                     if (current) {
                         root.setAttribute('data-highlight-ready', '');
                     }
@@ -196,11 +219,11 @@ export function useListHoverHighlight(list: ListTarget, enabled: boolean, itemSe
                 return;
             }
 
-            followPointer(document.elementFromPoint(event.clientX, event.clientY), event.clientX, event.clientY);
+            followPointer(doc.elementFromPoint(event.clientX, event.clientY), event.clientX, event.clientY);
         };
 
         const onPointerLeave = (event: PointerEvent) => {
-            if (event.relatedTarget instanceof Node && root.contains(event.relatedTarget)) {
+            if (isNode(event.relatedTarget, win) && root.contains(event.relatedTarget)) {
                 return;
             }
 
@@ -221,7 +244,7 @@ export function useListHoverHighlight(list: ListTarget, enabled: boolean, itemSe
 
         const onKeyDown = () => {
             followKeyboard = true;
-            requestAnimationFrame(() => {
+            raf(() => {
                 if (followKeyboard) {
                     show(keyboardRow());
                 }
@@ -231,7 +254,7 @@ export function useListHoverHighlight(list: ListTarget, enabled: boolean, itemSe
         // Focus the list's keys did not move: a command that owns a key (`J` and `K`) stops its keydown before it reaches the list and moves the focus itself.
         // Pointer focus has no `data-focus-visible`, so it leaves the plate where the pointer put it.
         const onFocusIn = () => {
-            requestAnimationFrame(() => {
+            raf(() => {
                 const row = keyboardRow();
 
                 if (!row) {
@@ -257,18 +280,18 @@ export function useListHoverHighlight(list: ListTarget, enabled: boolean, itemSe
                 return;
             }
 
-            show(pointedRow(document.elementFromPoint(pointerX, pointerY)));
+            show(pointedRow(doc.elementFromPoint(pointerX, pointerY)));
         };
 
         const onScroll = () => {
-            window.clearTimeout(scrollTimer);
+            clearTimer(scrollTimer);
 
             if (!scrolling) {
                 scrolling = true;
                 hide();
             }
 
-            scrollTimer = window.setTimeout(finishScroll, SCROLL_IDLE_MS);
+            scrollTimer = setTimer(finishScroll, SCROLL_IDLE_MS);
         };
 
         // Selection lands after pointerup. Re-run show so a blocked row drops the plate.
@@ -301,7 +324,7 @@ export function useListHoverHighlight(list: ListTarget, enabled: boolean, itemSe
 
         return () => {
             rowState.disconnect();
-            window.clearTimeout(scrollTimer);
+            clearTimer(scrollTimer);
             root.removeEventListener('pointerenter', onPointerEnter);
             root.removeEventListener('pointermove', onPointerMove);
             root.removeEventListener('pointerleave', onPointerLeave);
