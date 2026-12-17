@@ -262,13 +262,6 @@ export function GitHubRepositoryAccess({
             )}
             {repository && app && (
                 <>
-                    {outlined && (
-                        <Text variant="xs" color="secondary">
-                            {repository.state === 'granted'
-                                ? 'Clowdy reaches this repository only through the app, never through Git credentials or GitHub CLI'
-                                : 'Clowdy reaches this repository only through the app. Until it has access, fetch, push and PRs stop instead of using Git credentials or GitHub CLI.'}
-                        </Text>
-                    )}
                     {repository.state === 'login_required' && (
                         <GitHubAppConnection transport={transport} onChanged={recheck} compact={outlined} />
                     )}

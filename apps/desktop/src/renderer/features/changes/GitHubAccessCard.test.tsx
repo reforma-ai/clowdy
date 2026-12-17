@@ -119,7 +119,6 @@ describe('GitHub access of a repository in the Changes tab', () => {
     it('fails closed for a repository switched to the app: grant, no GitHub CLI fallback, and the way back', async () => {
         await render({ state: 'grant_required', ...app });
         expect(container.textContent).toContain('team/second uses the Clowdy GitHub App');
-        expect(container.textContent).toContain('stop instead of using Git credentials or GitHub CLI');
         expect(container.textContent).not.toContain('GitHub CLI is not installed');
         await act(async () => button('Grant GitHub access')!.click());
         expect(mocks.open).toHaveBeenCalledWith(app.installUrl);
