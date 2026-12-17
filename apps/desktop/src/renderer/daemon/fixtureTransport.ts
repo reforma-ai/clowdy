@@ -3589,7 +3589,7 @@ export class FixtureTransport implements Transport {
                     title: command.title ?? task?.title ?? 'New chat',
                     mode: autopilotPolicy
                         ? chatModeForAutopilotLevel(autopilotPolicy.level)
-                        : (command.mode ?? 'autopilot'),
+                        : (command.mode ?? 'default'),
                     ...(autopilotPolicy && { autopilotPolicy }),
                     ...(command.engine && { engine: command.engine }),
                     ...(command.model && { model: command.model }),

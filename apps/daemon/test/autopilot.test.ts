@@ -806,7 +806,8 @@ describe('granular Autopilot policies', () => {
         expect(safePrompt).toContain('Autopilot Safe mode');
         expect(safePrompt).toContain('Code review enabled');
         expect(safePrompt).toContain('Visual review disabled');
-        expect(safePrompt).toContain('Keep here');
+        expect(safePrompt).toContain('Open PR');
+        expect(safePrompt).toContain('merge when ready: disabled');
 
         const fullPrompt = systemPrompt(
             'autopilot',
@@ -829,7 +830,10 @@ describe('granular Autopilot policies', () => {
             undefined,
             undefined,
             undefined,
-            defaultAutopilotPolicy('safe'),
+            {
+                ...defaultAutopilotPolicy('safe'),
+                delivery: { ...defaultAutopilotPolicy('safe').delivery, mode: 'keep' },
+            },
             false
         );
         expect(localOnlyPrompt).toContain('do not push');
@@ -923,8 +927,8 @@ describe('granular Autopilot policies', () => {
         );
 
         expect(seen).toEqual([
-            { level: 'safe', permissionOverride: 'safe', permissionPreset: 'auto', hasApprove: false },
-            { level: 'safe', permissionOverride: 'safe', permissionPreset: 'auto', hasApprove: false },
+            { level: 'safe', permissionOverride: 'safe', permissionPreset: 'full', hasApprove: false },
+            { level: 'safe', permissionOverride: 'safe', permissionPreset: 'full', hasApprove: false },
             { level: 'full', permissionOverride: 'full', permissionPreset: 'full', hasApprove: true },
             { level: 'full', permissionOverride: 'full', permissionPreset: 'full', hasApprove: true },
             { level: 'off', permissionOverride: undefined, permissionPreset: 'auto', hasApprove: true },

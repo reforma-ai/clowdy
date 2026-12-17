@@ -100,6 +100,7 @@ async function setup(options: ArchiveRetentionOptions = {}) {
         const chat = createChat(h.store, {
             projectId: project.id,
             title: extra.title ?? 'Old chat',
+            mode: 'autopilot',
             parentChatId: extra.parent?.id,
         });
 
@@ -508,7 +509,11 @@ describe('what goes with a chat, and what never does', () => {
 
     test('a worktree, its branch and its files stay when the chat that worked in it goes', async () => {
         const { h, project, retention, exists } = await setup();
-        const { chat } = (await h.okAsync('chat.create', { projectId: project.id, workspace: { mode: 'new' } })) as {
+        const { chat } = (await h.okAsync('chat.create', {
+            projectId: project.id,
+            mode: 'autopilot',
+            workspace: { mode: 'new' },
+        })) as {
             chat: Chat;
         };
 
@@ -537,7 +542,7 @@ describe('what goes with a chat, and what never does', () => {
 
     test('everything stored for a chat is gone: runs, streams, links, workflow runs, notices, images', async () => {
         const { h, project, retention, archived } = await setup();
-        const chat = createChat(h.store, { projectId: project.id, title: 'Busy' });
+        const chat = createChat(h.store, { projectId: project.id, title: 'Busy', mode: 'autopilot' });
         const thread = createChat(h.store, { projectId: project.id, title: 'Thread', parentChatId: chat.id });
 
         h.ok('chat.send', { chatId: chat.id, text: 'Simplify the booking flow so users book in two steps' });

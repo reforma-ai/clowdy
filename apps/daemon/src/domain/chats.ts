@@ -252,16 +252,18 @@ export function createChat(store: Store, input: NewChat, workspaces?: Pick<Confi
         const folderId = workspace?.folderId ?? input.folderId;
         const now = Date.now();
         const profiles =
-            !input.autopilotPolicy && !input.parentChatId && !input.workflowRunId
+            !input.autopilotPolicy && !input.parentChatId && input.workflowRunId === undefined
                 ? readAutopilotProfiles(store.db)
                 : undefined;
-        const defaultLevel = (input.mode ?? 'autopilot') === 'default' ? 'off' : 'safe';
+        const fallbackMode: ChatMode =
+            input.parentChatId || input.workflowRunId !== undefined ? 'autopilot' : 'default';
+        const defaultLevel = (input.mode ?? fallbackMode) === 'default' ? 'off' : 'safe';
         const autopilotPolicy = input.autopilotPolicy
             ? (normalizeAutopilotPolicy(input.autopilotPolicy) ?? input.autopilotPolicy)
             : profiles?.[defaultLevel]
               ? applyAutopilotLevel(defaultAutopilotPolicy(defaultLevel), defaultLevel, profiles)
               : undefined;
-        const mode = autopilotPolicy ? chatModeForAutopilotLevel(autopilotPolicy.level) : (input.mode ?? 'autopilot');
+        const mode = autopilotPolicy ? chatModeForAutopilotLevel(autopilotPolicy.level) : (input.mode ?? fallbackMode);
 
         return saveChat(
             store,

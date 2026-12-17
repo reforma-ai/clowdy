@@ -59,10 +59,10 @@ describe('chatModeMemory', () => {
         ).toBeUndefined();
     });
 
-    it('starts a chat in the mode its project asks for, else the last one picked, else Autopilot on', () => {
+    it('starts a chat in the mode its project asks for, else the last one picked, else Manual (default)', () => {
         expect(startingMode('default', 'autopilot')).toBe('default');
         expect(startingMode(undefined, 'default')).toBe('default');
-        expect(startingMode(undefined, undefined)).toBe('autopilot');
+        expect(startingMode(undefined, undefined)).toBe('default');
     });
 
     it('persists and restores remembered AutopilotPolicy, migrates legacy custom entries, and derives starting policy precedence', () => {
@@ -98,6 +98,9 @@ describe('chatModeMemory', () => {
         expect(startingAutopilotPolicy('default', undefined, tweakedFull)).toEqual(defaultAutopilotPolicy('off'));
         expect(startingAutopilotPolicy(undefined, undefined, tweakedFull)).toEqual(tweakedFull);
         expect(startingAutopilotPolicy(undefined, undefined, undefined, 'default')).toEqual(
+            defaultAutopilotPolicy('off')
+        );
+        expect(startingAutopilotPolicy(undefined, undefined, undefined, undefined)).toEqual(
             defaultAutopilotPolicy('off')
         );
 
@@ -151,7 +154,7 @@ describe('chatModeMemory', () => {
         });
         expect(startingAutopilotPolicy(undefined, 'safe', undefined, undefined, profiles)).toMatchObject({
             level: 'safe',
-            permissions: 'auto',
+            permissions: 'full',
             grill: true,
             review: { code: true, visual: true },
             delivery: { mode: 'pr', triage: { enabled: true, autoReply: false, mergeWhenReady: false } },

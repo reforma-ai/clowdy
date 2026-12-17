@@ -163,8 +163,8 @@ describe('task.start', () => {
             'autopilot'
         );
         expect(engine.turns[0].tools.map(tool => tool.name)).not.toContain('ask_user');
-        expect(h.ok('chat.create', { projectId: project.id }).chat.mode).toBe('autopilot');
-        expect(h.ok('chat.create', { projectId: project.id, mode: 'default' }).chat.mode).toBe('default');
+        expect(h.ok('chat.create', { projectId: project.id }).chat.mode).toBe('default');
+        expect(h.ok('chat.create', { projectId: project.id, mode: 'autopilot' }).chat.mode).toBe('autopilot');
     });
 
     test('a project that keeps the last used agent and mode names neither to the daemon, which only the app can resolve', async () => {
@@ -178,7 +178,7 @@ describe('task.start', () => {
         expect((h.store.db.query('SELECT mode FROM chats WHERE id = ?').get(chatId) as { mode: string }).mode).toBe(
             'autopilot'
         );
-        expect(h.ok('chat.create', { projectId: project.id }).chat.mode).toBe('autopilot');
+        expect(h.ok('chat.create', { projectId: project.id }).chat.mode).toBe('default');
     });
 
     test('refuses a task that already has an active run unless forced, and then opens a second chat', async () => {

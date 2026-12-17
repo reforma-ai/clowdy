@@ -217,7 +217,7 @@ export function ChatPage() {
                 onModeChange={next => newChatDefaults.setAutopilotLevel(autopilotLevelOf(next))}
                 onConfigureAutopilot={() =>
                     openAutopilotConfigureDialog({
-                        initialLevel: newChatDefaults.autopilotLevel ?? 'safe',
+                        initialLevel: newChatDefaults.autopilotLevel ?? 'off',
                         profiles: root.autopilotProfiles,
                         onSaveProfiles: next => root.saveAutopilotProfiles(next),
                         onConfigureRole: () => root.ui.openSettings('delegation'),

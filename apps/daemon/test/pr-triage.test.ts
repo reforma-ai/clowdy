@@ -264,7 +264,10 @@ describe('evaluatePullRequestTriage', () => {
 
         expect(
             evaluatePullRequestTriage({
-                policy: defaultAutopilotPolicy('safe'), // delivery.mode === 'keep'
+                policy: {
+                    ...defaultAutopilotPolicy('safe'),
+                    delivery: { ...defaultAutopilotPolicy('safe').delivery, mode: 'keep' },
+                },
                 isThread: false,
                 archived: false,
                 chatBusy: false,

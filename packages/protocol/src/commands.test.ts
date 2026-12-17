@@ -994,11 +994,50 @@ describe('autopilot policies', () => {
         });
 
         expect(defaultAutopilotPolicy('off').permissions).toBe('auto');
-        expect(defaultAutopilotPolicy('safe').permissions).toBe('auto');
+        expect(defaultAutopilotPolicy('safe').permissions).toBe('full');
         expect(defaultAutopilotPolicy('full').permissions).toBe('full');
         expect(defaultAutopilotPolicy('off').grill).toBe(true);
         expect(defaultAutopilotPolicy('safe').grill).toBe(false);
         expect(defaultAutopilotPolicy('full').grill).toBe(false);
+        expect(defaultAutopilotPolicy('off').delivery).toEqual({
+            mode: 'keep',
+            triage: {
+                enabled: false,
+                conflicts: false,
+                ci: false,
+                bots: false,
+                humans: false,
+                comments: 'bots',
+                autoReply: false,
+                mergeWhenReady: false,
+            },
+        });
+        expect(defaultAutopilotPolicy('safe').delivery).toEqual({
+            mode: 'pr',
+            triage: {
+                enabled: true,
+                conflicts: true,
+                ci: true,
+                bots: true,
+                humans: false,
+                comments: 'bots',
+                autoReply: false,
+                mergeWhenReady: false,
+            },
+        });
+        expect(defaultAutopilotPolicy('full').delivery).toEqual({
+            mode: 'pr',
+            triage: {
+                enabled: true,
+                conflicts: true,
+                ci: true,
+                bots: true,
+                humans: true,
+                comments: 'all',
+                autoReply: true,
+                mergeWhenReady: true,
+            },
+        });
         expect(
             resolveAutopilotPolicy({ ...defaultAutopilotPolicy('off'), lastActiveLevel: 'full' }, 'autopilot')
         ).toEqual(defaultAutopilotPolicy('full'));

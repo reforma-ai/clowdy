@@ -76,7 +76,12 @@ const handlers: Pick<
         requireEnabled(agents, runs.resolveEngine(project, command.engine));
 
         const title = titleFrom(task.title);
-        const chat = createChat(store, { projectId: project.id, title, owner: actorChatOwner(actor) });
+        const chat = createChat(store, {
+            projectId: project.id,
+            title,
+            mode: 'autopilot',
+            owner: actorChatOwner(actor),
+        });
         const text = taskMessage(task, project.folders);
         const run = runs.createRun({
             project,

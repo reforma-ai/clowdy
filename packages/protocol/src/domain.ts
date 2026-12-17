@@ -164,8 +164,7 @@ function coerceActiveLevel(level: unknown, policy: Pick<AutopilotPolicy, 'delive
 }
 
 export function defaultAutopilotPermissions(level: AutopilotLevel): GlobalPermissionPresetId {
-    if (level === 'full') return 'full';
-    return 'auto';
+    return level === 'off' ? 'auto' : 'full';
 }
 
 export function preferencesFromAutopilotPolicy(policy: AutopilotPolicy): AutopilotPreferences {
@@ -253,7 +252,7 @@ export function autopilotPermissionTier(policy: Pick<AutopilotPolicy, 'level'>):
     return policy.level === 'full' ? 'full' : 'safe';
 }
 
-export function defaultAutopilotPolicy(level: AutopilotLevel = 'safe'): AutopilotPolicy {
+export function defaultAutopilotPolicy(level: AutopilotLevel = 'off'): AutopilotPolicy {
     if (level === 'full') {
         return {
             level: 'full',
@@ -277,12 +276,35 @@ export function defaultAutopilotPolicy(level: AutopilotLevel = 'safe'): Autopilo
         };
     }
 
+    if (level === 'safe') {
+        return {
+            level: 'safe',
+            lastActiveLevel: 'safe',
+            permissions: 'full',
+            grill: false,
+            review: { code: true, visual: false },
+            delivery: {
+                mode: 'pr',
+                triage: {
+                    enabled: true,
+                    conflicts: true,
+                    ci: true,
+                    bots: true,
+                    humans: false,
+                    comments: 'bots',
+                    autoReply: false,
+                    mergeWhenReady: false,
+                },
+            },
+        };
+    }
+
     return {
-        level,
+        level: 'off',
         lastActiveLevel: 'safe',
-        permissions: defaultAutopilotPermissions(level),
-        grill: level === 'off',
-        review: { code: level === 'safe', visual: false },
+        permissions: 'auto',
+        grill: true,
+        review: { code: false, visual: false },
         delivery: {
             mode: 'keep',
             triage: {

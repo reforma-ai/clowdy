@@ -56,7 +56,7 @@ function holding(hold = latch()): { script: Script; hold: ReturnType<typeof latc
 async function setup(
     script: Script = holding().script,
     overrides: Parameters<typeof startHarness>[0] = {},
-    mode?: 'default'
+    mode?: 'default' | 'autopilot'
 ) {
     const engine = new ScriptEngine(script);
     const h = await startHarness(overrides, { engines: scriptEngines(engine) });
@@ -147,7 +147,7 @@ describe('the tool vocabulary', () => {
         ]);
     });
     test('an orchestrator has the task, thread, workflow and chat tools, and ask_user only in the default mode', async () => {
-        const { orchestrator, toolsOf } = await setup();
+        const { orchestrator, toolsOf } = await setup(undefined, {}, 'autopilot');
         const names = (run: Run) => toolsOf(run).map(tool => tool.name);
         const threads = [
             'task_start',
