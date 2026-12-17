@@ -165,8 +165,7 @@ function coerceActiveLevel(level: unknown, policy: Pick<AutopilotPolicy, 'delive
 
 export function defaultAutopilotPermissions(level: AutopilotLevel): GlobalPermissionPresetId {
     if (level === 'full') return 'full';
-    if (level === 'safe') return 'auto';
-    return 'accept-edits';
+    return 'auto';
 }
 
 export function preferencesFromAutopilotPolicy(policy: AutopilotPolicy): AutopilotPreferences {

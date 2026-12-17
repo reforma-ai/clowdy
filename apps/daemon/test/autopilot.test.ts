@@ -920,7 +920,7 @@ describe('granular Autopilot policies', () => {
             { level: 'safe', permissionOverride: 'safe', permissionPreset: 'auto', hasApprove: false },
             { level: 'full', permissionOverride: 'full', permissionPreset: 'full', hasApprove: true },
             { level: 'full', permissionOverride: 'full', permissionPreset: 'full', hasApprove: true },
-            { level: 'off', permissionOverride: undefined, permissionPreset: 'accept-edits', hasApprove: true },
+            { level: 'off', permissionOverride: undefined, permissionPreset: 'auto', hasApprove: true },
         ]);
     });
 

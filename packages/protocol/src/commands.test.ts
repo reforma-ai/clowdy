@@ -993,7 +993,7 @@ describe('autopilot policies', () => {
             delivery: { mode: 'pr', triage: { autoReply: false, mergeWhenReady: false } },
         });
 
-        expect(defaultAutopilotPolicy('off').permissions).toBe('accept-edits');
+        expect(defaultAutopilotPolicy('off').permissions).toBe('auto');
         expect(defaultAutopilotPolicy('safe').permissions).toBe('auto');
         expect(defaultAutopilotPolicy('full').permissions).toBe('full');
         expect(defaultAutopilotPolicy('off').grill).toBe(true);

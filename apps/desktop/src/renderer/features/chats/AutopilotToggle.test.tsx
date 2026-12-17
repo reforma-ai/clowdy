@@ -302,7 +302,7 @@ describe('AutopilotToggle', () => {
         expect(popover.textContent).toContain('Safe');
         expect(popover.textContent).toContain('Full');
         expect(popover.textContent).toContain('Configure');
-        expect(popover.textContent).toContain('Accept edits, Grill, Current branch');
+        expect(popover.textContent).toContain('Smart approval, Grill, Current branch');
         expect(popover.querySelector('input[type="checkbox"]')).toBeNull();
 
         const fullStop = popover.querySelector<HTMLButtonElement>('button[data-stop="full"]')!;
@@ -510,7 +510,7 @@ describe('AutopilotToggle', () => {
             review: { code: true, visual: false },
         });
         await reach();
-        expect(tooltip()).toBe('Manual: Accept edits, Grill, Review code, Current branch');
+        expect(tooltip()).toBe('Manual: Smart approval, Grill, Review code, Current branch');
         expect(tooltip()).not.toContain('next message');
 
         await draw(defaultAutopilotPolicy('full'), vi.fn(), { appliesLater: true });
