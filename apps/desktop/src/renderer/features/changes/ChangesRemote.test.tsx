@@ -3657,7 +3657,7 @@ describe('publishing a repository to GitLab', () => {
 });
 
 describe('chat linked pull requests', () => {
-    it('shows linked child thread PRs with source badge, links a PR manually, and unlinks it', async () => {
+    it('shows linked PRs with their source and lets the user unlink them', async () => {
         await start({ tweak: noPullRequest, chatId: 'c-9' });
 
         await act(async () => {
@@ -3673,37 +3673,14 @@ describe('chat linked pull requests', () => {
 
         expect(container.textContent).toContain('PR #201');
         expect(container.textContent).toContain('feat/worker-201');
+        expect(buttonOf('Link PR')).toBeUndefined();
+        expect(container.querySelector('input[placeholder="Paste PR URL"]')).toBeNull();
 
-        await press(buttonOf('Link PR')!);
-        await settle();
-
-        const urlInput = container.querySelector<HTMLInputElement>('input[aria-label="Link PR"]')!;
-        expect(urlInput).toBeTruthy();
-
-        const setNativeValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
-        await act(async () => {
-            setNativeValue.call(urlInput, 'https://github.com/acme/car-rental/pull/202');
-            urlInput.dispatchEvent(new Event('input', { bubbles: true }));
-        });
-        await settle();
-
-        const form = urlInput.closest('form')!;
-        await act(async () => {
-            form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
-        });
-        await settle();
-        await settle();
-
-        expect(container.textContent).toContain('PR #202');
-
-        const unlinkButtons = [...container.querySelectorAll<HTMLButtonElement>('button[aria-label="Unlink PR"]')];
-        expect(unlinkButtons.length).toBeGreaterThanOrEqual(2);
-        await press(unlinkButtons[1]!);
+        await press(buttonOf('Unlink PR')!);
         await settle();
         await settle();
 
         expect(container.textContent).not.toContain('PR #201');
-        expect(container.textContent).toContain('PR #202');
     });
 
     it('shows triagePausedReason indicator on linked pull requests when paused', async () => {
