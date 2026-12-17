@@ -42,4 +42,34 @@ describe('native activity publisher', () => {
         }
         expect(stopOpen).toHaveBeenCalledOnce();
     });
+
+    it('routes native settings requests to notifications settings', () => {
+        let openSettings: (() => void) | undefined;
+        const previous = window.desktop;
+        Object.defineProperty(window, 'desktop', {
+            configurable: true,
+            value: {
+                platform: 'win32',
+                nativeActivity: {
+                    update: async () => {},
+                    onOpen: () => () => {},
+                    onOpenSettings: (listener: () => void) => {
+                        openSettings = listener;
+                        return () => {};
+                    },
+                },
+            },
+        });
+        const root = new RootStore(new FixtureTransport(), { storage: { getItem: () => null, setItem: () => {} } });
+        const spy = vi.spyOn(root.ui, 'openSettings');
+        const stop = watchNativeActivity(root);
+        try {
+            openSettings?.();
+            expect(spy).toHaveBeenCalledWith('notifications');
+        } finally {
+            stop();
+            root.dispose();
+            Object.defineProperty(window, 'desktop', { configurable: true, value: previous });
+        }
+    });
 });

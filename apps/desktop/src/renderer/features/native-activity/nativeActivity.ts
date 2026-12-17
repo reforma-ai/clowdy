@@ -76,6 +76,7 @@ export function watchNativeActivity(root: RootStore): () => void {
     const bridge = window.desktop?.nativeActivity;
     if (!bridge) return () => {};
     const stopOpen = bridge.onOpen(target => openNativeActivity(root, target));
+    const stopOpenSettings = bridge.onOpenSettings?.(() => root.ui.openSettings('notifications')) ?? (() => {});
     const stop = reaction(
         () => nativeActivitySnapshot(root, notificationPreferences.effectiveIndicator() === 'menu-bar'),
         snapshot => {
@@ -86,5 +87,6 @@ export function watchNativeActivity(root: RootStore): () => void {
     return () => {
         stop();
         stopOpen();
+        stopOpenSettings();
     };
 }

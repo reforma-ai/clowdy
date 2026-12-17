@@ -1,31 +1,36 @@
 import path from 'node:path';
 import * as m from '@clowdy/i18n/messages';
-import { app, Menu, nativeImage, Tray } from 'electron';
+import { app, Menu, nativeImage, nativeTheme, Tray } from 'electron';
 
-import {
-    encodePng,
-    nativeActivityLabel,
-    renderActivityBadge,
-    renderActivityRowIcon,
-    rowStatus,
-} from './nativeActivityBadge';
+import { encodePng, nativeActivityLabel, renderActivityBadge } from './nativeActivityBadge';
 import { NATIVE_ACTIVITY_ICON } from './nativeActivityIcon';
 
-import type { MenuItemConstructorOptions, NativeImage } from 'electron';
-import type { NativeActivitySnapshot, NativeActivityTarget } from '../shared/nativeActivity';
-import type { BadgeLook, MenuBarAppearance, RowStatus } from './nativeActivityBadge';
+import type { MenuItemConstructorOptions } from 'electron';
+import type { NativeActivityAnchor, NativeActivitySnapshot, NativeActivityTarget } from '../shared/nativeActivity';
+import type { BadgeLook, MenuBarAppearance } from './nativeActivityBadge';
 
-/** The real brand foreground is a template, so macOS chooses contrast independently of the app theme. */
-function clowdyTemplate() {
+/** The real brand foreground is a template on macOS, so macOS chooses contrast independently of the app theme. */
+function idleTrayIcon(darkInk: boolean) {
     const image = nativeImage.createFromDataURL(NATIVE_ACTIVITY_ICON);
-    const template = nativeImage.createEmpty();
-    template.addRepresentation({ scaleFactor: 2, buffer: image.toPNG() });
-    template.setTemplateImage(true);
-    return template;
+    if (process.platform === 'darwin') {
+        const template = nativeImage.createEmpty();
+        template.addRepresentation({ scaleFactor: 2, buffer: image.toPNG() });
+        template.setTemplateImage(true);
+        return template;
+    }
+    if (!darkInk) return image;
+    const size = image.getSize();
+    const bgra = Buffer.from(image.toBitmap());
+    for (let offset = 0; offset + 3 < bgra.length; offset += 4) {
+        if (bgra[offset + 3] === 0) continue;
+        bgra[offset] = 255;
+        bgra[offset + 1] = 255;
+        bgra[offset + 2] = 255;
+    }
+    return nativeImage.createFromBitmap(bgra, { width: size.width, height: size.height, scaleFactor: 2 });
 }
 
-/** The mark and every nonzero counter, at 1x and 2x so it stays sharp on any display. With the menu bar's appearance
- * known the ink is drawn in its color and the dots keep theirs; without it the image is a template macOS tints itself. */
+/** The mark and up to two highest-priority nonzero counters, at 1x and 2x so it stays sharp on any display. */
 function badgeImage(counts: NativeActivitySnapshot['counts'], look: BadgeLook) {
     const image = nativeImage.createEmpty();
     for (const scaleFactor of [1, 2] as const) {
@@ -56,53 +61,37 @@ function loadStatusAppearance(): StatusAppearanceAddon | undefined {
     }
 }
 
-/** A handful of combinations, drawn once each. */
-const rowIcons = new Map<string, NativeImage>();
-function rowIcon(status: RowStatus, draft: boolean, withPen: boolean) {
-    const key = `${status} ${draft} ${withPen}`;
-    let image = rowIcons.get(key);
-    if (!image) {
-        image = nativeImage.createEmpty();
-        for (const scaleFactor of [1, 2] as const) {
-            const icon = renderActivityRowIcon(status, draft, withPen, scaleFactor);
-            image.addRepresentation({ scaleFactor, buffer: encodePng(icon.width, icon.height, icon.rgba) });
-        }
-        rowIcons.set(key, image);
-    }
-    return image;
-}
-const rowStatusWords = () =>
-    ({
-        working: m.main_working(),
-        inside: m.main_agents_work_inside(),
-        unread: m.main_unread(),
-        attention: m.main_waiting_for_you(),
-    }) as const;
-
-// biome-ignore lint/suspicious/noControlCharactersInRegex: Native menu labels must not contain control characters
-const clean = (value: string) => value.replace(/[\r\n\t\u0000-\u001f]/g, ' ').slice(0, 200);
-
 /** The window retains its renderer while hidden; it remains the sole owner of unread and draft state. */
 export class NativeActivity {
     #tray: Tray | undefined;
+    #contextMenu: Menu | undefined;
     #snapshot: NativeActivitySnapshot | undefined;
     /** What the tray image shows, so an unchanged badge is not redrawn. */
     #shown: string | undefined;
     #appearance: MenuBarAppearance | undefined;
     #stopWatching: (() => void) | undefined;
+    #themeListener: (() => void) | undefined;
+
     constructor(
         private readonly actions: {
             open: (target?: NativeActivityTarget) => void;
+            openSettings?: () => void;
+            togglePopover?: (anchor: NativeActivityAnchor) => void;
+            hidePopover?: () => void;
             quit: () => void;
         },
         private readonly loadAddon: () => StatusAppearanceAddon | undefined = loadStatusAppearance
     ) {}
+
     refreshLocale(): void {
+        if (this.#tray) this.#contextMenu = this.#buildContextMenu();
         if (this.#snapshot) this.update(this.#snapshot);
     }
+
     get enabled(): boolean {
         return !!this.#tray;
     }
+
     update(snapshot: NativeActivitySnapshot): void {
         this.#snapshot = snapshot;
         if (!snapshot.enabled) {
@@ -110,6 +99,7 @@ export class NativeActivity {
             return;
         }
         const tray = this.#tray ?? this.#create();
+        this.#contextMenu ??= this.#buildContextMenu();
         this.#draw();
         tray.setToolTip(
             snapshot.status === 'ready'
@@ -118,41 +108,36 @@ export class NativeActivity {
                   ? m.main_clowdy_loading_activity()
                   : m.main_clowdy_activity_unavailable()
         );
-        const items: MenuItemConstructorOptions[] = [];
-        if (snapshot.status !== 'ready')
-            items.push({
-                label: snapshot.status === 'loading' ? m.main_loading_activity() : m.main_activity_unavailable(),
-                enabled: false,
-            });
-        const withPen = snapshot.groups.some(group => group.entries.some(entry => entry.draft));
-        for (const group of snapshot.groups) {
-            items.push({
-                label: clean(group.name),
-                submenu: group.entries.map(entry => {
-                    const status = rowStatus(entry);
-                    return {
-                        label: `${'   '.repeat(Math.min(entry.depth, 10))}${clean(entry.title)}`,
-                        icon: rowIcon(status, entry.draft, withPen),
-                        toolTip:
-                            [status && rowStatusWords()[status], entry.draft && m.main_draft()]
-                                .filter(Boolean)
-                                .join(', ') || undefined,
-                        click: () => this.actions.open(entry.target),
-                    };
-                }),
-            });
-        }
-        if (!items.length) items.push({ label: m.main_no_activity(), enabled: false });
-        items.push(
-            { type: 'separator' },
-            { label: m.main_open_clowdy(), click: () => this.actions.open() },
-            { label: m.main_quit_clowdy(), click: () => this.actions.quit() }
-        );
-        tray.setContextMenu(Menu.buildFromTemplate(items));
     }
+
+    #buildContextMenu(): Menu {
+        const items: MenuItemConstructorOptions[] = [{ label: m.main_open_clowdy(), click: () => this.actions.open() }];
+        if (this.actions.openSettings) {
+            items.push({ label: 'Notification settings', click: () => this.actions.openSettings?.() });
+        }
+        items.push({ type: 'separator' }, { label: m.main_quit_clowdy(), click: () => this.actions.quit() });
+        return Menu.buildFromTemplate(items);
+    }
+
     #create(): Tray {
-        const tray = new Tray(clowdyTemplate());
+        const tray = new Tray(idleTrayIcon(nativeTheme.shouldUseDarkColors));
         this.#tray = tray;
+        this.#contextMenu = this.#buildContextMenu();
+        tray.on('click', (_event, bounds) => {
+            if (this.actions.togglePopover) {
+                this.actions.togglePopover({ ...bounds, source: 'tray' });
+            } else {
+                this.actions.open();
+            }
+        });
+        tray.on('right-click', () => {
+            this.actions.hidePopover?.();
+            if (this.#contextMenu) tray.popUpContextMenu(this.#contextMenu);
+        });
+        if (process.platform !== 'darwin' && typeof nativeTheme.on === 'function') {
+            this.#themeListener = () => this.#draw();
+            nativeTheme.on('updated', this.#themeListener);
+        }
         // The status item exists now, so the addon can find its button.
         try {
             this.#stopWatching = this.loadAddon()?.watch(appearance => {
@@ -164,17 +149,21 @@ export class NativeActivity {
         }
         return tray;
     }
+
     #draw(): void {
         const tray = this.#tray;
         const counts = this.#snapshot?.counts;
         if (!tray || !counts) return;
-        const look: BadgeLook = this.#appearance ?? 'template';
+        const darkTaskbar = nativeTheme.shouldUseDarkColors;
+        const look: BadgeLook =
+            process.platform === 'darwin' ? (this.#appearance ?? 'template') : darkTaskbar ? 'dark' : 'light';
         const { working, unread, attention, drafts } = counts;
         const shown = `${working} ${unread} ${attention} ${drafts} ${look}`;
         if (shown === this.#shown) return;
         this.#shown = shown;
-        tray.setImage(badgeImage(counts, look) ?? clowdyTemplate());
+        tray.setImage(badgeImage(counts, look) ?? idleTrayIcon(darkTaskbar));
     }
+
     unavailable(): void {
         if (!this.#snapshot?.enabled) return;
         this.update({
@@ -184,11 +173,18 @@ export class NativeActivity {
             groups: [],
         });
     }
+
     dispose(): void {
+        this.actions.hidePopover?.();
         this.#stopWatching?.();
         this.#stopWatching = undefined;
+        if (this.#themeListener) {
+            nativeTheme.off?.('updated', this.#themeListener);
+            this.#themeListener = undefined;
+        }
         this.#tray?.destroy();
         this.#tray = undefined;
+        this.#contextMenu = undefined;
         this.#shown = undefined;
         this.#appearance = undefined;
     }

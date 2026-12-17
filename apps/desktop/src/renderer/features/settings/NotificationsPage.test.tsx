@@ -62,7 +62,9 @@ describe('notification settings', () => {
     it.each([
         ['darwin', true, true],
         ['darwin', false, false],
-        ['win32', true, false],
+        ['win32', true, true],
+        ['win32', false, false],
+        ['linux', true, false],
     ] as const)('limits native placement on %s with bridge %s', async (platform, bridge, supported) => {
         Object.defineProperty(window, 'desktop', {
             configurable: true,

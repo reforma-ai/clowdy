@@ -263,7 +263,7 @@ const desktop: DesktopBridge = {
         return () => void ipcRenderer.removeListener(IPC_CHANNELS.localeChanged, handler);
     },
     setThemeSource: theme => ipcRenderer.invoke(IPC_CHANNELS.setThemeSource, theme),
-    ...(process.platform === 'darwin' &&
+    ...((process.platform === 'darwin' || process.platform === 'win32') &&
         ({
             nativeActivity: {
                 update: snapshot => ipcRenderer.invoke(IPC_CHANNELS.nativeActivity, snapshot),
@@ -275,6 +275,14 @@ const desktop: DesktopBridge = {
                     ipcRenderer.on(IPC_CHANNELS.nativeActivityOpen, handler);
                     return () => void ipcRenderer.removeListener(IPC_CHANNELS.nativeActivityOpen, handler);
                 },
+                onOpenSettings: listener => {
+                    const handler = () => listener();
+                    ipcRenderer.on(IPC_CHANNELS.nativeActivityOpenSettings, handler);
+                    return () => void ipcRenderer.removeListener(IPC_CHANNELS.nativeActivityOpenSettings, handler);
+                },
+                setPopoverSize: size => ipcRenderer.invoke(IPC_CHANNELS.activityPopoverSize, size),
+                hidePopover: () => ipcRenderer.invoke(IPC_CHANNELS.activityPopoverHide),
+                openApp: options => ipcRenderer.invoke(IPC_CHANNELS.activityPopoverOpenApp, options),
             },
         } satisfies Pick<DesktopBridge, 'nativeActivity'>)),
     showNotification: notification => ipcRenderer.invoke(IPC_CHANNELS.showNotification, notification),

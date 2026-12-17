@@ -26,8 +26,11 @@ class FakeTray extends EventEmitter {
     setContextMenu(menu: EventEmitter) {
         this.menu = menu;
     }
+    popUpContextMenu = vi.fn((menu: EventEmitter) => {
+        this.menu = menu;
+    });
     getBounds() {
-        return { x: 0, y: 0, width: 100, height: 33 };
+        return { x: 1400, y: 0, width: 40, height: 33 };
     }
     destroy() {
         this.destroyed = true;
@@ -41,12 +44,26 @@ const fakeImage = (): FakeImage & Record<string, unknown> => {
         image.template = template;
     };
     image.toPNG = () => Buffer.alloc(0);
+    image.getSize = () => ({ width: 36, height: 36 });
+    image.toBitmap = () => Buffer.alloc(0);
     return image;
 };
+const theme = Object.assign(new EventEmitter(), { shouldUseDarkColors: true });
+let lastMenuTemplate: Array<{ label?: string; click?: () => void }> = [];
 vi.mock('electron', () => ({
     app: { isPackaged: false, getAppPath: () => '/nowhere' },
-    nativeImage: { createEmpty: fakeImage, createFromDataURL: fakeImage },
-    Menu: { buildFromTemplate: () => new EventEmitter() },
+    nativeImage: {
+        createEmpty: fakeImage,
+        createFromDataURL: fakeImage,
+        createFromBitmap: fakeImage,
+    },
+    nativeTheme: theme,
+    Menu: {
+        buildFromTemplate: (template: Array<{ label?: string; click?: () => void }>) => {
+            lastMenuTemplate = template;
+            return new EventEmitter();
+        },
+    },
     Tray: FakeTray,
 }));
 
@@ -93,6 +110,9 @@ describe('native activity tray', () => {
         trays.length = 0;
         report = undefined;
         stopped = 0;
+        theme.shouldUseDarkColors = true;
+        theme.removeAllListeners();
+        lastMenuTemplate = [];
     });
 
     it('shows the template logo with no counts and a colored badge with some', () => {
@@ -171,5 +191,47 @@ describe('native activity tray', () => {
         expect(trays.at(-1)!.image.template).toBe(false);
         later!('dark');
         expect(trays.at(-1)!.image.template).toBe(false);
+    });
+
+    it('toggles the unified popover on left click and opens the context menu on right click', () => {
+        const togglePopover = vi.fn();
+        const hidePopover = vi.fn();
+        const openSettings = vi.fn();
+        const native = new NativeActivity(
+            { open: () => {}, openSettings, togglePopover, hidePopover, quit: () => {} },
+            () => undefined
+        );
+        native.update(snapshot({ working: 1 }));
+        const tray = trays[0];
+        tray.emit('click', {}, { x: 1400, y: 0, width: 40, height: 33 });
+        expect(togglePopover).toHaveBeenCalledWith({ x: 1400, y: 0, width: 40, height: 33, source: 'tray' });
+
+        tray.emit('right-click');
+        expect(hidePopover).toHaveBeenCalledOnce();
+        expect(tray.popUpContextMenu).toHaveBeenCalledOnce();
+        lastMenuTemplate.find(item => item.label === 'Notification settings')?.click?.();
+        expect(openSettings).toHaveBeenCalledOnce();
+        native.dispose();
+    });
+
+    it('renders taskbar-themed tray icons on Windows and redraws on system theme changes', () => {
+        const originalPlatform = Object.getOwnPropertyDescriptor(process, 'platform')!;
+        Object.defineProperty(process, 'platform', { configurable: true, value: 'win32' });
+        try {
+            const native = new NativeActivity({ open: () => {}, quit: () => {} });
+            native.update(snapshot({ working: 1 }));
+            const tray = trays[0];
+            expect(tray.image.template).toBe(false);
+            expect(opaqueColors(tray)).toEqual(new Set(['255,255,255', '92,155,108']));
+
+            const darkImage = tray.image;
+            theme.shouldUseDarkColors = false;
+            theme.emit('updated');
+            expect(tray.image).not.toBe(darkImage);
+            expect(opaqueColors(tray)).toEqual(new Set(['92,155,108']));
+            native.dispose();
+        } finally {
+            Object.defineProperty(process, 'platform', originalPlatform);
+        }
     });
 });

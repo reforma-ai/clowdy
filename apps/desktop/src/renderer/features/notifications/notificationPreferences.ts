@@ -101,7 +101,11 @@ function storedChoice<T extends string>(
 }
 
 export function supportsMenuBarActivity(): boolean {
-    return typeof window !== 'undefined' && window.desktop?.platform === 'darwin' && !!window.desktop.nativeActivity;
+    return (
+        typeof window !== 'undefined' &&
+        (window.desktop?.platform === 'darwin' || window.desktop?.platform === 'win32') &&
+        !!window.desktop.nativeActivity
+    );
 }
 
 /** Notification settings belong to this computer, not to a space. */

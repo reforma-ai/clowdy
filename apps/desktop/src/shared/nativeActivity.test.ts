@@ -1,6 +1,10 @@
 import { describe, expect, it } from 'vitest';
 
-import { parseNativeActivitySnapshot, parseNativeActivityTarget } from './nativeActivity';
+import {
+    parseNativeActivityPopoverSize,
+    parseNativeActivitySnapshot,
+    parseNativeActivityTarget,
+} from './nativeActivity';
 
 const snapshot = {
     version: 1,
@@ -54,5 +58,11 @@ describe('native activity boundary', () => {
             newDraftId: 'draft',
         });
         expect(parseNativeActivityTarget({ projectId: 'space', chatId: '' })).toBeUndefined();
+    });
+    it('validates popover sizes and rejects out-of-range dimensions', () => {
+        expect(parseNativeActivityPopoverSize(null)).toBeNull();
+        expect(parseNativeActivityPopoverSize({ width: 348.4, height: 220.6 })).toEqual({ width: 348, height: 221 });
+        expect(parseNativeActivityPopoverSize({ width: 100, height: 200 })).toBeUndefined();
+        expect(parseNativeActivityPopoverSize({ width: 300, height: Number.POSITIVE_INFINITY })).toBeUndefined();
     });
 });

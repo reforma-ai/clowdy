@@ -74,7 +74,9 @@ describe('the search button of the title band', () => {
         ['hidden', 'darwin', true, false],
         ['menu-bar', 'darwin', true, false],
         ['menu-bar', 'darwin', false, true],
-        ['menu-bar', 'win32', true, true],
+        ['menu-bar', 'win32', true, false],
+        ['menu-bar', 'win32', false, true],
+        ['menu-bar', 'linux', true, true],
     ] as const)('shows activity for %s on %s with bridge %s', async (placement, platform, bridge, visible) => {
         Object.defineProperty(window, 'desktop', {
             configurable: true,

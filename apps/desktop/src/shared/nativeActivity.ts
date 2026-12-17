@@ -16,6 +16,31 @@ export interface NativeActivityEntry {
     draft: boolean;
     context: boolean;
 }
+export interface NativeActivityAnchor {
+    x: number;
+    y: number;
+    width: number;
+    height: number;
+    source: 'tray' | 'notch';
+}
+
+export interface NativeActivityPopoverSize {
+    width: number;
+    height: number;
+}
+
+export function parseNativeActivityPopoverSize(value: unknown): NativeActivityPopoverSize | null | undefined {
+    if (value === null) return null;
+    if (!record(value)) return undefined;
+    const { width, height } = value;
+    if (typeof width !== 'number' || typeof height !== 'number' || !Number.isFinite(width) || !Number.isFinite(height))
+        return undefined;
+    const roundedWidth = Math.round(width);
+    const roundedHeight = Math.round(height);
+    if (roundedWidth < 120 || roundedWidth > 800 || roundedHeight < 48 || roundedHeight > 800) return undefined;
+    return { width: roundedWidth, height: roundedHeight };
+}
+
 export interface NativeActivitySnapshot {
     version: 1;
     enabled: boolean;

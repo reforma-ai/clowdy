@@ -16,6 +16,10 @@ export const WINDOW_MATERIAL_ARGUMENT = '--clowdy-window-material';
 export const IPC_CHANNELS = {
     nativeActivity: 'desktop:native-activity',
     nativeActivityOpen: 'desktop:native-activity-open',
+    nativeActivityOpenSettings: 'desktop:native-activity-open-settings',
+    activityPopoverSize: 'desktop:activity-popover-size',
+    activityPopoverHide: 'desktop:activity-popover-hide',
+    activityPopoverOpenApp: 'desktop:activity-popover-open-app',
     taskAttachment: 'desktop:task-attachment',
     communicationStatus: 'desktop:communication-status',
     systemAccessStatus: 'desktop:system-access-status',
@@ -272,6 +276,10 @@ export interface DesktopBridge {
     nativeActivity?: {
         update: (snapshot: import('./nativeActivity').NativeActivitySnapshot) => Promise<void>;
         onOpen: (listener: (target: import('./nativeActivity').NativeActivityTarget) => void) => () => void;
+        onOpenSettings?: (listener: () => void) => () => void;
+        setPopoverSize?: (size: import('./nativeActivity').NativeActivityPopoverSize | null) => Promise<void>;
+        hidePopover?: () => Promise<void>;
+        openApp?: (options?: { settings?: 'notifications' }) => Promise<void>;
     };
     taskAttachment?: (input: {
         taskId: string;

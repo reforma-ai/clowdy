@@ -1,0 +1,268 @@
+import { screen } from 'electron';
+
+import { IPC_CHANNELS } from '../shared/bridge';
+import { parseNativeActivityPopoverSize } from '../shared/nativeActivity';
+import { attachContextMenu } from './contextMenu';
+import { APP_ORIGIN, isTrustedUrl } from './security';
+
+import type { BrowserWindow, IpcMain, Rectangle, WebContents, WindowOpenHandlerResponse } from 'electron';
+import type { NativeActivityAnchor, NativeActivityPopoverSize } from '../shared/nativeActivity';
+
+export const ACTIVITY_POPOVER_URL = `${APP_ORIGIN}/ask-overlay.html`;
+export const ACTIVITY_POPOVER_NAME = 'clowdy-activity-popover';
+export const POPOVER_SHADOW_PAD = 16;
+const ANCHOR_GAP = 6;
+const SCREEN_MARGIN = 8;
+const BLUR_REOPEN_GUARD_MS = 200;
+const DEFAULT_SIZE: NativeActivityPopoverSize = { width: 348, height: 220 };
+
+/** Positions the popover window (including transparent shadow padding) inside `workArea` below or above `anchor`. */
+export function computePopoverBounds(
+    anchor: NativeActivityAnchor,
+    contentSize: NativeActivityPopoverSize,
+    workArea: Rectangle
+): Rectangle {
+    const width = contentSize.width + POPOVER_SHADOW_PAD * 2;
+    const height = contentSize.height + POPOVER_SHADOW_PAD * 2;
+
+    const rawX =
+        anchor.source === 'notch'
+            ? Math.round(anchor.x + anchor.width / 2 - width / 2)
+            : Math.round(anchor.x + anchor.width - contentSize.width - POPOVER_SHADOW_PAD);
+
+    const minX = workArea.x + SCREEN_MARGIN - POPOVER_SHADOW_PAD;
+    const maxX = Math.max(minX, workArea.x + workArea.width - width + POPOVER_SHADOW_PAD - SCREEN_MARGIN);
+    const x = Math.min(Math.max(rawX, minX), maxX);
+
+    const anchorCenterY = anchor.y + anchor.height / 2;
+    const workAreaCenterY = workArea.y + workArea.height / 2;
+    const rawY =
+        anchorCenterY <= workAreaCenterY
+            ? Math.round(anchor.y + anchor.height + ANCHOR_GAP - POPOVER_SHADOW_PAD)
+            : Math.round(anchor.y - ANCHOR_GAP - contentSize.height - POPOVER_SHADOW_PAD);
+
+    const minY = workArea.y + ANCHOR_GAP - POPOVER_SHADOW_PAD;
+    const maxY = Math.max(minY, workArea.y + workArea.height - height + POPOVER_SHADOW_PAD - ANCHOR_GAP);
+    const y = Math.min(Math.max(rawY, minY), maxY);
+
+    return { x, y, width, height };
+}
+
+/** Manages the single same-origin activity dropdown window shared by the tray icon and macOS notch wing. */
+export class ActivityPopoverController {
+    #owner: BrowserWindow | undefined;
+    #child: BrowserWindow | undefined;
+    #opening = false;
+    #open = false;
+    #anchor: NativeActivityAnchor | undefined;
+    #size: NativeActivityPopoverSize = DEFAULT_SIZE;
+    #lastBlurAt = Number.NEGATIVE_INFINITY;
+    #lastBlurSource: NativeActivityAnchor['source'] | undefined;
+
+    constructor(
+        private readonly actions: {
+            onFallbackOpen: () => void;
+            onOpenApp: (options?: { settings?: 'notifications' }) => void;
+        },
+        private readonly getWorkArea: (anchor: NativeActivityAnchor) => Rectangle = anchor =>
+            screen.getDisplayMatching({
+                x: Math.round(anchor.x),
+                y: Math.round(anchor.y),
+                width: Math.max(1, Math.round(anchor.width)),
+                height: Math.max(1, Math.round(anchor.height)),
+            }).workArea,
+        private readonly now: () => number = Date.now
+    ) {}
+
+    get isOpen(): boolean {
+        return this.#open;
+    }
+
+    isChild(window: BrowserWindow): boolean {
+        return this.#child === window;
+    }
+
+    /** Route native menu and window lookups from the unparented popover back to its owning app window. */
+    ownerOf(window: BrowserWindow): BrowserWindow {
+        return this.#child === window && this.#owner && !this.#owner.isDestroyed() ? this.#owner : window;
+    }
+
+    attachOwner(window: BrowserWindow): void {
+        if (this.#owner === window) return;
+        this.dispose();
+        this.#owner = window;
+        window.webContents.on('did-create-window', (child, details) => {
+            if (details?.frameName !== ACTIVITY_POPOVER_NAME) return;
+            if (!this.#opening) {
+                child.destroy();
+                return;
+            }
+            this.#opening = false;
+            this.#attachChild(child);
+        });
+        window.webContents.on('did-start-navigation', (_event, _url, inPlace, mainFrame) => {
+            if (mainFrame && !inPlace) this.dispose();
+        });
+        window.once('closed', () => {
+            if (this.#owner === window) {
+                this.dispose();
+                this.#owner = undefined;
+            }
+        });
+    }
+
+    allowWindowOpen(contents: WebContents, url: string, frameName: string): WindowOpenHandlerResponse | undefined {
+        if (!this.#owner || this.#owner.isDestroyed() || contents.id !== this.#owner.webContents.id) return undefined;
+        if (url !== ACTIVITY_POPOVER_URL || frameName !== ACTIVITY_POPOVER_NAME) return undefined;
+        if (this.#opening || (this.#child && !this.#child.isDestroyed())) return undefined;
+        this.#opening = true;
+        return {
+            action: 'allow',
+            overrideBrowserWindowOptions: {
+                show: false,
+                frame: false,
+                transparent: true,
+                hasShadow: false,
+                skipTaskbar: true,
+                resizable: false,
+                movable: false,
+                minimizable: false,
+                maximizable: false,
+                fullscreenable: false,
+                webPreferences: {
+                    preload: undefined,
+                    sandbox: true,
+                    contextIsolation: true,
+                    nodeIntegration: false,
+                    nodeIntegrationInSubFrames: false,
+                    nodeIntegrationInWorker: false,
+                    webviewTag: false,
+                    webSecurity: true,
+                    allowRunningInsecureContent: false,
+                    navigateOnDragDrop: false,
+                },
+            },
+        };
+    }
+
+    setContentSize(size: NativeActivityPopoverSize | null): void {
+        if (size === null) {
+            this.hide();
+            return;
+        }
+        this.#size = size;
+        if (this.#open && this.#anchor && this.#child && !this.#child.isDestroyed()) {
+            this.#child.setBounds(computePopoverBounds(this.#anchor, this.#size, this.getWorkArea(this.#anchor)));
+        }
+    }
+
+    toggle(anchor: NativeActivityAnchor): void {
+        if (this.#open && this.#anchor?.source === anchor.source) {
+            this.hide();
+            return;
+        }
+        if (
+            !this.#open &&
+            this.#lastBlurSource === anchor.source &&
+            this.now() - this.#lastBlurAt < BLUR_REOPEN_GUARD_MS
+        ) {
+            this.#lastBlurSource = undefined;
+            return;
+        }
+        this.show(anchor);
+    }
+
+    show(anchor: NativeActivityAnchor): void {
+        const child = this.#child;
+        if (!child || child.isDestroyed()) {
+            this.actions.onFallbackOpen();
+            return;
+        }
+        this.#anchor = anchor;
+        this.#open = true;
+        this.#lastBlurSource = undefined;
+        child.setAlwaysOnTop(true, 'pop-up-menu');
+        child.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
+        child.setBounds(computePopoverBounds(anchor, this.#size, this.getWorkArea(anchor)));
+        child.show();
+        child.focus();
+    }
+
+    hide(): void {
+        this.#open = false;
+        this.#anchor = undefined;
+        if (this.#child && !this.#child.isDestroyed() && this.#child.isVisible()) this.#child.hide();
+    }
+
+    registerIpc(ipcMain: IpcMain, trustedOrigin: string): void {
+        const assertTrusted = (event: Electron.IpcMainInvokeEvent) => {
+            if (
+                !this.#owner ||
+                this.#owner.isDestroyed() ||
+                event.sender.id !== this.#owner.webContents.id ||
+                event.senderFrame !== event.sender.mainFrame ||
+                !isTrustedUrl(event.senderFrame?.url, trustedOrigin)
+            )
+                throw new Error('Untrusted activity popover sender');
+        };
+        ipcMain.handle(IPC_CHANNELS.activityPopoverSize, (event, value: unknown) => {
+            assertTrusted(event);
+            const parsed = parseNativeActivityPopoverSize(value);
+            if (parsed === undefined) throw new Error('Invalid activity popover size');
+            this.setContentSize(parsed);
+        });
+        ipcMain.handle(IPC_CHANNELS.activityPopoverHide, event => {
+            assertTrusted(event);
+            this.hide();
+        });
+        ipcMain.handle(IPC_CHANNELS.activityPopoverOpenApp, (event, value: unknown) => {
+            assertTrusted(event);
+            const settings =
+                typeof value === 'object' &&
+                value !== null &&
+                (value as { settings?: unknown }).settings === 'notifications'
+                    ? 'notifications'
+                    : undefined;
+            this.hide();
+            this.actions.onOpenApp(settings ? { settings } : undefined);
+        });
+    }
+
+    dispose(): void {
+        this.#open = false;
+        this.#anchor = undefined;
+        this.#opening = false;
+        this.#destroyChild();
+    }
+
+    #attachChild(child: BrowserWindow): void {
+        this.#destroyChild();
+        this.#child = child;
+        attachContextMenu(child);
+        let loaded = false;
+        child.webContents.on('will-navigate', event => {
+            if (!loaded && event.url === ACTIVITY_POPOVER_URL) {
+                loaded = true;
+                return;
+            }
+            event.preventDefault();
+        });
+        child.on('blur', () => {
+            if (!this.#open) return;
+            this.#lastBlurAt = this.now();
+            this.#lastBlurSource = this.#anchor?.source;
+            this.hide();
+        });
+        child.once('closed', () => {
+            if (this.#child === child) {
+                this.#child = undefined;
+                this.hide();
+            }
+        });
+    }
+
+    #destroyChild(): void {
+        if (this.#child && !this.#child.isDestroyed()) this.#child.destroy();
+        this.#child = undefined;
+    }
+}
