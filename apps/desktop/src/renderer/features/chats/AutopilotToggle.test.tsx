@@ -303,7 +303,7 @@ describe('AutopilotToggle', () => {
         expect(popover.textContent).toContain('Manual');
         expect(popover.textContent).toContain('Copilot');
         expect(popover.textContent).toContain('Autopilot');
-        expect(popover.textContent).toContain('Configure');
+        expect(popover.querySelector('button[aria-label="Configure"]')).not.toBeNull();
         expect(popover.textContent).toContain(
             'Clarifies first and commits to current branch. Runs with Smart approval.'
         );
@@ -376,7 +376,7 @@ describe('AutopilotToggle', () => {
         });
 
         await act(async () => pill().click());
-        await clickButton('Configure', true);
+        await clickButton('Configure');
         await act(async () => undefined);
 
         const modal = document.body.querySelector('[role="dialog"]')!;

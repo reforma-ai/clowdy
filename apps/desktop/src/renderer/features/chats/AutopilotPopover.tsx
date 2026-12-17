@@ -119,19 +119,27 @@ function AutopilotPopoverBody({
 
     return (
         <Dialog aria-label={m.desktop_conversation_autopilot()} className={styles.root}>
-            <div className={styles.headerBlock}>
-                <div className={styles.headerRow}>
+            <div className={styles.header}>
+                <div className={styles.headerText}>
                     <Text as="h3" variant="md" weight="semibold" className={styles.title}>
                         {autopilotModeTitle(shownLevel)}
                     </Text>
-                    <Button size="sm" variant="filled" color="secondary" onPress={openConfigure}>
-                        <Sliders aria-hidden="true" />
-                        {m.desktop_autopilot_configure_role()}
-                    </Button>
+                    <Text as="p" variant="xs" color="secondary" className={styles.summary}>
+                        {formatAutopilotPolicySummary(previewedPolicy, gitContext)}
+                    </Text>
                 </div>
-                <Text as="p" variant="xs" color="secondary" className={styles.summary}>
-                    {formatAutopilotPolicySummary(previewedPolicy, gitContext)}
-                </Text>
+                <Button
+                    size="sm"
+                    iconOnly
+                    variant="filling"
+                    color="secondary"
+                    className={styles.configureBtn}
+                    aria-label={m.desktop_autopilot_configure_role()}
+                    tooltip={m.desktop_autopilot_configure_role()}
+                    onPress={openConfigure}
+                >
+                    <Sliders aria-hidden="true" />
+                </Button>
             </div>
 
             <div className={styles.sliderSection}>
