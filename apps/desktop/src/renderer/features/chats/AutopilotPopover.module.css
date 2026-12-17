@@ -27,6 +27,8 @@
 
 .configureBtn {
     flex-shrink: 0;
+    margin-block-start: calc(-1 * var(--spacing-sm));
+    margin-inline-end: calc(-1 * var(--spacing-sm));
     --clowdy-button-color: var(--color-secondary-muted-text);
     --clowdy-button-color--hover: var(--color-text);
 }
