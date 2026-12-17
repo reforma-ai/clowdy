@@ -334,13 +334,13 @@ describe('AutopilotToggle', () => {
         slider.hasPointerCapture = () => true;
         slider.releasePointerCapture = () => {};
         await act(async () => {
+            fullStop.blur();
             slider.dispatchEvent(
                 new PointerEvent('pointerdown', { bubbles: true, button: 0, clientX: 200, pointerId: 1 })
             );
         });
-        expect(document.querySelector('[role="tooltip"]')?.textContent).toBe(
-            'Runs autonomously including auto-merge and PR replies'
-        );
+        expect(popover.querySelector('h3')?.textContent).toBe('Autopilot mode');
+        expect(document.querySelector('[role="tooltip"]')).toBeNull();
         await act(async () => {
             slider.dispatchEvent(
                 new PointerEvent('pointerup', { bubbles: true, button: 0, clientX: 200, pointerId: 1 })

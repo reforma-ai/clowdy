@@ -78,7 +78,6 @@ function AutopilotPopoverBody({
 }) {
     const outerOverlay = use(OverlayTriggerStateContext);
     const [previewLevel, setPreviewLevel] = useState<AutopilotLevel | undefined>();
-    const [sliderHoverOpen, setSliderHoverOpen] = useState(false);
 
     const resolveProfiles = (): Partial<AutopilotLevelProfiles> => ({
         ...(profiles ?? readAutopilotProfiles()),
@@ -136,25 +135,15 @@ function AutopilotPopoverBody({
             </div>
 
             <div className={styles.sliderSection}>
-                <Tooltip
-                    content={autopilotModeDescription(shownLevel)}
-                    placement="top"
-                    wrapTrigger
-                    isOpen={previewLevel !== undefined || sliderHoverOpen}
-                    onOpenChange={setSliderHoverOpen}
-                    delay={250}
-                    warmUp
-                >
-                    <ReasoningSlider
-                        levels={LEVELS}
-                        value={policy.level}
-                        onChange={level => setLevel(level as AutopilotLevel)}
-                        onPreviewChange={level => setPreviewLevel(level as AutopilotLevel | undefined)}
-                        aria-label={m.desktop_conversation_autopilot()}
-                        formatValue={autopilotLevelLabel}
-                        inactive={shownLevel === 'off'}
-                    />
-                </Tooltip>
+                <ReasoningSlider
+                    levels={LEVELS}
+                    value={policy.level}
+                    onChange={level => setLevel(level as AutopilotLevel)}
+                    onPreviewChange={level => setPreviewLevel(level as AutopilotLevel | undefined)}
+                    aria-label={m.desktop_conversation_autopilot()}
+                    formatValue={autopilotLevelLabel}
+                    inactive={shownLevel === 'off'}
+                />
                 <div className={styles.stops}>
                     {LEVELS.map(level => (
                         <Tooltip
