@@ -236,6 +236,23 @@ export class AgentRegistry {
         return setting && settingValue(setting, this.effectiveOverride(id));
     }
 
+    /** Whether Clowdy integrates child sessions from native sub-agents for `id` (the fake test engine, ACP v2, or a v1 sub-agent adapter). */
+    supportsNativeSubagents(id: string): boolean {
+        if (id === 'fake') return true;
+        const spec = this.spec(id);
+
+        return spec?.protocol === 'v2' || Boolean(spec?.v1Subagents);
+    }
+
+    /** Whether `id` should use its own native sub-agents in Clowdy rather than delegating only through Clowdy threads. */
+    nativeSubagentsEnabled(id: string): boolean {
+        if (!this.supportsNativeSubagents(id)) return false;
+
+        const setting = this.setting(id, 'subagents');
+
+        return setting !== undefined ? setting : this.stored.shared?.subagents !== false;
+    }
+
     /** Apply a shared choice without discarding the provider-specific values it replaced. */
     private effectiveOverride(id: string): AgentOverride {
         const override = this.stored.overrides[id] ?? {};
