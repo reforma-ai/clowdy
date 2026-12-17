@@ -316,4 +316,115 @@ describe('native activity tray', () => {
         native.dispose();
         expect(disposed).toBe(1);
     });
+
+    it('drives Live Activity when Dynamic Island is available and falls back cleanly when unavailable', () => {
+        let islandAvailable = true;
+        const updates: Array<{
+            visible: boolean;
+            working: number;
+            unread: number;
+            attention: number;
+            drafts: number;
+            headline: string;
+            entriesJson: string;
+        }> = [];
+        const ends: boolean[] = [];
+
+        const native = new NativeActivity(
+            { open: () => {}, quit: () => {} },
+            () => undefined,
+            () => ({
+                hasNotch: () => true,
+                create: () => ({ update: () => {}, dispose: () => {} }),
+            }),
+            () => ({
+                isAvailable: () => islandAvailable,
+                update: payload => updates.push(payload),
+                end: (blocking = false) => ends.push(blocking),
+            })
+        );
+
+        expect(native.capabilities()).toEqual({ tray: true, notch: true, dynamicIsland: true });
+
+        native.update({
+            ...snapshot({ working: 2, unread: 1, attention: 1, drafts: 3 }),
+            placement: 'dynamic-island',
+            hideWhenIdle: true,
+            groups: [
+                {
+                    projectId: 'p1',
+                    name: 'Clowdy',
+                    entries: [
+                        {
+                            id: 'c1',
+                            title: 'Run tests',
+                            target: { projectId: 'p1', chatId: 'c1' },
+                            depth: 0,
+                            working: true,
+                            unread: false,
+                            attention: false,
+                            draft: true,
+                            context: false,
+                        },
+                        {
+                            id: 'c2',
+                            title: 'Approve deploy',
+                            target: { projectId: 'p1', chatId: 'c2' },
+                            depth: 0,
+                            working: false,
+                            unread: false,
+                            attention: true,
+                            draft: false,
+                            context: false,
+                        },
+                    ],
+                },
+            ],
+        });
+
+        expect(native.enabled).toBe(true);
+        expect(trays).toHaveLength(0);
+        expect(updates).toHaveLength(1);
+        expect(updates[0]).toMatchObject({
+            visible: true,
+            working: 2,
+            unread: 1,
+            attention: 1,
+            drafts: 3,
+        });
+        expect(JSON.parse(updates[0].entriesJson)).toEqual([
+            { id: 'c2', title: 'Approve deploy', project: 'Clowdy', status: 'attention', draft: false },
+            { id: 'c1', title: 'Run tests', project: 'Clowdy', status: 'working', draft: true },
+        ]);
+
+        // Idle with hideWhenIdle stops displaying the Live Activity while keeping native mode enabled.
+        native.update({ ...snapshot({}), placement: 'dynamic-island', hideWhenIdle: true });
+        expect(updates.at(-1)?.visible).toBe(false);
+        expect(native.enabled).toBe(true);
+
+        // Unavailable Dynamic Island (for example dev build) falls back to the notch wing instead of losing output.
+        islandAvailable = false;
+        native.update({ ...snapshot({ working: 1 }), placement: 'dynamic-island', hideWhenIdle: true });
+        expect(ends).toContain(false);
+
+        native.dispose();
+    });
+
+    it('ends Live Activity synchronously when disposed', () => {
+        const ends: boolean[] = [];
+        const native = new NativeActivity(
+            { open: () => {}, quit: () => {} },
+            () => undefined,
+            () => undefined,
+            () => ({
+                isAvailable: () => true,
+                update: () => {},
+                end: (blocking = false) => ends.push(blocking),
+            })
+        );
+
+        native.update({ ...snapshot({ working: 1 }), placement: 'dynamic-island', hideWhenIdle: true });
+        native.dispose();
+        expect(ends).toEqual([true]);
+    });
 });

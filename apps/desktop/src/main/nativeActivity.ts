@@ -7,6 +7,7 @@ import {
     encodePng,
     nativeActivityLabel,
     renderActivityBadge,
+    rowStatus,
     topActivityIndicators,
 } from './nativeActivityBadge';
 import { NATIVE_ACTIVITY_ICON } from './nativeActivityIcon';
@@ -71,6 +72,22 @@ export interface NotchActivityAddon {
     }) => NotchWingController;
 }
 
+export interface LiveActivityUpdatePayload {
+    visible: boolean;
+    working: number;
+    unread: number;
+    attention: number;
+    drafts: number;
+    headline: string;
+    entriesJson: string;
+}
+
+export interface LiveActivityAddon {
+    isAvailable: () => boolean;
+    update: (payload: LiveActivityUpdatePayload) => void;
+    end: (blocking?: boolean) => void;
+}
+
 /** `native/statusAppearance.mm`. Missing or failing (a build without it, an AppKit that refuses) leaves the appearance
  * unknown, and the badge is then a monochrome template rather than a guess from a theme. */
 function loadStatusAppearance(): StatusAppearanceAddon | undefined {
@@ -100,12 +117,51 @@ function loadNotchActivity(): NotchActivityAddon | undefined {
     }
 }
 
+/** `native/live-activity/liveActivityBridge.mm`. Available only in packaged macOS 27.3+ builds with `.appex`. */
+function loadLiveActivity(): LiveActivityAddon | undefined {
+    if (process.platform !== 'darwin') return;
+    try {
+        return require(
+            app.isPackaged
+                ? path.join(process.resourcesPath, 'live-activity.node')
+                : path.join(app.getAppPath(), 'runtime', `darwin-${process.arch}`, 'live-activity.node')
+        ) as LiveActivityAddon;
+    } catch {
+        return undefined;
+    }
+}
+
+const ENTRY_RANK = { attention: 0, inside: 1, unread: 2, working: 3, idle: 4 } as const;
+
+function liveActivityEntriesJson(groups: NativeActivitySnapshot['groups']): string {
+    const flattened = groups.flatMap(group =>
+        group.entries.map(entry => {
+            const status = rowStatus(entry) ?? 'idle';
+            return {
+                id: entry.id,
+                title: entry.title,
+                project: group.name,
+                status,
+                draft: entry.draft,
+                rank: ENTRY_RANK[status],
+            };
+        })
+    );
+    flattened.sort((a, b) => a.rank - b.rank);
+    return JSON.stringify(
+        flattened.slice(0, 4).map(({ id, title, project, status, draft }) => ({ id, title, project, status, draft }))
+    );
+}
+
 /** The window retains its renderer while hidden; it remains the sole owner of unread and draft state. */
 export class NativeActivity {
     #tray: Tray | undefined;
     #notch: NotchWingController | undefined;
     #notchAddonLoaded = false;
     #notchAddonCache: NotchActivityAddon | undefined;
+    #liveAddonLoaded = false;
+    #liveAddonCache: LiveActivityAddon | undefined;
+    #islandActive = false;
     #contextMenu: Menu | undefined;
     #snapshot: NativeActivitySnapshot | undefined;
     /** What the tray image shows, so an unchanged badge is not redrawn. */
@@ -124,14 +180,15 @@ export class NativeActivity {
             quit: () => void;
         },
         private readonly loadAddon: () => StatusAppearanceAddon | undefined = loadStatusAppearance,
-        private readonly loadNotchAddon: () => NotchActivityAddon | undefined = loadNotchActivity
+        private readonly loadNotchAddon: () => NotchActivityAddon | undefined = loadNotchActivity,
+        private readonly loadLiveActivityAddon: () => LiveActivityAddon | undefined = loadLiveActivity
     ) {}
 
     capabilities(): NativeActivityCapabilities {
         return {
             tray: true,
             notch: this.#hasNotch(),
-            dynamicIsland: false,
+            dynamicIsland: this.#hasDynamicIsland(),
         };
     }
 
@@ -140,19 +197,65 @@ export class NativeActivity {
     }
 
     get enabled(): boolean {
-        return !!(this.#snapshot?.enabled && (this.#tray || this.#notch));
+        return !!(this.#snapshot?.enabled && (this.#tray || this.#notch || this.#islandActive));
     }
 
     update(snapshot: NativeActivitySnapshot): void {
         this.#snapshot = snapshot;
         if (!snapshot.enabled) {
-            this.dispose();
+            this.#disposeAll(false);
             return;
         }
         this.#contextMenu = this.#buildContextMenu();
 
         const desired = snapshot.placement ?? 'menu-bar';
-        const wantsNotch = desired === 'notch';
+        const liveAddon = desired === 'dynamic-island' ? this.#resolveLiveActivityAddon() : undefined;
+        let islandAvailable = false;
+        if (liveAddon) {
+            try {
+                islandAvailable = liveAddon.isAvailable();
+            } catch {
+                islandAvailable = false;
+            }
+        }
+
+        if (desired === 'dynamic-island' && liveAddon && islandAvailable) {
+            if (this.#tray) {
+                this.actions.hidePopover?.();
+                this.#disposeTray();
+            }
+            if (this.#notch) {
+                this.actions.hidePopover?.();
+                this.#disposeNotch();
+            }
+            this.#islandActive = true;
+            const indicators = topActivityIndicators(snapshot.counts, 2);
+            const idle = indicators.length === 0;
+            const headline =
+                snapshot.status === 'ready'
+                    ? nativeActivityLabel(snapshot.counts)
+                    : snapshot.status === 'loading'
+                      ? m.main_clowdy_loading_activity()
+                      : m.main_clowdy_activity_unavailable();
+            try {
+                liveAddon.update({
+                    visible: !(snapshot.hideWhenIdle && idle),
+                    working: snapshot.counts.working,
+                    unread: snapshot.counts.unread,
+                    attention: snapshot.counts.attention,
+                    drafts: snapshot.counts.drafts,
+                    headline,
+                    entriesJson: liveActivityEntriesJson(snapshot.groups),
+                });
+            } catch (error) {
+                console.warn('Could not update macOS Live Activity:', error);
+            }
+            return;
+        }
+
+        this.#endIsland(false);
+
+        const wantsNotch = desired === 'notch' || (desired === 'dynamic-island' && !islandAvailable);
         const notchAvailable = wantsNotch && this.#hasNotch();
 
         if (notchAvailable) {
@@ -207,6 +310,32 @@ export class NativeActivity {
             return !!this.#resolveNotchAddon()?.hasNotch();
         } catch {
             return false;
+        }
+    }
+
+    #resolveLiveActivityAddon(): LiveActivityAddon | undefined {
+        if (!this.#liveAddonLoaded) {
+            this.#liveAddonLoaded = true;
+            this.#liveAddonCache = this.loadLiveActivityAddon();
+        }
+        return this.#liveAddonCache;
+    }
+
+    #hasDynamicIsland(): boolean {
+        try {
+            return !!this.#resolveLiveActivityAddon()?.isAvailable();
+        } catch {
+            return false;
+        }
+    }
+
+    #endIsland(blocking: boolean): void {
+        if (!this.#islandActive) return;
+        this.#islandActive = false;
+        try {
+            this.#resolveLiveActivityAddon()?.end(blocking);
+        } catch {
+            // Ignore cleanup errors during teardown.
         }
     }
 
@@ -321,9 +450,14 @@ export class NativeActivity {
     }
 
     dispose(): void {
+        this.#disposeAll(true);
+    }
+
+    #disposeAll(blocking: boolean): void {
         this.actions.hidePopover?.();
         this.#disposeTray();
         this.#disposeNotch();
+        this.#endIsland(blocking);
         this.#contextMenu = undefined;
         this.#snapshot = undefined;
     }

@@ -23,6 +23,7 @@ import path from 'node:path';
 import { fetchBunRuntimes, runtimeTargets } from './bun-runtime';
 import { buildMain } from './main-bundle';
 import { buildNativeComputer } from './native-computer';
+import { buildNativeLiveActivity } from './native-live-activity';
 import { buildNativeScroll } from './native-scroll';
 import { fetchSpeechRuntimes } from './speech-runtime';
 
@@ -44,6 +45,7 @@ await fetchBunRuntimes(targets);
 await fetchSpeechRuntimes(targets);
 await buildNativeScroll(targets);
 await buildNativeComputer(targets);
+await buildNativeLiveActivity(targets);
 
 // The packaged app's own manifest: `productName` names its `userData` folder. `name` names the Windows packages
 // (`clowdy-<version>-<arch>.nsis.7z`) and the updater's cache folder. Not the scoped `@clowdy/desktop`: electron-builder

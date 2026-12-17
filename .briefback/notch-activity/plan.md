@@ -91,7 +91,7 @@
 
 **Done when:** On a notched Mac, selecting `Next to the notch` displays the compact right wing (`<= 2` indicators, green rightmost, hidden when idle if enabled, hidden in fullscreen), clicking it opens the unified Stage 1 popover below the notch, and disconnecting/closing to a non-notched display falls back to the menu bar tray.
 **Verify:** `bun --cwd packages/i18n run build && bun --cwd apps/desktop run build:app && bun --cwd apps/desktop run test && bun --cwd apps/desktop run lint && bun --cwd apps/desktop run typecheck`
-**Commits:** None yet.
+**Commits:** `a2c4f763a` feat(desktop): add macOS notch wing indicator and unified settings; checked: packages/i18n build, clang++ -Wall (0 warnings), buildNativeScroll, biome (20 files), typecheck (apps/desktop & packages/components), vitest (packages/components 37 files / 270 tests; apps/desktop 9 files / 72 tests).
 
 ## Stage 3 — Native macOS 27.3+ Dynamic Island (`ActivityKit` + `.appex`)
 
@@ -99,10 +99,10 @@
 
 **This stage:** Add native `ActivityKit` + `WidgetKit` support for macOS 27.3+ in packaged builds (`ClowdyLiveActivity.appex` embedded in `Contents/PlugIns/` + `live-activity.node` N-API bridge + `NSSupportsLiveActivities` in `Info.plist`), expose `Dynamic Island` placement when available, and route updates with the same `drafts / unread / attention / working` 2-indicator rule and `Hide when idle` behavior.
 
-- [ ] Complete
-  - [ ] Swift `SharedAttributes.swift`, `ClowdyLiveActivityWidget.swift`, and `ActivityBridge.swift` + N-API shim `liveActivityBridge.mm` compiled via `apps/desktop/scripts/native-live-activity.ts` when macOS SDK >= 27.3
-  - [ ] `electron-builder.ts` sets `NSSupportsLiveActivities` & `NSSupportsLiveActivitiesFrequentUpdates` and embeds signed `ClowdyLiveActivity.appex` (with `com.apple.security.app-sandbox`) into `Contents/PlugIns/`
-  - [ ] `NativeActivity` drives `live-activity.node` when placement is `'dynamic-island'` and packaged `ActivityKit` is enabled, falling back to menu bar if unsupported/unavailable
+- [x] Complete
+  - [x] Swift `SharedAttributes.swift`, `ClowdyLiveActivityWidget.swift`, and `ActivityBridge.swift` + N-API shim `liveActivityBridge.mm` compiled via `apps/desktop/scripts/native-live-activity.ts` when macOS SDK >= 27.3
+  - [x] `electron-builder.ts` sets `NSSupportsLiveActivities` & `NSSupportsLiveActivitiesFrequentUpdates` and embeds signed `ClowdyLiveActivity.appex` (with `com.apple.security.app-sandbox`) into `Contents/PlugIns/`
+  - [x] `NativeActivity` drives `live-activity.node` when placement is `'dynamic-island'` and packaged `ActivityKit` is enabled, falling back to notch/menu bar if unsupported/unavailable
 
 **Read**
 
@@ -114,10 +114,10 @@
 - `apps/desktop/native/live-activity/SharedAttributes.swift` — create: `ClowdyActivityAttributes` & `ContentState`
 - `apps/desktop/native/live-activity/ClowdyLiveActivityWidget.swift` — create: `ActivityConfiguration` + `DynamicIsland` (`compactLeading` mark, `compactTrailing` max 2 indicators in `drafts/unread/attention/working` order, expanded view with all counts and rows)
 - `apps/desktop/native/live-activity/ActivityBridge.swift` & `liveActivityBridge.mm` — create: `@_cdecl` Swift bridge + N-API `live-activity.node` addon (`isAvailable`, `update`, `end`)
-- `apps/desktop/native/live-activity/appex.entitlements` — create: `com.apple.security.app-sandbox = true`
+- `apps/desktop/build/entitlements.mac.appex.plist` — create: `com.apple.security.app-sandbox = true`
 - `apps/desktop/scripts/native-live-activity.ts` & `apps/desktop/scripts/build.ts` & `apps/desktop/electron-builder.ts` — build and package `.appex` + `live-activity.node`
 - `apps/desktop/src/main/nativeActivity.ts` & `apps/desktop/src/renderer/features/notifications/` — wire `'dynamic-island'` capability & fallback
 
 **Done when:** `bun --cwd apps/desktop run package` produces `Clowdy.app` containing `Contents/PlugIns/ClowdyLiveActivity.appex` (sandbox-entitled) and `NSSupportsLiveActivities = true`, and `NativeActivity` cleanly routes `'dynamic-island'` to `ActivityKit` with fallback to menu bar when unavailable.
 **Verify:** `bun --cwd apps/desktop run package && bun --cwd apps/desktop run test && bun --cwd apps/desktop run lint && bun --cwd apps/desktop run typecheck`
-**Commits:** None yet.
+**Commits:** `feat(desktop): add macOS 27.3 Dynamic Island Live Activity`; checked: `bun run --cwd apps/desktop package`, `codesign --verify --deep --strict Clowdy.app`, `.appex` `com.apple.security.app-sandbox=true`, `typecheck`, `biome` (5 files), vitest (7 files, 58 tests); not checked: live Dynamic Island hardware (notched MacBook) or Developer ID notarization.
