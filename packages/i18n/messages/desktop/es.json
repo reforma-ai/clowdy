@@ -2572,7 +2572,7 @@
     "desktop_github_access_problem": "Problema de acceso a GitHub",
     "desktop_github_access_description": "Git usa las credenciales configuradas en este equipo. Las PR, las comprobaciones y la publicación usan tu sesión de GitHub CLI. Puedes cambiar este repositorio a la aplicación de GitHub de Clowdy.",
     "desktop_github_grant": "Conceder acceso a GitHub",
-    "desktop_github_access_read_failed": "No se pudo comprobar el acceso a GitHub",
+    "desktop_github_access_read_failed": "No se pudo comprobar el acceso de Clowdy GitHub App a {repository}",
     "desktop_agents_turn_off_all": "Desactivar para todos",
     "desktop_no_task_dependency": "No quedan tareas para añadir como dependencia",
     "desktop_archive_empty": "El archivo está vacío",

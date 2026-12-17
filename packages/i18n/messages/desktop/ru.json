@@ -2653,7 +2653,7 @@
     "desktop_github_access_problem": "Проблема с доступом к GitHub",
     "desktop_github_access_description": "Git использует учётные данные на этом компьютере. Для PR, проверок и публикации используется вход в GitHub CLI. Вы можете подключить этот репозиторий через приложение Clowdy для GitHub.",
     "desktop_github_grant": "Разрешить доступ к GitHub",
-    "desktop_github_access_read_failed": "Не удалось проверить доступ к GitHub",
+    "desktop_github_access_read_failed": "Не удалось проверить доступ Clowdy GitHub App к {repository}",
     "desktop_agents_turn_off_all": "Выключить для всех",
     "desktop_no_task_dependency": "Нет задач, которые можно добавить как зависимость",
     "desktop_archive_empty": "В архиве пусто",

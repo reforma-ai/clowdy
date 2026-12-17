@@ -161,7 +161,8 @@ describe('GitHub access of a repository in the Changes tab', () => {
 
     it('retains an actionable recheck when the app grant cannot be checked', async () => {
         await render({ state: 'unavailable', ...app });
-        expect(container.textContent).toContain('GitHub access could not be checked');
+        expect(container.textContent).toContain('Couldn’t check Clowdy GitHub App access for team/second');
+        expect(container.textContent).not.toContain('uses the Clowdy GitHub App');
         expect(button('Try again')).toBeDefined();
         expect(button('Grant GitHub access')).toBeUndefined();
     });

@@ -2573,7 +2573,7 @@
     "desktop_github_access_problem": "GitHub access problem",
     "desktop_github_access_description": "Git uses the credentials set up on this computer, and PRs, checks and publishing use your GitHub CLI login. You can switch this repository to the optional Clowdy GitHub App.",
     "desktop_github_grant": "Grant GitHub access",
-    "desktop_github_access_read_failed": "GitHub access could not be checked",
+    "desktop_github_access_read_failed": "Couldn’t check Clowdy GitHub App access for {repository}",
     "desktop_agents_turn_off_all": "Turn off for all",
     "desktop_no_task_dependency": "No task left to depend on",
     "desktop_archive_empty": "Nothing archived",
