@@ -3896,7 +3896,8 @@
     "desktop_autopilot_mode_manual": "Modo Manual",
     "desktop_autopilot_mode_safe": "Modo Copilot",
     "desktop_autopilot_mode_full": "Modo Autopilot",
-    "desktop_autopilot_summary_clarifies": "aclara dudas primero",
+    "desktop_autopilot_summary_clarifies": "debate las decisiones contigo",
+    "desktop_autopilot_summary_no_clarify": "no pregunta sobre decisiones",
     "desktop_autopilot_summary_review_code": "revisa el código automáticamente",
     "desktop_autopilot_summary_review_visual": "revisa la UI automáticamente",
     "desktop_autopilot_summary_review_both": "revisa el código y la UI automáticamente",
@@ -3912,7 +3913,6 @@
     "desktop_autopilot_summary_triage_bots": "comentarios de bots",
     "desktop_autopilot_summary_triage_humans": "comentarios humanos",
     "desktop_autopilot_summary_triage_auto_reply": "respuesta automática",
-    "desktop_autopilot_summary_permissions": "Permisos: {permission}",
     "desktop_autopilot_no_commit": "No hacer commits",
     "desktop_autopilot_no_commit_description": "Dejar los cambios sin confirmar en el árbol de trabajo",
     "desktop_autopilot_summary_none": "deja los cambios sin confirmar"

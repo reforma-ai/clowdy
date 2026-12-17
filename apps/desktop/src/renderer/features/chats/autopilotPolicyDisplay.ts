@@ -2,7 +2,6 @@ import { getLocale } from '@clowdy/i18n';
 import * as m from '@clowdy/i18n/messages';
 import {
     type AutopilotPolicy,
-    defaultAutopilotPermissions,
     type GlobalPermissionPresetId,
     PERMISSION_PRESET_NAMES,
     resolveAutopilotTriage,
@@ -121,19 +120,13 @@ function deliveryClause(policy: AutopilotPolicy, gitContext?: AutopilotGitContex
 }
 
 export function formatAutopilotPolicySummary(policy: AutopilotPolicy, gitContext?: AutopilotGitContext): string {
-    const permissions = policy.permissions ?? defaultAutopilotPermissions(policy.level);
-    const permissionPhrase = m.desktop_autopilot_summary_permissions({
-        permission: autopilotPermissionName(permissions),
-    });
+    const grillEnabled = policy.grill ?? policy.level === 'off';
     const rawClauses: (string | undefined)[] = [
-        policy.grill ? m.desktop_autopilot_summary_clarifies() : undefined,
+        grillEnabled ? m.desktop_autopilot_summary_clarifies() : m.desktop_autopilot_summary_no_clarify(),
         reviewClause(policy),
         deliveryClause(policy, gitContext),
     ];
     const clauses = rawClauses.filter((clause): clause is string => clause !== undefined);
 
-    if (clauses.length === 0) {
-        return permissionPhrase;
-    }
-    return `${capitalizeSentence(joinClauses(clauses))}. ${permissionPhrase}.`;
+    return capitalizeSentence(joinClauses(clauses));
 }

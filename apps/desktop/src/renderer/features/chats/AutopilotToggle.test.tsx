@@ -304,9 +304,7 @@ describe('AutopilotToggle', () => {
         expect(popover.textContent).toContain('Copilot');
         expect(popover.textContent).toContain('Autopilot');
         expect(popover.querySelector('button[aria-label="Configure"]')).not.toBeNull();
-        expect(popover.textContent).toContain(
-            'Clarifies first and commits to current branch. Runs with Smart approval.'
-        );
+        expect(popover.textContent).toContain('Grills decisions with you and commits to current branch');
         expect(popover.querySelector('input[type="checkbox"]')).toBeNull();
 
         const fullStop = popover.querySelector<HTMLButtonElement>('button[data-stop="full"]')!;
@@ -531,7 +529,7 @@ describe('AutopilotToggle', () => {
             delivery: { ...defaultAutopilotPolicy('off').delivery, mode: 'none' },
         });
         await reach();
-        expect(tooltip()).toBe('Manual modeLeaves changes uncommitted. Runs with Smart approval.');
+        expect(tooltip()).toBe("Manual modeDoesn't ask about decisions and leaves changes uncommitted");
 
         await draw({
             ...defaultAutopilotPolicy('off'),
@@ -539,14 +537,14 @@ describe('AutopilotToggle', () => {
         });
         await reach();
         expect(tooltip()).toBe(
-            'Manual modeClarifies first, auto-reviews code, and commits to current branch. Runs with Smart approval.'
+            'Manual modeGrills decisions with you, auto-reviews code, and commits to current branch'
         );
         expect(tooltip()).not.toContain('next message');
 
         await draw(defaultAutopilotPolicy('full'), vi.fn(), { appliesLater: true });
         await reach();
         expect(tooltip()).toContain(
-            'Autopilot modeAuto-reviews code and UI and opens and merges PR with full triage and auto-reply. Runs with Full access.'
+            "Autopilot modeDoesn't ask about decisions, auto-reviews code and UI, and opens and merges PR with full triage and auto-reply"
         );
         expect(tooltip()).toContain('A change applies from the next message');
     });
