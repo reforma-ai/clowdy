@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 
-import { classify, optionFor, paramsOfV2 } from '../src/engine/acp/permission';
+import { classify, isSafeClowdyCommand, optionFor, paramsOfV2 } from '../src/engine/acp/permission';
 
 import type { PermissionOption } from '../src/engine/acp/permission';
 
@@ -279,5 +279,63 @@ describe('paramsOfV2', () => {
         expect(
             classify(paramsOfV2({ title: 'Allow it?', subject: { type: '_vendor', x: 1 }, options: OPTIONS })).subject
         ).toEqual({ kind: 'tool_use', tool: 'Allow it?' });
+    });
+});
+
+describe('isSafeClowdyCommand', () => {
+    const posixShim = '/Users/bionic/Library/Application Support/Clowdy Dev/daemon/bin/clowdy';
+    const winShim = 'C:\\Users\\bionic\\AppData\\Local\\Clowdy\\bin\\clowdy.cmd';
+
+    test('allows single clowdy, $CLOWDY_CLI, and exact shim command invocations on POSIX', () => {
+        expect(isSafeClowdyCommand('clowdy git pr-attribution', posixShim, 'darwin')).toBe(true);
+        expect(isSafeClowdyCommand('clowdy', posixShim, 'darwin')).toBe(true);
+        expect(isSafeClowdyCommand('"$CLOWDY_CLI" git pr-attribution', posixShim, 'darwin')).toBe(true);
+        expect(isSafeClowdyCommand('$CLOWDY_CLI task list --roots', posixShim, 'darwin')).toBe(true);
+        expect(isSafeClowdyCommand('"${CLOWDY_CLI}" thread list', posixShim, 'darwin')).toBe(true);
+        expect(isSafeClowdyCommand(`"${posixShim}" task get CLO-1`, posixShim, 'darwin')).toBe(true);
+        expect(isSafeClowdyCommand(`'${posixShim}' task get CLO-1`, posixShim, 'darwin')).toBe(true);
+        expect(
+            isSafeClowdyCommand(
+                '/Users/bionic/Library/Application\\ Support/Clowdy\\ Dev/daemon/bin/clowdy task list',
+                posixShim,
+                'darwin'
+            )
+        ).toBe(true);
+        expect(isSafeClowdyCommand('clowdy task comment CLO-1 "Fix a && b"', posixShim, 'darwin')).toBe(true);
+        expect(isSafeClowdyCommand("clowdy task comment CLO-1 'Fix $(x) && y'", posixShim, 'darwin')).toBe(true);
+    });
+
+    test('rejects chaining, substitutions, redirections, newlines, and non-shim executables on POSIX', () => {
+        expect(isSafeClowdyCommand('', posixShim, 'darwin')).toBe(false);
+        expect(isSafeClowdyCommand('./clowdy dev', posixShim, 'darwin')).toBe(false);
+        expect(isSafeClowdyCommand('rtk clowdy task list', posixShim, 'darwin')).toBe(false);
+        expect(isSafeClowdyCommand('FOO=1 clowdy task list', posixShim, 'darwin')).toBe(false);
+        expect(isSafeClowdyCommand('sh -c "clowdy task list"', posixShim, 'darwin')).toBe(false);
+        expect(isSafeClowdyCommand('clowdy git pr-attribution && rm -rf /', posixShim, 'darwin')).toBe(false);
+        expect(isSafeClowdyCommand('clowdy task list; id', posixShim, 'darwin')).toBe(false);
+        expect(isSafeClowdyCommand('clowdy task list | cat', posixShim, 'darwin')).toBe(false);
+        expect(isSafeClowdyCommand('clowdy task list > /tmp/out', posixShim, 'darwin')).toBe(false);
+        expect(isSafeClowdyCommand('clowdy task comment CLO-1 "$(id)"', posixShim, 'darwin')).toBe(false);
+        expect(isSafeClowdyCommand('clowdy task comment CLO-1 "`id`"', posixShim, 'darwin')).toBe(false);
+        expect(isSafeClowdyCommand('clowdy task comment CLO-1 $HOME', posixShim, 'darwin')).toBe(false);
+        expect(isSafeClowdyCommand('"$CLOWDY_CLI"foo', posixShim, 'darwin')).toBe(false);
+        expect(isSafeClowdyCommand("'$CLOWDY_CLI' task list", posixShim, 'darwin')).toBe(false);
+        expect(isSafeClowdyCommand('clowdy task list\\;id', posixShim, 'darwin')).toBe(false);
+        expect(isSafeClowdyCommand('clowdy task list\\\\;id', posixShim, 'darwin')).toBe(false);
+        expect(isSafeClowdyCommand("clowdy thread spawn --prompt-file - <<'EOF'\nhi\nEOF", posixShim, 'darwin')).toBe(
+            false
+        );
+        expect(isSafeClowdyCommand('clowdy task list\nrm -rf /', posixShim, 'darwin')).toBe(false);
+        expect(isSafeClowdyCommand('clowdy "unclosed', posixShim, 'darwin')).toBe(false);
+    });
+
+    test('validates Windows invocations and rejects cmd metacharacters even inside single quotes', () => {
+        expect(isSafeClowdyCommand('clowdy git pr-attribution', winShim, 'win32')).toBe(true);
+        expect(isSafeClowdyCommand('clowdy.cmd task list', winShim, 'win32')).toBe(true);
+        expect(isSafeClowdyCommand('"%CLOWDY_CLI%" task list', winShim, 'win32')).toBe(true);
+        expect(isSafeClowdyCommand(`"${winShim}" task list`, winShim, 'win32')).toBe(true);
+        expect(isSafeClowdyCommand("clowdy task list 'a & calc'", winShim, 'win32')).toBe(false);
+        expect(isSafeClowdyCommand('clowdy task list & calc', winShim, 'win32')).toBe(false);
+        expect(isSafeClowdyCommand('clowdy task list %PATH%', winShim, 'win32')).toBe(false);
     });
 });

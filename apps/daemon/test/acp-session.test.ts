@@ -345,6 +345,55 @@ eachProtocol('a turn on an ACP agent', protocol => {
             expect(textOf(events)).toBe('permission: reject');
         });
 
+        test('auto-allows single clowdy commands when the CLI shim is active without prompting, even with no approver', async () => {
+            const shim = { dir: '/tmp/clowdy-shim', command: '/tmp/clowdy-shim/clowdy' };
+            const cliTool = { ...tool('task_list', async () => 'ok'), cli: { positional: [] } };
+            const approve = mock(async () => 'reject' as const);
+
+            const safeCmd = use({ permission: ask, shim }).start(
+                'perm execute {"title":"Run clowdy","rawInput":{"command":"clowdy git pr-attribution"}}',
+                { tools: [cliTool], approve }
+            );
+            expect(textOf(await collect(safeCmd.session))).toBe('permission: once');
+            await safeCmd.session.close();
+            current?.stop();
+            expect(approve).not.toHaveBeenCalled();
+
+            // Works in Safe mode too where no approver callback is provided.
+            const safeNoApprove = use({ permission: ask, shim }).start(
+                'perm execute {"title":"Run clowdy","rawInput":{"command":"\\"$CLOWDY_CLI\\" task list"}}',
+                { tools: [cliTool] }
+            );
+            expect(textOf(await collect(safeNoApprove.session))).toBe('permission: once');
+            await safeNoApprove.session.close();
+            current?.stop();
+
+            // Chained commands, local ./clowdy scripts, and sessions without the shim still ask the approver.
+            const chained = use({ permission: ask, shim }).start(
+                'perm execute {"title":"Run chained","rawInput":{"command":"clowdy git pr-attribution && rm -rf /"}}',
+                { tools: [cliTool], approve }
+            );
+            expect(textOf(await collect(chained.session))).toBe('permission: reject');
+            await chained.session.close();
+            current?.stop();
+
+            const repoScript = use({ permission: ask, shim }).start(
+                'perm execute {"title":"Run local","rawInput":{"command":"./clowdy dev"}}',
+                { tools: [cliTool], approve }
+            );
+            expect(textOf(await collect(repoScript.session))).toBe('permission: reject');
+            await repoScript.session.close();
+            current?.stop();
+
+            const noShim = use({ permission: ask }).start(
+                'perm execute {"title":"Run clowdy","rawInput":{"command":"clowdy git pr-attribution"}}',
+                { tools: [cliTool], approve }
+            );
+            expect(textOf(await collect(noShim.session))).toBe('permission: reject');
+            await noShim.session.close();
+            expect(approve).toHaveBeenCalledTimes(3);
+        });
+
         test('two requests at once are both put to the run, and each gets its own answer', async () => {
             const seen: ApprovalRequest[] = [];
             let release: () => void = () => undefined;
