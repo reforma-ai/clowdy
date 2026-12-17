@@ -197,11 +197,6 @@ function AutopilotConfigureContent({
         <DialogLayout
             title={m.desktop_conversation_autopilot()}
             description={m.desktop_autopilot_configure_description()}
-            actions={
-                <Button variant="filled" color="contrast" size="sm" onPress={() => modal.close(true)}>
-                    {m.desktop_conversation_done()}
-                </Button>
-            }
         >
             <div className={styles.body}>
                 <ToggleButtonGroup

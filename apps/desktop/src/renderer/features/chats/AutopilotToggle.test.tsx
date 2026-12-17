@@ -378,6 +378,9 @@ describe('AutopilotToggle', () => {
         const modal = document.body.querySelector('[role="dialog"]')!;
         expect(modal).not.toBeNull();
         expect(modal.textContent).toContain('Agent permissions');
+        expect(modal.textContent).toContain('Automatically check changes with a review agent');
+        expect(modal.textContent).toContain('Automatically inspect UI in live app or browser');
+        expect([...modal.querySelectorAll('button')].some(button => button.textContent?.trim() === 'Done')).toBe(false);
 
         // Active Safe tab omits Full access and Pull Request & Merge.
         await clickButton('Agent permissions');
