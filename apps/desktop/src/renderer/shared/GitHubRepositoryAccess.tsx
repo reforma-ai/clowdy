@@ -253,7 +253,7 @@ export function GitHubRepositoryAccess({
                     {access.detail}
                 </Text>
             )}
-            {outlined && repository && app && !appAccessUnavailable && (
+            {outlined && repository && app && !appAccessUnavailable && repository.state !== 'login_required' && (
                 <Text variant="xs" weight="medium">
                     {repository.owner}/{repository.name}
                     <Text variant="xs" color="secondary">

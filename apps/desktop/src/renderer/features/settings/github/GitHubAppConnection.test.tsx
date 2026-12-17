@@ -98,6 +98,26 @@ it('disconnects the GitHub App and keeps the disconnected state after remount', 
     expect(container.textContent).toContain('Connect GitHub App');
 });
 
+it('can recheck repository access from the compact connection after authorization', async () => {
+    const base = new FixtureTransport();
+    const connected = await base.getGitHubAppStatus();
+    const read = vi.fn(async () => ({ ...connected, connected: false }));
+    const transport = overrideTransport(base, { getGitHubAppStatus: read });
+    const onChanged = vi.fn();
+    await act(async () => root.render(<GitHubAppConnection transport={transport} compact onChanged={onChanged} />));
+    expect(container.textContent).toContain('Connect the GitHub App to reach this repository');
+
+    read.mockResolvedValue(connected);
+    await act(async () => window.dispatchEvent(new Event('focus')));
+
+    expect(container.textContent).toContain('GitHub App connected');
+    expect(container.querySelector('a')).toBeNull();
+    expect([...container.querySelectorAll('button')].map(button => button.textContent)).toEqual(['Try again']);
+    expect(onChanged).toHaveBeenCalledOnce();
+    await press('Try again');
+    expect(onChanged).toHaveBeenCalledTimes(2);
+});
+
 it('refreshes after returning from GitHub and reports a failed status read with retry', async () => {
     const base = new FixtureTransport();
     const read = vi.fn(() => base.getGitHubAppStatus());

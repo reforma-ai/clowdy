@@ -133,6 +133,7 @@ describe('GitHub access of a repository in the Changes tab', () => {
     it('offers connection in context when the app has no account', async () => {
         await render({ state: 'login_required', ...app });
         expect(container.textContent).toContain('Connect the GitHub App');
+        expect(container.textContent).not.toContain('uses the Clowdy GitHub App');
     });
 
     it('keeps the initial and unchanged granted reads from refreshing git facts', async () => {
