@@ -241,78 +241,22 @@ describe('foldFinishedWork', () => {
         expect(shape(foldFinishedWork([user(0), tool(1000), writing], false))).toEqual(['user', 'tool', 'assistant']);
     });
 
-    it('keeps an earlier assistant message unfolded when only reasoning follows it before the final answer', () => {
-        const first = said(1000, 'Here is my full answer.');
-        const last = said(12_000, 'Review finished.');
-        const blocks = foldFinishedWork([user(0), first, thought(5000), last], false);
+    it('folds long and multiline progress comments with the rest of the work', () => {
+        const prompt = user(0);
+        const work = [
+            said(1000, 'Still checking the edge cases. '.repeat(10).trim()),
+            tool(2000),
+            said(3000, 'The first check passed.\nI am running the rest.'),
+            tool(4000),
+            said(5000, 'The checks are almost done.'),
+            thought(6000),
+        ];
+        const answer = said(8000, 'The form works.');
 
-        expect(shape(blocks)).toEqual(['user', 'assistant', 'worked(1): Worked for 11s', 'assistant']);
-        expect(blocks[1]).toEqual({ kind: 'item', item: first, actions: true });
-        expect(blocks[3]).toEqual({ kind: 'item', item: last, answer: true });
-    });
-
-    it('keeps a substantive earlier assistant message unfolded even with tools after it, in chronological segments', () => {
-        const narration = said(1000, 'Looking.');
-        const multiLine = said(5000, 'Options:\n1. First\n2. Second');
-        const longLine = said(9000, 'A'.repeat(180));
-        const finalAnswer = said(14_000, 'All done.');
-        const blocks = foldFinishedWork(
-            [user(0), narration, tool(2000), multiLine, tool(7000), longLine, tool(11_000), finalAnswer],
-            false
-        );
-
-        expect(shape(blocks)).toEqual([
-            'user',
-            'worked(2): Worked for 5s',
-            'assistant',
-            'worked(1): Worked for 4s',
-            'assistant',
-            'worked(1): Worked for 5s',
-            'assistant',
-        ]);
-        expect(blocks[2]).toEqual({ kind: 'item', item: multiLine, actions: true });
-        expect(blocks[4]).toEqual({ kind: 'item', item: longLine, actions: true });
-        expect(blocks[6]).toEqual({ kind: 'item', item: finalAnswer, answer: true });
-    });
-
-    it('handles intermediate answer boundaries, trailing thoughts, approvals, kept cards and unfinished messages', () => {
-        // 179 trimmed chars folds before a tool call (even with surrounding spaces); 180 stays visible.
-        const paddedShort = said(1000, `  ${'a'.repeat(179)}  `);
-        const denied = permission(2000, 'cancelled');
-        expect(shape(foldFinishedWork([user(0), paddedShort, denied, said(3000)], false))).toEqual([
-            'user',
-            'worked(2): Worked for 3s',
-            'assistant',
-        ]);
-
-        // Unfinished earlier assistant messages fold as work; adjacent kept answers emit no empty worked block.
-        const draft = item({ kind: 'assistant', text: 'A'.repeat(200), done: false }, 1000);
-        const keptFirst = said(2000, 'First kept.');
-        const keptSecond = said(3000, 'Second kept.');
-        expect(shape(foldFinishedWork([user(0), draft, keptFirst, keptSecond], false))).toEqual([
-            'user',
-            'worked(1): Worked for 2s',
-            'assistant',
-            'assistant',
-        ]);
-        expect(shape(foldFinishedWork([user(0), keptFirst, keptSecond], false))).toEqual([
-            'user',
-            'assistant',
-            'assistant',
-        ]);
-
-        // Attention items stay in their segment after its worked block, and trailing thoughts join only the last segment.
-        const blocks = foldFinishedWork(
-            [user(0), tool(1000), failure(2000), said(3000, 'After error.'), thought(4000), said(5000), thought(6000)],
-            false
-        );
-        expect(shape(blocks)).toEqual([
-            'user',
-            'worked(1): Worked for 3s',
-            'error',
-            'assistant',
-            'worked(2): Worked for 2s',
-            'assistant',
+        expect(foldFinishedWork([prompt, ...work, answer], false)).toEqual([
+            { kind: 'item', item: prompt },
+            { kind: 'worked', key: `worked-${work[0].id}`, label: 'Worked for 8s', items: work },
+            { kind: 'item', item: answer, answer: true },
         ]);
     });
 });
@@ -360,10 +304,9 @@ describe('hasMessageActions', () => {
         ...(answer && { answer }),
     });
 
-    it('is true for what the person wrote, an answer, and a kept intermediate answer', () => {
+    it('is true for what the person wrote and for an answer', () => {
         expect(hasMessageActions(block(user(0)))).toBe(true);
         expect(hasMessageActions(block(said(1000), true))).toBe(true);
-        expect(hasMessageActions({ kind: 'item', item: said(1000), actions: true })).toBe(true);
     });
 
     it('is false for what an agent or a thread wrote, and for the rest of a stream', () => {

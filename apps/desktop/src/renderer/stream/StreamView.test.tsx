@@ -1338,11 +1338,25 @@ describe('StreamView', () => {
             expect(rowAfter('The form')).toBeUndefined();
         });
 
-        it('draws no row inside the fold when it is opened', async () => {
-            await drawWith(items, { active: false, messageActions: {} });
+        it('folds progress comments when the turn ends and keeps them free of message actions', async () => {
+            const progress = 'The first check passed.\nI am checking the remaining cases.';
+            const turn = [
+                item(0, { kind: 'user', text: 'Check the form' }),
+                item(1, { kind: 'assistant', text: progress, done: true }),
+                item(2, { kind: 'reasoning', text: 'Checking the remaining cases', done: true }),
+                item(3, { kind: 'assistant', text: 'The form works.', done: true }),
+            ];
+
+            await drawWith(turn, { active: true, messageActions: {} });
+            expect(container.querySelector('[data-message-id="i-1"]')).not.toBeNull();
+            expect(rows()).toHaveLength(1);
+
+            await drawWith(turn, { active: false, messageActions: {} });
+            expect(container.querySelector('[data-message-id="i-1"]')).toBeNull();
+            expect(rowAfter('The form works.')?.dataset.show).toBe('always');
             await act(async () => worked()!.click());
 
-            expect(container.textContent).toContain('Looking at it.');
+            expect(container.querySelector('[data-message-id="i-1"]')).not.toBeNull();
             expect(rows()).toHaveLength(2);
         });
 
@@ -1452,47 +1466,6 @@ describe('StreamView', () => {
                     [{ role: 'user', text: 'Fix the form', itemId: 'i-0' }],
                     [{ role: 'assistant', text: 'The table is done.', itemId: 'i-5' }],
                 ]);
-            });
-
-            it('draws a Reply and allows swiping on a kept intermediate answer without offering Fork', async () => {
-                const onReply = vi.fn();
-                const onFork = vi.fn();
-                const intermediate = {
-                    ...item(1, { kind: 'assistant', text: 'First full answer.', done: true }),
-                    canFork: true,
-                };
-                const items = [
-                    item(0, { kind: 'user', text: 'Compare options' }),
-                    intermediate,
-                    item(2, { kind: 'reasoning', text: 'Checking review', done: true, durationMs: 3000 }),
-                    { ...item(3, { kind: 'assistant', text: 'Review finished.', done: true }), canFork: true },
-                ];
-
-                await drawWith(items, {
-                    active: false,
-                    messageActions: { onReply, onFork, swipeToReply: true },
-                });
-
-                expect(container.textContent).toContain('First full answer.');
-                expect(worked()?.textContent).toBe('Worked for 40s');
-                expect(replyButtons()).toHaveLength(3);
-                expect(container.querySelectorAll('button[aria-label="Fork"]')).toHaveLength(1);
-
-                const messages = [...container.querySelectorAll<HTMLElement>('[data-message]')];
-                const firstReply = messages.find(node => node.textContent?.includes('First full answer.'))!;
-
-                for (let step = 0; step < 30; step++) {
-                    firstReply.dispatchEvent(
-                        new WheelEvent('wheel', { deltaX: 10, deltaY: 0, bubbles: true, cancelable: true })
-                    );
-                }
-                await new Promise(resolve => setTimeout(resolve, SWIPE.idleMs + 50));
-
-                expect(onReply).toHaveBeenCalledExactlyOnceWith({
-                    role: 'assistant',
-                    text: 'First full answer.',
-                    itemId: 'i-1',
-                });
             });
 
             it('has no swipe where there is no Reply, even when the stream says swipes are on', async () => {
