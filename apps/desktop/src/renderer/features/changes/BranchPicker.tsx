@@ -19,10 +19,16 @@ import { useBranchSwitch } from './useBranchSwitch';
 
 import type { BranchSwitch } from './BranchSwitch';
 
+export interface BranchPickerRepository {
+    url: string;
+    provider?: 'GitHub' | 'GitLab';
+}
+
 export interface BranchPickerProps {
     facts: PlaceFacts;
     /** The branch the place is on as the sidebar names it: the branch, or `Detached at 1a2b3c4`. */
     label: string;
+    repository?: BranchPickerRepository;
     embeddedClose?: () => void;
     beginPreview?: () => () => boolean;
 }
@@ -50,6 +56,7 @@ export function BranchPicker(props: BranchPickerProps) {
 export const BranchPickerView = observer(function BranchPickerView({
     facts,
     label,
+    repository,
     embeddedClose,
     beginPreview,
     model,
@@ -160,6 +167,7 @@ export const BranchPickerView = observer(function BranchPickerView({
                         canDeleteLocal={canDeleteLocal}
                         localOnly={createOnly}
                         current={head?.kind === 'branch' ? head.name : undefined}
+                        repository={repository}
                         onSwitched={close}
                         onCreate={() => showCreate(true)}
                         onDelete={(name, remote) => void deleteBranch(name, remote)}

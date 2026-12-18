@@ -1012,11 +1012,16 @@ describe('the filter', () => {
         await settle();
         expect(filter()).toBeNull();
         expect(cards()).toHaveLength(6);
+
+        const actions = [...button('Wrap lines').parentElement!.querySelectorAll('button')].map(el =>
+            el.getAttribute('aria-label')
+        );
+        expect(actions.indexOf('Filter files')).toBe(actions.indexOf('Wrap lines') + 1);
     });
 });
 
 describe('the sidebar', () => {
-    it('copies the full current branch name without opening the branch picker', async () => {
+    it('copies the full current branch name from inside the branch picker', async () => {
         const write = vi.fn().mockResolvedValue(undefined);
 
         vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText: write } });
@@ -1024,21 +1029,31 @@ describe('the sidebar', () => {
         await draw();
 
         const branch = button('Current branch: clowdy/ab12cd34');
-        await press(button('Copy branch name'));
+        expect(button('Copy branch name')).toBeNull();
+        await press(branch);
+        await settle();
+
+        const copyButton = [...document.querySelectorAll<HTMLButtonElement>('button')].find(
+            candidate => candidate.textContent?.trim() === 'Copy branch name'
+        )!;
+        await press(copyButton);
 
         expect(write).toHaveBeenCalledExactlyOnceWith('clowdy/ab12cd34');
         expect(branch.getAttribute('aria-expanded')).toBe('false');
     });
 
-    it('offers a base update and the pull request, and opens the repository on GitHub', async () => {
+    it('offers a base update and the pull request, and opens the repository on GitHub from inside the branch picker', async () => {
         const open = vi.spyOn(window, 'open').mockReturnValue(null);
 
         await start();
         await draw();
 
         const sidebar = container.querySelector('[aria-label="Changes sidebar"]')!;
+        expect(sidebar.querySelector('button[aria-label="Open the repository on GitHub"]')).toBeNull();
 
-        await press(sidebar.querySelector('button[aria-label="Open the repository on GitHub"]')!);
+        await press(button('Current branch: clowdy/ab12cd34'));
+        await settle();
+        await press(document.querySelector('button[aria-label="Open the repository on GitHub"]')!);
         expect(open).toHaveBeenCalledExactlyOnceWith('https://github.com/acme/car-rental', '_blank', 'noopener');
 
         const pullRequest = sidebar.querySelector('[role="row"][aria-label^="Open PR 128"]')!;
@@ -1054,26 +1069,65 @@ describe('the sidebar', () => {
         expect(document.querySelector('ul[aria-label="Checks"]')).toBeNull();
     });
 
-    it('is hidden by a press on its button, which is then in the toolbar of the diffs, and comes back on a second press', async () => {
+    it('is hidden by a press on its button to the left of Close panel, previews on hover, and comes back on a second press', async () => {
         await start();
         await draw();
 
-        expect(container.querySelector('[aria-label="Changes sidebar"]')).not.toBeNull();
+        const sidebar = () => container.querySelector('[aria-label="Changes sidebar"]');
+        expect(sidebar()).not.toBeNull();
+        expect(button('Source control').closest('[aria-label="Changes sidebar"]')).toBe(sidebar());
+        expect(button('Source control').nextElementSibling).toBe(button('Close panel'));
         expect(button('Source control').getAttribute('aria-pressed')).toBe('true');
 
         await press(button('Source control'));
         await settle();
 
-        expect(container.querySelector('[aria-label="Changes sidebar"]')).toBeNull();
+        expect(sidebar()).toBeNull();
         expect(container.querySelectorAll('[data-sidebar-toggle]')).toHaveLength(1);
         expect(button('Source control').getAttribute('aria-pressed')).toBe('false');
+        expect(button('Source control').parentElement?.nextElementSibling).toBe(button('Close panel'));
         expect(changesSidebarLayout.open).toBe(false);
         expect(JSON.parse(localStorage.getItem('clowdy:changes-sidebar-open') ?? 'null')).toBe(false);
+
+        // Move pointer off the toggle to clear post-close suppression, then hover again for floating preview.
+        await act(async () => {
+            button('Source control').parentElement!.dispatchEvent(
+                new PointerEvent('pointerout', { bubbles: true, pointerType: 'mouse' })
+            );
+            button('Source control').parentElement!.dispatchEvent(
+                new PointerEvent('pointerover', { bubbles: true, pointerType: 'mouse' })
+            );
+        });
+        expect(sidebar()).not.toBeNull();
+        expect(changesSidebarLayout.open).toBe(false);
+
+        // Moving pointer out of toggle and into the floating preview keeps it open past the 180ms leave delay.
+        await act(async () => {
+            button('Source control').parentElement!.dispatchEvent(
+                new PointerEvent('pointerout', { bubbles: true, pointerType: 'mouse' })
+            );
+            sidebar()!.parentElement!.dispatchEvent(
+                new PointerEvent('pointerover', { bubbles: true, pointerType: 'mouse' })
+            );
+            await new Promise(resolve => setTimeout(resolve, 210));
+        });
+        expect(sidebar()).not.toBeNull();
+
+        // Leaving the floating preview closes it after the leave timer fires.
+        await act(async () => {
+            sidebar()!.parentElement!.dispatchEvent(
+                new PointerEvent('pointerout', { bubbles: true, pointerType: 'mouse' })
+            );
+            await new Promise(resolve => setTimeout(resolve, 210));
+        });
+        expect(sidebar()).toBeNull();
 
         await press(button('Source control'));
         await settle();
 
-        expect(container.querySelector('[aria-label="Changes sidebar"]')).not.toBeNull();
+        expect(sidebar()).not.toBeNull();
+        expect(button('Source control').closest('[aria-label="Changes sidebar"]')).toBe(sidebar());
+        expect(button('Source control').nextElementSibling).toBe(button('Close panel'));
     });
 });
 

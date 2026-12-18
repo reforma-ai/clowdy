@@ -2902,7 +2902,9 @@ describe('Create PR in the sidebar', () => {
         });
         const create = vi.spyOn(transport, 'createGitPullRequest');
         expect(container.textContent).not.toContain('merge request status is unavailable');
-        await press(buttonOf('Open the repository on GitLab')!);
+        await press(buttonOf('Current branch: clowdy/ab12cd34')!);
+        await settle();
+        await press(document.querySelector('button[aria-label="Open the repository on GitLab"]')!);
         expect(opened).toEqual(['https://gitlab.com/acme/app']);
         opened = [];
         act(() =>
@@ -3064,7 +3066,13 @@ describe('merge requests of a repository on GitLab', () => {
 
         expect(createPRButton()).toBeUndefined();
         expect(buttonOf('Generate MR')).toBeDefined();
-        expect(buttonOf('Open the repository on GitLab')).toBeDefined();
+
+        await press(buttonOf('Current branch: clowdy/ab12cd34')!);
+        await settle();
+        expect(document.querySelector('button[aria-label="Open the repository on GitLab"]')).toBeTruthy();
+        await press(document.querySelector('button[aria-label="Open the repository on GitLab"]')!);
+        expect(opened).toEqual([`https://${SELF}/acme/car-rental`]);
+        opened = [];
 
         await press(buttonOf('More merge request actions')!);
         await settle();

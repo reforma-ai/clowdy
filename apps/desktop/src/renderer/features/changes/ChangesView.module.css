@@ -1,6 +1,8 @@
 /* The diffs in what is left, and the sidebar at its width at the right: the file manager's layout. */
 .root {
     display: flex;
+    position: relative;
+    overflow: clip;
     flex: 1;
     height: 100%;
     min-width: 0;
@@ -20,4 +22,38 @@
 /* Match the inset of the tabs in the file editor. */
 .pickerHeader {
     padding-inline-start: var(--spacing-4);
+}
+
+.peekTrigger {
+    display: flex;
+    align-items: center;
+}
+
+/* The temporary sidebar covers the reading area below its toolbar, leaving the toggle and close action reachable. */
+.preview {
+    position: absolute;
+    inset-block: var(--spacing-40) 0;
+    inset-inline-end: 0;
+    max-width: 100%;
+    z-index: var(--z-raised);
+    display: flex;
+    background: var(--color-surface-float);
+    border-start-start-radius: calc(var(--radius-lg) * var(--squircle-radius-factor));
+    border-end-start-radius: calc(var(--radius-lg) * var(--squircle-radius-factor));
+    corner-shape: superellipse(var(--squircle-value));
+    box-shadow: var(--shadow-float);
+    overflow: hidden;
+    animation: sidebar-slide-in var(--transition-duration-fast) var(--ease-in-out);
+}
+
+@keyframes sidebar-slide-in {
+    from {
+        transform: translateX(100%);
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .preview {
+        animation: none;
+    }
 }

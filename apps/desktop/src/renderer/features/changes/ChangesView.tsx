@@ -5,7 +5,17 @@ import * as m from '@clowdy/i18n/messages';
 import { Vsc } from '@clowdy/icons/14';
 import { turnScope } from '@clowdy/protocol';
 import { observer } from 'mobx-react-lite';
-import { type ReactNode, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import {
+    type KeyboardEvent,
+    type PointerEvent,
+    type ReactNode,
+    useEffect,
+    useId,
+    useLayoutEffect,
+    useMemo,
+    useRef,
+    useState,
+} from 'react';
 
 import { usePlaceTransport } from '../../daemon/usePlaceTransport';
 import { ClosePanelButton } from '../sidePanel/ClosePanelButton';
@@ -23,11 +33,18 @@ import type { Chat, ProjectId } from '@clowdy/protocol';
 import type { Place } from '../sidePanel/currentPlace';
 
 /**
- * The button that shows and hides the sidebar. It is at the right edge of the view whichever the state, so a second press lands where the first did: at the end of the reading
- * area's toolbar while the sidebar is hidden, and at the end of the sidebar's own header while it is shown (the two bars are one height and have their buttons the same distance
- * from the edge). Pressed while the sidebar is shown. One takes the other's place, so after a press from the keyboard the new one takes the focus.
+ * The button that shows and hides the sidebar. It stays directly to the left of the panel close button in both states,
+ * at the end of the reading toolbar while hidden and at the end of the sidebar header while shown, matching the file tree toggle.
  */
-function SidebarToggle({ open, onPress }: { open: boolean; onPress: () => void }) {
+function SidebarToggle({
+    open,
+    preview = false,
+    onPress,
+}: {
+    open: boolean;
+    preview?: boolean;
+    onPress: (pointerType?: string) => void;
+}) {
     return (
         <Button
             variant="filling"
@@ -39,13 +56,15 @@ function SidebarToggle({ open, onPress }: { open: boolean; onPress: () => void }
                 open ? m.desktop_workspace_hide_source_control_text() : m.desktop_workspace_show_source_control_text()
             }
             tooltipPlacement="bottom"
+            tooltipDisabled={preview}
             isPressed={open}
             data-sidebar-toggle=""
             onPress={event => {
-                onPress();
+                const root = (event.target as Element).closest(`.${styles.root}`);
+                onPress(event.pointerType);
 
                 if (event.pointerType === 'keyboard')
-                    requestAnimationFrame(() => document.querySelector<HTMLElement>('[data-sidebar-toggle]')?.focus());
+                    requestAnimationFrame(() => root?.querySelector<HTMLElement>('[data-sidebar-toggle]')?.focus());
             }}
         >
             <Vsc aria-hidden="true" />
@@ -89,8 +108,7 @@ function Sidebar({
 
 /**
  * The tab's view of one place that is ready: the diffs at the left and, at their right on an edge to drag, the sidebar; the edge and the sidebar's visibility are the window's
- * choice, as the file tree's are. It reads the place's git facts (`useGitFacts`, which the strip and Info read too) and reads the list of its scope when it appears, when the
- * scope changes and when the facts start a new round of reads, which is all the triggers the tab has. The fold state resets to the Source Control preference when the view opens.
+ * choice, as the file tree's are. Hovering the Source control toggle while collapsed reveals a floating preview below the toolbar.
  */
 type ChangesViewProps = {
     projectId: ProjectId;
@@ -113,6 +131,9 @@ const NativeChangesView = observer(function NativeChangesView({ projectId, place
     // A group built in a box that has no width yet lays itself out at that width, which squeezes the sidebar to its narrowest and leaves it there once the box grows: it is built when
     // the box has a width, and stays built.
     const [sized, setSized] = useState(false);
+    const [preview, setPreview] = useState(false);
+    const suppressPeek = useRef(false);
+    const leaveTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
     const generation = facts?.generation;
     const scope = model?.effectiveScope;
     // What the open chat's latest run changed is one of the scopes: the tab is told which, since the place's view is shared by the chats that work in it.
@@ -149,13 +170,35 @@ const NativeChangesView = observer(function NativeChangesView({ projectId, place
         if (width > 0) setSized(true);
     }, [width]);
 
+    useEffect(() => () => clearTimeout(leaveTimer.current), []);
+
     if (!model) return null;
 
     const { open } = changesSidebarLayout;
-    const toggle = () => changesSidebarLayout.toggle();
+    const peek = (event: PointerEvent) => {
+        if (event.pointerType !== 'mouse' || suppressPeek.current) return;
+        clearTimeout(leaveTimer.current);
+        setPreview(true);
+    };
+    const leave = () => {
+        suppressPeek.current = false;
+        clearTimeout(leaveTimer.current);
+        leaveTimer.current = setTimeout(() => setPreview(false), 180);
+    };
+    const toggleSidebar = (pointerType?: string) => {
+        suppressPeek.current = open && pointerType === 'mouse';
+        clearTimeout(leaveTimer.current);
+        setPreview(false);
+        changesSidebarLayout.toggle();
+    };
+    const handleKeyDown = (event: KeyboardEvent) => {
+        if (event.key === 'Escape' && preview) {
+            setPreview(false);
+        }
+    };
 
     return (
-        <div ref={boxRef} className={styles.root}>
+        <div ref={boxRef} className={styles.root} onKeyDown={handleKeyDown}>
             <Show when={sized}>
                 <ResizablePanelGroup
                     orientation="horizontal"
@@ -173,10 +216,18 @@ const NativeChangesView = observer(function NativeChangesView({ projectId, place
                         <ChangesToolbar
                             model={model}
                             end={
-                                <>
-                                    <SidebarToggle open={open} onPress={toggle} />
-                                    {!open && <ClosePanelButton />}
-                                </>
+                                !open ? (
+                                    <>
+                                        <div
+                                            className={styles.peekTrigger}
+                                            onPointerEnter={peek}
+                                            onPointerLeave={leave}
+                                        >
+                                            <SidebarToggle open={false} preview={preview} onPress={toggleSidebar} />
+                                        </div>
+                                        <ClosePanelButton />
+                                    </>
+                                ) : undefined
                             }
                         />
                         <ChangesList ref={list} model={model} place={place} />
@@ -189,11 +240,33 @@ const NativeChangesView = observer(function NativeChangesView({ projectId, place
                                 place={place}
                                 projectId={projectId}
                                 chatId={chat?.id}
-                                toggle={<ClosePanelButton />}
+                                toggle={
+                                    <>
+                                        <SidebarToggle open onPress={toggleSidebar} />
+                                        <ClosePanelButton />
+                                    </>
+                                }
                             />
                         </Sidebar>
                     </Show>
                 </ResizablePanelGroup>
+                {!open && preview && (
+                    <div
+                        className={styles.preview}
+                        style={{ width: changesSidebarLayout.width }}
+                        onPointerEnter={peek}
+                        onPointerLeave={leave}
+                    >
+                        <ChangesSidebar
+                            model={model}
+                            place={place}
+                            projectId={projectId}
+                            chatId={chat?.id}
+                            toggle={null}
+                            floating
+                        />
+                    </div>
+                )}
             </Show>
         </div>
     );

@@ -8,16 +8,19 @@ import { Text } from '@clowdy/components/Text';
 import { toast } from '@clowdy/components/Toast';
 import * as m from '@clowdy/i18n/messages';
 import { ChevronDown } from '@clowdy/icons/8';
-import { Copy, Plus, Trash } from '@clowdy/icons/14';
+import { Copy, Globe, Plus, Trash } from '@clowdy/icons/14';
+import { Github, Gitlab } from '@clowdy/icons/logo';
 import { type KeyboardEvent, type MouseEvent, useEffect, useMemo, useState } from 'react';
 
 import { useOptionalPlaceTransport } from '../../daemon/usePlaceTransport';
 import { homeFolder } from '../../shared/homeFolder';
 import { PickerList } from '../../shared/PickerPopover';
+import { openEffects } from '../openWith';
 import styles from './BranchPicker.module.css';
 import { branchOptions, UNAVAILABLE_BRANCH_GROUP } from './branchChoices';
 import { SwitchReasons } from './SwitchReasons';
 
+import type { BranchPickerRepository } from './BranchPicker';
 import type { BranchSwitch } from './BranchSwitch';
 
 /**
@@ -27,6 +30,7 @@ import type { BranchSwitch } from './BranchSwitch';
 export function BranchList({
     model,
     current,
+    repository,
     onSwitched,
     onCreate,
     onDelete,
@@ -41,6 +45,7 @@ export function BranchList({
     localOnly?: boolean;
     model: BranchSwitch;
     current: string | undefined;
+    repository?: BranchPickerRepository;
     onSwitched: () => void;
     onCreate: () => void;
     onDelete: (branch: string, remote: boolean) => void;
@@ -197,6 +202,55 @@ export function BranchList({
                     <Plus aria-hidden="true" />
                     {m.desktop_git_new_branch()}
                 </Button>
+                {current !== undefined && !localOnly && (
+                    <Button
+                        variant="filling"
+                        color="secondary"
+                        size="sm"
+                        fullWidth
+                        className={styles.action}
+                        contentClassName={styles.actionContent}
+                        onPress={() => {
+                            onSwitched();
+                            copyWithFeedback(current, () =>
+                                toast.success({ message: m.desktop_workspace_branch_name_copied() })
+                            );
+                        }}
+                    >
+                        <Copy aria-hidden="true" />
+                        {m.desktop_workspace_copy_branch_name()}
+                    </Button>
+                )}
+                {repository && (
+                    <Button
+                        variant="filling"
+                        color="secondary"
+                        size="sm"
+                        fullWidth
+                        className={styles.action}
+                        contentClassName={styles.actionContent}
+                        aria-label={
+                            repository.provider
+                                ? m.desktop_git_open_repository_provider({ provider: repository.provider })
+                                : m.desktop_connections_open_repository_in_browser()
+                        }
+                        onPress={() => {
+                            onSwitched();
+                            openEffects.openUrl(repository.url);
+                        }}
+                    >
+                        {repository.provider === 'GitHub' ? (
+                            <Github size={14} aria-hidden="true" />
+                        ) : repository.provider === 'GitLab' ? (
+                            <Gitlab size={14} aria-hidden="true" />
+                        ) : (
+                            <Globe size={14} aria-hidden="true" />
+                        )}
+                        {repository.provider
+                            ? m.desktop_git_open_on_provider({ provider: repository.provider })
+                            : m.desktop_connections_open_repository_in_browser()}
+                    </Button>
+                )}
             </div>
             {contextMenu.isOpen && (local || remote) && (
                 <Popover

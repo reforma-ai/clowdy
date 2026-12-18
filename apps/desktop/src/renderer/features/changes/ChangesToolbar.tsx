@@ -79,16 +79,6 @@ export function ChangesToolbar({ model, end }: { model: PlaceChanges; end?: Reac
                 <ScopePicker model={model} />
                 <PanelHeader.Actions>
                     <PanelHeader.Button
-                        aria-label={m.common_filter_files()}
-                        tooltip={m.common_filter_files()}
-                        tooltipPlacement="bottom"
-                        isPressed={showFilter}
-                        className={styles.activeToggle}
-                        onPress={toggleFilter}
-                    >
-                        <Search />
-                    </PanelHeader.Button>
-                    <PanelHeader.Button
                         aria-label={`${foldAction} files`}
                         tooltip={foldAction}
                         tooltipPlacement="bottom"
@@ -116,6 +106,16 @@ export function ChangesToolbar({ model, end }: { model: PlaceChanges; end?: Reac
                         onPress={() => model.setWrapLines(!model.wrapLines)}
                     >
                         <RowsWrap />
+                    </PanelHeader.Button>
+                    <PanelHeader.Button
+                        aria-label={m.common_filter_files()}
+                        tooltip={m.common_filter_files()}
+                        tooltipPlacement="bottom"
+                        isPressed={showFilter}
+                        className={styles.activeToggle}
+                        onPress={toggleFilter}
+                    >
+                        <Search />
                     </PanelHeader.Button>
                     {end}
                 </PanelHeader.Actions>

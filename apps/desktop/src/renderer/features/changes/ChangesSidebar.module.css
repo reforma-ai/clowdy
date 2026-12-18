@@ -16,19 +16,9 @@
     min-width: 0;
 }
 
-/* Keep the copy button beside the branch while its name truncates. */
-.branchControls {
-    display: flex;
-    align-items: center;
-    gap: var(--spacing-2);
-    min-width: 0;
-}
-
-@media (hover: hover) {
-    .branchControls:not(:hover, :has(:focus-visible)) .copy {
-        opacity: 0;
-        pointer-events: none;
-    }
+.floating {
+    background: inherit;
+    border-inline-start: none;
 }
 
 .branch {
@@ -38,6 +28,13 @@
     gap: var(--spacing-6);
     min-width: 0;
     padding-inline: var(--spacing-xs);
+}
+
+.fallbackBranchRow {
+    display: flex;
+    align-items: center;
+    gap: var(--spacing-2);
+    min-width: 0;
 }
 
 .branchIcon {
