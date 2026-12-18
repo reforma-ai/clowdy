@@ -3824,7 +3824,16 @@
     "desktop_connections_select_spaces_to_sync": "Select Spaces to sync",
     "desktop_connections_sync_spaces_title": "Sync Spaces with {v0}",
     "desktop_connections_sync_spaces_desc": "Choose which local Spaces to sync with {v0} so connected devices can work in them",
-    "desktop_connections_sync_spaces_action": "Sync selected",
+    "desktop_connections_sync_spaces_action": [
+        {
+            "declarations": ["input count", "local category = count: plural"],
+            "selectors": ["category"],
+            "match": {
+                "category=one": "Sync {count} space",
+                "category=*": "Sync {count} spaces"
+            }
+        }
+    ],
     "desktop_connections_spaces_synced": "Spaces synced with {v0}",
     "desktop_settings_space_sync_new_desc": "Uncheck to keep this Space local to this computer",
     "desktop_settings_space_sync_remote_desc": "Spaces on remote devices always sync with {v0}",

@@ -8,10 +8,9 @@ import { Text } from '@clowdy/components/Text';
 import { toast } from '@clowdy/components/Toast';
 import * as m from '@clowdy/i18n/messages';
 import { Folder } from '@clowdy/icons/14';
-import { mainFolder, type Project } from '@clowdy/protocol';
+import { type Project } from '@clowdy/protocol';
 import { useState } from 'react';
 
-import { PathText } from '../../shared/PathText';
 import { ProjectIcon } from '../../shared/ProjectIcon';
 import { useOptionalRootStore } from '../../stores';
 import styles from './Backends.module.css';
@@ -114,7 +113,7 @@ function SyncSpacesForm({
                         {m.common_cancel()}
                     </Button>
                     <Button type="submit" color="contrast" isPending={syncing} isDisabled={remaining.length === 0}>
-                        {`${m.desktop_connections_sync_spaces_action()} (${remaining.length})`}
+                        {m.desktop_connections_sync_spaces_action({ count: remaining.length })}
                     </Button>
                 </>
             }
@@ -124,7 +123,6 @@ function SyncSpacesForm({
                     const checked = selected.has(space.id);
                     const done = syncedIds.has(space.id);
                     const running = activeId === space.id;
-                    const folderPath = mainFolder(space).path;
                     return (
                         <li key={space.id} className={styles.syncSpaceRow}>
                             <Checkbox
@@ -137,12 +135,9 @@ function SyncSpacesForm({
                             <span className={styles.syncSpaceIcon} aria-hidden="true">
                                 {root ? <ProjectIcon project={space} size={18} /> : <Folder />}
                             </span>
-                            <div className={styles.syncSpaceInfo}>
-                                <Text variant="sm" weight="medium" truncate>
-                                    {space.name}
-                                </Text>
-                                <PathText path={folderPath} variant="xs" color="secondary" />
-                            </div>
+                            <Text variant="sm" weight="medium" truncate className={styles.syncSpaceName}>
+                                {space.name}
+                            </Text>
                             {running && <Spinner size="xxs" aria-hidden="true" />}
                         </li>
                     );

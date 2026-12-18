@@ -3942,7 +3942,7 @@
     "desktop_connections_select_spaces_to_sync": "Выбрать Space",
     "desktop_connections_sync_spaces_title": "Синхронизировать Space с {v0}",
     "desktop_connections_sync_spaces_desc": "Выберите локальные Space для синхронизации с {v0}, чтобы работать с ними на всех подключённых устройствах",
-    "desktop_connections_sync_spaces_action": "Синхронизировать выбранные",
+    "desktop_connections_sync_spaces_action": "Синхронизировать {count} Space",
     "desktop_connections_spaces_synced": "Space синхронизированы с {v0}",
     "desktop_settings_space_sync_new_desc": "Снимите галочку, чтобы оставить этот Space только на этом компьютере",
     "desktop_settings_space_sync_remote_desc": "Space на удалённых устройствах всегда синхронизируются с {v0}",

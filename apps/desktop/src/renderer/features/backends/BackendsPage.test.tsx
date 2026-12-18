@@ -527,13 +527,15 @@ describe('Sign in and sign out', () => {
         expect(dialog).not.toBeNull();
         expect(dialog.textContent).toContain('Personal');
         expect(dialog.textContent).toContain('Website');
+        expect(dialog.textContent).not.toContain('/tmp/website');
+        expect(buttonNamed(dialog, 'Sync 2 spaces')).toBeDefined();
 
         const websiteBox = dialog.querySelector<HTMLInputElement>('input[aria-label="Website"]')!;
         expect(websiteBox.checked).toBe(true);
         await press(websiteBox);
         expect(websiteBox.checked).toBe(false);
 
-        await press(buttonNamed(dialog, 'Sync selected (1)'));
+        await press(buttonNamed(dialog, 'Sync 1 space'));
         await settle();
 
         expect(daemon.linkProjectToBackend).toHaveBeenCalledTimes(1);
