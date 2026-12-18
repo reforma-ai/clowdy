@@ -52,7 +52,8 @@
 }
 
 .baseTrigger[data-size][data-variant] {
-    justify-content: flex-start;
+    --clowdy-button-justify: flex-start;
+
     width: 100%;
     min-width: 0;
     max-width: 100%;
@@ -60,10 +61,8 @@
 }
 
 .baseContent {
-    display: flex;
-    align-items: center;
+    justify-content: flex-start;
     gap: var(--spacing-6);
-    width: 100%;
     min-width: 0;
 }
 

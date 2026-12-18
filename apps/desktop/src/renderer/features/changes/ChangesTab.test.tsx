@@ -758,6 +758,14 @@ describe('comparison base', () => {
         await press(menuButton);
         expect(document.querySelector('[role="menuitem"][data-key="change-base"]')?.textContent).toContain('dev');
     });
+
+    it('hides the redundant comparison base row when the current branch matches its base', async () => {
+        await start({ chat: null });
+        await draw();
+
+        expect(button('Current branch: main')).toBeTruthy();
+        expect(button('Comparison base')).toBeNull();
+    });
 });
 
 describe('the scope', () => {

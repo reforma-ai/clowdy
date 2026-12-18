@@ -19,7 +19,7 @@ import { repositoryLink } from '../openWith/openTarget';
 import { BranchPicker } from './BranchPicker';
 import { BranchPullRequestList, pullRequestRows } from './BranchPullRequestList';
 import { BranchStashEntry } from './BranchStash';
-import { comparisonBaseLabel } from './baseName';
+import { baseDisplayName, comparisonBaseLabel } from './baseName';
 import { branchPullRequestsOf, useBranchPullRequests } from './branchPullRequests';
 import styles from './ChangesSidebar.module.css';
 import { CommitBox } from './CommitBox';
@@ -98,7 +98,7 @@ const ComparisonBaseControl = observer(function ComparisonBaseControl({
                 {facts.changingBase ? (
                     <Spinner size="xs" aria-hidden="true" />
                 ) : (
-                    <ArrowRight size={12} aria-hidden="true" className={styles.baseArrow} />
+                    <ArrowRight aria-hidden="true" className={styles.baseArrow} />
                 )}
                 <Text variant="xs" weight="medium" truncate className={styles.baseLabel} title={label}>
                     {label}
@@ -151,6 +151,9 @@ const NativeChangesSidebar = observer(function NativeChangesSidebar({
         : status?.isRepository === true && status.head.kind !== 'detached'
           ? status.head.name
           : undefined;
+    const selectedBase = facts.base && 'name' in facts.base ? facts.base.name : undefined;
+    const showBase =
+        branchName === undefined || selectedBase === undefined || baseDisplayName(selectedBase) !== branchName;
     const canPickBranch =
         !git?.gone && branch !== undefined && status?.isRepository === true && status.head.kind !== 'unborn';
     const workspaceId = place.workspace?.id;
@@ -231,7 +234,7 @@ const NativeChangesSidebar = observer(function NativeChangesSidebar({
                     <div className={styles.facts}>
                         {branch !== undefined && (
                             <div className={styles.branchCard}>
-                                <Version size={16} aria-hidden="true" className={styles.branchIcon} />
+                                <Version aria-hidden="true" className={styles.branchIcon} />
                                 <div className={styles.branchRows}>
                                     {canPickBranch ? (
                                         <>
@@ -241,7 +244,9 @@ const NativeChangesSidebar = observer(function NativeChangesSidebar({
                                                 compact
                                                 repository={repository ? { url: repository, provider } : undefined}
                                             />
-                                            <ComparisonBaseControl facts={facts} disabled={facts.switching} />
+                                            {showBase && (
+                                                <ComparisonBaseControl facts={facts} disabled={facts.switching} />
+                                            )}
                                         </>
                                     ) : (
                                         <div className={styles.fallbackBranchRow}>
