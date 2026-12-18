@@ -29,6 +29,7 @@ import { prepareEdit } from '../runs/edit';
 import { prepareFork } from '../runs/fork';
 import { requireEnabled, sendMessage } from '../runs/messages';
 import { isAtRest } from '../runs/queue';
+import { PROMOTED_SESSION_PREFIX, sessionReconstructionPrefix } from '../runs/sessionReconstruction';
 
 import type { Chat, ChatWorkspaceChoice, ChatWorktreeChoice, Task } from '@clowdy/protocol';
 import type { RepositoryFacts } from '../domain/workspaces';
@@ -223,7 +224,7 @@ export const chatHandlers: Pick<Handlers, ChatCommand> = {
         const chat = promoteChat(store, command.chatId);
         if (before.parentChatId) {
             const run = chat.orchestratorRunId ? runs.require(chat.orchestratorRunId) : undefined;
-            if (run?.sessionId) runs.setSessionId(run.id, `clowdy-promoted:${run.sessionId}`);
+            if (run?.sessionId) runs.setSessionId(run.id, `${PROMOTED_SESSION_PREFIX}${run.sessionId}`);
             threads.forgetNotice(before.parentChatId, chat.id);
         }
         return { chat };
@@ -263,7 +264,7 @@ export const chatHandlers: Pick<Handlers, ChatCommand> = {
         const chat = requireChat(store, command.chatId);
         const run = chat.orchestratorRunId ? runs.require(chat.orchestratorRunId) : undefined;
 
-        if (run?.sessionId?.startsWith('clowdy-promoted:')) {
+        if (sessionReconstructionPrefix(run?.sessionId)) {
             throw invalid('Send a message before compacting this moved chat');
         }
 

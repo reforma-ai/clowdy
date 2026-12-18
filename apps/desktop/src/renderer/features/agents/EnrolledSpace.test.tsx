@@ -595,6 +595,7 @@ describe('Enrolled machines in one Space', () => {
             type: 'project.update',
             projectId: 'prj_remote_new',
             folders: [{ id: 'fld_remote_new' }, { path: '/srv/gpu-data' }],
+            expectedFolders: [{ id: 'fld_remote_new', path: '/srv/gpu-app' }],
         });
         root.dispose();
     });

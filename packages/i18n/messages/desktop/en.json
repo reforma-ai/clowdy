@@ -1,4 +1,5 @@
 {
+    "desktop_conversation_moved_to_place": "Chat moved to {place}",
     "desktop_language": "Language",
     "desktop_language_description": "Choose the language used on this computer",
     "desktop_language_system": "System",
@@ -222,7 +223,6 @@
     "desktop_settings_copy_agent_activity": "Agent activity",
     "desktop_settings_copy_activity": "Activity",
     "desktop_settings_copy_draft": "Draft",
-    "desktop_settings_copy_add_to_space": "Add to space",
     "desktop_settings_copy_parent_folder": "Parent folder",
     "desktop_settings_copy_home_folder": "Home folder",
     "desktop_settings_copy_current_remote_path": "Current remote path",
@@ -998,18 +998,19 @@
     "desktop_settings_project_missing_personal": "This folder no longer exists. Clowdy makes it again the next time it starts.",
     "desktop_settings_project_missing_main": "This folder no longer exists, so the agents of this space cannot work. If it moved, locate its new place.",
     "desktop_settings_project_missing_folder": "This folder no longer exists, so the agents leave it out",
-    "desktop_settings_project_main_removed": "{projectName} will work in {next} from now on, and {removed} leaves the space. Nothing is moved, copied or deleted. An agent that worked in the old main folder starts a new conversation, so what it remembered may not carry over.",
+    "desktop_settings_project_main_removed": "{next} will become the main folder",
     "desktop_settings_project_main_changed": "{projectName} will work in {next} from now on. Nothing is moved or copied. An agent that worked in the old main folder starts a new conversation, so what it remembered may not carry over.",
-    "desktop_settings_project_folder_removed": [
+    "desktop_settings_archive_removed_folder_chats": [
         {
-            "declarations": ["input count", "input folderName", "input main", "local category = count: plural"],
+            "declarations": ["input count", "local category = count: plural"],
             "selectors": ["category"],
             "match": {
-                "category=one": "1 chat works in {folderName}. It moves to {main}, the main folder, and the next message starts a new conversation there, so what the agent remembered may not carry over. Nothing is moved or deleted on disk.",
-                "category=*": "{count} chats work in {folderName}. They move to {main}, the main folder, and the next message starts a new conversation there, so what the agent remembered may not carry over. Nothing is moved or deleted on disk."
+                "category=one": "1 chat will be archived. Restoring it opens it in the main folder.",
+                "category=*": "{count} chats will be archived. Restoring them opens them in the main folder."
             }
         }
     ],
+    "desktop_settings_folder_archive_retention": "Archived chats are deleted after {days} days",
     "desktop_settings_project_chat_count": [
         {
             "declarations": ["input count", "local category = count: plural"],
@@ -1786,7 +1787,20 @@
     "desktop_settings_folder_main": "Main",
     "desktop_settings_folder_remote_path": "Remote folder path",
     "desktop_settings_folder_path": "Folder path",
-    "desktop_settings_folder_add_to_space": "Add to space…",
+    "desktop_settings_edit_space_folders": "Edit folders",
+    "desktop_settings_edit_space_folders_action": "Edit folders…",
+    "desktop_settings_space_folders_reopen": "The space folders changed. Reopen the editor to see the latest list.",
+    "desktop_settings_trash_folder_and_worktrees": "Move the folder and its worktrees to Trash",
+    "desktop_settings_trash_linked_worktrees": "Linked worktrees",
+    "desktop_settings_trash_removed_folder": "Move the folder to Trash",
+    "desktop_settings_trash_verify_failed": "Couldn’t verify the local space folders",
+    "desktop_settings_trash_folder_changed": "The folder at {path} has moved or changed",
+    "desktop_settings_trash_space_folders": "Move the space folders to Trash",
+    "desktop_settings_trash_space_available": "Folders eligible for Trash",
+    "desktop_settings_trash_space_kept": "Folders excluded from Trash",
+    "desktop_settings_trash_deleted_space_failed": "The space was removed. Couldn’t move to Trash: {paths}.",
+    "desktop_settings_trash_failed": "Removed from the space. Couldn’t move to Trash: {paths}.",
+    "desktop_settings_folder_trash_unavailable": "Clowdy can’t move this folder to Trash",
     "desktop_settings_folder_clone": "Clone repository…",
     "desktop_settings_folder_add_folders": "Add folders…",
     "desktop_settings_folder_add": "Add folder",
@@ -1923,7 +1937,7 @@
     "desktop_settings_panel_order_hint": "Drag to reorder tabs and their shortcuts",
     "desktop_settings_panel_order": "Side panel order",
     "desktop_settings_panel_order_reset": "Reset order",
-    "desktop_settings_project_folders_desc": "The agents work in the main folder, the first one, and reach the others too. Drag a folder to change the order.",
+    "desktop_settings_project_folders_desc": "Agents work in the main folder and can access the other folders",
     "desktop_settings_project_folders_check_failed": "Couldn't check the folders",
     "desktop_settings_project_folder_pick": "Pick where the folder is now",
     "desktop_settings_project_folder_rename": "Rename folder",

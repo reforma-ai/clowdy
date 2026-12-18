@@ -38,6 +38,7 @@ export function WorktreeCardHeader({
     onNewChat,
     archivedChats,
     folderBoundary,
+    isChatMoveTarget,
 }: {
     card: WorktreeCard;
     pullRequestStatus?: ReactNode;
@@ -49,6 +50,7 @@ export function WorktreeCardHeader({
     onNewChat?: () => void;
     archivedChats: (Chat & { archivedAt: number })[];
     folderBoundary?: boolean;
+    isChatMoveTarget?: boolean;
 }) {
     const contextProject = useProjectState();
     const project = card.projectState ?? contextProject;
@@ -135,6 +137,8 @@ export function WorktreeCardHeader({
                 </span>
             }
             data-folder-boundary={folderBoundary || undefined}
+            data-chat-move-place={id ?? card.key}
+            data-chat-move-target={isChatMoveTarget || undefined}
             data-collapsed={collapsed || undefined}
             className={styles.worktreeHeader}
             data-missing={card.missing || undefined}

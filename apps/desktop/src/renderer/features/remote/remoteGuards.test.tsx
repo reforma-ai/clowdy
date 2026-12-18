@@ -6,22 +6,23 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import { FIXTURE_EMPTY_PROJECT_ID } from '../../daemon/fixtureData';
 import { FixtureTransport } from '../../daemon/fixtureTransport';
 import { PlaceTransportProvider } from '../../daemon/usePlaceTransport';
-import { openAddFolderDialog } from '../../shell/AddFolderDialog';
 import { openCloneRepository } from '../../shell/CloneRepositoryForm';
 import { FolderList } from '../../shell/FolderList';
+import { RootStore } from '../../stores';
 import { pasteFiles } from '../chats/pastedFiles';
 import { clipboardOf } from '../files/systemClipboard';
 import { LocalProgramsItem, OpenInSubmenu, useOpenApps } from '../openWith';
 import { locateFolderByDialog } from '../settings/projects/projectActions';
+import { openSpaceFoldersDialog } from '../settings/projects/SpaceFoldersDialog';
 import { localOnlyHint } from './remoteView';
 import { buttonNamed, press, type, watching } from './testing';
 import { nativeFolderDialog, remoteMode, useRemoteMode } from './useRemoteMode';
 
 import type { Project, ProjectFolder } from '@clowdy/protocol';
 import type { DesktopBridge, OpenApps } from '../../../shared/bridge';
-import type { RootStore } from '../../stores';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -108,22 +109,24 @@ describe('the system folder dialog', () => {
     });
 });
 
-describe('Add to space on a remote transport', () => {
+describe('Space folders on a remote transport', () => {
     const stubLayout = () => {
         const box = { x: 0, y: 0, top: 0, left: 0, right: 400, bottom: 400, width: 400, height: 400 };
         vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue({ ...box, toJSON: () => box });
         vi.spyOn(HTMLElement.prototype, 'getClientRects').mockReturnValue([box] as unknown as DOMRectList);
     };
 
-    const open = async (transport = localTransport, onAdd = vi.fn()) => {
+    let root: RootStore;
+    afterEach(() => root?.dispose());
+    const open = async (transport = localTransport) => {
         const create = Modal.create.bind(Modal);
-
         stubLayout();
         vi.spyOn(Modal, 'create').mockImplementation(options => create({ ...options, animate: false }));
-        act(() => openAddFolderDialog(transport, onAdd));
+        root = new RootStore(transport);
+        await root.load();
+        const project = root.projectById(FIXTURE_EMPTY_PROJECT_ID)!;
+        act(() => openSpaceFoldersDialog({ project, root }));
         await settle();
-
-        return onAdd;
     };
 
     it('opens the remote folder browser on a browsable remote transport, and never opens the system dialog', async () => {
@@ -144,7 +147,7 @@ describe('Add to space on a remote transport', () => {
     it('falls back to a typed remote path when the remote transport cannot list directories', async () => {
         const bridge = desktop();
         const withoutBrowse = Object.assign(new FixtureTransport(), { isLocal: false, listDirectories: undefined });
-        const onAdd = await open(withoutBrowse);
+        await open(withoutBrowse);
         const field = document.body.querySelector<HTMLInputElement>('input[aria-label="Remote folder path"]')!;
 
         expect(field).not.toBeNull();
@@ -153,9 +156,12 @@ describe('Add to space on a remote transport', () => {
 
         await type(field, '/home/deploy/app/');
         await press(buttonNamed(document.body, 'Add folder'));
-        await press(buttonNamed(document.body, 'Add to space'));
+        await settle();
 
-        expect(onAdd).toHaveBeenCalledExactlyOnceWith(['/home/deploy/app']);
+        expect(root.projectById(FIXTURE_EMPTY_PROJECT_ID)?.folders.map(folder => folder.path)).toEqual([
+            '/Users/dev/clowdy',
+            '/home/deploy/app',
+        ]);
         expect(bridge.chooseDirectories).not.toHaveBeenCalled();
     });
 

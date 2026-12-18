@@ -1,7 +1,10 @@
 // @vitest-environment happy-dom
 import { act } from 'react';
+import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { ToastRegion, toast } from '../Toast';
+import { Tooltip } from '../Tooltip';
 import Modal from './Modal';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -9,9 +12,9 @@ import Modal from './Modal';
 let opener: HTMLButtonElement;
 
 /** The modal draws on the next animation frame and its content mounts a little later. */
-async function settle() {
+async function settle(ms = 60) {
     await act(async () => {
-        await new Promise(resolve => setTimeout(resolve, 60));
+        await new Promise(resolve => setTimeout(resolve, ms));
     });
 }
 
@@ -77,6 +80,69 @@ describe('Modal focus', () => {
         await settle();
 
         expect(document.activeElement).not.toBe(opener);
+    });
+});
+
+describe('Modal pointer dismissal', () => {
+    async function click(target: HTMLElement) {
+        await act(async () => {
+            const init = { button: 0, pointerType: 'mouse', bubbles: true, cancelable: true };
+            target.dispatchEvent(new PointerEvent('pointerdown', init));
+            target.dispatchEvent(new PointerEvent('pointerup', init));
+            target.click();
+        });
+        await settle(150);
+    }
+
+    it('closes the toast without closing the dialog beneath it', async () => {
+        const modal = Modal.create({ component: <p>Settings</p>, animate: false, clickOut: true, type: 'overlay' });
+        const host = document.createElement('div');
+        document.body.append(host);
+        const root = createRoot(host);
+        let toastKey = '';
+        try {
+            await act(async () => {
+                root.render(<ToastRegion />);
+                toastKey = toast.info({ title: 'Settings saved', timeout: 0 });
+            });
+            await settle();
+            await click(document.querySelector<HTMLButtonElement>('[data-toast] button[aria-label="Close"]')!);
+
+            expect(document.querySelector('[data-toast]')).toBeNull();
+            expect(modal.overlay.isConnected).toBe(true);
+
+            await act(async () => {
+                toastKey = toast.info({ title: 'Another notification', timeout: 0 });
+            });
+            await click(modal.overlay);
+            expect(modal.overlay.isConnected).toBe(false);
+            expect(document.querySelector('[data-toast]')).not.toBeNull();
+        } finally {
+            await act(async () => {
+                toast.queue.close(toastKey);
+                root.unmount();
+            });
+            host.remove();
+        }
+    });
+
+    it('leaves a window open when clicking a portaled tooltip', async () => {
+        const modal = Modal.create({
+            component: (
+                <Tooltip content="More information" isOpen>
+                    <button type="button">Info</button>
+                </Tooltip>
+            ),
+            clickOut: true,
+            animate: false,
+        });
+
+        await settle();
+        const tooltip = document.querySelector<HTMLElement>('[role="tooltip"]')!;
+        expect(modal.overlay.contains(tooltip)).toBe(false);
+        await click(tooltip);
+
+        expect(modal.overlay.isConnected).toBe(true);
     });
 });
 

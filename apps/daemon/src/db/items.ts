@@ -19,7 +19,7 @@ const CAN_REUSE_PENDING_SESSION = `EXISTS (
     SELECT 1 FROM runs r
     WHERE r.id = s.run_id AND r.pending_edit_item_id = s.id AND r.status = 'cancelled'
         AND r.active_since IS NULL AND r.next_prompt IS NOT NULL AND r.session_id IS NOT NULL
-        AND r.session_id NOT LIKE 'clowdy-promoted:%'
+        AND r.session_id NOT LIKE 'clowdy-promoted:%' AND r.session_id NOT LIKE 'clowdy-moved:%'
         AND (r.lost_background IS NULL OR r.lost_background = '[]')
 ) AND NOT EXISTS (
     SELECT 1 FROM stream_items later WHERE later.run_id = s.run_id AND later.seq > s.seq
@@ -335,6 +335,17 @@ export function itemRef(db: Database, runId: string, seq: number): string | unde
 
 export function setItemRef(db: Database, runId: string, seq: number, ref: string): void {
     db.query('UPDATE stream_items SET provider_ref = ? WHERE run_id = ? AND seq = ?').run(ref, runId, seq);
+}
+
+/** A new provider session cannot use this session's checkpoints. Returns the items whose action flags need refreshing. */
+export function forgetItemRefs(db: Database, runId: string, flagged: boolean): string[] {
+    const affected = flagged
+        ? db
+              .query<{ id: string }, [string]>(`SELECT id FROM (${FLAGGED} WHERE s.run_id = ?) WHERE point OR opens`)
+              .all(runId)
+        : [];
+    db.query('UPDATE stream_items SET provider_ref = NULL WHERE run_id = ? AND provider_ref IS NOT NULL').run(runId);
+    return affected.map(row => row.id);
 }
 
 /** The number of the last item of a run's stream that is neither a note nor the agent's reasoning, which is where its story stands; 0 when there is none. */

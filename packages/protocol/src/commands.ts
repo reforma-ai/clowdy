@@ -610,6 +610,11 @@ export const mcpServerInputSchema = z
         }
     });
 
+const expectedProjectFolders = z
+    .array(z.object({ id: z.string().min(1), path: z.string().min(1) }))
+    .max(MAX_PROJECT_FOLDERS)
+    .optional();
+
 export const commandSchema = z.discriminatedUnion('type', [
     /* Projects */
     /**
@@ -641,6 +646,10 @@ export const commandSchema = z.discriminatedUnion('type', [
         projectId: z.string(),
         aiMember: aiMemberSchema.optional(),
         name: z.string().min(1).optional(),
+        /** The ordered folders the editor started from. Refuse a replacement if another edit changed them. */
+        expectedFolders: expectedProjectFolders,
+        /** Identifies the folder and affected chats shown in the folder removal confirmation. */
+        folderArchiveToken: z.string().min(1).max(256).optional(),
         folders: z
             .array(
                 z.union([
@@ -700,7 +709,12 @@ export const commandSchema = z.discriminatedUnion('type', [
         }),
     }),
     /** Removes the project with its chats, tasks, runs, streams and attachments; its folder and the files in it stay. Refused for the personal space and while any run of the project is unfinished. */
-    z.object({ ...base, type: z.literal('project.delete'), projectId: z.string() }),
+    z.object({
+        ...base,
+        type: z.literal('project.delete'),
+        projectId: z.string(),
+        expectedFolders: expectedProjectFolders,
+    }),
     /** Puts the projects in this order, after the personal space. A project that is not listed keeps its place below the listed ones; an unknown id is refused. */
     z.object({ ...base, type: z.literal('project.reorder'), projectIds: z.array(z.string()).max(1000) }),
 
@@ -823,6 +837,15 @@ export const commandSchema = z.discriminatedUnion('type', [
     }),
     /** Move a stopped thread and its descendants to the root list. Repeating the command changes nothing. */
     z.object({ ...base, type: z.literal('chat.promote'), chatId: z.string() }),
+    /** Change where the next turn of a stopped root chat works. The source binding pins the drag to the chat the person saw. */
+    z.object({
+        ...base,
+        type: z.literal('chat.move'),
+        chatId: z.string().min(1),
+        folderId: z.string().min(1),
+        worktreePath: z.string().min(1).optional(),
+        expected: z.object({ folderId: z.string().optional(), workspaceId: z.string().optional() }).strict(),
+    }),
     z.object({ ...base, type: z.literal('chat.rename'), chatId: z.string(), title: z.string().min(1) }),
     z.object({ ...base, type: z.literal('chat.setMode'), chatId: z.string(), mode: chatMode }),
     z.object({ ...base, type: z.literal('chat.setAutopilot'), chatId: z.string(), policy: autopilotPolicySchema }),

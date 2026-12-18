@@ -939,12 +939,20 @@ describe('granular Autopilot policies', () => {
         });
         expect(manualMergePrompt).toContain('Delivery policy — Merge into target branch:');
         expect(manualMergePrompt).toContain('keep the commit on your branch');
+        expect(manualMergePrompt).not.toContain('chat_pr_link');
 
         const safeMergePrompt = systemPrompt('autopilot', project, '/tmp/demo', undefined, undefined, undefined, {
             ...defaultAutopilotPolicy('safe'),
             delivery: { ...defaultAutopilotPolicy('safe').delivery, mode: 'merge-checkout' },
         });
         expect(safeMergePrompt).toContain('open a pull request targeting it (do not merge the PR yourself)');
+        expect(safeMergePrompt).toContain('link it with `chat_pr_link`');
+
+        const prPrompt = systemPrompt('autopilot', project, '/tmp/demo', undefined, undefined, undefined, {
+            ...defaultAutopilotPolicy('safe'),
+            delivery: { ...defaultAutopilotPolicy('safe').delivery, mode: 'pr' },
+        });
+        expect(prPrompt).toContain('link it with `chat_pr_link`');
 
         const fullMergePrompt = systemPrompt('autopilot', project, '/tmp/demo', undefined, undefined, undefined, {
             ...defaultAutopilotPolicy('full'),

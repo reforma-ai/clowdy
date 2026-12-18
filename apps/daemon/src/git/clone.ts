@@ -304,6 +304,7 @@ export interface GitCloneOptions {
     projectsDir: string;
     environment?: WriteEnvironment;
     timeoutMs?: number;
+    assertAvailable?: (path: string) => void;
     /** The transport of the clone: a GitHub.com address clones with the GitHub App's access to that repository only. */
     network?: GitNetwork;
 }
@@ -324,6 +325,7 @@ export class GitClone {
     readonly #projectsDir: string;
     readonly #timeoutMs: number;
     readonly #network: GitNetwork;
+    readonly #assertAvailable: (path: string) => void;
     readonly #stopper = new AbortController();
     /** The real places of the clones that are going on. */
     readonly #running = new Set<string>();
@@ -334,11 +336,17 @@ export class GitClone {
         environment = new WriteEnvironment(),
         timeoutMs = CLONE_TIMEOUT_MS,
         network = disconnectedTransport(),
+        assertAvailable = () => undefined,
     }: GitCloneOptions) {
         this.#projectsDir = projectsDir;
         this.environment = environment;
         this.#timeoutMs = timeoutMs;
         this.#network = network;
+        this.#assertAvailable = assertAvailable;
+    }
+
+    get activePaths(): readonly string[] {
+        return [...this.#running];
     }
 
     /** Ends the clones that are going on and refuses new ones. It answers when each has taken away what it made, which the daemon waits for before it exits. */
@@ -394,6 +402,7 @@ export class GitClone {
         const path = resolve(request.path);
 
         // Nothing awaits between the checks and the claim, so two clones to one path cannot both pass.
+        this.#assertAvailable(path);
         const key = pathKey(placeOf(path));
 
         for (const other of this.#running) {

@@ -1,4 +1,5 @@
 {
+    "desktop_conversation_moved_to_place": "Чат перенесён в {place}",
     "desktop_language": "Язык",
     "desktop_language_description": "Выберите язык интерфейса на этом компьютере",
     "desktop_language_system": "Как в системе",
@@ -224,7 +225,6 @@
     "desktop_settings_copy_agent_activity": "Активность агентов",
     "desktop_settings_copy_activity": "Активность",
     "desktop_settings_copy_draft": "Черновик",
-    "desktop_settings_copy_add_to_space": "Добавить в Space",
     "desktop_settings_copy_parent_folder": "Родительская папка",
     "desktop_settings_copy_home_folder": "Домашняя папка",
     "desktop_settings_copy_current_remote_path": "Путь на удалённом компьютере",
@@ -1006,20 +1006,21 @@
     "desktop_settings_project_missing_personal": "Этой папки больше нет. Clowdy создаст её при следующем запуске.",
     "desktop_settings_project_missing_main": "Этой папки больше нет, поэтому агенты в этом Space не могут работать. Если вы её переместили, укажите новое расположение.",
     "desktop_settings_project_missing_folder": "Этой папки больше нет, поэтому агенты её пропустят",
-    "desktop_settings_project_main_removed": "Теперь {projectName} будет работать в {next}, а {removed} будет убрана из Space. Файлы останутся на месте. Агенты, работавшие в прежней главной папке, начнут новый разговор и могут потерять контекст.",
+    "desktop_settings_project_main_removed": "{next} станет основной папкой",
     "desktop_settings_project_main_changed": "Теперь {projectName} будет работать в {next}. Файлы останутся на месте. Агенты, работавшие в прежней главной папке, начнут новый разговор и могут потерять контекст.",
-    "desktop_settings_project_folder_removed": [
+    "desktop_settings_archive_removed_folder_chats": [
         {
-            "declarations": ["input count", "input folderName", "input main", "local category = count: plural"],
+            "declarations": ["input count", "local category = count: plural"],
             "selectors": ["category"],
             "match": {
-                "category=one": "Чаты в папке {folderName}: {count} чат. Они продолжатся в основной папке {main}. Следующее сообщение начнёт новый разговор, и агент может потерять контекст. Файлы останутся на диске.",
-                "category=few": "Чаты в папке {folderName}: {count} чата. Они продолжатся в основной папке {main}. Следующее сообщение начнёт новый разговор, и агент может потерять контекст. Файлы останутся на диске.",
-                "category=many": "Чаты в папке {folderName}: {count} чатов. Они продолжатся в основной папке {main}. Следующее сообщение начнёт новый разговор, и агент может потерять контекст. Файлы останутся на диске.",
-                "category=*": "Чаты в папке {folderName}: {count} чата. Они продолжатся в основной папке {main}. Следующее сообщение начнёт новый разговор, и агент может потерять контекст. Файлы останутся на диске."
+                "category=one": "{count} чат уйдёт в архив. После восстановления он откроется в основной папке.",
+                "category=few": "{count} чата уйдут в архив. После восстановления они откроются в основной папке.",
+                "category=many": "{count} чатов уйдут в архив. После восстановления они откроются в основной папке.",
+                "category=*": "{count} чата уйдут в архив. После восстановления они откроются в основной папке."
             }
         }
     ],
+    "desktop_settings_folder_archive_retention": "Чаты в архиве удаляются через {days} дн",
     "desktop_settings_project_chat_count": [
         {
             "declarations": ["input count", "local category = count: plural"],
@@ -1815,7 +1816,20 @@
     "desktop_settings_folder_main": "Основная",
     "desktop_settings_folder_remote_path": "Путь к удалённой папке",
     "desktop_settings_folder_path": "Путь к папке",
-    "desktop_settings_folder_add_to_space": "Добавить в Space…",
+    "desktop_settings_edit_space_folders": "Редактировать папки",
+    "desktop_settings_edit_space_folders_action": "Редактировать папки…",
+    "desktop_settings_space_folders_reopen": "Папки спейса изменились. Откройте редактор заново, чтобы увидеть актуальный список.",
+    "desktop_settings_trash_folder_and_worktrees": "Переместить папку и её ворктри в корзину",
+    "desktop_settings_trash_linked_worktrees": "Связанные ворктри",
+    "desktop_settings_trash_removed_folder": "Переместить папку в корзину",
+    "desktop_settings_trash_verify_failed": "Не удалось проверить папки локального спейса",
+    "desktop_settings_trash_folder_changed": "Папка {path} перемещена или изменилась",
+    "desktop_settings_trash_space_folders": "Переместить папки спейса в корзину",
+    "desktop_settings_trash_space_available": "Папки, которые можно переместить в корзину",
+    "desktop_settings_trash_space_kept": "Папки, исключённые из перемещения в корзину",
+    "desktop_settings_trash_deleted_space_failed": "Спейс удалён. Не удалось переместить в корзину: {paths}.",
+    "desktop_settings_trash_failed": "Папки убраны из спейса. Не удалось переместить в корзину: {paths}.",
+    "desktop_settings_folder_trash_unavailable": "Clowdy не может переместить эту папку в корзину",
     "desktop_settings_folder_clone": "Клонировать…",
     "desktop_settings_folder_add_folders": "Добавить папки…",
     "desktop_settings_folder_add": "Добавить папку",
@@ -1956,7 +1970,7 @@
     "desktop_settings_panel_order_hint": "Перетащите вкладки, чтобы изменить их порядок и сочетания клавиш",
     "desktop_settings_panel_order": "Порядок вкладок боковой панели",
     "desktop_settings_panel_order_reset": "Сбросить порядок",
-    "desktop_settings_project_folders_desc": "Агенты работают в первой папке списка и могут обращаться к остальным. Перетащите папки, чтобы изменить порядок.",
+    "desktop_settings_project_folders_desc": "Агенты работают в основной папке и могут обращаться к остальным",
     "desktop_settings_project_folders_check_failed": "Не удалось проверить папки",
     "desktop_settings_project_folder_pick": "Выберите текущее расположение папки",
     "desktop_settings_project_folder_rename": "Переименовать папку",

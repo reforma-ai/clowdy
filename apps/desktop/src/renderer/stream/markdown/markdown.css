@@ -360,6 +360,44 @@
         box-decoration-break: clone;
     }
 
+    /*
+     * Interactive chips render a <button>, which Blink lays out as inline-block rather than inline.
+     * Let wrapped buttons grow with their text, left-align lines, and pin the leading icon beside line 1
+     * so it never orphans above the label or overflows a fixed 20px plate.
+     */
+    [data-streamdown='table'][data-wrap='true'] [data-streamdown='inline-code-chip'] button[data-shape] {
+        position: relative;
+        height: auto;
+        min-height: var(--spacing-20);
+        padding-block: calc((var(--spacing-20) - var(--leading-xs)) / 2);
+        text-align: start;
+    }
+
+    [data-streamdown='table'][data-wrap='true']
+        [data-streamdown='inline-code-chip']
+        button[data-shape]
+        > span:first-child:not(:last-child) {
+        position: absolute;
+        inset-block-start: 0;
+        inset-inline-start: var(--spacing-xs);
+        display: inline-flex;
+        align-items: center;
+        height: var(--spacing-20);
+        margin-inline-end: 0;
+    }
+
+    [data-streamdown='table'][data-wrap='true']
+        [data-streamdown='inline-code-chip']
+        button[data-shape]:has(> span:first-child:not(:last-child)) {
+        padding-inline-start: calc(var(--spacing-xs) * 2 + var(--spacing-16));
+    }
+
+    [data-streamdown='table'][data-wrap='true']
+        [data-streamdown='inline-code-chip']
+        button[data-shape]:has(> span:first-child:not(:last-child) > svg) {
+        padding-inline-start: calc(var(--spacing-xs) * 2 + var(--spacing-12));
+    }
+
     [data-streamdown='table-header'] {
         background: var(--color-background);
     }

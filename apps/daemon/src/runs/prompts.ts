@@ -227,7 +227,7 @@ function deliveryPolicyLines(policy: AutopilotPolicy, autoSync: boolean): string
                 policy.level === 'off'
                     ? 'If that target branch is protected on the remote (or is the repository’s protected base branch), do not merge into it locally — keep the commit on your branch and note that the target branch is protected.'
                     : policy.level === 'safe'
-                      ? 'If that target branch is protected on the remote (or is the repository’s protected base branch), do not merge into it locally — instead push your branch and open a pull request targeting it (do not merge the PR yourself).'
+                      ? 'If that target branch is protected on the remote (or is the repository’s protected base branch), do not merge into it locally — instead push your branch and open a pull request targeting it (do not merge the PR yourself), and link it with `chat_pr_link`.'
                       : 'If that target branch is protected on the remote (or is the repository’s protected base branch), do not merge into it locally — instead push your branch, open a pull request targeting it, and link it with `chat_pr_link` (auto-merge when ready if repository rules allow).';
             return [
                 `Delivery policy — Merge into target branch: ${checkPhrase}, deliver to the main checkout’s active working branch. ${protectedFallback} Otherwise, merge your worktree branch into it locally (never alter uncommitted changes there, and stop if conflicts or dirty files prevent a clean merge) and do not open a pull request unless asked.`,
@@ -236,7 +236,7 @@ function deliveryPolicyLines(policy: AutopilotPolicy, autoSync: boolean): string
         case 'pr': {
             const triage = resolveAutopilotTriage(policy.delivery.triage);
             const lines = [
-                'Delivery policy — Open PR: commit verified work, push the feature branch, and open or update a pull request with a full summary.',
+                'Delivery policy — Open PR: commit verified work, push the feature branch, open or update a pull request with a full summary, and link it with `chat_pr_link`.',
             ];
             if (triage.enabled) {
                 const watch = [
@@ -339,6 +339,9 @@ export function systemPrompt(
             'Start authorized work in the same turn instead of saying it is possible or promising to act later (Grill first if enabled), unless blocked. Respect discussion- or planning-only requests.',
         !chat?.worker &&
             'Follow any project or user workflow skill/guide (e.g. Briefback, OpenSpec) within this chat’s settings.',
+        !chat?.parent &&
+            !chat?.worker &&
+            'Recaps: end detailed replies (over a short paragraph), user blockers, and multi-stage updates with `:::recap` and `:::` on their own lines (1–2 sentence TL;DR, or fixed-order `[x]`/`[~]`/`[ ]` checklist); omit for short replies.',
         chat?.parent && threadIntro(chat.parent, skillAvailable(skillsDir, THREAD_SKILL)),
         // A thread is told nothing of asking: it has no tool for it, so it decides within its brief and reports to its parent. A worker is told in `workerIntro`.
         ...(!chat?.parent && !chat?.worker ? autopilotPolicyLines(policy, mode, autoSync, nativeSubagents) : []),

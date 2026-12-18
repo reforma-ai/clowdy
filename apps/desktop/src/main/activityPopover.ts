@@ -1,4 +1,4 @@
-import { screen } from 'electron';
+import { screen, systemPreferences } from 'electron';
 
 import { IPC_CHANNELS } from '../shared/bridge';
 import { parseNativeActivityPopoverSize } from '../shared/nativeActivity';
@@ -15,6 +15,8 @@ export const POPOVER_SHADOW_PAD = process.platform === 'darwin' ? 0 : WIN32_POPO
 const ANCHOR_GAP = 6;
 const SCREEN_MARGIN = 8;
 const BLUR_REOPEN_GUARD_MS = 200;
+const OPEN_DURATION_MS = 200;
+const FADE_DURATION_MS = 100;
 const DEFAULT_SIZE: NativeActivityPopoverSize = { width: 288, height: 180 };
 
 /** Positions the popover window inside `workArea` below or above `anchor`. */
@@ -56,6 +58,7 @@ export class ActivityPopoverController {
     #child: BrowserWindow | undefined;
     #opening = false;
     #open = false;
+    #openingFrame: ReturnType<typeof setTimeout> | undefined;
     #anchor: NativeActivityAnchor | undefined;
     #size: NativeActivityPopoverSize = DEFAULT_SIZE;
     #lastBlurAt = Number.NEGATIVE_INFINITY;
@@ -125,6 +128,7 @@ export class ActivityPopoverController {
                 frame: false,
                 transparent: true,
                 hasShadow: process.platform === 'darwin',
+                ...(process.platform === 'darwin' && { vibrancy: 'menu', visualEffectState: 'active' }),
                 skipTaskbar: true,
                 resizable: false,
                 movable: false,
@@ -154,6 +158,7 @@ export class ActivityPopoverController {
         }
         this.#size = size;
         if (this.#open && this.#anchor && this.#child && !this.#child.isDestroyed()) {
+            this.#stopOpeningAnimation();
             this.#child.setBounds(computePopoverBounds(this.#anchor, this.#size, this.getWorkArea(this.#anchor)));
             if (process.platform === 'darwin') this.#child.invalidateShadow?.();
         }
@@ -189,8 +194,13 @@ export class ActivityPopoverController {
             visibleOnFullScreen: true,
             ...(process.platform === 'darwin' && { skipTransformProcessType: true }),
         });
-        child.setBounds(computePopoverBounds(anchor, this.#size, this.getWorkArea(anchor)));
-        if (process.platform === 'darwin') child.invalidateShadow?.();
+        const bounds = computePopoverBounds(anchor, this.#size, this.getWorkArea(anchor));
+        this.#stopOpeningAnimation();
+        child.setBounds(bounds);
+        if (process.platform === 'darwin') child.invalidateShadow();
+        if (process.platform === 'darwin' && !child.isVisible()) {
+            this.#animateOpen(child, anchor, bounds);
+        }
         child.show();
         child.focus();
     }
@@ -199,6 +209,44 @@ export class ActivityPopoverController {
         this.#open = false;
         this.#anchor = undefined;
         if (this.#child && !this.#child.isDestroyed() && this.#child.isVisible()) this.#child.hide();
+        this.#stopOpeningAnimation();
+    }
+
+    #animateOpen(child: BrowserWindow, anchor: NativeActivityAnchor, bounds: Rectangle): void {
+        // Move the composed window as a unit. Resizing it per frame makes Chromium re-layout the menu.
+        const { prefersReducedMotion } = systemPreferences.getAnimationSettings();
+        const duration = prefersReducedMotion ? FADE_DURATION_MS : OPEN_DURATION_MS;
+        const anchorX = anchor.x + anchor.width / 2;
+        const distanceX = anchorX - (bounds.x + bounds.width / 2);
+        const offsetX = Math.max(-8, Math.min(8, distanceX / 16));
+        const offsetY = bounds.y < anchor.y ? 5 : -5;
+        const start = performance.now();
+        let x = bounds.x;
+        let y = bounds.y;
+
+        const tick = () => {
+            const progress = Math.min(1, (performance.now() - start) / duration);
+            const remaining = (1 - progress) ** 3;
+            if (!prefersReducedMotion) {
+                const nextX = bounds.x + Math.round(offsetX * remaining);
+                const nextY = bounds.y + Math.round(offsetY * remaining);
+                if (nextX !== x || nextY !== y) {
+                    child.setPosition(nextX, nextY);
+                    x = nextX;
+                    y = nextY;
+                }
+            }
+            child.setOpacity(1 - remaining);
+            this.#openingFrame = progress < 1 ? setTimeout(tick, 16) : undefined;
+        };
+        tick();
+    }
+
+    #stopOpeningAnimation(): void {
+        if (this.#openingFrame === undefined) return;
+        clearTimeout(this.#openingFrame);
+        this.#openingFrame = undefined;
+        if (this.#child && !this.#child.isDestroyed()) this.#child.setOpacity(1);
     }
 
     registerIpc(ipcMain: IpcMain, trustedOrigin: string): void {
@@ -269,6 +317,7 @@ export class ActivityPopoverController {
     }
 
     #destroyChild(): void {
+        this.#stopOpeningAnimation();
         if (this.#child && !this.#child.isDestroyed()) this.#child.destroy();
         this.#child = undefined;
     }

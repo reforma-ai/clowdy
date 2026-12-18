@@ -49,6 +49,7 @@ import type {
     DocsTree,
     FolderGit,
     FolderId,
+    FolderRemovalPreview,
     FolderWorktrees,
     GitBranchDeleteRequest,
     GitBranchDeleteResult,
@@ -601,6 +602,10 @@ export class HttpTransport implements Transport {
                 ? ROUTES.projectsInfo
                 : `${ROUTES.projectsInfo}?project=${encodeURIComponent(projectId)}`
         );
+    }
+
+    getFolderRemovalPreview(projectId: ProjectId, folderId: FolderId): Promise<FolderRemovalPreview> {
+        return this.#get(ROUTES.folderRemovalPreview(projectId, folderId));
     }
 
     getFolderGit(projectId: ProjectId, folderId: FolderId): Promise<FolderGit> {

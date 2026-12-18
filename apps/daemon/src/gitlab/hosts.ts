@@ -84,6 +84,13 @@ export class GitLabHosts {
         return this.has(hostnameOf(repo));
     }
 
+    /** Whether the repository's host is GitLab.com or explicitly added in Settings, without needing `glab` discovery. */
+    isRegistered(repo: Pick<GitHubRepo, 'host'>): boolean {
+        const name = hostnameOf(repo).toLowerCase();
+
+        return name === GITLAB_COM || this.custom().includes(name);
+    }
+
     /** Adds a self-managed host by what the user typed; gives the hostname kept. */
     add(text: string): string {
         const host = gitLabHostOf(text);

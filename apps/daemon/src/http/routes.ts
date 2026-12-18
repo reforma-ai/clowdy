@@ -56,7 +56,7 @@ import { requireChat } from '../domain/chats';
 import { streamHistoryChanges, streamItemPage, streamItems } from '../domain/items';
 import { resolvePlace, resolveWorkspacePlace } from '../domain/places';
 import { findProjectIcon } from '../domain/projectIcon';
-import { projectsInfo, requireProject } from '../domain/projects';
+import { previewFolderRemoval, projectsInfo, requireProject } from '../domain/projects';
 import { projectSnapshot, rootSnapshot, taskDetail, taskDetailByKey } from '../domain/snapshots';
 import { archivedTasksPage } from '../domain/taskArchive';
 import { uploadTaskAttachment } from '../domain/taskAttachments';
@@ -77,6 +77,7 @@ import { compactDatabase, databaseInfo } from '../maintenance/database';
 import { briefbackStatus, checkBriefbackUpdate, installBriefback } from '../skills/briefback';
 import { backendWorkerRoutes } from './backendWorker';
 import { BodyTooLarge, declaredLength, JSON_BODY_LIMIT, readJson, readText } from './body';
+import { folderTrashRoutes } from './folderTrash';
 import { commandResponse, failure, json } from './responses';
 import { serverRoutes } from './servers';
 import { eventStream, gitCloneStream, gitSyncStream, resumeRefusal } from './sse';
@@ -415,6 +416,7 @@ export function createRoutes(context: RouteContext): Route[] {
     const baseRoutes: Route[] = [
         ...serverRoutes(context),
         ...worktreeRemovalRoutes(context),
+        ...folderTrashRoutes(context),
         ...backendWorkerRoutes(context),
         {
             method: 'GET',
@@ -579,6 +581,19 @@ export function createRoutes(context: RouteContext): Route[] {
             pattern: /^\/v1\/projects\/info$/,
             handle: async (request, url) =>
                 json(await projectsInfo(store, url.searchParams.get('project') ?? undefined, actorOf(request))),
+        },
+        {
+            method: 'GET',
+            pattern: /^\/v1\/projects\/([^/]+)\/folder-removal$/,
+            handle(request, url, [id]) {
+                assertMachineOwner(actorOf(request), 'Only the machine owner can remove a space folder');
+                const project = requireProject(store, id);
+                const folderId = url.searchParams.get('folderId');
+                if (!folderId || !project.folders.some(folder => folder.id === folderId)) {
+                    throw notFound('Folder', folderId ?? '');
+                }
+                return json(previewFolderRemoval(store, project, folderId));
+            },
         },
         {
             method: 'GET',

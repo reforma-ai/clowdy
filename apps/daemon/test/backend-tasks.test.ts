@@ -9,9 +9,13 @@ import { startBackend } from '../src/backend/server';
 import { BackendStore } from '../src/backend/store';
 import { installShim } from '../src/cli/shim';
 import { taskHandlers } from '../src/commands/task';
+import { listChatPullRequestLinks } from '../src/db/chatPullRequests';
+import { insertWorkspace } from '../src/db/workspaces';
+import { createChat } from '../src/domain/chats';
 import { ToolBridge } from '../src/engine/acp/bridge';
 import { backendTaskTools } from '../src/runs/backend-task-tools';
-import { cleanTempDirs, startHarness, tempDir } from './helpers';
+import { toolsFor } from '../src/runs/tools';
+import { cleanTempDirs, startHarness, tempDir, toolDeps } from './helpers';
 
 import type { BackendTask, BackendTaskBoard, BackendTaskDetail, Run } from '@clowdy/protocol';
 import type { Services } from '../src/commands/context';
@@ -986,4 +990,132 @@ test('importSpace preserves prefix, numbering, custom statuses, comments, archiv
     expect(detail.comments.map((c: { body: string }) => c.body)).toEqual(['Old comment']);
     void admin;
     void url;
+});
+
+test('task_location_add and task_location_update on a Space task link prUrl to the root chat', async () => {
+    const { store: backendStore, space, machine, admin, url, machines } = await fixture();
+    machines.setSpaceGrant(admin.principal, machine.machine.id, space.id, true);
+
+    const harness: Harness = await startHarness();
+    cleanup.push(() => harness.stop());
+
+    const worker = workerStoreFor(harness.config.dataDir);
+    worker.saveMembership({
+        backendId: backendStore.backendId,
+        url,
+        machineId: machine.machine.id,
+        token: machine.credential.token,
+        ca: null,
+    });
+    const mainFolder = tempDir();
+    const secondFolder = tempDir();
+    const { project: repo } = harness.ok('project.add', {
+        name: 'Flexbe',
+        folders: [mainFolder, secondFolder],
+    }) as { project: { id: string; folders: Array<{ id: string; path: string }> } };
+    const flexbeFolder = repo.folders[0]!;
+    const mindFolder = repo.folders[1]!;
+    const mindWorktree = tempDir();
+    insertWorkspace(harness.store.db, {
+        id: 'wks_mind_wt',
+        projectId: repo.id,
+        folderId: mindFolder.id,
+        path: mindWorktree,
+        branch: 'feat/mind-wt',
+        managed: true,
+        ready: true,
+        createdAt: Date.now(),
+    });
+
+    worker.link(repo.id, backendStore.backendId, space.id);
+
+    const root = createChat(harness.store, { projectId: repo.id, title: 'Coordinator' });
+    const child = createChat(harness.store, { projectId: repo.id, title: 'Worker', parentChatId: root.id });
+    const { runs } = harness.daemon.services;
+    const childRun = runs.createRun({
+        project: runs.projectOf({ projectId: repo.id } as Run),
+        role: 'orchestrator',
+        chatId: child.id,
+        summary: 'Ship MR',
+    });
+    const tools = toolsFor(toolDeps(harness.daemon.services), childRun, 'default');
+
+    const created = (await tool(tools, 'task_create').execute({ title: 'Space PR link' }, signal)) as {
+        task: { key: string };
+    };
+    const added = (await tool(tools, 'task_location_add').execute(
+        {
+            taskId: created.task.key,
+            path: mindWorktree,
+            prUrl: 'https://git.flexbe.net/flexbe/mind/-/merge_requests/230',
+        },
+        signal
+    )) as { location: { id: string } };
+
+    let links = listChatPullRequestLinks(harness.store.db, root.id);
+    expect(links).toHaveLength(1);
+    expect(links[0]).toMatchObject({
+        chatId: root.id,
+        sourceChatId: child.id,
+        folderId: mindFolder.id,
+        provider: 'gitlab',
+        repo: 'flexbe/mind',
+        number: 230,
+        url: 'https://git.flexbe.net/flexbe/mind/-/merge_requests/230',
+    });
+
+    await tool(tools, 'task_location_update').execute(
+        {
+            taskId: created.task.key,
+            locationId: added.location.id,
+            path: join(flexbeFolder.path, 'apps/api'),
+            prUrl: 'https://git.flexbe.net/flexbe/flexbe/-/merge_requests/127',
+        },
+        signal
+    );
+
+    links = listChatPullRequestLinks(harness.store.db, root.id);
+    expect(links).toHaveLength(2);
+    expect(links.find(l => l.number === 127)?.folderId).toBe(flexbeFolder.id);
+
+    // Path-only update must not re-link or emit chat.pullRequests.changed.
+    const eventsBefore = harness
+        .events()
+        .filter(e => e.data.type === 'chat.pullRequests.changed' && e.data.chatId === root.id).length;
+    await tool(tools, 'task_location_update').execute(
+        {
+            taskId: created.task.key,
+            locationId: added.location.id,
+            path: join(flexbeFolder.path, 'apps/web'),
+        },
+        signal
+    );
+    expect(
+        harness.events().filter(e => e.data.type === 'chat.pullRequests.changed' && e.data.chatId === root.id)
+    ).toHaveLength(eventsBefore);
+
+    // Clearing a location PR must not add or fail.
+    await tool(tools, 'task_location_update').execute(
+        {
+            taskId: created.task.key,
+            locationId: added.location.id,
+            clearPr: true,
+        },
+        signal
+    );
+    expect(listChatPullRequestLinks(harness.store.db, root.id)).toHaveLength(2);
+
+    // Failed backend call must not link the PR locally.
+    machines.setSpaceGrant(admin.principal, machine.machine.id, space.id, false);
+    await expect(
+        tool(tools, 'task_location_add').execute(
+            {
+                taskId: created.task.key,
+                path: flexbeFolder.path,
+                prUrl: 'https://git.flexbe.net/flexbe/flexbe/-/merge_requests/999',
+            },
+            signal
+        )
+    ).rejects.toThrow('refused');
+    expect(listChatPullRequestLinks(harness.store.db, root.id)).toHaveLength(2);
 });

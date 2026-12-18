@@ -5,6 +5,7 @@ import { invalid, notFound } from '../errors';
 import { newId } from '../ids';
 import { tryLinkChatPullRequest } from './chatPullRequests';
 import { requireChat } from './chats';
+import { folderIdForPath } from './places';
 import { requireTask } from './tasks';
 
 import type { TaskLocation } from '@clowdy/protocol';
@@ -42,6 +43,16 @@ function publish(store: Store, taskId: string) {
     return task;
 }
 
+function linkLocationPr(store: Store, projectId: string, location: TaskLocation): void {
+    if (!location.prUrl) return;
+    const folderId = folderIdForPath(store, projectId, location.path);
+    tryLinkChatPullRequest(store, {
+        chatId: location.chatId,
+        url: location.prUrl,
+        ...(folderId && { folderId }),
+    });
+}
+
 export function addLocation(store: Store, taskId: string, fields: Fields) {
     return store.tx(() => {
         const task = requireTask(store, taskId);
@@ -54,9 +65,7 @@ export function addLocation(store: Store, taskId: string, fields: Fields) {
             ...(fields.prUrl !== undefined && { prUrl: fields.prUrl }),
         };
         insertTaskLocation(store.db, location);
-        if (location.prUrl) {
-            tryLinkChatPullRequest(store, { chatId: location.chatId, url: location.prUrl });
-        }
+        linkLocationPr(store, task.projectId, location);
         return { location, task: publish(store, taskId) };
     });
 }
@@ -74,8 +83,8 @@ export function changeLocation(store: Store, taskId: string, locationId: string,
             prUrl: changes.prUrl === null ? undefined : (changes.prUrl ?? existing.prUrl),
         };
         updateTaskLocation(store.db, location);
-        if (location.prUrl) {
-            tryLinkChatPullRequest(store, { chatId: location.chatId, url: location.prUrl });
+        if (changes.prUrl !== undefined) {
+            linkLocationPr(store, task.projectId, location);
         }
         return { location, task: publish(store, taskId) };
     });

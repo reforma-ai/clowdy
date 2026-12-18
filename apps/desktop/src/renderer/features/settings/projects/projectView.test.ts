@@ -154,12 +154,6 @@ describe('newMainMessage', () => {
             'Car Rental will work in /work/api from now on. Nothing is moved or copied. An agent that worked in the old main folder starts a new conversation, so what it remembered may not carry over.'
         );
     });
-
-    it('says that a removed main folder leaves the project and stays on disk', () => {
-        expect(newMainMessage('Car Rental', '/work/api', '/work/app')).toBe(
-            'Car Rental will work in /work/api from now on, and /work/app leaves the space. Nothing is moved, copied or deleted. An agent that worked in the old main folder starts a new conversation, so what it remembered may not carry over.'
-        );
-    });
 });
 
 describe('the Workspace fields of a folder', () => {

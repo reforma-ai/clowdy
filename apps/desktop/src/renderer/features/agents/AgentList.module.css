@@ -42,6 +42,25 @@
     opacity: var(--opacity-disabled);
 }
 
+:is(.chatRow, .agentRow, .workingRow)[data-drop-position]::after {
+    position: absolute;
+    z-index: 2;
+    inset-inline: var(--spacing-8);
+    height: 2px;
+    border-radius: 1px;
+    background: var(--color-primary);
+    pointer-events: none;
+    content: '';
+}
+
+:is(.chatRow, .agentRow, .workingRow)[data-drop-position='before']::after {
+    inset-block-start: -2px;
+}
+
+:is(.chatRow, .agentRow, .workingRow)[data-drop-position='after']::after {
+    inset-block-end: -2px;
+}
+
 /* Groups have no background: keep their slot empty while other groups move across it. */
 .worktreeCard[data-reorder-source] {
     visibility: hidden;
@@ -258,6 +277,12 @@
     top: calc(-0.5 * (var(--spacing-md) + var(--clowdy-listbox-gap)));
     border-top: 1px solid var(--color-surface-border);
     pointer-events: none;
+}
+
+.group[data-chat-move-target] {
+    outline: 1px solid var(--color-primary);
+    outline-offset: -1px;
+    background: var(--color-primary-muted);
 }
 
 .group[data-missing] {

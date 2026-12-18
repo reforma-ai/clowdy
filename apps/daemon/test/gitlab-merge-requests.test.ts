@@ -73,6 +73,48 @@ withStandIns('authenticated host discovery before Changes', () => {
         expect(machine.hosts.all()).toEqual(['gitlab.com', 'manual.example.org']);
     });
 
+    test('skips glab auth status discovery when the host is already registered in custom hosts', async () => {
+        const machine = new GitLabStandIn();
+        const { place } = repoOn('git@git.flexbe.net:flexbe/platform/app.git');
+        const store = new Store(openDatabase(join(tempDir('gitlab-custom-db'), 'db.sqlite')));
+
+        stops.push(() => store.db.close());
+        machine.hosts.add('git.flexbe.net');
+        machine.signIn('git.flexbe.net', 'max');
+        machine.reply(
+            'git.flexbe.net',
+            'projects/flexbe%2Fplatform%2Fapp/merge_requests?source_branch=feature&state=all&order_by=created_at&sort=desc&per_page=20',
+            []
+        );
+        machine.reply('git.flexbe.net', 'projects/flexbe%2Fplatform%2Fapp', { default_branch: 'main' });
+        machine.reply(
+            'git.flexbe.net',
+            'projects/flexbe%2Fplatform%2Fapp/merge_requests?source_branch=feature&state=opened&order_by=created_at&sort=desc&per_page=100&page=1',
+            []
+        );
+        machine.reply(
+            'git.flexbe.net',
+            'projects/flexbe%2Fplatform%2Fapp/merge_requests?source_branch=feature&state=merged&order_by=created_at&sort=desc&per_page=100&page=1',
+            []
+        );
+        machine.reply(
+            'git.flexbe.net',
+            'projects/flexbe%2Fplatform%2Fapp/merge_requests?source_branch=feature&state=closed&order_by=created_at&sort=desc&per_page=100&page=1',
+            []
+        );
+
+        expect(await machine.pullRequests.read(place)).toMatchObject({
+            provider: 'gitlab',
+            access: 'ready',
+            gitLabCreate: true,
+        });
+        expect(await machine.pullRequests.readHistory(store, place, 'feature')).toMatchObject({
+            provider: 'gitlab',
+            access: 'ready',
+        });
+        expect(machine.calls().filter(call => call.startsWith('auth '))).toEqual([]);
+    });
+
     test('refreshes the login when glab switches accounts on the same host', async () => {
         const machine = new GitLabStandIn();
         const status = join(machine.state, 'auth.json');

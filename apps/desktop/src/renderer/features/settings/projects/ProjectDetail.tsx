@@ -11,6 +11,7 @@ import { ProjectIcon } from '../../../shared/ProjectIcon';
 import { useProjectIcon, useRootStore } from '../../../stores';
 import { SpaceBackendSection, SpaceSyncRow } from '../../backends';
 import { LinkedPreferences } from '../../backends/LinkedPreferences';
+import { isRemoteDaemon } from '../../remote/useRemoteMode';
 import { useDraftField } from '../useDraftField';
 import { SpaceAiMembers } from './AiMembersSection';
 import styles from './ProjectDetail.module.css';
@@ -161,11 +162,15 @@ function IconField({ project, slot }: { project: Project; slot?: string }) {
 
 function RemoveRow({ project, info }: { project: Project; info: ProjectInfo | undefined }) {
     const root = useRootStore();
+    const [pending, setPending] = useState(false);
     const working = (info?.activeRuns ?? 0) > 0;
-    const description =
-        project.folders.length === 1
-            ? m.desktop_settings_project_remove_one_folder({ name: project.name })
-            : m.desktop_settings_project_remove_many_folders({ name: project.name });
+    const offersTrash =
+        window.desktop?.confirmSpaceFolderRemoval && !isRemoteDaemon(root.transportFor({ projectId: project.id }));
+    const description = offersTrash
+        ? m.desktop_settings_project_remove({ name: project.name })
+        : project.folders.length === 1
+          ? m.desktop_settings_project_remove_one_folder({ name: project.name })
+          : m.desktop_settings_project_remove_many_folders({ name: project.name });
 
     return (
         <SettingsLayout.Row title={m.desktop_settings_copy_remove_space()} description={description}>
@@ -173,8 +178,12 @@ function RemoveRow({ project, info }: { project: Project; info: ProjectInfo | un
                 color="danger"
                 size="sm"
                 isDisabled={working}
+                isPending={pending}
                 disabledReason={working ? m.desktop_space_agents_working() : undefined}
-                onPress={() => removeProject(root, project, info)}
+                onPress={() => {
+                    setPending(true);
+                    void removeProject(root, project, info).finally(() => setPending(false));
+                }}
             >
                 {m.desktop_settings_copy_remove_space()}
             </Button>

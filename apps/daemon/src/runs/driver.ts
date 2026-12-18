@@ -58,6 +58,7 @@ import {
     systemPrompt,
     withoutEntryLine,
 } from './prompts';
+import { MOVED_SESSION_PREFIX, PROMOTED_SESSION_PREFIX, sessionReconstructionPrefix } from './sessionReconstruction';
 import { lastTurnText } from './threads';
 import { sessionTitle } from './titles';
 import { isQuestionTool } from './tools';
@@ -370,6 +371,17 @@ export class RunDriver {
                 if (!chat || chat.archivedAt !== undefined) live.turn?.abort();
             }
         });
+    }
+
+    /** Stops just the idle provider process, so the next turn can open in a different working directory. */
+    async closeIdleSessionForMove(runId: string): Promise<void> {
+        const lease = this.idleLeases.get(runId);
+        if (!lease) return;
+        const closing = this.flights.get(runId);
+        lease.turn?.abort();
+        if (closing) {
+            await Promise.race([closing, sleep(2 * this.deps.config.timings.killGraceMs, this.stopping.signal)]);
+        }
     }
 
     /** Forgets an unconfirmed idle process only when its recorded identity is gone. */
@@ -894,7 +906,7 @@ export class RunDriver {
         const engine = engines.get(run.engine);
 
         if (!run.sessionId) throw new EngineFailure('This chat has no conversation to fork yet');
-        if (run.sessionId.startsWith('clowdy-promoted:')) {
+        if (sessionReconstructionPrefix(run.sessionId)) {
             throw new EngineFailure('Send a message before forking or editing this moved chat');
         }
 
@@ -1070,22 +1082,26 @@ export class RunDriver {
         const incoming = [prompt];
 
         const policy = runs.policyOf(run);
+        const reconstruction = sessionReconstructionPrefix(run.sessionId);
         const session = engine.start({
             ...surroundings,
-            ...(run.sessionId?.startsWith('clowdy-promoted:') && {
+            ...(reconstruction === PROMOTED_SESSION_PREFIX && {
                 systemPrompt: `${surroundings.systemPrompt ?? ''}\n\nThis chat was moved from a thread to an independent root chat. Instructions in the earlier conversation to report or ask its former parent no longer apply. Continue with the user in this chat.`,
+            }),
+            ...(reconstruction === MOVED_SESSION_PREFIX && {
+                systemPrompt: `${surroundings.systemPrompt ?? ''}\n\nThis chat was moved to a different working directory. The earlier conversation is historical context. Check the files and branch in the current working directory before continuing the work.`,
             }),
             prompt,
             files: this.promptFiles(runId, promptAttachments),
             promptSuggestions:
                 run.role === 'orchestrator' && run.chatId !== undefined && !this.isCompactCommand(run.engine, prompt),
-            resumeSessionId: run.sessionId?.startsWith('clowdy-promoted:') ? undefined : run.sessionId,
+            resumeSessionId: reconstruction ? undefined : run.sessionId,
             // Adapters without a system-prompt channel need the child's instructions with its first assignment on the inherited session.
             refreshSystemPrompt:
                 ownChat?.parentChatId !== undefined &&
                 ownChat.forkedFrom !== undefined &&
                 work.nextPrompt?.startsWith(FORKED_THREAD_ASSIGNMENT) === true,
-            reconstruct: run.sessionId?.startsWith('clowdy-promoted:') || undefined,
+            reconstruct: reconstruction !== undefined || undefined,
             ...(run.sessionId && {
                 history: () =>
                     conversationRecord(
@@ -1554,12 +1570,7 @@ export class RunDriver {
                 }
                 switch (event.type) {
                     case 'session':
-                        runs.setSessionId(
-                            run.id,
-                            run.sessionId?.startsWith('clowdy-promoted:')
-                                ? `clowdy-promoted:${event.sessionId}`
-                                : event.sessionId
-                        );
+                        runs.setSessionId(run.id, (sessionReconstructionPrefix(run.sessionId) ?? '') + event.sessionId);
                         writer.heard();
                         break;
                     case 'process':
@@ -1650,8 +1661,10 @@ export class RunDriver {
                         break;
                     case 'done': {
                         const sessionId = runs.require(run.id).sessionId;
-                        if (sessionId?.startsWith('clowdy-promoted:'))
-                            runs.setSessionId(run.id, sessionId.slice('clowdy-promoted:'.length));
+                        const prefix = sessionReconstructionPrefix(sessionId);
+                        if (prefix && sessionId && sessionId.length > prefix.length) {
+                            runs.setSessionId(run.id, sessionId.slice(prefix.length));
+                        }
                         live.promptSuggestion = event.promptSuggestion ?? event.latePromptSuggestion;
                         result = event.result;
                         answered = true;

@@ -1,6 +1,7 @@
 import { backendLinkOf, workerStoreFor } from '../backend/client';
 import {
     addProject,
+    assertExpectedFolders,
     deleteProject,
     reorderProjects,
     requireProject,
@@ -11,7 +12,8 @@ import { assertProjectChatsAvailable, assertWorkspaceAvailable } from '../domain
 import { conflict, invalid } from '../errors';
 import { activeWorkOutsideLiveWorkflows, cancelWorkflowsOfTrees, projectChatRoots } from './chat';
 
-import type { Handlers } from './context';
+import type { Command } from '@clowdy/protocol';
+import type { Handlers, Services } from './context';
 
 export const projectHandlers: Pick<
     Handlers,
@@ -50,33 +52,42 @@ export const projectHandlers: Pick<
         return { project: updateProjectFolder(store, command.projectId, command.folderId, command.settings) };
     },
 
-    'project.delete': (services, command) => {
-        const { store, attachments, skills, mcp } = services;
-
-        assertProjectChatsAvailable(store, command.projectId);
-
-        const project = requireProject(store, command.projectId);
-
-        if (project.personal) {
-            throw conflict('The personal space cannot be removed');
-        }
-
-        // Workers of a live workflow are the run's own agents: they stop with the space, as they do when its chat is deleted. Any other agent
-        // still working is refused first, and nothing is cancelled.
-        if (activeWorkOutsideLiveWorkflows(store, command.projectId)) {
-            throw conflict('The agents of this space are still working. Stop them first.');
-        }
-
-        cancelWorkflowsOfTrees(
-            services,
-            projectChatRoots(store, command.projectId),
-            'The space that started the workflow was deleted'
-        );
-        deleteProject(store, command.projectId, { attachments, skills, mcp });
-        workerStoreFor(services.config.dataDir).unlink(command.projectId);
-
-        return { projectId: command.projectId };
-    },
+    'project.delete': (services, command) => deleteProjectCommand(services, command),
 
     'project.reorder': ({ store }, command) => ({ projects: reorderProjects(store, command.projectIds) }),
 };
+
+/** Runs the standard space deletion with an optional preflight for the desktop's Trash operation. */
+export function deleteProjectCommand(
+    services: Services,
+    command: Extract<Command, { type: 'project.delete' }>,
+    beforeDelete?: () => void
+): { projectId: string } {
+    const { store, attachments, skills, mcp } = services;
+
+    assertProjectChatsAvailable(store, command.projectId);
+
+    const project = requireProject(store, command.projectId);
+    assertExpectedFolders(project, command.expectedFolders);
+
+    if (project.personal) {
+        throw conflict('The personal space cannot be removed');
+    }
+
+    // Workers of a live workflow are the run's own agents: they stop with the space, as they do when its chat is deleted. Any other agent
+    // still working is refused first, and nothing is cancelled.
+    if (activeWorkOutsideLiveWorkflows(store, command.projectId)) {
+        throw conflict('The agents of this space are still working. Stop them first.');
+    }
+
+    beforeDelete?.();
+    cancelWorkflowsOfTrees(
+        services,
+        projectChatRoots(store, command.projectId),
+        'The space that started the workflow was deleted'
+    );
+    deleteProject(store, command.projectId, { attachments, skills, mcp });
+    workerStoreFor(services.config.dataDir).unlink(command.projectId);
+
+    return { projectId: command.projectId };
+}

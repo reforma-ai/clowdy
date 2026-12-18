@@ -6,6 +6,7 @@ import {
     branchPrefixProblem,
     COMMIT_MESSAGE_SETTING_ID,
     chatModeForAutopilotLevel,
+    chatsForRemovedFolders,
     commitMessageAgent,
     DEFAULT_ARCHIVE_RETENTION,
     DEFAULT_GLOBAL_PERMISSION,
@@ -107,6 +108,7 @@ import type {
     EventData,
     FolderGit,
     FolderId,
+    FolderRemovalPreview,
     FolderWorktrees,
     GitBranchDeleteRequest,
     GitBranchDeleteResult,
@@ -336,9 +338,14 @@ const named = <T>(change: T | null | undefined, kept: T | undefined): T | undefi
  * change as events, so the UI is interactive without a daemon. Not a model of the real daemon's rules, except for the
  * tasks, their tree, their archive and their comments, which follow the daemon's (`fixtureTasks.ts`).
  */
+function fixtureFolderArchiveKey(projectId: string, removed: ReadonlySet<string>, chats: readonly Chat[]) {
+    return JSON.stringify([projectId, [...removed].sort(), chats.map(chat => chat.id).sort()]);
+}
+
 export class FixtureTransport implements Transport {
     isLocal = true;
     readonly #data: FixtureData;
+    readonly #folderRemovalTokens = new Map<string, { key: string; token: string }>();
     #systemSkillsEnabled = true;
     #delegation: NonNullable<RootSnapshot['delegation']> = {};
     #workflowMaxConcurrentAgents = 8;
@@ -539,6 +546,18 @@ export class FixtureTransport implements Transport {
             threadLimits: this.#threadLimits,
             workflowMaxConcurrentAgents: this.#workflowMaxConcurrentAgents,
         });
+    }
+
+    async getFolderRemovalPreview(projectId: ProjectId, folderId: FolderId): Promise<FolderRemovalPreview> {
+        const project = this.#data.projects.find(candidate => candidate.id === projectId);
+        if (!project?.folders.some(folder => folder.id === folderId)) throw new TransportError('No such folder');
+        const chats = this.#data.chats.filter(chat => chat.projectId === projectId);
+        const removed = new Set([folderId]);
+        const affected = chatsForRemovedFolders(chats, mainFolder(project).id, removed);
+        const key = fixtureFolderArchiveKey(project.id, removed, affected);
+        const archiveToken = this.#id('archive');
+        this.#folderRemovalTokens.set(folderId, { key, token: archiveToken });
+        return { chatCount: affected.length, archiveToken, archiveRetention: this.#archiveRetention };
     }
 
     async getProjectsInfo(projectId?: ProjectId): Promise<ProjectInfo[]> {
@@ -3285,6 +3304,19 @@ export class FixtureTransport implements Transport {
 
                 if (command.folders?.length === 0) return fail('invalid', 'A space needs at least one folder');
 
+                const expected = command.expectedFolders;
+                if (
+                    command.folders &&
+                    expected &&
+                    (expected.length !== project.folders.length ||
+                        expected.some(
+                            (folder, index) =>
+                                folder.id !== project.folders[index]?.id || folder.path !== project.folders[index]?.path
+                        ))
+                ) {
+                    return fail('conflict', 'The space folders changed. Try again');
+                }
+
                 // `{ id }` keeps a folder, `{ id, path }` keeps it at another place (its chats stay with it), `{ path }` adds one.
                 const folders = command.folders?.map(entry => {
                     if (!('id' in entry))
@@ -3325,6 +3357,31 @@ export class FixtureTransport implements Transport {
                 )
                     return fail('conflict', 'The agents of this space are still working. Stop them first.');
 
+                const kept = new Set(nextFolders.map(folder => folder.id));
+                const removed = new Set(
+                    project.folders.filter(folder => !kept.has(folder.id)).map(folder => folder.id)
+                );
+                const archives = removed.size
+                    ? chatsForRemovedFolders(
+                          data.chats.filter(chat => chat.projectId === project.id),
+                          mainFolder(project).id,
+                          removed
+                      )
+                    : [];
+                const token = command.folderArchiveToken;
+                const preview = this.#folderRemovalTokens.get([...removed][0] ?? '');
+                if (
+                    token === undefined
+                        ? archives.length > 0
+                        : token !== preview?.token ||
+                          preview.key !== fixtureFolderArchiveKey(project.id, removed, archives)
+                ) {
+                    return fail('conflict', 'The chats in the removed folders changed. Reopen the confirmation');
+                }
+                if (archives.some(chat => this.#isChatBusy(chat))) {
+                    return fail('conflict', 'The agents of this chat are still working. Stop the chat first.');
+                }
+
                 const settings: Project['settings'] = { ...project.settings };
                 const choice = command.settings;
                 const engineChanged = choice?.engine !== undefined && (choice.engine ?? undefined) !== settings.engine;
@@ -3352,16 +3409,21 @@ export class FixtureTransport implements Transport {
                 });
 
                 if (refoldered) {
-                    // Like the daemon: a chat that worked in a folder that left goes back to the main folder.
+                    const now = Date.now();
+                    const archivedIds = new Set(archives.map(chat => chat.id));
                     for (const chat of data.chats) {
                         if (
-                            chat.projectId === project.id &&
-                            chat.folderId !== undefined &&
-                            !nextFolders.some(folder => folder.id === chat.folderId)
-                        ) {
+                            chat.projectId !== project.id ||
+                            (!archivedIds.has(chat.id) && (chat.folderId === undefined || kept.has(chat.folderId)))
+                        )
+                            continue;
+
+                        if (archivedIds.has(chat.id)) chat.archivedAt = now;
+                        if (chat.folderId !== undefined && !kept.has(chat.folderId)) {
                             delete chat.folderId;
-                            this.#emit(project.id, { type: 'chat.upserted', chat: structuredClone(chat) });
+                            delete chat.workspace;
                         }
+                        this.#emit(project.id, { type: 'chat.upserted', chat: structuredClone(chat) });
                     }
 
                     // Like the daemon: the project's skills come from its folders.
@@ -3405,6 +3467,18 @@ export class FixtureTransport implements Transport {
                 const project = data.projects.find(candidate => candidate.id === command.projectId);
 
                 if (!project) return fail('not_found', 'No such space');
+
+                const expected = command.expectedFolders;
+                if (
+                    expected &&
+                    (expected.length !== project.folders.length ||
+                        expected.some(
+                            (folder, index) =>
+                                folder.id !== project.folders[index]?.id || folder.path !== project.folders[index]?.path
+                        ))
+                ) {
+                    return fail('conflict', 'The space folders changed. Try again');
+                }
 
                 if (project.personal) return fail('conflict', 'The personal space cannot be removed');
 
@@ -3625,6 +3699,53 @@ export class FixtureTransport implements Transport {
                         });
                 }
                 // Like the daemon: `{ chat }`.
+                return ok({ chat: structuredClone(chat) });
+            }
+            case 'chat.move': {
+                const chat = data.chats.find(candidate => candidate.id === command.chatId);
+                if (!chat) return fail('not_found', 'No such chat');
+                if (chat.parentChatId || chat.sideChat || chat.workflowRunId || chat.archivedAt !== undefined)
+                    return fail('invalid', 'Only a chat in the active root list can be moved');
+                if (chat.folderId !== command.expected.folderId || chat.workspace?.id !== command.expected.workspaceId)
+                    return fail('conflict', 'The chat’s working folder has changed');
+                if (
+                    chat.queue?.length ||
+                    this.#isChatBusy(chat) ||
+                    this.#threadsBelow(chat).some(thread => this.#isChatBusy(thread))
+                )
+                    return fail('conflict', 'Stop the chat and its threads first');
+                const project = data.projects.find(candidate => candidate.id === chat.projectId);
+                const folder = project?.folders.find(folder => folder.id === command.folderId);
+                if (!project || !folder) return fail('not_found', 'No such folder');
+                if (command.worktreePath) {
+                    const tree = fixtureProjectWorktrees(project, data)
+                        .find(group => group.folderId === folder.id)
+                        ?.worktrees.find(tree => tree.path === command.worktreePath && !tree.main && !tree.missing);
+                    if (!tree) return fail('not_found', 'No such worktree');
+                    const shared =
+                        data.chats.find(
+                            chat => chat.workspace?.folderId === folder.id && chat.workspace.path === tree.path
+                        )?.workspace ??
+                        [...this.#opened.values()].find(
+                            entry =>
+                                entry.projectId === project.id &&
+                                entry.workspace.folderId === folder.id &&
+                                entry.workspace.path === tree.path
+                        )?.workspace;
+                    chat.workspace = shared ?? {
+                        id: this.#id('wks'),
+                        folderId: folder.id,
+                        path: tree.path,
+                        branch: tree.branch,
+                        managed: false,
+                        ready: true,
+                    };
+                } else {
+                    delete chat.workspace;
+                }
+                chat.folderId = folder.id;
+                delete chat.lastRun;
+                this.#emit(chat.projectId, { type: 'chat.upserted', chat: structuredClone(chat) });
                 return ok({ chat: structuredClone(chat) });
             }
             case 'chat.promote': {

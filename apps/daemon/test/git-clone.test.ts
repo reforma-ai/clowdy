@@ -518,6 +518,36 @@ describe('POST /v1/git/clone', () => {
             await waitFor(() => !alive(pid), 'the remote side of the clone to be gone');
         };
 
+        test('refuses to trash a space folder with a clone running inside it', async () => {
+            const dir = tempDir('git-clone');
+            const { h, hold, response, close } = await running(join(dir, 'nested'));
+            const project = h.openRepo('main');
+            const added = h.ok('project.update', {
+                projectId: project.id,
+                folders: [{ path: project.path }, { path: dir }],
+            }).project;
+
+            try {
+                const refused = await h.fetch(`/v1/projects/${project.id}/folder-trash`, {
+                    method: 'POST',
+                    body: JSON.stringify({
+                        type: 'project.update',
+                        projectId: project.id,
+                        requestId: 'running-clone-trash',
+                        expectedFolders: added.folders,
+                        folders: [{ id: added.folders[0].id }],
+                    }),
+                });
+
+                expect(refused.status).toBe(409);
+                expect(await refused.json()).toMatchObject({ ok: false, error: { code: 'conflict' } });
+            } finally {
+                close();
+                await response.catch(() => undefined);
+                await goneWithGit(hold);
+            }
+        });
+
         test('closing the request kills git and takes away the folders the clone made, and nothing else', async () => {
             const dir = tempDir('git-clone');
             const made = join(dir, 'p1', 'p2', 'repo');

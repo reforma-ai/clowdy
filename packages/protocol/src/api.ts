@@ -17,6 +17,12 @@ export const PROTOCOL_VERSION = 2;
 
 export const PROTOCOL_HEADER = 'x-clowdy-protocol';
 
+export interface FolderRemovalPreview {
+    chatCount: number;
+    archiveToken: string;
+    archiveRetention: ArchiveRetention;
+}
+
 /** A consistent history snapshot page with an independent change cursor. Missing before means the beginning was reached.
  * Latest pages also carry older decision cards so unresolved interactions stay accessible.
  * The cursor is independent of item sequence numbers and survives daemon restart.
@@ -75,6 +81,9 @@ export interface RunPromptSuggestion {
  *                                            three days it keeps (`error.details.reason` is `ahead` or `pruned`): fetch a snapshot
  *                                            and resume from its cursor. A stream the pruner passes while it replays ends with a
  *                                            last `resync` frame (`SSE_RESYNC_EVENT`), after which the same 410 answers a reconnect.
+ * GET  /v1/projects/:id/folder-trash      -> folder IDs eligible for Trash when deleting a local space
+ * POST /v1/projects/:id/folder-trash      -> applies a folder edit or space deletion and reserves the confirmed directories
+ *                                            until the local desktop closes the response. The first line is a JSON command result.
  * POST /v1/commands                       -> body Command, answers CommandResult
  * GET  /v1/runs/:id/prompt-suggestion    -> RunPromptSuggestion | null (volatile, only for its current successful completion)
  * GET  /v1/runs/:id/items?history=changes&cursor=CURSOR -> HistoryChanges
@@ -234,6 +243,9 @@ export const ROUTES = {
     archiveRetentionPreview: (value: ArchiveRetention) => `/v1/archive-retention/preview?value=${value}`,
     snapshot: '/v1/snapshot',
     projectsInfo: '/v1/projects/info',
+    folderTrash: (projectId: string) => `/v1/projects/${encodeURIComponent(projectId)}/folder-trash`,
+    folderRemovalPreview: (projectId: string, folderId: string) =>
+        `/v1/projects/${encodeURIComponent(projectId)}/folder-removal?folderId=${encodeURIComponent(folderId)}`,
     projectSnapshot: (projectId: string) => `/v1/projects/${encodeURIComponent(projectId)}/snapshot`,
     events: '/v1/events',
     commands: '/v1/commands',

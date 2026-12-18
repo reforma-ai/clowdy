@@ -109,22 +109,9 @@ export function missingFolderNote(_project: Pick<Project, 'personal'>, isMain: b
     return isMain ? m.desktop_settings_project_missing_main() : m.desktop_settings_project_missing_folder();
 }
 
-/**
- * What a new main folder means, for its confirmation: the agents move to `next`, nothing on disk changes, and an agent that worked in the
- * old main folder starts over. `removed` is the old main folder when it leaves the project.
- */
-export function newMainMessage(projectName: string, next: string, removed?: string): string {
-    return removed
-        ? m.desktop_settings_project_main_removed({ projectName, next, removed })
-        : m.desktop_settings_project_main_changed({ projectName, next });
-}
-
-/**
- * What taking a folder out of the project means for the chats that work in it, for its confirmation: they go back to the main folder, nothing on
- * disk changes, and their next message starts a new conversation there.
- */
-export function removedFolderMessage(chats: number, folderName: string, main: string): string {
-    return m.desktop_settings_project_folder_removed({ count: chats, folderName, main });
+/** What using a different main folder means for chats. */
+export function newMainMessage(projectName: string, next: string): string {
+    return m.desktop_settings_project_main_changed({ projectName, next });
 }
 
 /** What a project holds, as the marks of its row. A count of none is left out. */
@@ -156,26 +143,29 @@ export function projectNote(
     return project.personal ? m.desktop_settings_project_personal_note() : holdingsLine(info);
 }
 
-/** What removing a project deletes, and that its folders (`paths`) stay, for its confirmation. */
+/** What removing a project deletes from Clowdy. */
+function removalImpact(name: string, info: Pick<ProjectInfo, 'chats' | 'tasks'> | undefined): string {
+    return info && (info.chats > 0 || info.tasks > 0)
+        ? m.desktop_settings_project_remove_counts({
+              name,
+              chats: m.desktop_settings_project_chat_count({ count: info.chats }),
+              tasks: m.desktop_settings_project_task_count({ count: info.tasks }),
+          })
+        : m.desktop_settings_project_remove({ name });
+}
+
+/** What removing a project deletes, and that its folders stay, for its confirmation. */
 export function removalMessage(
     name: string,
     paths: readonly string[],
     info: Pick<ProjectInfo, 'chats' | 'tasks'> | undefined
 ): string {
-    const impact =
-        info && (info.chats > 0 || info.tasks > 0)
-            ? m.desktop_settings_project_remove_counts({
-                  name,
-                  chats: m.desktop_settings_project_chat_count({ count: info.chats }),
-                  tasks: m.desktop_settings_project_task_count({ count: info.tasks }),
-              })
-            : m.desktop_settings_project_remove({ name });
     const stays =
         paths.length === 1
             ? m.desktop_settings_project_keeps_folder({ path: paths[0]! })
             : m.desktop_settings_project_keeps_folders({ count: paths.length });
 
-    return `${impact} ${stays}`;
+    return `${removalImpact(name, info)} ${stays}`;
 }
 
 /** What the Workspace dialog of a folder edits, as the text of its three fields. */

@@ -1,6 +1,5 @@
 import { Button } from '@clowdy/components/Button';
 import { Input } from '@clowdy/components/Input';
-import { SettingsLayout } from '@clowdy/components/SettingsLayout';
 import { SortableList, type SortableListDropContext } from '@clowdy/components/SortableList';
 import { Text } from '@clowdy/components/Text';
 import * as m from '@clowdy/i18n/messages';
@@ -8,7 +7,6 @@ import { Plus, Version } from '@clowdy/icons/14';
 import { type ReactNode, useEffect, useRef, useState } from 'react';
 
 import { nativeFolderDialog, useRemoteMode } from '../features/remote/useRemoteMode';
-import { openAddFolderDialog } from './AddFolderDialog';
 import { openBrowseFolderDialog } from './BrowseFolderDialog';
 import { openCloneRepository } from './CloneRepositoryForm';
 import styles from './FolderList.module.css';
@@ -33,7 +31,7 @@ export interface FolderListProps<T> {
      * folder in its place, else the one above, else to what adds folders, so it does not fall out of the page. Absent: no row has Remove.
      */
     onRemove?: (item: T, index: number) => void | Promise<boolean>;
-    isRemoveDisabled?: (item: T) => boolean;
+    canRemove?: (item: T) => boolean;
     /** The folders in the order the person dragged them to. Absent: the list does not drag. */
     onReorder?: (items: T[]) => void;
     canDrop?: (context: SortableListDropContext<T>) => boolean;
@@ -43,16 +41,14 @@ export interface FolderListProps<T> {
      * Called with a clone as soon as it starts, for a list that shows the folder while it is made (`useDraftFolders`). Absent: the folder is added with `onAdd` once the clone has made it.
      */
     onClone?: (job: CloneJob) => void;
-    /** Whether the first folder carries the Main mark. Off where the list is only what is about to be added to a project that has a main folder already. */
-    markMain?: boolean;
     /**
      * The daemon the list clones a repository with, so that Clone repository… sits beside Add folders…: the folder it makes goes to `onAdd` like one the person picked.
      * Absent: the list does not clone.
      */
     transport?: Transport;
-    useAddDialog?: boolean;
-    /** Separate cards with outside drag grips, for the space detail page. */
-    separateCards?: boolean;
+    /** Reveal rename and remove when a row is hovered or reached by keyboard. */
+    revealActionsOnHover?: boolean;
+    isBusy?: boolean;
     /** What the card says while there are no folders. */
     empty?: ReactNode;
 }
@@ -60,7 +56,7 @@ export interface FolderListProps<T> {
 /**
  * The folders of a project in one card by default, in the Add project form: a row for each, a hairline between
  * them, dragged into another order by the whole row (a grip outside its edge would stick out of the card) and removed one by one, and Add
- * folders… as the last row, with Clone repository… under it when the list has a daemon to clone with. Settings can opt into separate cards instead.
+ * folders… as the last row, with Clone repository… under it when the list has a daemon to clone with.
  */
 export function FolderList<T>({
     items,
@@ -70,15 +66,14 @@ export function FolderList<T>({
     renderDetails,
     renderActions,
     onRemove,
-    isRemoveDisabled,
+    canRemove,
     onReorder,
     canDrop,
     onAdd,
     onClone,
-    markMain = true,
     transport,
-    useAddDialog,
-    separateCards = false,
+    revealActionsOnHover = false,
+    isBusy = false,
     empty,
 }: FolderListProps<T>) {
     const card = useRef<HTMLDivElement>(null);
@@ -89,7 +84,7 @@ export function FolderList<T>({
     useEffect(() => {
         const index = removedAt.current;
 
-        if (index === null) return;
+        if (isBusy || index === null) return;
 
         removedAt.current = null;
 
@@ -100,11 +95,12 @@ export function FolderList<T>({
             row?.querySelector<HTMLElement>('[data-folder-remove]') ??
             card.current?.querySelector<HTMLElement>('[data-folder-adder] :is(button, input)')
         )?.focus();
-    }, [keys]);
+    }, [keys, isBusy]);
 
     const remove =
         onRemove &&
         ((item: T, index: number) => {
+            if (isBusy) return;
             removedAt.current = index;
             void Promise.resolve(onRemove(item, index)).then(removed => {
                 if (removed === false) removedAt.current = null;
@@ -113,12 +109,12 @@ export function FolderList<T>({
 
     const row = (item: T, index: number) => (
         <FolderRow
-            separateCard={separateCards}
+            revealActionsOnHover={revealActionsOnHover}
+            removeBusy={isBusy}
             name={getName(item)}
             path={getPath(item)}
-            isMain={markMain && index === 0 && (onAdd !== undefined || items.length > 1)}
-            onRemove={remove && (() => remove(item, index))}
-            isRemoveDisabled={isRemoveDisabled?.(item)}
+            isMain={index === 0}
+            onRemove={remove && (canRemove?.(item) ?? true) ? () => remove(item, index) : undefined}
             actions={renderActions?.(item)}
         >
             {renderDetails?.(item)}
@@ -129,19 +125,18 @@ export function FolderList<T>({
         <SortableList
             aria-label={m.desktop_settings_copy_folders()}
             items={items as T[]}
-            gap={separateCards ? 'md' : 'sm'}
-            handle={separateCards}
-            getDragHandleOptions={separateCards ? () => ({ variant: 'surface', edgeOffset: '10' }) : undefined}
-            className={separateCards ? undefined : `${styles.list} ${styles.draggable}`}
+            gap="sm"
+            handle={false}
+            className={`${styles.list} ${styles.draggable}`}
             getKey={getKey}
             getTextValue={getName}
-            canDrop={canDrop}
+            canDrop={context => !isBusy && (canDrop?.(context) ?? true)}
             onChange={onReorder}
         >
             {(item, { index }) => row(item, index)}
         </SortableList>
     ) : (
-        <div className={separateCards ? styles.cards : styles.list}>
+        <div className={styles.list}>
             {items.map((item, index) => (
                 <div key={getKey(item)}>{row(item, index)}</div>
             ))}
@@ -149,7 +144,7 @@ export function FolderList<T>({
     );
 
     return (
-        <div ref={card} className={separateCards ? styles.cards : styles.card}>
+        <div ref={card} className={styles.card} aria-busy={isBusy || undefined}>
             {items.length > 0
                 ? rows
                 : empty && (
@@ -157,33 +152,7 @@ export function FolderList<T>({
                           {empty}
                       </Text>
                   )}
-            {onAdd &&
-                (useAddDialog && transport ? (
-                    separateCards ? (
-                        <SettingsLayout.ListActions data-folder-adder>
-                            <Button
-                                variant="filled"
-                                color="contrast"
-                                size="sm"
-                                onPress={() => openAddFolderDialog(transport, onAdd)}
-                            >
-                                <Plus /> {m.desktop_settings_folder_add_to_space()}
-                            </Button>
-                        </SettingsLayout.ListActions>
-                    ) : (
-                        <div data-folder-adder>
-                            <button
-                                type="button"
-                                className={styles.add}
-                                onClick={() => openAddFolderDialog(transport, onAdd)}
-                            >
-                                <Plus /> {m.desktop_settings_folder_add_to_space()}
-                            </button>
-                        </div>
-                    )
-                ) : (
-                    <FolderAdder onAdd={onAdd} onClone={onClone} transport={transport} />
-                ))}
+            {onAdd && <FolderAdder onAdd={onAdd} onClone={onClone} transport={transport} />}
         </div>
     );
 }

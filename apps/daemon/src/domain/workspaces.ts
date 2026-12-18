@@ -136,7 +136,10 @@ export function assertManagedWorkspacePath(
 }
 
 /** A removal reserves its exact path and the stopped chats it will dispose of during Git's asynchronous mutation. */
-const removalReservations = new WeakMap<Store, Set<{ projectId: string; path: string; chats: ReadonlySet<string> }>>();
+const removalReservations = new WeakMap<
+    Store,
+    Set<{ projectId: string; path: string; chats: ReadonlySet<string>; blockAncestors: boolean }>
+>();
 const pendingChatChanges = new WeakMap<Store, Set<{ chatId: string }>>();
 
 /** Whether the reserved folder `root` is the place of `path` or holds it. */
@@ -170,9 +173,15 @@ export function assertProjectChatsAvailable(store: Store, projectId: string): vo
     for (const chat of listChats(store.db, projectId)) assertChatAvailable(store, chat.id);
 }
 
-export function reserveRemoval(store: Store, projectId: string, path: string, chats: ReadonlySet<string>): () => void {
+export function reserveRemoval(
+    store: Store,
+    projectId: string,
+    path: string,
+    chats: ReadonlySet<string>,
+    blockAncestors = false
+): () => void {
     const reservations = removalReservations.get(store) ?? new Set();
-    const reservation = { projectId, path: placeOf(path), chats };
+    const reservation = { projectId, path: placeOf(path), chats, blockAncestors };
     assertWorkspaceAvailable(store, path);
     for (const id of chats) assertChatAvailable(store, id);
     for (const change of pendingChatChanges.get(store) ?? []) {
@@ -204,7 +213,13 @@ export function assertWorkspaceAvailable(store: Store, path: string): void {
     if (durableRemovals(store).some(row => reserves(placeOf(row.path), path))) {
         throw conflict('The worktree has an unfinished removal');
     }
-    if ([...(removalReservations.get(store) ?? [])].some(reservation => reserves(reservation.path, path))) {
+    if (
+        [...(removalReservations.get(store) ?? [])].some(
+            reservation =>
+                reserves(reservation.path, path) ||
+                (reservation.blockAncestors && reserves(placeOf(path), reservation.path))
+        )
+    ) {
         throw conflict('The worktree is being removed');
     }
 }
@@ -575,7 +590,13 @@ export async function createStandaloneWorktree(
             if (branchTaken(store, project, folder, refs, branch)) throw conflict(`The branch name ${branch} is taken`);
 
             // A chat that picks the worktree during setup must share its pending row and wait on the path lock.
-            store.tx(() =>
+            store.tx(() => {
+                const latest = getProject(store.db, project.id)?.folders.find(candidate => candidate.id === folder.id);
+                if (!latest || !samePlace(latest.path, folder.path)) {
+                    throw conflict('The space folders changed. Try again');
+                }
+                assertWorkspaceAvailable(store, root);
+                assertWorkspaceAvailable(store, path);
                 insertWorkspace(store.db, {
                     id,
                     projectId: project.id,
@@ -586,8 +607,8 @@ export async function createStandaloneWorktree(
                     ready: false,
                     createdAt: Date.now(),
                     ...(owner && { ownerBackendId: owner.backendId, ownerUserId: owner.userId }),
-                })
-            );
+                });
+            });
 
             try {
                 await mustGit(
@@ -1502,6 +1523,11 @@ class StepItem {
 
 /** The workspaces being prepared, by place: two chats that come to one worktree together wait for each other, so it is made once. */
 const preparing = new WeakMap<Store, Map<string, Promise<unknown>>>();
+
+/** A worktree can have a pending database record before Git creates its directory. */
+export function workspacePreparationInProgress(store: Store, path: string): boolean {
+    return preparing.get(store)?.has(pathKey(placeOf(path))) ?? false;
+}
 
 /** Resolves when the promise does, or rejects with the signal's reason when it aborts first. */
 export function until<T>(promise: Promise<T>, signal: AbortSignal | undefined): Promise<T> {

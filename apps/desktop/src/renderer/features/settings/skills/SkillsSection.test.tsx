@@ -110,10 +110,10 @@ it('does not show stale results after a reload and reports a project error indep
     const base = new FixtureTransport();
     const old = deferred<SkillCatalog>();
     const fresh = deferred<SkillCatalog>();
+    const retry = deferred<SkillCatalog>();
     let generation = 0;
     await open({
-        getSkills: id =>
-            id === FIXTURE_PROJECT_ID ? (generation++ === 0 ? old.promise : fresh.promise) : base.getSkills(id),
+        getSkills: id => (id === FIXTURE_PROJECT_ID ? [old, fresh, retry][generation++]!.promise : base.getSkills(id)),
     });
     await select(FIXTURE_PROJECT_ID);
     await act(async () => {
@@ -132,6 +132,13 @@ it('does not show stale results after a reload and reports a project error indep
     expect(
         [...container.querySelectorAll('option')].find(option => option.value === FIXTURE_PROJECT_ID)?.textContent
     ).not.toMatch(/\(\d+\)/);
+
+    const systemToggle = container.querySelector('[aria-label="Enable system skills"]');
+    await act(async () => container.querySelector<HTMLButtonElement>('[role="alert"] button')!.click());
+    expect(container.querySelector('[aria-label="Loading skills"]')).not.toBeNull();
+    expect(container.querySelector('[aria-label="Enable system skills"]')).toBe(systemToggle);
+    await act(async () => retry.resolve(await base.getSkills(FIXTURE_PROJECT_ID)));
+    expect(container.textContent).toContain('booking-rules');
 });
 
 it('shows skill paths for multiple project folders and reloads after folders change', async () => {
@@ -170,14 +177,17 @@ it('shows skill paths for multiple project folders and reloads after folders cha
     expect(container.textContent).toContain('Folder: /work/second');
 });
 
-it('loads and toggles skills through a bound remote transport', async () => {
+it('keeps remote skills mounted while refreshing after a toggle', async () => {
     const localBase = new FixtureTransport();
     const localGetSkills = vi.fn((projectId?: string) => localBase.getSkills(projectId));
     const localCommand = vi.fn((input: Parameters<Transport['command']>[0]) => localBase.command(input));
     const localTransport = overrideTransport(localBase, { getSkills: localGetSkills, command: localCommand });
 
     const remoteBase = new FixtureTransport();
+    const refresh = deferred<void>();
+    let delayRefresh = false;
     const remoteGetSkills = vi.fn(async (projectId?: string) => {
+        if (delayRefresh) await refresh.promise;
         const catalog = await remoteBase.getSkills(projectId);
         return {
             ...catalog,
@@ -223,12 +233,28 @@ it('loads and toggles skills through a bound remote transport', async () => {
     expect(remoteGetSkills).toHaveBeenCalled();
     expect(localGetSkills).not.toHaveBeenCalled();
 
-    const toggle = container.querySelector<HTMLInputElement>('input[aria-label="Enable system skills"]')!;
+    const systemToggle = () => container.querySelector<HTMLInputElement>('input[aria-label="Enable system skills"]');
+    const toggle = systemToggle()!;
+    expect(toggle.checked).toBe(true);
+    delayRefresh = true;
     await act(async () => {
+        toggle.focus();
         toggle.click();
     });
     await flush();
 
     expect(remoteCommand).toHaveBeenCalledWith({ type: 'skills.setEnabled', name: 'clowdy:*', enabled: false });
     expect(localCommand).not.toHaveBeenCalled();
+    expect(systemToggle()).toBe(toggle);
+    expect(document.activeElement).toBe(toggle);
+    expect(container.textContent).toContain('user:remote-skill');
+    expect(toggle.getAttribute('aria-readonly')).toBe('true');
+    await act(async () => toggle.click());
+    expect(remoteCommand).toHaveBeenCalledTimes(1);
+
+    await act(async () => refresh.resolve());
+
+    expect(systemToggle()).toBe(toggle);
+    expect(toggle.checked).toBe(false);
+    expect(toggle.getAttribute('aria-readonly')).not.toBe('true');
 });
