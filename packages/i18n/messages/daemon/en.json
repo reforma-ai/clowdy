@@ -1,4 +1,11 @@
 {
+    "daemon_chat_move_unavailable": "Only an open root chat can be moved",
+    "daemon_chat_move_source_changed": "This chat is already in a different working folder",
+    "daemon_chat_move_workflow_running": "Stop the chat’s running workflows before moving it",
+    "daemon_chat_move_queue": "Clear the queued messages before moving this chat",
+    "daemon_chat_move_destination_missing": "The destination folder no longer exists",
+    "daemon_chat_move_preparing": "The destination worktree is still being prepared",
+    "daemon_chat_move_destination_changed": "The destination folder changed",
     "daemon_folder_archive_confirmation_required": "Update Clowdy to confirm archiving chats before removing this folder",
     "daemon_folder_archives_changed": "The chats in the removed folders changed. Reopen the confirmation.",
     "daemon_folder_archives_running": "A chat in this group is still running. Stop it before removing the folder.",

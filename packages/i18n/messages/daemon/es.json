@@ -1,4 +1,11 @@
 {
+    "daemon_chat_move_unavailable": "Solo puedes trasladar un chat principal abierto",
+    "daemon_chat_move_source_changed": "El chat ya está en otra carpeta de trabajo",
+    "daemon_chat_move_workflow_running": "Detén los flujos de trabajo del chat antes de trasladarlo",
+    "daemon_chat_move_queue": "Quita los mensajes en cola antes de trasladar este chat",
+    "daemon_chat_move_destination_missing": "La carpeta de destino ya no existe",
+    "daemon_chat_move_preparing": "El árbol de trabajo de destino todavía se está preparando",
+    "daemon_chat_move_destination_changed": "La carpeta de destino ha cambiado",
     "daemon_folder_archive_confirmation_required": "Actualiza Clowdy para confirmar el archivado de los chats antes de quitar esta carpeta",
     "daemon_folder_archives_changed": "Los chats de las carpetas que se van a quitar han cambiado. Abre la confirmación de nuevo.",
     "daemon_folder_archives_running": "Hay un chat de este grupo en ejecución. Detenlo antes de quitar la carpeta.",

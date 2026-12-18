@@ -3701,6 +3701,53 @@ export class FixtureTransport implements Transport {
                 // Like the daemon: `{ chat }`.
                 return ok({ chat: structuredClone(chat) });
             }
+            case 'chat.move': {
+                const chat = data.chats.find(candidate => candidate.id === command.chatId);
+                if (!chat) return fail('not_found', 'No such chat');
+                if (chat.parentChatId || chat.sideChat || chat.workflowRunId || chat.archivedAt !== undefined)
+                    return fail('invalid', 'Only a chat in the active root list can be moved');
+                if (chat.folderId !== command.expected.folderId || chat.workspace?.id !== command.expected.workspaceId)
+                    return fail('conflict', 'The chat’s working folder has changed');
+                if (
+                    chat.queue?.length ||
+                    this.#isChatBusy(chat) ||
+                    this.#threadsBelow(chat).some(thread => this.#isChatBusy(thread))
+                )
+                    return fail('conflict', 'Stop the chat and its threads first');
+                const project = data.projects.find(candidate => candidate.id === chat.projectId);
+                const folder = project?.folders.find(folder => folder.id === command.folderId);
+                if (!project || !folder) return fail('not_found', 'No such folder');
+                if (command.worktreePath) {
+                    const tree = fixtureProjectWorktrees(project, data)
+                        .find(group => group.folderId === folder.id)
+                        ?.worktrees.find(tree => tree.path === command.worktreePath && !tree.main && !tree.missing);
+                    if (!tree) return fail('not_found', 'No such worktree');
+                    const shared =
+                        data.chats.find(
+                            chat => chat.workspace?.folderId === folder.id && chat.workspace.path === tree.path
+                        )?.workspace ??
+                        [...this.#opened.values()].find(
+                            entry =>
+                                entry.projectId === project.id &&
+                                entry.workspace.folderId === folder.id &&
+                                entry.workspace.path === tree.path
+                        )?.workspace;
+                    chat.workspace = shared ?? {
+                        id: this.#id('wks'),
+                        folderId: folder.id,
+                        path: tree.path,
+                        branch: tree.branch,
+                        managed: false,
+                        ready: true,
+                    };
+                } else {
+                    delete chat.workspace;
+                }
+                chat.folderId = folder.id;
+                delete chat.lastRun;
+                this.#emit(chat.projectId, { type: 'chat.upserted', chat: structuredClone(chat) });
+                return ok({ chat: structuredClone(chat) });
+            }
             case 'chat.promote': {
                 const chat = data.chats.find(candidate => candidate.id === command.chatId);
                 if (!chat) return fail('not_found', 'No such chat');

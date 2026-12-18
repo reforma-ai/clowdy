@@ -174,6 +174,15 @@ export function upsertChat(db: Database, chat: Chat, owner?: ChatOwner): void {
     );
 }
 
+/** Writes the chat's place without letting a stale ordinary chat save change it back. */
+export function setChatPlace(db: Database, chatId: string, folderId: string, workspaceId?: string): void {
+    db.query('UPDATE chats SET folder_id = ?, workspace_id = ?, last_run = NULL WHERE id = ?').run(
+        folderId,
+        workspaceId ?? null,
+        chatId
+    );
+}
+
 /** Clears the parent without allowing stale chat saves to restore it. */
 export function detachChat(db: Database, chatId: string): void {
     db.query('UPDATE chats SET parent_chat_id = NULL WHERE id = ?').run(chatId);

@@ -1,4 +1,5 @@
 {
+    "desktop_conversation_moved_to_place": "Чат перенесён в {place}",
     "desktop_language": "Язык",
     "desktop_language_description": "Выберите язык интерфейса на этом компьютере",
     "desktop_language_system": "Как в системе",

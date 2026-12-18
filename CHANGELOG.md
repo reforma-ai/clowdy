@@ -4,6 +4,7 @@ Major product additions by date, newest first. Dates describe implementation mil
 
 ## 2026-12-18
 
+- Drag an idle chat onto a folder or worktree heading in the same space and on the same machine. Its next turn uses the destination and carries over its chat history (awaiting integration).
 - Added a shared folder editor in a space’s settings and its Space menu. Folder changes apply as they happen, with confirmation for removals and changes to the main folder. When removing folders or an entire space on a local desktop, the confirmation can move eligible folders to the system Trash (awaiting integration).
 
 ## 2026-12-14

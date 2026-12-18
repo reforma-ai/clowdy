@@ -897,6 +897,19 @@ describe('grouped by folder', () => {
         return data;
     }
 
+    it('moves an idle chat to another folder by its heading', async () => {
+        await restart();
+        const notice = vi.spyOn(toast, 'success').mockReturnValue('notice');
+        try {
+            await drag('c-2', head(MAIN));
+
+            expect(project().chats.get('c-2')?.folderId).toBe(MAIN);
+            expect(ui().chatOrder).toEqual([]);
+        } finally {
+            notice.mockRestore();
+        }
+    });
+
     it('offers a layout choice even for a project of one folder', async () => {
         await restart({ grouping: null, transport: new FixtureTransport() });
         // A project that kept no choice groups by folder and worktree.
@@ -1057,7 +1070,7 @@ describe('grouped by folder', () => {
             expect(openConfirmModal).toHaveBeenCalledWith(
                 expect.objectContaining({
                     title: 'Remove api-moved?',
-                    message: expect.stringContaining('1 chat works in api-moved'),
+                    message: expect.stringContaining('1 chat will be archived'),
                 }),
                 expect.anything()
             );
@@ -1597,7 +1610,14 @@ describe('the heading', () => {
         await press(buttonNamed('Space menu'));
         expect(menuItem('Archived chats')).toBeTruthy();
         expect(menuItem('Manage worktrees')).toBeTruthy();
-        for (const name of ['Add', 'Space settings', 'Archived chats', 'Manage worktrees', 'Layout', 'Display']) {
+        for (const name of [
+            'Edit folders…',
+            'Space settings',
+            'Archived chats',
+            'Manage worktrees',
+            'Layout',
+            'Display',
+        ]) {
             expect(menuItem(name).querySelector('svg')).not.toBeNull();
         }
     });
@@ -2918,6 +2938,40 @@ describe('worktree cards', () => {
         expect(rowOf(api).querySelector('button[aria-label^="Collapse "]')?.getAttribute('aria-expanded')).toBe('true');
     });
 
+    it('moves a stopped chat onto a worktree heading without reordering chats', async () => {
+        await restart();
+        await draw(() => ui().setChatListLayout('worktree'));
+        const target = workspaceKey();
+        const workspace = project().chats.get(FIXTURE_WORKSPACE_CHAT_ID)!.workspace!;
+        const originalOrder = [...ui().chatOrder];
+        const accepted = vi.spyOn(toast, 'success').mockReturnValue('notice');
+        try {
+            await arrow(target, 'ArrowLeft');
+            await draw();
+            expect(rowOf(FIXTURE_WORKSPACE_CHAT_ID)).toBeNull();
+
+            await drag('c-2', target);
+
+            expect(project().chats.get('c-2')?.workspace).toEqual(workspace);
+            expect(rowOf('c-2').closest('[data-worktree-card]')?.getAttribute('data-worktree-card')).toBe(target);
+            expect(ui().chatOrder).toEqual(originalOrder);
+            expect(accepted).toHaveBeenCalledWith({ message: expect.stringContaining(workspace.branch!) });
+        } finally {
+            accepted.mockRestore();
+        }
+    });
+
+    it('leaves a running chat in place when it is dragged onto a worktree heading', async () => {
+        await restart();
+        await draw(() => ui().setChatListLayout('worktree'));
+        const command = vi.spyOn(store, 'commandForProject');
+
+        await drag('c-1', workspaceKey());
+
+        expect(rowOf('c-1').closest('[data-worktree-card]')?.getAttribute('data-worktree-card')).toBe(mainKey());
+        expect(command.mock.calls.some(([, input]) => input.type === 'chat.move')).toBe(false);
+    });
+
     it('keeps flat order when disabled and puts checkout chats before worktree cards when enabled', async () => {
         await restart();
         const before = rowKeys();
@@ -4019,12 +4073,11 @@ describe('worktree cards', () => {
         expect(read).toHaveBeenCalledWith(FIXTURE_PROJECT_ID);
     });
 
-    it('refuses a cross-group drop and a drop onto a card header', async () => {
+    it('refuses to reorder a chat against another group’s chat rows', async () => {
         await restart();
         await draw(() => ui().setGroupByWorktree(true));
         const before = rowKeys();
         await drag(FIXTURE_WORKSPACE_CHAT_ID, 'c-4');
-        await drag('c-4', workspaceKey());
         expect(rowKeys()).toEqual(before);
         expect(ui().chatOrder).toEqual([]);
     });

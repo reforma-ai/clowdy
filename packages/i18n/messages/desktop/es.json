@@ -1,4 +1,5 @@
 {
+    "desktop_conversation_moved_to_place": "Chat trasladado a {place}",
     "desktop_language": "Idioma",
     "desktop_language_description": "Elige el idioma de Clowdy",
     "desktop_language_system": "Idioma del sistema",

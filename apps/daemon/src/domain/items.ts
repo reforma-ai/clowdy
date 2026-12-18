@@ -1,6 +1,7 @@
 import {
     canReusePendingSession,
     deleteItemsFrom,
+    forgetItemRefs,
     getItem,
     insertItem,
     itemSeqOf,
@@ -133,6 +134,15 @@ export function streamItem(store: Store, run: StreamOwner, itemId: string): Stre
 export function publishItemFlags(store: Store, run: StreamOwner, itemId: string): void {
     const item = streamItem(store, run, itemId);
     if (item) store.emit(run.projectId, { type: 'stream.item', item }, itemKey(itemId));
+}
+
+/** Disconnects earlier messages from the old provider session without changing the conversation itself. */
+export function forgetRewindPoints(store: Store, run: StreamOwner): void {
+    const affected = forgetItemRefs(store.db, run.id, offersRewind(store, run));
+    setRunWork(store.db, run.id, { pendingEditItemId: null });
+    for (const id of affected) {
+        publishItemFlags(store, run, id);
+    }
 }
 
 /**

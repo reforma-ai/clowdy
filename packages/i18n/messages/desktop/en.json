@@ -1,4 +1,5 @@
 {
+    "desktop_conversation_moved_to_place": "Chat moved to {place}",
     "desktop_language": "Language",
     "desktop_language_description": "Choose the language used on this computer",
     "desktop_language_system": "System",

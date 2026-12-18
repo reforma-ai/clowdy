@@ -837,6 +837,15 @@ export const commandSchema = z.discriminatedUnion('type', [
     }),
     /** Move a stopped thread and its descendants to the root list. Repeating the command changes nothing. */
     z.object({ ...base, type: z.literal('chat.promote'), chatId: z.string() }),
+    /** Change where the next turn of a stopped root chat works. The source binding pins the drag to the chat the person saw. */
+    z.object({
+        ...base,
+        type: z.literal('chat.move'),
+        chatId: z.string().min(1),
+        folderId: z.string().min(1),
+        worktreePath: z.string().min(1).optional(),
+        expected: z.object({ folderId: z.string().optional(), workspaceId: z.string().optional() }).strict(),
+    }),
     z.object({ ...base, type: z.literal('chat.rename'), chatId: z.string(), title: z.string().min(1) }),
     z.object({ ...base, type: z.literal('chat.setMode'), chatId: z.string(), mode: chatMode }),
     z.object({ ...base, type: z.literal('chat.setAutopilot'), chatId: z.string(), policy: autopilotPolicySchema }),

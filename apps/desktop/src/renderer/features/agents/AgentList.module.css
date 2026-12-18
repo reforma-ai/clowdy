@@ -260,6 +260,12 @@
     pointer-events: none;
 }
 
+.group[data-chat-move-target] {
+    outline: 1px solid var(--color-primary);
+    outline-offset: -1px;
+    background: var(--color-primary-muted);
+}
+
 .group[data-missing] {
     color: var(--color-warning-text);
 }
