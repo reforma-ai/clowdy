@@ -12,7 +12,6 @@ import { auth, type Session } from '../auth';
 import styles from './Administration.module.css';
 import { SettingsLayout } from './AdminSettings';
 import { AiProfiles } from './AiProfiles';
-import { Policy } from './Policy';
 
 import type { BackendSpace } from '@clowdy/protocol';
 
@@ -274,14 +273,6 @@ export function SpacePage({
                 archived={archived}
                 session={session}
                 refresh={refresh}
-            />
-            <Policy
-                key={`${space.id}:${space.archivedAt}`}
-                spaceId={space.id}
-                admin={admin}
-                archived={archived}
-                session={session}
-                unavailable={refresh}
             />
         </SettingsLayout.Page>
     );

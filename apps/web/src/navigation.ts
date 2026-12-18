@@ -3,5 +3,5 @@ export function administrationTarget(pathname: string, _search = ''): string | n
     if (pathname === '/account' || pathname === '/organizations' || pathname === '/') {
         return pathname === '/' ? '/organizations' : pathname;
     }
-    return /^\/o\/[a-z0-9]{6}\/(?:people|policy|spaces(?:\/[A-Za-z0-9_-]+)?)$/.test(pathname) ? pathname : null;
+    return /^\/o\/[a-z0-9]{6}\/(?:people|spaces(?:\/[A-Za-z0-9_-]+)?)$/.test(pathname) ? pathname : null;
 }

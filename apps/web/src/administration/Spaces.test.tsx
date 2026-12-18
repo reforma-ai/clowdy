@@ -2,7 +2,6 @@ import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, expect, it, vi } from 'vitest';
 
-import { Policy } from './Policy';
 import { SpacePage, Spaces } from './Spaces';
 
 const session = { backendId: 'backend', userId: 'user', csrf: 'csrf', expiresAt: 1 };
@@ -116,14 +115,4 @@ it('hides lifecycle writes from ordinary members and keeps archived settings rea
         editable: [...host.querySelectorAll('input')].some(input => !input.disabled),
         writes,
     }).toEqual({ buttons: 0, editable: false, writes: [] });
-});
-it('stores personal preferences through the existing account document with its revision', async () => {
-    const writes: unknown[] = [];
-    vi.stubGlobal('fetch', async (path: string, init: RequestInit) => {
-        if (init.method === 'POST') writes.push({ path, body: JSON.parse(init.body as string) });
-        return Response.json({ values: {}, revision: 4 });
-    });
-    const host = await mount(<Policy personal admin session={session} unavailable={() => {}} />);
-    await click(host, 'Save settings');
-    expect(writes).toEqual([{ path: '/auth/preferences', body: { values: {}, revision: 4 } }]);
 });

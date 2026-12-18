@@ -4,7 +4,7 @@ import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 import { Administration } from './Administration';
-import { OrganizationsPage, PeoplePage, PolicyPage, SpaceDetailPage, SpacesPage } from './Pages';
+import { OrganizationsPage, PeoplePage, SpaceDetailPage, SpacesPage } from './Pages';
 
 import type { ComponentProps } from 'react';
 
@@ -18,7 +18,6 @@ function Fixture(props: ComponentProps<typeof Administration>) {
                     <Route path="o/:organizationShortId/spaces" element={<SpacesPage />} />
                     <Route path="o/:organizationShortId/spaces/:spaceId" element={<SpaceDetailPage />} />
                     <Route path="o/:organizationShortId/people" element={<PeoplePage />} />
-                    <Route path="o/:organizationShortId/policy" element={<PolicyPage />} />
                     <Route path="account" element={<></>} />
                 </Route>
             </Routes>
@@ -149,7 +148,6 @@ it('does not substitute an accessible organization for an inaccessible deep link
 it.each([
     ['/o/c343d5/spaces/space', '/o/c343d5/spaces/space'],
     ['/o/c343d5/spaces', '/o/c343d5/spaces'],
-    ['/o/c343d5/policy', '/o/c343d5/policy'],
 ])('restores permitted routes without adding history: %s', async (input, expected) => {
     window.history.replaceState(null, '', input);
     const length = window.history.length;

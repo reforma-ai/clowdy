@@ -2,7 +2,7 @@ import { RouterProvider } from 'react-aria-components';
 import { BrowserRouter, Navigate, Route, Routes, useNavigate } from 'react-router-dom';
 
 import { AppContent } from './App';
-import { OrganizationsPage, PeoplePage, PolicyPage, SpaceDetailPage, SpacesPage } from './administration/Pages';
+import { OrganizationsPage, PeoplePage, SpaceDetailPage, SpacesPage } from './administration/Pages';
 
 import type { ReactNode } from 'react';
 
@@ -21,7 +21,6 @@ export function Router() {
                         <Route path="o/:organizationShortId/spaces" element={<SpacesPage />} />
                         <Route path="o/:organizationShortId/spaces/:spaceId" element={<SpaceDetailPage />} />
                         <Route path="o/:organizationShortId/people" element={<PeoplePage />} />
-                        <Route path="o/:organizationShortId/policy" element={<PolicyPage />} />
                         <Route path="account" element={<></>} />
                         {['login', 'signup', 'forgot-password', 'reset-password', 'desktop-authorize'].map(path => (
                             <Route key={path} path={path} element={<Navigate to="/organizations" replace />} />
