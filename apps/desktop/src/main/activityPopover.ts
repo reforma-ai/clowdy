@@ -128,7 +128,7 @@ export class ActivityPopoverController {
                 frame: false,
                 transparent: true,
                 hasShadow: process.platform === 'darwin',
-                ...(process.platform === 'darwin' && { vibrancy: 'popover', visualEffectState: 'active' }),
+                ...(process.platform === 'darwin' && { vibrancy: 'menu', visualEffectState: 'active' }),
                 skipTaskbar: true,
                 resizable: false,
                 movable: false,
@@ -196,11 +196,10 @@ export class ActivityPopoverController {
         });
         const bounds = computePopoverBounds(anchor, this.#size, this.getWorkArea(anchor));
         this.#stopOpeningAnimation();
+        child.setBounds(bounds);
+        if (process.platform === 'darwin') child.invalidateShadow();
         if (process.platform === 'darwin' && !child.isVisible()) {
             this.#animateOpen(child, anchor, bounds);
-        } else {
-            child.setBounds(bounds);
-            if (process.platform === 'darwin') child.invalidateShadow();
         }
         child.show();
         child.focus();
@@ -214,31 +213,28 @@ export class ActivityPopoverController {
     }
 
     #animateOpen(child: BrowserWindow, anchor: NativeActivityAnchor, bounds: Rectangle): void {
-        // Resize the native window so the backdrop and WindowServer shadow follow the reveal.
+        // Move the composed window as a unit. Resizing it per frame makes Chromium re-layout the menu.
         const { prefersReducedMotion } = systemPreferences.getAnimationSettings();
         const duration = prefersReducedMotion ? FADE_DURATION_MS : OPEN_DURATION_MS;
         const anchorX = anchor.x + anchor.width / 2;
-        const originX = Math.max(0, Math.min(bounds.width, anchorX - bounds.x));
-        const opensAbove = bounds.y < anchor.y;
+        const distanceX = anchorX - (bounds.x + bounds.width / 2);
+        const offsetX = Math.max(-8, Math.min(8, distanceX / 16));
+        const offsetY = bounds.y < anchor.y ? 5 : -5;
         const start = performance.now();
-        if (prefersReducedMotion) {
-            child.setBounds(bounds);
-            child.invalidateShadow();
-        }
+        let x = bounds.x;
+        let y = bounds.y;
 
         const tick = () => {
             const progress = Math.min(1, (performance.now() - start) / duration);
             const remaining = (1 - progress) ** 3;
             if (!prefersReducedMotion) {
-                const shrinkX = 0.1 * remaining;
-                const shrinkHeight = Math.round(bounds.height * 0.24 * remaining);
-                child.setBounds({
-                    x: bounds.x + Math.round(originX * shrinkX),
-                    y: bounds.y + (opensAbove ? shrinkHeight : 0),
-                    width: bounds.width - Math.round(bounds.width * shrinkX),
-                    height: bounds.height - shrinkHeight,
-                });
-                child.invalidateShadow();
+                const nextX = bounds.x + Math.round(offsetX * remaining);
+                const nextY = bounds.y + Math.round(offsetY * remaining);
+                if (nextX !== x || nextY !== y) {
+                    child.setPosition(nextX, nextY);
+                    x = nextX;
+                    y = nextY;
+                }
             }
             child.setOpacity(1 - remaining);
             this.#openingFrame = progress < 1 ? setTimeout(tick, 16) : undefined;

@@ -58,6 +58,9 @@ function fakeWindow(id = 10) {
     win.setBounds = vi.fn((next: typeof bounds) => {
         bounds = next;
     });
+    win.setPosition = vi.fn((x: number, y: number) => {
+        bounds = { ...bounds, x, y };
+    });
     win.getBounds = () => bounds;
     return win as EventEmitter &
         Record<string, unknown> & {
@@ -151,7 +154,7 @@ describe('activity popover', () => {
         controller.dispose();
     });
 
-    it.runIf(process.platform === 'darwin')('reveals the window from the notch and stops on dismiss', () => {
+    it.runIf(process.platform === 'darwin')('opens from the notch without resizing and stops on dismiss', () => {
         vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
         const animationSettings = vi.mocked(systemPreferences.getAnimationSettings);
         animationSettings.mockReturnValueOnce({ ...animationSettings(), prefersReducedMotion: false });
@@ -170,21 +173,19 @@ describe('activity popover', () => {
                 ACTIVITY_POPOVER_URL,
                 ACTIVITY_POPOVER_NAME
             );
-            expect(popup).toMatchObject({ overrideBrowserWindowOptions: { vibrancy: 'popover', hasShadow: true } });
+            expect(popup).toMatchObject({ overrideBrowserWindowOptions: { vibrancy: 'menu', hasShadow: true } });
             (owner.webContents as EventEmitter).emit('did-create-window', child, { frameName: ACTIVITY_POPOVER_NAME });
 
             controller.show(anchor);
             const opening = child.getBounds();
-            expect(opening.width).toBeLessThan(288);
-            expect(opening.height).toBeLessThan(180);
-            expect(Math.abs(opening.x + opening.width / 2 - 987)).toBeLessThanOrEqual(1);
-            expect(opening.y).toBe(38);
+            expect(opening).toEqual({ x: 843, y: 33, width: 288, height: 180 });
             expect(child.setOpacity).toHaveBeenLastCalledWith(0);
 
             vi.advanceTimersByTime(64);
             const partial = child.getBounds();
-            expect(partial.height).toBeGreaterThan(opening.height);
-            expect(partial.y).toBe(38);
+            expect(partial).toMatchObject({ x: 843, width: 288, height: 180 });
+            expect(partial.y).toBeGreaterThan(opening.y);
+            expect(partial.y).toBeLessThan(38);
             controller.hide();
             vi.advanceTimersByTime(200);
             expect(child.getBounds()).toEqual(partial);
