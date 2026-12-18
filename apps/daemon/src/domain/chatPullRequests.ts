@@ -147,7 +147,7 @@ export async function listHydratedChatPullRequests(
                     return { link, pr: info.pullRequest };
                 }
 
-                if (link.branch && matchesRepo) {
+                if (info.isRepository && info.access === 'ready' && link.branch && matchesRepo) {
                     const history = await pullRequests.readHistory(store, place, link.branch, 'badge');
                     const historyRepo = history.repo ? `${history.repo.owner}/${history.repo.name}` : placeRepo;
                     const historyMatchesRepo =

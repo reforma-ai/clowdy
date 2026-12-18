@@ -17,7 +17,8 @@ type Env = Record<string, string | undefined>;
 const KEEP_MS = 60_000;
 const KEEP_MISS_MS = 5000;
 const VERSION_TIMEOUT_MS = 10_000;
-const LOGIN_TIMEOUT_MS = 15_000;
+const LOGIN_TIMEOUT_MS = 8_000;
+const AUTH_STATUS_TIMEOUT_MS = 6_000;
 /** One API call: a slow self-managed instance answers within this. */
 export const API_TIMEOUT_MS = 30_000;
 const API_MAX_CHARS = 2 * 1024 * 1024;
@@ -109,6 +110,10 @@ export interface GlabOptions {
     /** Where `glab` is looked for after the `PATH`. */
     fallbackPaths?: readonly string[];
     now?: () => number;
+    /** Bounded timeout for `glab auth status --all` discovery so one unreachable host cannot stall requests. */
+    authStatusTimeoutMs?: number;
+    /** Timeout for per-host `glab api user` sign-in probes. */
+    loginTimeoutMs?: number;
 }
 
 /** Who `glab` is signed in as on a host: the username, or `undefined` when it is not signed in there. */
@@ -123,13 +128,23 @@ export class Glab {
     readonly #fallbackPaths?: readonly string[];
     readonly #presence: TtlCache<string | undefined>;
     readonly #logins: TtlCache<Login>;
+    readonly #authStatusTimeoutMs: number;
+    readonly #loginTimeoutMs: number;
     readonly #stopper = new AbortController();
 
-    constructor({ env = () => process.env, fallbackPaths, now = Date.now }: GlabOptions = {}) {
+    constructor({
+        env = () => process.env,
+        fallbackPaths,
+        now = Date.now,
+        authStatusTimeoutMs = AUTH_STATUS_TIMEOUT_MS,
+        loginTimeoutMs = LOGIN_TIMEOUT_MS,
+    }: GlabOptions = {}) {
         this.#env = env;
         this.#fallbackPaths = fallbackPaths;
         this.#presence = new TtlCache({ now });
         this.#logins = new TtlCache({ now });
+        this.#authStatusTimeoutMs = authStatusTimeoutMs;
+        this.#loginTimeoutMs = loginTimeoutMs;
     }
 
     stop(): void {
@@ -164,7 +179,7 @@ export class Glab {
     async authenticatedHosts(): Promise<Array<{ host: string; login: string }>> {
         const program = await this.find();
         if (!program) return [];
-        const run = await this.run(program, ['auth', 'status', '--all'], API_TIMEOUT_MS, 256 * 1024);
+        const run = await this.run(program, ['auth', 'status', '--all'], this.#authStatusTimeoutMs, 256 * 1024);
         if (
             run.error ||
             run.timedOut ||
@@ -192,7 +207,7 @@ export class Glab {
         if (glab === undefined) return undefined;
 
         return this.#logins.get(host, async () => {
-            const answer = await this.#api(glab, host, ['user'], LOGIN_TIMEOUT_MS);
+            const answer = await this.#api(glab, host, ['user'], this.#loginTimeoutMs);
 
             if (answer.ok) {
                 const login = (answer.body as { username?: unknown } | undefined)?.username;
