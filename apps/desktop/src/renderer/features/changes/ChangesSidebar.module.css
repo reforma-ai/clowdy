@@ -8,10 +8,19 @@
     container-type: inline-size;
 }
 
+/* Stacked current branch + comparison base block inside the sidebar facts section. */
+.branchStack {
+    display: flex;
+    flex-direction: column;
+    gap: var(--spacing-2);
+    min-width: 0;
+}
+
 /* Keep the copy button beside the branch while its name truncates. */
 .branchControls {
     display: flex;
     align-items: center;
+    gap: var(--spacing-2);
     min-width: 0;
 }
 
@@ -28,11 +37,44 @@
     align-items: center;
     gap: var(--spacing-6);
     min-width: 0;
+    padding-inline: var(--spacing-xs);
 }
 
 .branchIcon {
     flex-shrink: 0;
     color: var(--color-secondary-muted-text);
+}
+
+.baseRow {
+    display: flex;
+    align-items: center;
+    gap: var(--spacing-4);
+    padding-inline-start: var(--spacing-xs);
+    min-width: 0;
+}
+
+.baseArrow {
+    flex-shrink: 0;
+    color: var(--color-secondary-muted-text);
+}
+
+.baseTrigger[data-size][data-variant] {
+    flex: 0 1 auto;
+    justify-content: flex-start;
+    gap: var(--spacing-4);
+    min-width: 0;
+    max-width: 100%;
+    padding-inline: var(--spacing-xs) var(--spacing-4);
+}
+
+.baseIcon,
+.baseChevron {
+    flex-shrink: 0;
+    color: var(--color-secondary-muted-text);
+}
+
+.baseLabel {
+    min-width: 0;
 }
 
 /* The branch facts and commit box sit below the header. */

@@ -1047,3 +1047,130 @@ describe('the toolbar toggles and the defaults of Settings', () => {
         expect([model.wrapLines, model.hideViewed]).toEqual([false, true]);
     });
 });
+
+describe('commit history pagination, search, and selection', () => {
+    it('loads history pinned to mergeBase, paginates without duplicates, debounces search, and records errors', async () => {
+        const archived = {
+            sha: `41${'0'.repeat(38)}`,
+            shortSha: '4100000',
+            subject: 'Archived base commit',
+            author: 'Alex Rivera',
+            authorEmail: 'alex@example.com',
+            committedAt: Date.UTC(2026, 10, 17, 9, 0),
+        };
+        const getGitHistory = vi.fn(
+            async (_project: string, _place: unknown, opts?: { ref?: string; offset?: number; query?: string }) => {
+                if (opts?.query === 'fail') throw new TransportError('History unavailable', 500);
+                if (opts?.offset === 1) {
+                    return {
+                        isRepository: true as const,
+                        refCommit: readyBase.mergeBase,
+                        commits: [NEWEST, archived],
+                    };
+                }
+                return {
+                    isRepository: true as const,
+                    refCommit: opts?.ref ?? readyBase.mergeBase,
+                    commits: [{ ...archived, sha: readyBase.mergeBase, shortSha: '3333333' }],
+                    nextOffset: 1,
+                };
+            }
+        );
+        const transport = {
+            ...transportOf({ all: list('all', [file('a.ts')]) }),
+            getGitHistory,
+        };
+        const { model } = await modelOf(transport);
+
+        await model.loadHistory();
+        expect(getGitHistory).toHaveBeenCalledWith(KEY.projectId, expect.anything(), {
+            ref: readyBase.mergeBase,
+            offset: 0,
+            limit: 50,
+        });
+        expect(model.historyNextOffset).toBe(1);
+        expect(model.orderedCommits.map(c => c.sha)).toEqual([NEWEST.sha, OLDEST.sha, readyBase.mergeBase]);
+
+        await model.loadMoreHistory();
+        expect(model.historyNextOffset).toBeUndefined();
+        expect(model.orderedCommits.map(c => c.sha)).toEqual([
+            NEWEST.sha,
+            OLDEST.sha,
+            readyBase.mergeBase,
+            archived.sha,
+        ]);
+
+        model.setScope(commitScope(archived.sha));
+        expect(model.selectedCommit?.sha).toBe(archived.sha);
+
+        vi.useFakeTimers();
+        try {
+            model.searchHistory('fail');
+            expect(model.historyQuery).toBe('fail');
+            await vi.advanceTimersByTimeAsync(150);
+        } finally {
+            vi.useRealTimers();
+        }
+        expect(model.historyError).toBe('History unavailable');
+    });
+
+    it('preserves unfiltered prev/next commit stepping across searches and outside the cached list', async () => {
+        const archived1 = {
+            sha: `41${'0'.repeat(38)}`,
+            shortSha: '4100000',
+            subject: 'Archived rate fix',
+            author: 'Alex Rivera',
+            committedAt: Date.UTC(2026, 10, 17, 9, 0),
+        };
+        const deepHit = {
+            sha: `51${'0'.repeat(38)}`,
+            shortSha: '5100000',
+            subject: 'Deep legacy commit',
+            author: 'Alex Rivera',
+            committedAt: Date.UTC(2026, 10, 15, 9, 0),
+        };
+        const deepParent = {
+            sha: `52${'0'.repeat(38)}`,
+            shortSha: '5200000',
+            subject: 'Deep legacy parent',
+            author: 'Alex Rivera',
+            committedAt: Date.UTC(2026, 10, 14, 9, 0),
+        };
+        const getGitHistory = vi.fn(
+            async (_project: string, _place: unknown, opts?: { ref?: string; offset?: number; query?: string }) => {
+                if (opts?.query === 'legacy') {
+                    return { isRepository: true as const, refCommit: readyBase.mergeBase, commits: [deepHit] };
+                }
+                if (opts?.ref === deepHit.sha && opts?.offset === 1) {
+                    return { isRepository: true as const, refCommit: deepHit.sha, commits: [deepParent] };
+                }
+                if (opts?.ref === deepParent.sha && opts?.offset === 1) {
+                    return { isRepository: true as const, refCommit: deepParent.sha, commits: [] };
+                }
+                return {
+                    isRepository: true as const,
+                    refCommit: readyBase.mergeBase,
+                    commits: [{ ...archived1, sha: readyBase.mergeBase, shortSha: '3333333' }],
+                };
+            }
+        );
+        const transport = {
+            ...transportOf({ all: list('all', [file('a.ts')]) }),
+            getGitHistory,
+        };
+        const { model } = await modelOf(transport);
+
+        await model.loadHistory('');
+        await model.loadHistory('legacy');
+        model.setScope(commitScope(OLDEST.sha));
+        expect(model.commitNeighbors).toEqual({ newer: NEWEST.sha, older: readyBase.mergeBase });
+
+        model.setScope(commitScope(deepHit.sha));
+        expect(model.canStepOlder).toBe(true);
+        await model.stepOlderCommit();
+        expect(model.effectiveScope).toBe(commitScope(deepParent.sha));
+
+        await model.stepOlderCommit();
+        expect(model.canStepOlder).toBe(false);
+    });
+});

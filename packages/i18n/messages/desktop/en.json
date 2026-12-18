@@ -3938,5 +3938,12 @@
     "desktop_connections_sign_in_to_access_synced_space": "Sign in to {v0} to access this synced Space",
     "desktop_connections_synced_to_another_account": "Synced with another backend or account",
     "desktop_connections_sign_in_to_load_tasks": "Sign in to {v0} to view and manage tasks",
-    "desktop_connections_synced_cannot_unsync": "Synced Spaces stay on {v0} and cannot be moved back to This computer yet"
+    "desktop_connections_synced_cannot_unsync": "Synced Spaces stay on {v0} and cannot be moved back to This computer yet",
+    "desktop_workspace_history": "History",
+    "desktop_workspace_filter_commits": "Filter commits",
+    "desktop_workspace_load_more_commits": "Load more commits",
+    "desktop_workspace_previous_commit": "Previous commit",
+    "desktop_workspace_next_commit": "Next commit",
+    "desktop_workspace_copy_commit_sha": "Copy commit SHA",
+    "desktop_workspace_no_common_history": "{name} (no common history)"
 }

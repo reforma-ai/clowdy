@@ -68,8 +68,10 @@ import { workflowRunDetail, workflowRunsPage } from '../domain/workflowRuns';
 import { workspaceRemoval } from '../domain/workspaceRemoval';
 import { projectWorktrees } from '../domain/worktrees';
 import { CommandError, conflict, invalid, notFound, unavailable } from '../errors';
+import { GitAvatarCache } from '../git/avatar';
 import { placeBranches } from '../git/branches';
 import { placeChanges, placeFile } from '../git/changes';
+import { placeHistory } from '../git/history';
 import { folderHead, forgetTreeReads, projectFolderGit, workingTreeRoot } from '../git/state';
 import { placeStatus } from '../git/status';
 import { checkRevision, checkViewedPath, viewedScopeKey } from '../git/viewed';
@@ -337,6 +339,7 @@ function integerParam(raw: string | null, name: string, fallback: number): numbe
 export function createRoutes(context: RouteContext): Route[] {
     const { services } = context;
     const { store, files, skills, mcp, attachments } = services;
+    const gitAvatars = new GitAvatarCache();
     const actorOf = (request: Request) => requestActor(context, request);
     const requireOwner = (request: Request) =>
         assertMachineOwner(actorOf(request), 'Only the machine owner can access this endpoint');
@@ -859,6 +862,42 @@ export function createRoutes(context: RouteContext): Route[] {
                 const place = gitPlaceOf(id, url, actorOf(request));
 
                 return json(await placeStatus(place, await gitBaseOf(place)));
+            },
+        },
+        {
+            method: 'GET',
+            pattern: /^\/v1\/projects\/([^/]+)\/git\/history$/,
+            handle: async (request, url, [id]) => {
+                const place = gitPlaceOf(id, url, actorOf(request));
+                const ref = url.searchParams.get('ref') ?? undefined;
+                const offset = url.searchParams.has('offset')
+                    ? integerParam(url.searchParams.get('offset'), 'offset', 0)
+                    : undefined;
+                const limit = url.searchParams.has('limit')
+                    ? integerParam(url.searchParams.get('limit'), 'limit', 50)
+                    : undefined;
+                const query = url.searchParams.get('query') ?? undefined;
+
+                return json(await placeHistory(place, { ref, offset, limit, query }));
+            },
+        },
+        {
+            method: 'GET',
+            pattern: /^\/v1\/git\/avatar$/,
+            handle: async (_request, url) => {
+                const email = url.searchParams.get('email') ?? '';
+                const avatar = await gitAvatars.get(email);
+
+                if (!avatar) throw notFound('Avatar', 'email');
+
+                return new Response(Buffer.from(avatar.bytes), {
+                    headers: {
+                        'content-type': avatar.contentType,
+                        'x-content-type-options': 'nosniff',
+                        'content-security-policy': 'sandbox',
+                        'cache-control': 'private, max-age=3600',
+                    },
+                });
             },
         },
         {

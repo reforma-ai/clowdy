@@ -34,6 +34,7 @@ import {
     DEFAULT_STATUSES,
     docsSources,
     FIXTURE_GIT_COMMITS,
+    FIXTURE_HISTORY_COMMITS,
     FIXTURE_LIVE_RUN_ID,
     FIXTURE_LIVE_TEXT_ID,
     FIXTURE_LIVE_TOOL_ID,
@@ -123,6 +124,7 @@ import type {
     GitCommitResult,
     GitDiscardResult,
     GitFileSides,
+    GitHistoryResult,
     GitHubAccountResult,
     GitHubAppDisconnectResult,
     GitHubAppStatus,
@@ -1139,6 +1141,45 @@ export class FixtureTransport implements Transport {
 
     async deleteGitStash(projectId: ProjectId, place: PlaceRef, stash: GitManagedStash): Promise<void> {
         this.#branches.deleteStash(this.#stashPlace(projectId, place), stash);
+    }
+
+    async getGitHistory(
+        projectId: ProjectId,
+        place: PlaceRef,
+        options?: { ref?: string; offset?: number; limit?: number; query?: string }
+    ): Promise<GitHistoryResult> {
+        const { head, workspace } = this.#gitPlace(projectId, place);
+
+        if (!head?.branch) return { isRepository: false };
+
+        const all = workspace ? [...FIXTURE_GIT_COMMITS, ...FIXTURE_HISTORY_COMMITS] : [...FIXTURE_HISTORY_COMMITS];
+        const startIndex = options?.ref ? all.findIndex(commit => commit.sha.startsWith(options.ref!)) : 0;
+        const sliced = startIndex >= 0 ? all.slice(startIndex) : [];
+        const q = options?.query?.trim().toLowerCase() ?? '';
+        const filtered =
+            q === ''
+                ? sliced
+                : sliced.filter(
+                      commit =>
+                          commit.subject.toLowerCase().includes(q) ||
+                          (commit.body?.toLowerCase().includes(q) ?? false) ||
+                          commit.author.toLowerCase().includes(q) ||
+                          commit.sha.toLowerCase().startsWith(q)
+                  );
+        const offset = options?.offset ?? 0;
+        const limit = options?.limit ?? 50;
+        const page = filtered.slice(offset, offset + limit);
+
+        return {
+            isRepository: true,
+            refCommit: sliced[0]?.sha,
+            commits: structuredClone(page),
+            ...(filtered.length > offset + limit && { nextOffset: offset + limit }),
+        };
+    }
+
+    async getGitAvatar(_email: string): Promise<Blob | undefined> {
+        return undefined;
     }
 
     async getGitChanges(projectId: ProjectId, place: PlaceRef, scope: GitScope): Promise<GitChanges> {

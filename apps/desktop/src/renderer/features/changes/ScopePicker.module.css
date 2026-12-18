@@ -1,0 +1,60 @@
+@reference '@clowdy/styles/rulesets';
+
+.trigger[data-size][data-variant] {
+    flex: 0 1 auto;
+    justify-content: flex-start;
+    gap: var(--spacing-4);
+    min-width: 0;
+    max-width: 100%;
+    font-weight: 500;
+}
+
+.triggerLabel {
+    min-width: 0;
+}
+
+.chevron {
+    flex-shrink: 0;
+    color: var(--color-secondary-muted-text);
+}
+
+.popover {
+    min-width: min(24rem, 90vw);
+}
+
+.commitMeta {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--spacing-6);
+    min-width: 0;
+    max-width: 100%;
+}
+
+.commitAuthors {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.commitTime,
+.commitSha {
+    flex-shrink: 0;
+    white-space: nowrap;
+}
+
+.commitSha {
+    font-family: var(--font-mono);
+}
+
+.footer {
+    display: flex;
+    flex-direction: column;
+    gap: var(--spacing-4);
+    padding: var(--spacing-4) var(--spacing-6) var(--spacing-2);
+    border-top: 1px solid var(--color-surface-border);
+}
+
+.errorNote {
+    padding-inline: var(--spacing-4);
+}

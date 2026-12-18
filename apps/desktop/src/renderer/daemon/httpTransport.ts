@@ -66,6 +66,7 @@ import type {
     GitDiscardResult,
     GitErrorDetails,
     GitFileSides,
+    GitHistoryResult,
     GitHubAccountResult,
     GitHubAppDisconnectResult,
     GitHubAppStatus,
@@ -618,6 +619,32 @@ export class HttpTransport implements Transport {
 
     getGitStatus(projectId: ProjectId, place: PlaceRef): Promise<GitStatus> {
         return this.#read(`${ROUTES.projectGitStatus(projectId)}?${placeQuery(place)}`);
+    }
+
+    getGitHistory(
+        projectId: ProjectId,
+        place: PlaceRef,
+        options?: { ref?: string; offset?: number; limit?: number; query?: string }
+    ): Promise<GitHistoryResult> {
+        return this.#read(
+            `${ROUTES.projectGitHistory(projectId)}?${placeQuery(place, {
+                ...(options?.ref !== undefined && { ref: options.ref }),
+                ...(options?.offset !== undefined && { offset: String(options.offset) }),
+                ...(options?.limit !== undefined && { limit: String(options.limit) }),
+                ...(options?.query !== undefined && options.query !== '' && { query: options.query }),
+            })}`
+        );
+    }
+
+    async getGitAvatar(email: string): Promise<Blob | undefined> {
+        const route = `${ROUTES.gitAvatar}?email=${encodeURIComponent(email)}`;
+        const response = await this.#fetch(this.#base + route, { headers: this.#headers });
+
+        if (response.status === 404) return undefined;
+
+        if (!response.ok) throw await refusal(this.#body(response), route);
+
+        return await this.#body(response).blob();
     }
 
     getGitChanges(projectId: ProjectId, place: PlaceRef, scope: GitScope): Promise<GitChanges> {

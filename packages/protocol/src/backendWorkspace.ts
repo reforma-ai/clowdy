@@ -66,6 +66,7 @@ export type BackendWorkspaceOperation =
     | 'git-folder'
     | 'git-head'
     | 'git-status'
+    | 'git-history'
     | 'git-changes'
     | 'git-branches'
     | 'git-file'
@@ -574,9 +575,23 @@ const SHAPES: Shape[] = [
     shape('archived-tasks', 'GET', `${P}/archived-tasks`, { limit: digits(3), cursor: token }),
 
     // Local Git operations (accessible to both machine owner and granted member).
+    // Note: `ROUTES.gitAvatar` stays HTTP-only on the local daemon (returns raw raster bytes; synced/remote workers fall back to initials/icons).
     shape('git-folder', 'GET', `${P}/git`, { folderId: id }),
     shape('git-head', 'GET', `${P}/git/head`, place.checks, place.required),
     shape('git-status', 'GET', `${P}/git/status`, place.checks, place.required),
+    shape(
+        'git-history',
+        'GET',
+        `${P}/git/history`,
+        {
+            ...at,
+            ref: hash,
+            offset: digits(7),
+            limit: digits(3),
+            query: text(200),
+        },
+        place.required
+    ),
     shape('git-changes', 'GET', `${P}/git/changes`, { ...at, scope }, place.required),
     shape('git-branches', 'GET', `${P}/git/branches`, place.checks, place.required),
     shape('git-file', 'GET', `${P}/git/file`, { ...at, scope, path: namedPath, oldPath: namedPath, from: hash }, [

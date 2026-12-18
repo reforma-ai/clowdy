@@ -601,6 +601,7 @@ describe('placeStatus', () => {
                 shortSha: second.slice(0, 7),
                 subject: 'Add two: with a "colon"',
                 author: 'Test',
+                authorEmail: 'test@example.com',
                 committedAt: expect.any(Number),
             },
             {
@@ -608,6 +609,7 @@ describe('placeStatus', () => {
                 shortSha: first.slice(0, 7),
                 subject: 'Add one',
                 author: 'Test',
+                authorEmail: 'test@example.com',
                 committedAt: expect.any(Number),
             },
         ]);

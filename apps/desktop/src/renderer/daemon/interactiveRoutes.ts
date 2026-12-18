@@ -16,6 +16,7 @@ const HTTP_ONLY: readonly RegExp[] = [
     // Pairing this daemon with a collaboration backend and linking projects to it.
     /^\/v1\/backend-worker(?:\/.*)?$/,
     /^\/v1\/projects\/[^/]+\/icon$/,
+    /^\/v1\/git\/avatar$/,
     /^\/v1\/projects\/[^/]+\/fs\/(?:file|watch|watch-socket)$/,
 ];
 
@@ -23,7 +24,7 @@ const HTTP_ONLY: readonly RegExp[] = [
 export function isGitPlaceRead(method: string, pathname: string): boolean {
     return (
         method === 'GET' &&
-        /^\/v1\/projects\/[^/]+\/git\/(?:status|changes|file|viewed|branches|pull-requests?|github-access)$/.test(
+        /^\/v1\/projects\/[^/]+\/git\/(?:status|history|changes|file|viewed|branches|pull-requests?|github-access)$/.test(
             pathname
         )
     );

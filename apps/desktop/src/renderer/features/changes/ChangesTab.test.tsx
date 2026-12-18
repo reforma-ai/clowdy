@@ -183,7 +183,15 @@ const filter = () => container.querySelector<HTMLInputElement>('input[aria-label
 const summary = () => container.querySelector('[aria-label="Summary of the changes"]')?.textContent;
 const button = (label: string) => container.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)!;
 
+async function openFilter() {
+    if (!filter()) {
+        await press(button('Filter files'));
+        await settle();
+    }
+}
+
 async function type(text: string) {
+    await openFilter();
     await act(async () => {
         Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(filter(), text);
         filter().dispatchEvent(new Event('input', { bubbles: true }));
@@ -717,18 +725,20 @@ const filterRows = [
     'UncommittedStaged, unstaged and untracked changes',
 ];
 const commitRows = [
-    expect.stringMatching(/^Charge a weekend surcharge(?:\d{1,2} Nov(?: 2026)?, )?\d{2}:\d{2} \(b744444\)$/),
-    expect.stringMatching(/^Price a booking by the day(?:\d{1,2} Nov(?: 2026)?, )?\d{2}:\d{2} \(a155555\)$/),
+    expect.stringMatching(/^Charge a weekend surcharge.*Dana Reyes, Clowdy.*b744444$/),
+    expect.stringMatching(/^Price a booking by the day.*Dana Reyes.*a155555$/),
+];
+const historyRows = [
+    expect.stringMatching(/^Set up base booking rates.*Alex Rivera.*3333333$/),
+    expect.stringMatching(/^Initial booking module.*Alex Rivera.*3100000$/),
 ];
 
 describe('comparison base', () => {
-    it('changes the worktree base from the source control menu and refreshes its displayed value', async () => {
+    it('shows the comparison base under the branch in Source control and changes it directly or from the menu', async () => {
         await start();
         await draw();
-        expect(button('Comparison base')).toBeNull();
-        const menuButton = button('More source control actions');
-        await press(menuButton);
-        await press(document.querySelector('[role="menuitem"][data-key="change-base"]')!);
+        expect(button('Comparison base').textContent).toContain('main');
+        await press(button('Comparison base'));
         await vi.waitFor(() => expect(document.querySelector('[role="option"][data-key="dev"]')).toBeTruthy());
         await press(document.querySelector('[role="option"][data-key="dev"]')!);
         await vi.waitFor(() =>
@@ -743,22 +753,27 @@ describe('comparison base', () => {
                 }).base
             ).toMatchObject({ name: 'dev' })
         );
+        expect(button('Comparison base').textContent).toContain('dev');
+        const menuButton = button('More source control actions');
         await press(menuButton);
         expect(document.querySelector('[role="menuitem"][data-key="change-base"]')?.textContent).toContain('dev');
     });
 });
 
 describe('the scope', () => {
-    it('has the entries of the scope menu: all changes, the branch, what is not committed and each commit of the branch, newest first', async () => {
+    it('has the entries of the scope menu: all changes, the branch, what is not committed, branch commits, and history, newest first', async () => {
         await start();
         await draw();
         await press(scopeTrigger());
-        await vi.waitFor(() => expect(options().length).toBeGreaterThan(0));
+        await vi.waitFor(() => expect(document.querySelector('[role="group"][aria-label="History"]')).toBeTruthy());
 
-        expect(options().map(option => option.textContent)).toEqual([...filterRows, ...commitRows]);
-        const group = document.querySelector('[role="group"][aria-label="Commits"]');
-        expect(group?.textContent?.startsWith('Commits')).toBe(true);
-        expect(group?.querySelectorAll('[role="option"]')).toHaveLength(2);
+        expect(options().map(option => option.textContent)).toEqual([...filterRows, ...commitRows, ...historyRows]);
+        const branchGroup = document.querySelector('[role="group"][aria-label="Branch commits"]');
+        expect(branchGroup?.textContent?.startsWith('Branch commits')).toBe(true);
+        expect(branchGroup?.querySelectorAll('[role="option"]')).toHaveLength(2);
+        const historyGroup = document.querySelector('[role="group"][aria-label="History"]');
+        expect(historyGroup?.textContent?.startsWith('History')).toBe(true);
+        expect(historyGroup?.querySelectorAll('[role="option"]')).toHaveLength(2);
     });
 
     it('changes the list with the scope chosen from the menu', async () => {
@@ -940,6 +955,8 @@ describe('the filter', () => {
         await start();
         await draw();
 
+        expect(filter()).toBeNull();
+        await openFilter();
         expect(filter().placeholder).toBe('Filter files, e.g. *.md, docs/**, !*.test.ts');
 
         await type('src/**, !*.test.ts');
@@ -968,6 +985,32 @@ describe('the filter', () => {
             [...container.querySelectorAll('button')].find(element => element.textContent === 'Clear the filter')!
         );
 
+        expect(cards()).toHaveLength(6);
+    });
+
+    it('toggles the filter field from the toolbar button and closes it on Escape when empty', async () => {
+        await start();
+        await draw();
+
+        expect(filter()).toBeNull();
+        expect(button('Filter files').getAttribute('aria-pressed')).toBe('false');
+
+        await press(button('Filter files'));
+        await settle();
+        expect(filter()).toBeTruthy();
+        expect(button('Filter files').getAttribute('aria-pressed')).toBe('true');
+
+        await act(async () => {
+            filter().dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+        });
+        expect(filter()).toBeNull();
+        expect(button('Filter files').getAttribute('aria-pressed')).toBe('false');
+
+        await type('*.md');
+        expect(cards()).toHaveLength(1);
+        await press(button('Filter files'));
+        await settle();
+        expect(filter()).toBeNull();
         expect(cards()).toHaveLength(6);
     });
 });
@@ -1868,7 +1911,7 @@ describe('the last run of the open chat', () => {
     const run = { tweak: withRuns, chat: FIXTURE_LAST_RUN_CHAT_ID };
     const openMenu = async () => {
         await press(scopeTrigger());
-        await vi.waitFor(() => expect(options().length).toBeGreaterThan(0));
+        await vi.waitFor(() => expect(document.querySelector('[role="group"][aria-label="History"]')).toBeTruthy());
     };
     const optionLabels = () => options().map(option => option.textContent);
 
@@ -1881,6 +1924,7 @@ describe('the last run of the open chat', () => {
             ...filterRows,
             'Last runEdits of others in the place are in it too',
             ...commitRows,
+            ...historyRows,
         ]);
     });
 
@@ -1888,7 +1932,7 @@ describe('the last run of the open chat', () => {
         await start({ ...run, chat: FIXTURE_QUIET_CHAT_ID });
         await draw();
         await openMenu();
-        expect(optionLabels()).toEqual([...filterRows, ...commitRows]);
+        expect(optionLabels()).toEqual([...filterRows, ...commitRows, ...historyRows]);
     });
 
     it("is not offered while the new-chat page is shown, whose place is not a chat's", async () => {
@@ -2047,5 +2091,94 @@ describe('the last run of the open chat', () => {
 
         expect(scopeTrigger().textContent).toContain('All changes');
         expect(cards()).toHaveLength(6);
+    });
+});
+
+describe('commit history pagination, search, and commit header', () => {
+    it('loads paginated history, filters by query, and navigates commits with the commit header', async () => {
+        const extraSha = `41${'0'.repeat(38)}`;
+        await start({
+            wrap: base =>
+                overrideTransport(base, {
+                    getGitHistory: async (projectId, place, opts) => {
+                        if (!opts?.query && opts?.offset === 0) {
+                            const page = await base.getGitHistory(projectId, place, { ...opts, limit: 1 });
+                            return page.isRepository ? { ...page, nextOffset: 1 } : page;
+                        }
+                        if (!opts?.query && opts?.offset === 1) {
+                            return {
+                                isRepository: true,
+                                refCommit: '3'.repeat(40),
+                                commits: [
+                                    {
+                                        sha: extraSha,
+                                        shortSha: '4100000',
+                                        subject: 'Archived rate fix',
+                                        author: 'Alex Rivera',
+                                        authorEmail: 'alex@example.com',
+                                        committedAt: Date.UTC(2026, 10, 17, 9, 0),
+                                    },
+                                ],
+                            };
+                        }
+                        return base.getGitHistory(projectId, place, opts);
+                    },
+                }),
+        });
+        await draw();
+
+        await press(scopeTrigger());
+        await vi.waitFor(() => expect(document.querySelector('[role="group"][aria-label="History"]')).toBeTruthy());
+        expect(
+            [...document.querySelectorAll('[role="group"][aria-label="History"] [role="option"]')].map(
+                row => row.textContent
+            )
+        ).toEqual([historyRows[0]]);
+
+        const loadMore = [...document.querySelectorAll<HTMLButtonElement>('button')].find(
+            candidate => candidate.textContent === 'Load more commits'
+        )!;
+        await press(loadMore);
+        await vi.waitFor(() =>
+            expect(document.querySelectorAll('[role="group"][aria-label="History"] [role="option"]')).toHaveLength(2)
+        );
+
+        // Search filters branch commits by author/subject and queries daemon history.
+        const searchInput = document.querySelector<HTMLInputElement>('input[placeholder="Filter commits"]')!;
+        await act(async () => {
+            Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(searchInput, 'Alex');
+            searchInput.dispatchEvent(new Event('input', { bubbles: true }));
+        });
+        await vi.waitFor(
+            () => expect(document.querySelector('[role="group"][aria-label="Branch commits"]')).toBeNull(),
+            { timeout: 1000 }
+        );
+        await vi.waitFor(() =>
+            expect(document.querySelectorAll('[role="group"][aria-label="History"] [role="option"]')).toHaveLength(2)
+        );
+
+        // Clear search and pick the newest branch commit to inspect CommitHeader + navigation.
+        await act(async () => {
+            Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(searchInput, '');
+            searchInput.dispatchEvent(new Event('input', { bubbles: true }));
+        });
+        await vi.waitFor(() =>
+            expect(document.querySelector('[role="group"][aria-label="Branch commits"]')).toBeTruthy()
+        );
+        await press(options().find(option => option.textContent?.startsWith('Charge a weekend surcharge'))!);
+        await settle();
+
+        const commitHeader = container.querySelector('section[aria-label="Charge a weekend surcharge"]')!;
+        expect(commitHeader.textContent).toContain('Apply weekend multiplier on Friday through Sunday bookings.');
+        expect(commitHeader.textContent).toContain('Dana Reyes, Clowdy');
+        expect(commitHeader.textContent).toContain('b744444');
+        expect(button('Previous commit').disabled).toBe(true);
+        expect(button('Next commit').disabled).toBe(false);
+
+        await press(button('Next commit'));
+        await settle();
+        expect(scopeTrigger().textContent).toBe('Price a booking by the day');
+        expect(container.querySelector('section[aria-label="Price a booking by the day"]')).toBeTruthy();
+        expect(button('Previous commit').disabled).toBe(false);
     });
 });

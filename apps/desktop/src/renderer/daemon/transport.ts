@@ -38,6 +38,7 @@ import type {
     GitCommitResult,
     GitDiscardResult,
     GitFileSides,
+    GitHistoryResult,
     GitHubAccountResult,
     GitHubAppDisconnectResult,
     GitHubAppStatus,
@@ -201,6 +202,16 @@ export interface Transport {
      * Rejects with the daemon's reason: 404 for a folder or a worktree that is not the project's, 503 for one gone from the disk, not made yet, or a git that does not answer.
      */
     getGitStatus: (projectId: ProjectId, place: PlaceRef) => Promise<GitStatus>;
+    /**
+     * Paginated and optionally filtered commit history starting from `options.ref` (defaults to `HEAD`).
+     */
+    getGitHistory: (
+        projectId: ProjectId,
+        place: PlaceRef,
+        options?: { ref?: string; offset?: number; limit?: number; query?: string }
+    ) => Promise<GitHistoryResult>;
+    /** Fetches a cached raster avatar image for a commit author/co-author email through the daemon, or `undefined` if unavailable. */
+    getGitAvatar: (email: string) => Promise<Blob | undefined>;
     /**
      * The files that changed in a scope of a place (`all`, `branch`, `uncommitted` or one commit), each with its lines, its revision and whether it is binary or too big to
      * draw. The list is cut at `MAX_GIT_CHANGED_FILES`; the count and the totals cover every file. Rejects as `getGitStatus` does, and with 404 for a commit the repository does not have.

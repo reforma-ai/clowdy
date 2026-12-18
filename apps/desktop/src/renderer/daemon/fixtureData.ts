@@ -1143,7 +1143,10 @@ export const FIXTURE_GIT_COMMITS: GitCommit[] = [
         sha: `b7${'4'.repeat(38)}`,
         shortSha: 'b744444',
         subject: 'Charge a weekend surcharge',
+        body: 'Apply weekend multiplier on Friday through Sunday bookings.',
         author: 'Dana Reyes',
+        authorEmail: 'dana@example.com',
+        coAuthors: [{ name: 'Clowdy', email: 'noreply@clowdy.app' }],
         committedAt: Date.UTC(2026, 10, 21, 16, 20),
     },
     {
@@ -1151,7 +1154,28 @@ export const FIXTURE_GIT_COMMITS: GitCommit[] = [
         shortSha: 'a155555',
         subject: 'Price a booking by the day',
         author: 'Dana Reyes',
+        authorEmail: 'dana@example.com',
         committedAt: Date.UTC(2026, 10, 20, 9, 45),
+    },
+];
+
+/** Earlier commits shared with `main` starting at `FIXTURE_BASE_COMMIT`. */
+export const FIXTURE_HISTORY_COMMITS: GitCommit[] = [
+    {
+        sha: FIXTURE_BASE_COMMIT,
+        shortSha: FIXTURE_BASE_COMMIT.slice(0, 7),
+        subject: 'Set up base booking rates',
+        author: 'Alex Rivera',
+        authorEmail: 'alex@example.com',
+        committedAt: Date.UTC(2026, 10, 19, 14, 10),
+    },
+    {
+        sha: `31${'0'.repeat(38)}`,
+        shortSha: '3100000',
+        subject: 'Initial booking module',
+        author: 'Alex Rivera',
+        authorEmail: 'alex@example.com',
+        committedAt: Date.UTC(2026, 10, 18, 11, 0),
     },
 ];
 
@@ -1185,6 +1209,8 @@ const FIXTURE_COMMIT_FILES: Record<string, GitChangedFile[]> = {
         changedFile('src/booking/price.test.ts', 'added', [37, 0], ['0', 'a']),
         changedFile('src/booking/price.ts', 'modified', [18, 4], ['1', '6']),
     ],
+    [FIXTURE_HISTORY_COMMITS[0]!.sha]: [changedFile('src/booking/price.ts', 'added', [4, 0], ['0', '1'])],
+    [FIXTURE_HISTORY_COMMITS[1]!.sha]: [changedFile('README.md', 'added', [10, 0], ['0', '1'])],
 };
 
 const FIXTURE_BRANCH_FILES: GitChangedFile[] = [
@@ -1307,14 +1333,19 @@ export function fixtureGitStatus(
 
 /** Whether the fixture's repository has a commit by this hash (short or whole): the base, the tip of `origin/main` and the branch's own commits. */
 export const fixtureHasCommit = (hash: string): boolean =>
-    [FIXTURE_BASE_COMMIT, '2'.repeat(40), ...FIXTURE_GIT_COMMITS.map(commit => commit.sha)].some(sha =>
-        sha.startsWith(hash.toLowerCase())
-    );
+    [
+        FIXTURE_BASE_COMMIT,
+        '2'.repeat(40),
+        ...FIXTURE_GIT_COMMITS.map(c => c.sha),
+        ...FIXTURE_HISTORY_COMMITS.map(c => c.sha),
+    ].some(sha => sha.startsWith(hash.toLowerCase()));
 
 /** The commit of the fixture worktree that a `commit:<sha>` scope names (the hash may be short), nothing for one it does not have. */
 const fixtureCommitOf = (scope: GitScope) =>
     scope.startsWith('commit:')
-        ? FIXTURE_GIT_COMMITS.find(commit => commit.sha.startsWith(scope.slice('commit:'.length)))
+        ? [...FIXTURE_GIT_COMMITS, ...FIXTURE_HISTORY_COMMITS].find(commit =>
+              commit.sha.startsWith(scope.slice('commit:'.length))
+          )
         : undefined;
 
 /**
@@ -1340,7 +1371,9 @@ export const FIXTURE_RUN_FILES: GitChangedFile[] = [
 ];
 
 /** The files of one scope of the fixture worktree, and what each is counted from (a run's list is counted from nothing a client could name). */
-function fixtureScopeFiles(scope: GitScope): { files: GitChangedFile[]; from?: string } | undefined {
+function fixtureScopeFiles(
+    scope: GitScope
+): { files: GitChangedFile[]; from?: string; commit?: GitCommit } | undefined {
     if (scope === 'all') return { files: FIXTURE_ALL_FILES, from: FIXTURE_BASE_COMMIT };
 
     if (scope === 'branch') return { files: FIXTURE_BRANCH_FILES, from: FIXTURE_BASE_COMMIT };
@@ -1354,8 +1387,14 @@ function fixtureScopeFiles(scope: GitScope): { files: GitChangedFile[]; from?: s
 
     return (
         commit && {
-            files: FIXTURE_COMMIT_FILES[commit.sha]!,
-            from: commit.sha === FIXTURE_GIT_COMMITS[0]!.sha ? FIXTURE_GIT_COMMITS[1]!.sha : FIXTURE_BASE_COMMIT,
+            files: FIXTURE_COMMIT_FILES[commit.sha] ?? [],
+            commit,
+            from:
+                commit.sha === FIXTURE_GIT_COMMITS[0]!.sha
+                    ? FIXTURE_GIT_COMMITS[1]!.sha
+                    : commit.sha === FIXTURE_GIT_COMMITS[1]!.sha
+                      ? FIXTURE_BASE_COMMIT
+                      : FIXTURE_HISTORY_COMMITS[1]!.sha,
         }
     );
 }
@@ -1373,11 +1412,17 @@ export function fixtureGitChanges(
 ): GitChanges | undefined {
     if (!head?.branch) return { isRepository: false };
 
+    const historyCommit =
+        !inWorktree && scope.startsWith('commit:')
+            ? FIXTURE_HISTORY_COMMITS.find(commit => commit.sha.startsWith(scope.slice('commit:'.length)))
+            : undefined;
     const scoped = inWorktree
         ? fixtureScopeFiles(scope)
-        : scope.startsWith('commit:') || turnScopeTrees(scope)
-          ? undefined
-          : { files: [], from: FIXTURE_BASE_COMMIT };
+        : historyCommit
+          ? fixtureScopeFiles(scope)
+          : scope.startsWith('commit:') || turnScopeTrees(scope)
+            ? undefined
+            : { files: [], from: FIXTURE_BASE_COMMIT };
     // What a commit made here took out of the uncommitted files (the fixture keeps no repository, so the other scopes stay as they were), and what a discard put back at the last commit
     // is in none of the working-tree scopes any more, but for a file the branch had changed already, which `all` still lists as the branch left it.
     const found =
@@ -1400,6 +1445,7 @@ export function fixtureGitChanges(
         isRepository: true,
         scope,
         ...(found.from && { from: found.from }),
+        ...(found.commit && { commit: structuredClone(found.commit) }),
         ...(!scope.startsWith('commit:') &&
             !turnScopeTrees(scope) &&
             scope !== 'uncommitted' && { baseState: 'ready' as const }),

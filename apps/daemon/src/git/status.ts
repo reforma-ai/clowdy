@@ -11,6 +11,7 @@ import type {
     GitBase,
     GitChangeKind,
     GitCommit,
+    GitCommitAuthor,
     GitHead,
     GitStatus,
     GitStatusEntry,
@@ -40,7 +41,7 @@ export async function commitAt(cwd: string, ref: string): Promise<string | undef
 }
 
 /** Whether `ancestor` is `descendant` or one of the commits it is built on. */
-async function isAncestor(cwd: string, ancestor: string, descendant: string): Promise<boolean> {
+export async function isAncestor(cwd: string, ancestor: string, descendant: string): Promise<boolean> {
     return (await gitRead(cwd, ['merge-base', '--is-ancestor', ancestor, descendant])).ok;
 }
 
@@ -174,6 +175,52 @@ function required<T>(value: T | undefined): T {
     return value;
 }
 
+/** Log format carrying hash, author name/email, timestamp, subject, and body. */
+export const GIT_COMMIT_DETAIL_FORMAT = '%H%x1f%an%x1f%ae%x1f%ct%x1f%s%x1f%b';
+
+const CO_AUTHOR_LINE = /^\s*co-authored-by:\s*(.+?)\s*$/i;
+const NAME_AND_EMAIL = /^(.*?)\s*<([^>]+)>\s*$/;
+
+function parseCoAuthorLine(raw: string): GitCommitAuthor | undefined {
+    const match = NAME_AND_EMAIL.exec(raw.trim());
+    if (match) {
+        const name = (match[1] ?? '').trim();
+        const email = (match[2] ?? '').trim();
+        if (!name && !email) return undefined;
+        return { name: name || email, ...(email !== '' && { email }) };
+    }
+    const name = raw.trim();
+    return name ? { name } : undefined;
+}
+
+function samePerson(a: GitCommitAuthor, b: GitCommitAuthor): boolean {
+    if (a.email && b.email) return a.email.toLowerCase() === b.email.toLowerCase();
+    return a.name.toLowerCase() === b.name.toLowerCase() && !a.email && !b.email;
+}
+
+/** Extract unique co-authors from `Co-Authored-By:` lines, excluding the primary author. */
+export function parseCoAuthors(body: string, primary: GitCommitAuthor): GitCommitAuthor[] {
+    const coAuthors: GitCommitAuthor[] = [];
+    for (const line of body.split(/\r?\n/)) {
+        const match = CO_AUTHOR_LINE.exec(line);
+        if (!match) continue;
+        const parsed = parseCoAuthorLine(match[1] ?? '');
+        if (!parsed || samePerson(parsed, primary)) continue;
+        if (coAuthors.some(existing => samePerson(existing, parsed))) continue;
+        coAuthors.push(parsed);
+    }
+    return coAuthors;
+}
+
+function stripCoAuthorTrailers(body: string): string | undefined {
+    const kept = body
+        .split(/\r?\n/)
+        .filter(line => !CO_AUTHOR_LINE.test(line))
+        .join('\n')
+        .trim();
+    return kept === '' ? undefined : kept;
+}
+
 /** The commits `git log -z --format=%H%x1f%an%x1f%ct%x1f%s` printed, newest first. */
 export function parseCommits(output: string): GitCommit[] {
     return output
@@ -190,6 +237,44 @@ export function parseCommits(output: string): GitCommit[] {
                 committedAt: Number(time) * 1000,
             };
         });
+}
+
+/** Parse `git log -z` records formatted with `GIT_COMMIT_DETAIL_FORMAT`. */
+export function parseCommitRecords(output: string, options: { includeBody?: boolean } = {}): GitCommit[] {
+    return output
+        .split('\0')
+        .filter(record => record !== '')
+        .map(record => {
+            const [sha = '', author = '', rawEmail = '', time = '0', subject = '', ...bodyParts] = record.split('\x1f');
+            const email = rawEmail.trim();
+            const rawBody = bodyParts.join('\x1f');
+            const coAuthors = parseCoAuthors(rawBody, { name: author, ...(email !== '' && { email }) });
+            const body = options.includeBody ? stripCoAuthorTrailers(rawBody) : undefined;
+
+            return {
+                sha,
+                shortSha: sha.slice(0, 7),
+                subject,
+                ...(body !== undefined && { body }),
+                author,
+                ...(email !== '' && { authorEmail: email }),
+                ...(coAuthors.length > 0 && { coAuthors }),
+                committedAt: Number(time) * 1000,
+            };
+        });
+}
+
+/** Read full commit metadata for one commit SHA. */
+export async function readCommitDetails(cwd: string, commit: string): Promise<GitCommit | undefined> {
+    const read = await gitRead(
+        cwd,
+        ['log', '-n', '1', '-z', '--no-color', '--no-show-signature', `--format=${GIT_COMMIT_DETAIL_FORMAT}`, commit],
+        { parsed: true }
+    );
+
+    if (!read.ok) return undefined;
+
+    return parseCommitRecords(read.stdout, { includeBody: true })[0];
 }
 
 /** How the branch stands against its base: `mergeBaseOf`, with the commits counted and listed when there is a base. */
@@ -210,7 +295,7 @@ export async function readBase(place: Place, options: BaseOptions = {}): Promise
                 '--no-color',
                 '--no-show-signature',
                 `--max-count=${MAX_GIT_COMMITS}`,
-                '--format=%H%x1f%an%x1f%ct%x1f%s',
+                `--format=${GIT_COMMIT_DETAIL_FORMAT}`,
                 `${commit}..${head}`,
             ],
             { parsed: true }
@@ -220,7 +305,7 @@ export async function readBase(place: Place, options: BaseOptions = {}): Promise
 
     if (!log.ok) throw unavailable('git did not answer');
 
-    return { state: 'ready', name, commit, mergeBase, ahead, behind, commits: parseCommits(log.stdout) };
+    return { state: 'ready', name, commit, mergeBase, ahead, behind, commits: parseCommitRecords(log.stdout) };
 }
 
 /** What `git status --porcelain=v2 --branch -z` says, before it is made into a `GitStatus`. */

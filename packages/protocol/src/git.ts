@@ -192,6 +192,11 @@ export const MAX_GIT_CHANGED_FILES = 500;
 /** The most commits `GitBase.commits` lists, newest first; `ahead` says how many there are. */
 export const MAX_GIT_COMMITS = 100;
 
+/** Default and maximum page size for `GET /v1/projects/:id/git/history`. */
+export const DEFAULT_GIT_HISTORY_LIMIT = 50;
+export const MAX_GIT_HISTORY_LIMIT = 100;
+export const MAX_GIT_HISTORY_QUERY_LENGTH = 200;
+
 /** The most bytes of a file's text, on either side, that `GET .../git/file` sends: a file with a side over it is `too_large`, and sends no text. */
 export const MAX_GIT_SIDE_BYTES = 512 * 1024;
 
@@ -233,7 +238,13 @@ export interface GitStatusEntry {
     untracked?: true;
 }
 
-/** One commit of the branch's own work. */
+/** One author or co-author of a commit. */
+export interface GitCommitAuthor {
+    name: string;
+    email?: string;
+}
+
+/** One commit of the branch's own work or history. */
 export interface GitCommit {
     /** In full. */
     sha: string;
@@ -241,11 +252,29 @@ export interface GitCommit {
     shortSha: string;
     /** The first line of the message. */
     subject: string;
+    /** Message body lines after the subject (present on history and single-commit reads when non-empty). */
+    body?: string;
     /** The author's name. */
     author: string;
+    /** The author's email address, when non-empty. */
+    authorEmail?: string;
+    /** Co-authors parsed from `Co-Authored-By` trailers, when present. */
+    coAuthors?: GitCommitAuthor[];
     /** When it was committed, in milliseconds. */
     committedAt: number;
 }
+
+/** Paginated and searchable commit history response from `GET /v1/projects/:id/git/history`. */
+export type GitHistoryResult =
+    | { isRepository: false }
+    | {
+          isRepository: true;
+          /** Resolved commit SHA the history page starts from; absent for an unborn branch. */
+          refCommit?: string;
+          commits: GitCommit[];
+          /** Offset for the next page against `refCommit`, present when more commits exist. */
+          nextOffset?: number;
+      };
 
 /**
  * How the branch stands against the branch it is meant for: the base of its worktree when it has one, else the folder's base (`FolderGit.defaultBranch`). The ref is picked
@@ -356,6 +385,8 @@ export type GitChanges =
           deletions: number;
           /** False when some file's lines were not counted (a new file past the budget the daemon spends on those, or one too big to read), so the totals are a lower bound. */
           statsComplete: boolean;
+          /** Commit details when `scope` is `commit:<sha>`. */
+          commit?: GitCommit;
           /** `files` was cut, or the new files were more than the daemon lists: there are more changed files than `fileCount` says. */
           truncated?: true;
       };

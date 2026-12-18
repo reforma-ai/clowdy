@@ -19,7 +19,7 @@ import { usePlaceTransport } from '../../daemon/usePlaceTransport';
 import { useNow } from '../../shared/useNow';
 import { useRootStore } from '../../stores';
 import { openBranchMergeDialog, openMainWorktreeMerge } from './BranchMergeDialog';
-import { baseDisplayName } from './baseName';
+import { baseDisplayName, comparisonBaseLabel } from './baseName';
 import { CommitCountBadge } from './CommitCountBadge';
 import { ComparisonBasePicker } from './ComparisonBasePicker';
 import { changeComparisonBase } from './changeComparisonBase';
@@ -214,16 +214,7 @@ export function RemoteMenu({
     const detail = off ? undefined : (tip ?? view.line);
     const base = model.base;
     const selectedBase = base && 'name' in base ? base.name : undefined;
-    const baseLabel =
-        !base && facts.status.loading
-            ? m.desktop_workspace_loading()
-            : base?.state === 'no_base' && selectedBase
-              ? `${baseDisplayName(selectedBase)} (unavailable)`
-              : base?.state === 'no_merge_base'
-                ? `${baseDisplayName(base.name)} (no common history)`
-                : selectedBase !== undefined
-                  ? baseDisplayName(selectedBase)
-                  : m.desktop_workspace_unavailable();
+    const baseLabel = comparisonBaseLabel(base, facts.status.loading);
     const sync = () => {
         if (current !== undefined) void remote.sync({ branch: current });
     };

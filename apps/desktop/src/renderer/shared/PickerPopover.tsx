@@ -5,7 +5,7 @@ import * as m from '@clowdy/i18n/messages';
 import { useAppLocale } from '@clowdy/i18n/react';
 import { Check } from '@clowdy/icons/14';
 import { cn } from '@clowdy/lib';
-import { type KeyboardEvent, type ReactNode, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { type KeyboardEvent, type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Collection } from 'react-aria-components';
 
 import styles from './PickerPopover.module.css';
@@ -51,6 +51,10 @@ export interface PickerListProps {
     loading?: boolean;
     /** Styles for the list area below the filter. */
     listClassName?: string;
+    /** Custom filter function; pass `null` to disable client-side filtering when the owner filters asynchronously. */
+    filter?: ((textValue: string, inputValue: string) => boolean) | null;
+    /** Called when the scrollable list approaches its bottom edge (for infinite loading). */
+    onScrollNearEnd?: () => void;
     /** Reports the filter text to an owner that adjusts the options while searching. */
     onQueryChange?: (query: string) => void;
     /** The person chose an option that is not disabled. The list does not close anything: its owner does. */
@@ -68,6 +72,8 @@ export interface PickerPopoverProps extends Omit<PickerListProps, 'onPick'> {
     placement?: PopoverProps['placement'];
     /** Width of the popover, including the option to match its anchor. */
     width?: PopoverProps['width'];
+    /** Extra class on the popover container. */
+    popoverClassName?: string;
     /** The person chose an option. The popover closes right after. */
     onPick: (id: string) => void;
     /** The popover closed: after a pick, `Esc`, or a press outside. The owner stops rendering it. */
@@ -126,11 +132,33 @@ export function PickerList({
     empty = m.common_nothing_found(),
     loading = false,
     listClassName,
+    filter: filterProp,
+    onScrollNearEnd,
     onQueryChange,
     onPick,
 }: PickerListProps) {
     const [query, setQuery] = useState('');
     const list = useRef<HTMLDivElement>(null);
+    const scrollRef = useRef<HTMLDivElement>(null);
+    const nearEndFired = useRef(false);
+
+    useEffect(() => {
+        const el = scrollRef.current;
+        if (!el || !onScrollNearEnd) return;
+        const handleScroll = () => {
+            const distance = el.scrollHeight - el.scrollTop - el.clientHeight;
+            if (distance < 80) {
+                if (!nearEndFired.current) {
+                    nearEndFired.current = true;
+                    onScrollNearEnd();
+                }
+            } else {
+                nearEndFired.current = false;
+            }
+        };
+        el.addEventListener('scroll', handleScroll, { passive: true });
+        return () => el.removeEventListener('scroll', handleScroll);
+    }, [onScrollNearEnd, options.length]);
     const disabled = useMemo(
         () => new Set(options.filter(option => option.isDisabled).map(option => option.id)),
         [options]
@@ -178,7 +206,8 @@ export function PickerList({
                 setQuery(value);
                 onQueryChange?.(value);
             }}
-            filter={matches}
+            filter={filterProp === null ? () => true : (filterProp ?? matches)}
+            scrollContainerRef={scrollRef}
             isPending={loading}
             maxHeight="16rem"
             placeholder={placeholder}
@@ -265,11 +294,14 @@ export function PickerPopover({
     empty,
     loading,
     listClassName,
+    filter,
+    onScrollNearEnd,
     onQueryChange,
     footer,
     content,
     placement,
     width,
+    popoverClassName,
     onPick,
     onClose,
 }: PickerPopoverProps) {
@@ -297,7 +329,7 @@ export function PickerPopover({
                 }}
                 placement={placement ?? (anchor ? 'bottom start' : 'bottom')}
                 width={width}
-                className={styles.popover}
+                className={cn(styles.popover, popoverClassName)}
                 data-picker-popover=""
             >
                 {content ?? (
@@ -311,6 +343,8 @@ export function PickerPopover({
                             empty={empty}
                             loading={loading}
                             listClassName={listClassName}
+                            filter={filter}
+                            onScrollNearEnd={onScrollNearEnd}
                             onQueryChange={onQueryChange}
                             onPick={pick}
                         />

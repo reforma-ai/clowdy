@@ -4056,5 +4056,12 @@
     "desktop_connections_sign_in_to_access_synced_space": "Войдите в {v0}, чтобы открыть синхронизированный Space",
     "desktop_connections_synced_to_another_account": "Синхронизирован с другим сервером или аккаунтом",
     "desktop_connections_sign_in_to_load_tasks": "Войдите в {v0}, чтобы открывать и менять задачи",
-    "desktop_connections_synced_cannot_unsync": "Синхронизированный Space остаётся на {v0} и пока не переносится обратно на этот компьютер"
+    "desktop_connections_synced_cannot_unsync": "Синхронизированный Space остаётся на {v0} и пока не переносится обратно на этот компьютер",
+    "desktop_workspace_history": "История",
+    "desktop_workspace_filter_commits": "Фильтр коммитов",
+    "desktop_workspace_load_more_commits": "Загрузить ещё коммиты",
+    "desktop_workspace_previous_commit": "Предыдущий коммит",
+    "desktop_workspace_next_commit": "Следующий коммит",
+    "desktop_workspace_copy_commit_sha": "Скопировать SHA коммита",
+    "desktop_workspace_no_common_history": "{name} (нет общей истории)"
 }

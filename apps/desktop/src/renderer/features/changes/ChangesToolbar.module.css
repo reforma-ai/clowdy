@@ -28,6 +28,7 @@
 .filter {
     flex-shrink: 0;
     padding: var(--spacing-6) var(--spacing-12);
+    border-bottom: 1px solid var(--color-surface-border);
 }
 
 /* The field takes the width of the view, the placeholder is long and is cut by the field's own edge. */
@@ -46,7 +47,7 @@
     align-items: center;
     gap: var(--spacing-8);
     min-height: var(--spacing-24);
-    padding: 0 var(--spacing-12) var(--spacing-6);
+    padding: var(--spacing-6) var(--spacing-12);
     border-bottom: 1px solid var(--color-surface-border);
 }
 

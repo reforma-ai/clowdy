@@ -261,6 +261,8 @@ export const ROUTES = {
     projectGit: (projectId: string) => `/v1/projects/${encodeURIComponent(projectId)}/git`,
     projectGitStatus: (projectId: string) => `/v1/projects/${encodeURIComponent(projectId)}/git/status`,
     projectGitHead: (projectId: string) => `/v1/projects/${encodeURIComponent(projectId)}/git/head`,
+    projectGitHistory: (projectId: string) => `/v1/projects/${encodeURIComponent(projectId)}/git/history`,
+    gitAvatar: '/v1/git/avatar',
     projectGitChanges: (projectId: string) => `/v1/projects/${encodeURIComponent(projectId)}/git/changes`,
     projectGitFile: (projectId: string) => `/v1/projects/${encodeURIComponent(projectId)}/git/file`,
     projectGitViewed: (projectId: string) => `/v1/projects/${encodeURIComponent(projectId)}/git/viewed`,

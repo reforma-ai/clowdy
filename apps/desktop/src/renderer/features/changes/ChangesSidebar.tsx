@@ -1,31 +1,37 @@
+import { Button } from '@clowdy/components/Button';
 import { CopyButton } from '@clowdy/components/CopyButton';
 import { Panel, PanelHeader } from '@clowdy/components/Panel';
 import { Scrollable } from '@clowdy/components/Scrollable';
+import { Spinner } from '@clowdy/components/Spinner';
 import { Text } from '@clowdy/components/Text';
 import * as m from '@clowdy/i18n/messages';
-import { Globe, Version } from '@clowdy/icons/14';
+import { ChevronDown } from '@clowdy/icons/8';
+import { ArrowDownRight, Globe, MergeBase, Version } from '@clowdy/icons/14';
 import { Github, Gitlab } from '@clowdy/icons/logo';
 import { observer } from 'mobx-react-lite';
-import { useCallback, useEffect, useRef } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { usePlaceTransport } from '../../daemon/usePlaceTransport';
 import { useGitHubRepositoryAccess } from '../../shared/GitHubRepositoryAccess';
+import { useRootStore } from '../../stores';
 import { openEffects, useFolderGit } from '../openWith';
 import { repositoryLink } from '../openWith/openTarget';
 import { BranchPicker } from './BranchPicker';
 import { BranchPullRequestList, pullRequestRows } from './BranchPullRequestList';
 import { BranchStashEntry } from './BranchStash';
+import { comparisonBaseLabel } from './baseName';
 import { branchPullRequestsOf, useBranchPullRequests } from './branchPullRequests';
 import styles from './ChangesSidebar.module.css';
-import viewStyles from './ChangesView.module.css';
 import { CommitBox } from './CommitBox';
+import { ComparisonBasePicker } from './ComparisonBasePicker';
 import { CreatePullRequest } from './CreatePullRequest';
+import { changeComparisonBase } from './changeComparisonBase';
 import { createRepositoryButton } from './changesActions';
 import { mergeChatPullRequestRows, useChatPullRequests } from './chatPullRequests';
 import { GitHubAccessCard } from './GitHubAccessCard';
 import { GitHubSetup } from './GitHubSetup';
 import { GitLabSetup } from './GitLabSetup';
-import { gitFactsOf, placeRef } from './gitFacts';
+import { gitFactsOf, type PlaceFacts, placeRef } from './gitFacts';
 import { accessHint } from './gitSummary';
 import { RemoteMenu } from './RemoteMenu';
 
@@ -55,6 +61,62 @@ type ChangesSidebarProps = {
     chatId?: ChatId;
     toggle: ReactNode;
 };
+
+const ComparisonBaseControl = observer(function ComparisonBaseControl({
+    facts,
+    disabled,
+}: {
+    facts: PlaceFacts;
+    disabled: boolean;
+}) {
+    const root = useRootStore();
+    const [open, setOpen] = useState(false);
+    const anchorRef = useRef<HTMLButtonElement>(null);
+    const base = facts.base;
+    const selectedBase = base && 'name' in base ? base.name : undefined;
+    const label = comparisonBaseLabel(base, facts.status.loading);
+
+    return (
+        <>
+            <Button
+                ref={anchorRef}
+                variant="filling"
+                color="secondary"
+                size="xs"
+                className={styles.baseTrigger}
+                isDisabled={disabled || facts.changingBase}
+                aria-label={m.desktop_workspace_comparison_base()}
+                aria-haspopup="listbox"
+                aria-expanded={open}
+                tooltip={m.desktop_git_change_base()}
+                tooltipPlacement="bottom"
+                onPress={() => setOpen(wasOpen => !wasOpen)}
+            >
+                {facts.changingBase ? (
+                    <Spinner size="xs" aria-hidden="true" />
+                ) : (
+                    <MergeBase size={12} aria-hidden="true" className={styles.baseIcon} />
+                )}
+                <Text variant="xs" color="secondary" truncate className={styles.baseLabel} title={label}>
+                    {label}
+                </Text>
+                <ChevronDown aria-hidden="true" className={styles.baseChevron} />
+            </Button>
+            {open && (
+                <ComparisonBasePicker
+                    facts={facts}
+                    selected={selectedBase}
+                    anchor={anchorRef.current}
+                    onClose={() => setOpen(false)}
+                    onPick={nextBase => {
+                        setOpen(false);
+                        void changeComparisonBase(root, facts, nextBase);
+                    }}
+                />
+            )}
+        </>
+    );
+});
 
 export function ChangesSidebar(props: ChangesSidebarProps) {
     return <NativeChangesSidebar {...props} />;
@@ -143,31 +205,10 @@ const NativeChangesSidebar = observer(function NativeChangesSidebar({
 
     return (
         <Panel side="right" className={styles.sidebar} aria-label={m.desktop_workspace_changes_sidebar()}>
-            <PanelHeader className={canPickBranch ? viewStyles.pickerHeader : undefined}>
-                <div className={styles.branchControls}>
-                    {canPickBranch ? (
-                        <BranchPicker facts={facts} label={branch} />
-                    ) : (
-                        <span className={styles.branch}>
-                            <Version aria-hidden="true" className={styles.branchIcon} />
-                            <Text weight="medium" truncate title={branch}>
-                                {branch ?? 'Changes'}
-                            </Text>
-                        </span>
-                    )}
-                    {branchName !== undefined && (
-                        <CopyButton
-                            className={styles.copy}
-                            value={branchName}
-                            size="xs"
-                            variant="filling"
-                            color="secondary"
-                            aria-label={m.desktop_workspace_copy_branch_name()}
-                            tooltip={m.desktop_workspace_copy_branch_name()}
-                            tooltipPlacement="bottom"
-                        />
-                    )}
-                </div>
+            <PanelHeader>
+                <Text weight="medium" truncate>
+                    {m.desktop_workspace_source_control()}
+                </Text>
                 <PanelHeader.Actions>
                     {repository && (
                         <PanelHeader.Button
@@ -198,8 +239,46 @@ const NativeChangesSidebar = observer(function NativeChangesSidebar({
             </PanelHeader>
 
             <Scrollable className={styles.body} contentClass={styles.bodyContent}>
-                {(displayRows.length > 0 || hint || status?.isRepository === true || offersRepository) && (
+                {(branch !== undefined ||
+                    displayRows.length > 0 ||
+                    hint ||
+                    status?.isRepository === true ||
+                    offersRepository) && (
                     <div className={styles.facts}>
+                        {branch !== undefined && (
+                            <div className={styles.branchStack}>
+                                <div className={styles.branchControls}>
+                                    {canPickBranch ? (
+                                        <BranchPicker facts={facts} label={branch} />
+                                    ) : (
+                                        <span className={styles.branch}>
+                                            <Version aria-hidden="true" className={styles.branchIcon} />
+                                            <Text weight="medium" truncate title={branch}>
+                                                {branch}
+                                            </Text>
+                                        </span>
+                                    )}
+                                    {branchName !== undefined && (
+                                        <CopyButton
+                                            className={styles.copy}
+                                            value={branchName}
+                                            size="xs"
+                                            variant="filling"
+                                            color="secondary"
+                                            aria-label={m.desktop_workspace_copy_branch_name()}
+                                            tooltip={m.desktop_workspace_copy_branch_name()}
+                                            tooltipPlacement="bottom"
+                                        />
+                                    )}
+                                </div>
+                                {canPickBranch && (
+                                    <div className={styles.baseRow}>
+                                        <ArrowDownRight size={12} aria-hidden="true" className={styles.baseArrow} />
+                                        <ComparisonBaseControl facts={facts} disabled={facts.switching} />
+                                    </div>
+                                )}
+                            </div>
+                        )}
                         {!git?.gone && (
                             <RemoteMenu
                                 facts={facts}

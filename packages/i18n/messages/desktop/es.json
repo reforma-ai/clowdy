@@ -3941,5 +3941,12 @@
     "desktop_connections_sign_in_to_access_synced_space": "Inicia sesión en {v0} para acceder a este Space sincronizado",
     "desktop_connections_synced_to_another_account": "Sincronizado con otro backend o cuenta",
     "desktop_connections_sign_in_to_load_tasks": "Inicia sesión en {v0} para ver y gestionar tareas",
-    "desktop_connections_synced_cannot_unsync": "Este Space sincronizado permanece en {v0} y aún no se puede devolver a este equipo"
+    "desktop_connections_synced_cannot_unsync": "Este Space sincronizado permanece en {v0} y aún no se puede devolver a este equipo",
+    "desktop_workspace_history": "Historial",
+    "desktop_workspace_filter_commits": "Filtrar commits",
+    "desktop_workspace_load_more_commits": "Cargar más commits",
+    "desktop_workspace_previous_commit": "Commit anterior",
+    "desktop_workspace_next_commit": "Siguiente commit",
+    "desktop_workspace_copy_commit_sha": "Copiar SHA del commit",
+    "desktop_workspace_no_common_history": "{name} (sin historial común)"
 }

@@ -33,6 +33,21 @@ function commitNote({ shortSha, committedAt }: GitCommit, now: number): string {
     return Number.isNaN(date.getTime()) ? shortSha : `${formatMessageTime(committedAt, now)} (${shortSha})`;
 }
 
+/** Human-readable relative/short timestamp for a commit. */
+export function commitTime(committedAt: number, now: number): string | undefined {
+    const date = new Date(committedAt);
+
+    return Number.isNaN(date.getTime()) ? undefined : formatMessageTime(committedAt, now);
+}
+
+/** Matches every whitespace-separated word of `query` against a commit's subject, body, author, or SHA. */
+export function matchesCommitQuery(commit: GitCommit, query: string): boolean {
+    const words = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
+    if (words.length === 0) return true;
+    const haystack = `${commit.subject}\n${commit.body ?? ''}\n${commit.author}\n${commit.sha}`.toLowerCase();
+    return words.every(word => haystack.includes(word));
+}
+
 /** The base the branch is compared with is there: the branch's own scope and its commits make sense. */
 const hasBase = (base: GitBase | undefined): base is Extract<GitBase, { state: 'ready' }> => base?.state === 'ready';
 

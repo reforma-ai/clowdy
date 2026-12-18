@@ -1,20 +1,23 @@
 import * as m from '@clowdy/i18n/messages';
-import { commitScope, turnScopeTrees } from '@clowdy/protocol';
+import { errorMessage } from '@clowdy/lib';
+import { commitScope, DEFAULT_GIT_HISTORY_LIMIT, turnScopeTrees } from '@clowdy/protocol';
 import { makeAutoObservable, observable, runInAction } from 'mobx';
 
 import { compileChangeFilter } from './changeFilter';
-import { isCommitScope, usableScope } from './changeScopes';
+import { commitOfScope, isCommitScope, usableScope } from './changeScopes';
 import { discardableFiles } from './discardRules';
 import { SidesCache, type SidesRequest } from './fileSides';
 import { Fact, type PlaceFacts, placeRef } from './gitFacts';
 import { sourceControlPreferences } from './sourceControlPreferences';
 import { ViewedMarks, type ViewedTransport } from './viewedMarks';
 
-import type { GitBase, GitChangedFile, GitChanges, GitScope } from '@clowdy/protocol';
+import type { GitBase, GitChangedFile, GitChanges, GitCommit, GitScope } from '@clowdy/protocol';
 import type { Transport } from '../../daemon/transport';
 
-/** What the tab's model of a place reads and writes with: the lists, the files' texts and the viewed marks. */
-export type PlaceChangesTransport = Pick<Transport, 'getGitChanges' | 'getGitFile'> & ViewedTransport;
+/** What the tab's model of a place reads and writes with: the lists, the files' texts, optional commit history and the viewed marks. */
+export type PlaceChangesTransport = Pick<Transport, 'getGitChanges' | 'getGitFile'> &
+    Partial<Pick<Transport, 'getGitHistory'>> &
+    ViewedTransport;
 
 /** A file of the list, or its path: a card passes its own file, which ties what it reads to that file alone. */
 export type FileRef = string | Pick<GitChangedFile, 'path' | 'revision'>;
@@ -65,6 +68,22 @@ export class PlaceChanges {
     #stamp = '';
     /** The round of reads (`syncUncommitted`) the uncommitted files were last read for. */
     #uncommittedStamp = '';
+    /** Paginated commit history shown in the scope picker (filtered when `historyQuery` is non-empty). */
+    historyCommits: GitCommit[] = [];
+    historyNextOffset: number | undefined = undefined;
+    historyRefCommit: string | undefined = undefined;
+    historyLoading = false;
+    historyLoadingMore = false;
+    historyError: string | undefined = undefined;
+    historyQuery = '';
+    /** Cached unfiltered history timeline kept intact across searches for prev/next commit stepping. */
+    unfilteredHistoryCommits: GitCommit[] = [];
+    unfilteredHistoryNextOffset: number | undefined = undefined;
+    unfilteredHistoryRefCommit: string | undefined = undefined;
+    /** Selected root/bottom commit SHA confirmed by the daemon to have no older parent commit. */
+    noOlderAfterSha: string | undefined = undefined;
+    #historyRequest = 0;
+    #historySearchTimer: ReturnType<typeof setTimeout> | undefined;
 
     constructor(
         readonly facts: PlaceFacts,
@@ -94,6 +113,55 @@ export class PlaceChanges {
     /** The place's base, as the status read says: the branch it is compared with and the commits of its work. */
     get base(): GitBase | undefined {
         return this.facts.base;
+    }
+
+    /** Commit metadata for the active `commit:<sha>` scope, from the changes response or cached lists. */
+    get selectedCommit(): GitCommit | undefined {
+        const scope = this.effectiveScope;
+        if (!isCommitScope(scope)) return undefined;
+        if (this.changes?.commit) return this.changes.commit;
+        return (
+            commitOfScope(scope, this.base) ??
+            this.unfilteredHistoryCommits.find(commit => commitScope(commit.sha) === scope) ??
+            this.historyCommits.find(commit => commitScope(commit.sha) === scope)
+        );
+    }
+
+    /** Combined unfiltered commit timeline across branch-ahead commits and repository history, deduplicated by SHA. */
+    get orderedCommits(): readonly GitCommit[] {
+        const branchCommits = this.base?.state === 'ready' && this.base.ahead > 0 ? this.base.commits : [];
+        const seen = new Set<string>();
+        const result: GitCommit[] = [];
+        for (const commit of [...branchCommits, ...this.unfilteredHistoryCommits]) {
+            if (seen.has(commit.sha)) continue;
+            seen.add(commit.sha);
+            result.push(commit);
+        }
+        return result;
+    }
+
+    /** Newer and older commit SHAs adjacent to the currently selected commit. */
+    get commitNeighbors(): { newer?: string; older?: string } {
+        const scope = this.effectiveScope;
+        if (!isCommitScope(scope)) return {};
+        const list = this.orderedCommits;
+        const index = list.findIndex(commit => commitScope(commit.sha) === scope);
+        if (index < 0) return {};
+        return {
+            newer: index > 0 ? list[index - 1]?.sha : undefined,
+            older: index + 1 < list.length ? list[index + 1]?.sha : undefined,
+        };
+    }
+
+    /** Whether stepping to an older commit can navigate immediately or load an older commit from the daemon. */
+    get canStepOlder(): boolean {
+        const scope = this.effectiveScope;
+        if (!isCommitScope(scope)) return false;
+        if (this.commitNeighbors.older) return true;
+        const selected = this.selectedCommit;
+        if (!selected || selected.sha === this.noOlderAfterSha || !this.transport.getGitHistory) return false;
+        const inList = this.orderedCommits.some(commit => commit.sha === selected.sha);
+        return !inList || this.unfilteredHistoryNextOffset !== undefined;
     }
 
     /** The scope that is read: the open chat's run while the person follows it, else the one chosen, except `branch` where there is no base to count it against. */
@@ -396,6 +464,190 @@ export class PlaceChanges {
         this.#stamp = '';
         void this.#read(this.effectiveScope);
         this.#readViewed(this.effectiveScope);
+    }
+
+    /** Cancels any pending debounced history search timer. */
+    cancelHistorySearch(): void {
+        if (this.#historySearchTimer !== undefined) {
+            clearTimeout(this.#historySearchTimer);
+            this.#historySearchTimer = undefined;
+        }
+    }
+
+    /** Updates the commit history search query (debounced for non-empty queries) and fetches the matching first page. */
+    searchHistory(query: string): void {
+        this.historyQuery = query;
+        this.cancelHistorySearch();
+        if (query.trim() === '') {
+            void this.loadHistory('');
+            return;
+        }
+        this.#historySearchTimer = setTimeout(() => {
+            this.#historySearchTimer = undefined;
+            void this.loadHistory(query);
+        }, 150);
+    }
+
+    /** Loads the first page of commit history (below `mergeBase` when ahead of base, otherwise from `HEAD`). */
+    async loadHistory(query = this.historyQuery): Promise<void> {
+        if (!this.transport.getGitHistory) return;
+
+        const request = ++this.#historyRequest;
+        const ref = this.base?.state === 'ready' && this.base.ahead > 0 ? this.base.mergeBase : undefined;
+        const trimmed = query.trim();
+
+        // Avoid flashing stale results from a prior search while reloading an empty query.
+        if (trimmed === '' && this.historyQuery.trim() !== '') {
+            this.historyCommits = [...this.unfilteredHistoryCommits];
+            this.historyNextOffset = this.unfilteredHistoryNextOffset;
+            this.historyRefCommit = this.unfilteredHistoryRefCommit;
+        }
+
+        this.historyLoading = true;
+        this.historyLoadingMore = false;
+        this.historyError = undefined;
+        this.historyQuery = query;
+
+        try {
+            const result = await this.transport.getGitHistory(this.facts.key.projectId, placeRef(this.facts.key), {
+                ...(ref !== undefined && { ref }),
+                offset: 0,
+                limit: DEFAULT_GIT_HISTORY_LIMIT,
+                ...(trimmed !== '' && { query: trimmed }),
+            });
+            if (request !== this.#historyRequest) return;
+            runInAction(() => {
+                if (result.isRepository) {
+                    this.historyCommits = result.commits;
+                    this.historyRefCommit = result.refCommit;
+                    this.historyNextOffset = result.nextOffset;
+                    if (trimmed === '') {
+                        this.unfilteredHistoryCommits = result.commits;
+                        this.unfilteredHistoryRefCommit = result.refCommit;
+                        this.unfilteredHistoryNextOffset = result.nextOffset;
+                    }
+                } else {
+                    this.historyCommits = [];
+                    this.historyRefCommit = undefined;
+                    this.historyNextOffset = undefined;
+                    if (trimmed === '') {
+                        this.unfilteredHistoryCommits = [];
+                        this.unfilteredHistoryRefCommit = undefined;
+                        this.unfilteredHistoryNextOffset = undefined;
+                    }
+                }
+                this.historyLoading = false;
+            });
+        } catch (error) {
+            if (request !== this.#historyRequest) return;
+            runInAction(() => {
+                this.historyError = errorMessage(error);
+                this.historyLoading = false;
+            });
+        }
+    }
+
+    /** Loads the next page of commit history when available. */
+    async loadMoreHistory(): Promise<void> {
+        if (
+            !this.transport.getGitHistory ||
+            this.historyNextOffset === undefined ||
+            this.historyLoading ||
+            this.historyLoadingMore
+        ) {
+            return;
+        }
+
+        const request = this.#historyRequest;
+        const offset = this.historyNextOffset;
+        const ref = this.historyRefCommit;
+        const trimmed = this.historyQuery.trim();
+
+        this.historyLoadingMore = true;
+        try {
+            const result = await this.transport.getGitHistory(this.facts.key.projectId, placeRef(this.facts.key), {
+                ...(ref !== undefined && { ref }),
+                offset,
+                limit: DEFAULT_GIT_HISTORY_LIMIT,
+                ...(trimmed !== '' && { query: trimmed }),
+            });
+            if (request !== this.#historyRequest) return;
+            runInAction(() => {
+                if (result.isRepository) {
+                    const seen = new Set(this.historyCommits.map(commit => commit.sha));
+                    const appended = result.commits.filter(commit => !seen.has(commit.sha));
+                    this.historyCommits = [...this.historyCommits, ...appended];
+                    this.historyNextOffset = result.nextOffset;
+                    if (trimmed === '') {
+                        this.unfilteredHistoryCommits = this.historyCommits;
+                        this.unfilteredHistoryNextOffset = result.nextOffset;
+                    }
+                } else {
+                    this.historyNextOffset = undefined;
+                    if (trimmed === '') this.unfilteredHistoryNextOffset = undefined;
+                }
+                this.historyLoadingMore = false;
+            });
+        } catch (error) {
+            if (request !== this.#historyRequest) return;
+            runInAction(() => {
+                this.historyError = errorMessage(error);
+                this.historyLoadingMore = false;
+            });
+        }
+    }
+
+    /** Navigates to the commit directly older than the currently selected commit, paging or querying the daemon if needed. */
+    async stepOlderCommit(): Promise<void> {
+        const currentOlder = this.commitNeighbors.older;
+        if (currentOlder) {
+            this.setScope(commitScope(currentOlder));
+            return;
+        }
+
+        const selected = this.selectedCommit;
+        if (!selected || !this.transport.getGitHistory) return;
+
+        const inList = this.orderedCommits.some(commit => commit.sha === selected.sha);
+        if (inList && this.unfilteredHistoryNextOffset !== undefined) {
+            const result = await this.transport.getGitHistory(this.facts.key.projectId, placeRef(this.facts.key), {
+                ...(this.unfilteredHistoryRefCommit !== undefined && { ref: this.unfilteredHistoryRefCommit }),
+                offset: this.unfilteredHistoryNextOffset,
+                limit: DEFAULT_GIT_HISTORY_LIMIT,
+            });
+            if (result.isRepository) {
+                runInAction(() => {
+                    const seen = new Set(this.unfilteredHistoryCommits.map(commit => commit.sha));
+                    const appended = result.commits.filter(commit => !seen.has(commit.sha));
+                    this.unfilteredHistoryCommits = [...this.unfilteredHistoryCommits, ...appended];
+                    this.unfilteredHistoryNextOffset = result.nextOffset;
+                    if (this.historyQuery.trim() === '') {
+                        this.historyCommits = this.unfilteredHistoryCommits;
+                        this.historyNextOffset = result.nextOffset;
+                    }
+                });
+                const nextOlder = this.commitNeighbors.older;
+                if (nextOlder) this.setScope(commitScope(nextOlder));
+            }
+            return;
+        }
+
+        // Fallback when viewing a deep search hit or commit past a truncation gap: ask directly for its parent entry.
+        if (!inList) {
+            const result = await this.transport.getGitHistory(this.facts.key.projectId, placeRef(this.facts.key), {
+                ref: selected.sha,
+                offset: 1,
+                limit: 1,
+            });
+            const older = result.isRepository ? result.commits[0] : undefined;
+            if (older) {
+                this.setScope(commitScope(older.sha));
+            } else {
+                runInAction(() => {
+                    this.noOlderAfterSha = selected.sha;
+                });
+            }
+        }
     }
 
     /** Reads the marks of the scope with its list: a mark made in another window shows with the next round of the facts. Nothing to read for a folder that is no repository. */
