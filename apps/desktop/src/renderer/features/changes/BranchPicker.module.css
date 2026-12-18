@@ -9,6 +9,12 @@
     padding-inline: var(--spacing-xs) var(--spacing-2);
 }
 
+.compactTrigger[data-size][data-variant] {
+    flex: 1 1 auto;
+    width: 100%;
+    padding-inline: var(--spacing-4);
+}
+
 .content {
     min-width: 0;
     gap: var(--spacing-xs);

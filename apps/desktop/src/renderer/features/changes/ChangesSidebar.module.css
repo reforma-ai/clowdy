@@ -8,11 +8,23 @@
     container-type: inline-size;
 }
 
-/* Stacked current branch + comparison base block inside the sidebar facts section. */
-.branchStack {
+/* Unified card holding the branch icon, branch picker, and comparison base picker. */
+.branchCard {
+    display: flex;
+    align-items: center;
+    gap: var(--spacing-8);
+    min-width: 0;
+    padding: var(--spacing-4) var(--spacing-6) var(--spacing-4) var(--spacing-10);
+    border-radius: calc(var(--radius-md) * var(--squircle-radius-factor));
+    corner-shape: superellipse(var(--squircle-value));
+    background: var(--color-secondary);
+}
+
+.branchRows {
     display: flex;
     flex-direction: column;
-    gap: var(--spacing-2);
+    gap: var(--spacing-1);
+    flex: 1;
     min-width: 0;
 }
 
@@ -21,13 +33,9 @@
     border-inline-start: none;
 }
 
-.branch {
-    display: flex;
+.branchName {
     flex: 1;
-    align-items: center;
-    gap: var(--spacing-6);
     min-width: 0;
-    padding-inline: var(--spacing-xs);
 }
 
 .fallbackBranchRow {
@@ -35,6 +43,7 @@
     align-items: center;
     gap: var(--spacing-2);
     min-width: 0;
+    padding-inline-start: var(--spacing-4);
 }
 
 .branchIcon {
@@ -42,36 +51,33 @@
     color: var(--color-secondary-muted-text);
 }
 
-.baseRow {
+.baseTrigger[data-size][data-variant] {
+    justify-content: flex-start;
+    width: 100%;
+    min-width: 0;
+    max-width: 100%;
+    padding-inline: var(--spacing-4);
+}
+
+.baseContent {
     display: flex;
     align-items: center;
-    gap: var(--spacing-4);
-    padding-inline-start: var(--spacing-xs);
+    gap: var(--spacing-6);
+    width: 100%;
     min-width: 0;
 }
 
 .baseArrow {
     flex-shrink: 0;
-    color: var(--color-secondary-muted-text);
-}
-
-.baseTrigger[data-size][data-variant] {
-    flex: 0 1 auto;
-    justify-content: flex-start;
-    gap: var(--spacing-4);
-    min-width: 0;
-    max-width: 100%;
-    padding-inline: var(--spacing-xs) var(--spacing-4);
-}
-
-.baseIcon,
-.baseChevron {
-    flex-shrink: 0;
-    color: var(--color-secondary-muted-text);
+    color: var(--color-primary-text);
 }
 
 .baseLabel {
     min-width: 0;
+}
+
+.baseSuffix {
+    flex-shrink: 0;
 }
 
 /* The branch facts and commit box sit below the header. */

@@ -4,6 +4,7 @@ import { Text } from '@clowdy/components/Text';
 import * as m from '@clowdy/i18n/messages';
 import { ChevronDown } from '@clowdy/icons/8';
 import { Version } from '@clowdy/icons/14';
+import { cn } from '@clowdy/lib';
 import { observer } from 'mobx-react-lite';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 
@@ -29,6 +30,8 @@ export interface BranchPickerProps {
     /** The branch the place is on as the sidebar names it: the branch, or `Detached at 1a2b3c4`. */
     label: string;
     repository?: BranchPickerRepository;
+    /** Compact trigger without leading branch icon or trailing chevron when embedded in the unified branch/base card. */
+    compact?: boolean;
     embeddedClose?: () => void;
     beginPreview?: () => () => boolean;
 }
@@ -57,6 +60,7 @@ export const BranchPickerView = observer(function BranchPickerView({
     facts,
     label,
     repository,
+    compact = false,
     embeddedClose,
     beginPreview,
     model,
@@ -119,8 +123,9 @@ export const BranchPickerView = observer(function BranchPickerView({
         <Button
             variant="filling"
             color="secondary"
-            size="sm"
-            className={styles.trigger}
+            size={compact ? 'xs' : 'sm'}
+            fullWidth={compact}
+            className={cn(styles.trigger, compact && styles.compactTrigger)}
             contentClassName={styles.content}
             isPending={model.running !== undefined}
             isDisabled={previewing || (model.busy && model.running === undefined)}
@@ -130,11 +135,11 @@ export const BranchPickerView = observer(function BranchPickerView({
             tooltip={m.desktop_git_current_branch_label({ label })}
             tooltipPlacement="bottom"
         >
-            {model.running === undefined && <Version aria-hidden="true" className={styles.icon} />}
-            <Text weight="medium" truncate className={styles.label}>
+            {!compact && model.running === undefined && <Version aria-hidden="true" className={styles.icon} />}
+            <Text variant={compact ? 'sm' : undefined} weight="medium" truncate className={styles.label}>
                 {label}
             </Text>
-            <ChevronDown aria-hidden="true" className={styles.chevron} />
+            {!compact && <ChevronDown aria-hidden="true" className={styles.chevron} />}
         </Button>
     );
 

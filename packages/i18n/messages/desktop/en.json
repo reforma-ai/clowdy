@@ -3953,5 +3953,6 @@
     "desktop_workspace_previous_commit": "Previous commit",
     "desktop_workspace_next_commit": "Next commit",
     "desktop_workspace_copy_commit_sha": "Copy commit SHA",
-    "desktop_workspace_no_common_history": "{name} (no common history)"
+    "desktop_workspace_no_common_history": "{name} (no common history)",
+    "desktop_workspace_base_label": "Base"
 }

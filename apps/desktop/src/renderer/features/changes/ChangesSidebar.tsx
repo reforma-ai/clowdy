@@ -5,8 +5,7 @@ import { Scrollable } from '@clowdy/components/Scrollable';
 import { Spinner } from '@clowdy/components/Spinner';
 import { Text } from '@clowdy/components/Text';
 import * as m from '@clowdy/i18n/messages';
-import { ChevronDown } from '@clowdy/icons/8';
-import { ArrowDownRight, Globe, MergeBase, Version } from '@clowdy/icons/14';
+import { ArrowRight, Globe, Version } from '@clowdy/icons/14';
 import { Github, Gitlab } from '@clowdy/icons/logo';
 import { cn } from '@clowdy/lib';
 import { observer } from 'mobx-react-lite';
@@ -85,7 +84,9 @@ const ComparisonBaseControl = observer(function ComparisonBaseControl({
                 variant="filling"
                 color="secondary"
                 size="xs"
+                fullWidth
                 className={styles.baseTrigger}
+                contentClassName={styles.baseContent}
                 isDisabled={disabled || facts.changingBase}
                 aria-label={m.desktop_workspace_comparison_base()}
                 aria-haspopup="listbox"
@@ -97,12 +98,14 @@ const ComparisonBaseControl = observer(function ComparisonBaseControl({
                 {facts.changingBase ? (
                     <Spinner size="xs" aria-hidden="true" />
                 ) : (
-                    <MergeBase size={12} aria-hidden="true" className={styles.baseIcon} />
+                    <ArrowRight size={12} aria-hidden="true" className={styles.baseArrow} />
                 )}
-                <Text variant="xs" color="secondary" truncate className={styles.baseLabel} title={label}>
+                <Text variant="xs" weight="medium" truncate className={styles.baseLabel} title={label}>
                     {label}
                 </Text>
-                <ChevronDown aria-hidden="true" className={styles.baseChevron} />
+                <Text variant="xs" color="secondary" className={styles.baseSuffix}>
+                    {m.desktop_workspace_base_label()}
+                </Text>
             </Button>
             {open && (
                 <ComparisonBasePicker
@@ -227,68 +230,66 @@ const NativeChangesSidebar = observer(function NativeChangesSidebar({
                     offersRepository) && (
                     <div className={styles.facts}>
                         {branch !== undefined && (
-                            <div className={styles.branchStack}>
-                                {canPickBranch ? (
-                                    <BranchPicker
-                                        facts={facts}
-                                        label={branch}
-                                        repository={repository ? { url: repository, provider } : undefined}
-                                    />
-                                ) : (
-                                    <div className={styles.fallbackBranchRow}>
-                                        <span className={styles.branch}>
-                                            <Version aria-hidden="true" className={styles.branchIcon} />
-                                            <Text weight="medium" truncate title={branch}>
+                            <div className={styles.branchCard}>
+                                <Version size={16} aria-hidden="true" className={styles.branchIcon} />
+                                <div className={styles.branchRows}>
+                                    {canPickBranch ? (
+                                        <>
+                                            <BranchPicker
+                                                facts={facts}
+                                                label={branch}
+                                                compact
+                                                repository={repository ? { url: repository, provider } : undefined}
+                                            />
+                                            <ComparisonBaseControl facts={facts} disabled={facts.switching} />
+                                        </>
+                                    ) : (
+                                        <div className={styles.fallbackBranchRow}>
+                                            <Text weight="medium" truncate title={branch} className={styles.branchName}>
                                                 {branch}
                                             </Text>
-                                        </span>
-                                        {branchName !== undefined && (
-                                            <CopyButton
-                                                value={branchName}
-                                                size="xs"
-                                                variant="filling"
-                                                color="secondary"
-                                                aria-label={m.desktop_workspace_copy_branch_name()}
-                                                tooltip={m.desktop_workspace_copy_branch_name()}
-                                                tooltipPlacement="bottom"
-                                            />
-                                        )}
-                                        {repository && (
-                                            <Button
-                                                size="xs"
-                                                variant="filling"
-                                                color="secondary"
-                                                iconOnly
-                                                aria-label={
-                                                    provider
-                                                        ? m.desktop_git_open_repository_provider({ provider })
-                                                        : m.desktop_connections_open_repository_in_browser()
-                                                }
-                                                tooltip={
-                                                    provider
-                                                        ? m.desktop_git_open_on_provider({ provider })
-                                                        : m.desktop_connections_open_repository_in_browser()
-                                                }
-                                                tooltipPlacement="bottom"
-                                                onPress={() => openEffects.openUrl(repository)}
-                                            >
-                                                {provider === 'GitHub' ? (
-                                                    <Github size={14} aria-hidden="true" />
-                                                ) : provider === 'GitLab' ? (
-                                                    <Gitlab size={14} aria-hidden="true" />
-                                                ) : (
-                                                    <Globe size={14} aria-hidden="true" />
-                                                )}
-                                            </Button>
-                                        )}
-                                    </div>
-                                )}
-                                {canPickBranch && (
-                                    <div className={styles.baseRow}>
-                                        <ArrowDownRight size={12} aria-hidden="true" className={styles.baseArrow} />
-                                        <ComparisonBaseControl facts={facts} disabled={facts.switching} />
-                                    </div>
-                                )}
+                                            {branchName !== undefined && (
+                                                <CopyButton
+                                                    value={branchName}
+                                                    size="xs"
+                                                    variant="filling"
+                                                    color="secondary"
+                                                    aria-label={m.desktop_workspace_copy_branch_name()}
+                                                    tooltip={m.desktop_workspace_copy_branch_name()}
+                                                    tooltipPlacement="bottom"
+                                                />
+                                            )}
+                                            {repository && (
+                                                <Button
+                                                    size="xs"
+                                                    variant="filling"
+                                                    color="secondary"
+                                                    iconOnly
+                                                    aria-label={
+                                                        provider
+                                                            ? m.desktop_git_open_repository_provider({ provider })
+                                                            : m.desktop_connections_open_repository_in_browser()
+                                                    }
+                                                    tooltip={
+                                                        provider
+                                                            ? m.desktop_git_open_on_provider({ provider })
+                                                            : m.desktop_connections_open_repository_in_browser()
+                                                    }
+                                                    tooltipPlacement="bottom"
+                                                    onPress={() => openEffects.openUrl(repository)}
+                                                >
+                                                    {provider === 'GitHub' ? (
+                                                        <Github size={14} aria-hidden="true" />
+                                                    ) : provider === 'GitLab' ? (
+                                                        <Gitlab size={14} aria-hidden="true" />
+                                                    ) : (
+                                                        <Globe size={14} aria-hidden="true" />
+                                                    )}
+                                                </Button>
+                                            )}
+                                        </div>
+                                    )}
+                                </div>
                             </div>
                         )}
                         {!git?.gone && (
