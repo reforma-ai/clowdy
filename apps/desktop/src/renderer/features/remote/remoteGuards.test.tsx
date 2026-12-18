@@ -2,6 +2,7 @@
 
 import { Menu } from '@clowdy/components/List';
 import { Modal } from '@clowdy/components/Modal';
+import * as m from '@clowdy/i18n/messages';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -238,7 +239,7 @@ describe('the folder list on a remote transport', () => {
 });
 
 describe('Clone repository on a remote transport', () => {
-    it('keeps Choose folder and opens the remote folder browser on browsable remote transports, falling back to typed path otherwise', async () => {
+    it('opens the remote folder browser when available and falls back to a typed path otherwise', async () => {
         const create = Modal.create.bind(Modal);
         const box = { x: 0, y: 0, top: 0, left: 0, right: 400, bottom: 400, width: 400, height: 400 };
         vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue({ ...box, toJSON: () => box });
@@ -249,15 +250,15 @@ describe('Clone repository on a remote transport', () => {
 
         act(() => openCloneRepository({ transport: localTransport, onClone: vi.fn() }));
         await settle();
-        expect(buttonNamed(document.body, 'Choose folder…')).toBeDefined();
+        expect(buttonNamed(document.body, m.desktop_settings_clone_browse())).toBeDefined();
 
         for (const modal of [...Modal.opened]) await act(async () => modal.close(false));
 
         act(() => openCloneRepository({ transport: remoteTransport, onClone: vi.fn() }));
         await settle();
 
-        expect(buttonNamed(document.body, 'Choose folder…')).toBeDefined();
-        await press(buttonNamed(document.body, 'Choose folder…'));
+        expect(buttonNamed(document.body, m.desktop_settings_clone_browse())).toBeDefined();
+        await press(buttonNamed(document.body, m.desktop_settings_clone_browse()));
         await settle();
         expect(bridge.chooseDirectories).not.toHaveBeenCalled();
         expect(document.body.textContent).toContain('Choose remote folder');
@@ -268,8 +269,8 @@ describe('Clone repository on a remote transport', () => {
         act(() => openCloneRepository({ transport: withoutBrowse, onClone: vi.fn() }));
         await settle();
 
-        expect(buttonNamed(document.body, 'Choose folder…')).toBeUndefined();
-        expect(document.body.querySelector('input[aria-label="Folder"]')).not.toBeNull();
+        expect(buttonNamed(document.body, m.desktop_settings_clone_browse())).toBeUndefined();
+        expect(document.body.querySelector(`input[aria-label="${m.desktop_settings_clone_to()}"]`)).not.toBeNull();
     });
 });
 

@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import { Modal } from '@clowdy/components/Modal';
 import { ToastRegion } from '@clowdy/components/Toast';
+import * as m from '@clowdy/i18n/messages';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -52,9 +53,16 @@ const button = (text: string) =>
     [...document.body.querySelectorAll<HTMLButtonElement>('button')].find(
         candidate => candidate.textContent?.trim() === text
     );
-const address = () => document.body.querySelector<HTMLInputElement>('input[aria-label="Repository address"]')!;
-const folderField = () => document.body.querySelector<HTMLInputElement>('input[aria-label="Folder"]')!;
-const saveTo = () => document.body.querySelector('[aria-live="polite"]')?.textContent ?? '';
+const address = () =>
+    document.body.querySelector<HTMLInputElement>(
+        `input[aria-label="${m.desktop_settings_copy_repository_address()}"]`
+    )!;
+const folderField = () =>
+    document.body.querySelector<HTMLInputElement>(`input[aria-label="${m.desktop_settings_clone_to()}"]`)!;
+const destination = () =>
+    [...(dialog()?.querySelectorAll('[aria-live="polite"]') ?? [])].map(region => region.textContent).join('');
+const browse = () => button(m.desktop_settings_clone_browse());
+const useDefault = () => button(m.desktop_settings_folder_use_default());
 const alertText = () => document.body.querySelector('[role="alert"]')?.textContent;
 const bar = () => document.body.querySelector('[role="progressbar"]');
 
@@ -132,34 +140,30 @@ describe('Clone repository', () => {
         expect(button('Clone')!.disabled).toBe(true);
         // A plain browser has a field for the folder, and its placeholder is the folder used when it stays empty.
         expect(folderField().placeholder).toBe('~/Clowdy/Projects');
-        expect(saveTo()).toContain('Enter a repository address');
+        expect(destination()).toBe('');
     });
 
     it('says the repository is made inside the default folder when no folder was chosen, with the whole path', async () => {
         await open({}, { chooseDirectories: async () => [] });
         await aim(REPOSITORY);
 
-        expect(document.body.textContent).toContain('Clowdy default folder');
-        expect(saveTo()).toContain('~/Clowdy/Projects/booking-api');
-        // The daemon puts a repository in a folder of its own in the default folder, whether or not it holds anything: the words do not say it does.
-        expect(saveTo()).toContain('A folder named booking-api will be made in the default folder');
-        expect(saveTo()).not.toContain('has files');
+        expect(destination()).toContain('~/Clowdy/Projects/booking-api');
+        expect(destination()).toContain(m.desktop_settings_clone_subfolder_hint());
         expect(button('Clone')!.disabled).toBe(false);
     });
 
-    it('says the repository is the folder itself for a chosen folder that does not exist yet, and for an empty one', async () => {
+    it('uses the typed folder itself when it is new or empty, without repeating the path below the input', async () => {
         await open();
 
         await aim(REPOSITORY, '/Users/dev/somewhere/new');
-        expect(saveTo()).toContain('~/somewhere/new');
-        expect(saveTo()).not.toContain('booking-api');
-        expect(saveTo()).toContain('The folder is empty or new, so the repository will be the folder itself');
+        expect(destination()).toBe('');
+        expect(button('Clone')!.disabled).toBe(false);
 
         type(folderField(), '/Users/dev/empty/');
         await afterDelay();
         // The separator a copy leaves at the end is no difference.
-        expect(saveTo()).toContain('~/empty');
-        expect(saveTo()).toContain('so the repository will be the folder itself');
+        expect(destination()).toBe('');
+        expect(button('Clone')!.disabled).toBe(false);
     });
 
     it('keeps a space typed in the folder field, and asks for the folder without the spaces around it', async () => {
@@ -185,8 +189,8 @@ describe('Clone repository', () => {
         await open();
         await aim(REPOSITORY, '/Users/dev/code');
 
-        expect(saveTo()).toContain('~/code/booking-api');
-        expect(saveTo()).toContain('The folder has files, so a folder named booking-api will be made inside it');
+        expect(destination()).toContain('~/code/booking-api');
+        expect(destination()).toContain(m.desktop_settings_clone_subfolder_hint());
         expect(button('Clone')!.disabled).toBe(false);
     });
 
@@ -194,37 +198,36 @@ describe('Clone repository', () => {
         const chooseDirectories = vi.fn(async () => ['/Users/dev/empty']);
 
         await open({}, { chooseDirectories });
-        expect(document.body.querySelector('input[aria-label="Folder"]')).toBeNull();
+        expect(folderField()).toBeNull();
 
         await aim(REPOSITORY);
-        await press(button('Choose folder…'));
+        await press(browse());
         await afterDelay();
 
         expect(chooseDirectories).toHaveBeenCalledOnce();
-        expect(document.body.textContent).toContain('The folder you chose');
-        expect(saveTo()).toContain('so the repository will be the folder itself');
+        expect(destination()).toBe('~/empty');
 
-        await press(button('Use default folder'));
+        await press(useDefault());
         await afterDelay();
 
-        expect(document.body.textContent).toContain('Clowdy default folder');
-        expect(saveTo()).toContain('~/Clowdy/Projects/booking-api');
+        expect(useDefault()).toBeUndefined();
+        expect(destination()).toContain('~/Clowdy/Projects/booking-api');
     });
 
     it('keeps the folder as it is when the system dialog is closed without a choice', async () => {
         await open({}, { chooseDirectories: async () => [] });
         await aim(REPOSITORY);
-        await press(button('Choose folder…'));
+        await press(browse());
         await afterDelay();
 
-        expect(document.body.textContent).toContain('Clowdy default folder');
+        expect(destination()).toContain('~/Clowdy/Projects/booking-api');
     });
 
     it('gives no folder for an address that names no repository, and leaves Clone off', async () => {
         await open();
         await aim('nonsense');
 
-        expect(saveTo()).toContain('Enter a repository address');
+        expect(destination()).toContain(m.desktop_settings_clone_invalid_url());
         expect(button('Clone')!.disabled).toBe(true);
     });
 
@@ -232,8 +235,8 @@ describe('Clone repository', () => {
         await open();
         await aim('https://github.com/acme/car-rental.git');
 
-        expect(saveTo()).toContain('~/Clowdy/Projects/car-rental');
-        expect(saveTo()).toContain('already exists and is not an empty folder');
+        expect(destination()).toContain('~/Clowdy/Projects/car-rental');
+        expect(destination()).toContain('already exists and is not an empty folder');
         expect(document.body.querySelector('[class*="danger"]')?.textContent).toContain('already exists');
         expect(button('Clone')!.disabled).toBe(true);
     });
@@ -246,7 +249,7 @@ describe('Clone repository', () => {
         });
         await aim(REPOSITORY);
 
-        expect(saveTo()).toContain("Couldn't read the folder");
+        expect(destination()).toContain("Couldn't read the folder");
         expect(button('Clone')!.disabled).toBe(true);
     });
 
@@ -287,8 +290,8 @@ describe('Clone repository', () => {
         );
         await settle();
 
-        expect(saveTo()).toContain('~/Clowdy/Projects/two');
-        expect(saveTo()).not.toContain('/one');
+        expect(destination()).toContain('~/Clowdy/Projects/two');
+        expect(destination()).not.toContain('/one');
     });
 
     it('does not offer Clone while the daemon has not answered for the address and folder now in the fields', async () => {
@@ -307,6 +310,7 @@ describe('Clone repository', () => {
         slow = true;
         type(folderField(), '/Users/dev/code');
         await afterDelay();
+        expect(destination()).toBe('');
         expect(button('Clone')!.disabled).toBe(true);
 
         await act(async () => answer({ folder: '/Users/dev/code', path: '/Users/dev/code/booking-api' }));
@@ -339,6 +343,16 @@ describe('Clone repository', () => {
         expect(onAdd).not.toHaveBeenCalled();
     });
 
+    it('closes the form with Cancel without starting a clone', async () => {
+        const clone = pendingClone();
+        await open({ cloneGit: clone.cloneGit });
+        await aim(REPOSITORY);
+        await press(button(m.common_cancel()));
+
+        expect(dialog()).toBeNull();
+        expect(clone.calls).toHaveLength(0);
+    });
+
     it('reports a background clone failure', async () => {
         const clone = pendingClone();
         await open({ cloneGit: clone.cloneGit });
@@ -352,7 +366,7 @@ describe('Clone repository', () => {
         expect(onAdd).not.toHaveBeenCalled();
     });
 
-    it('keeps the last answer on the card, dimmed, while the next one is on its way, and offers no Clone meanwhile', async () => {
+    it('keeps the last destination while looking up a new URL in the same folder and disables Clone', async () => {
         const base = new FixtureTransport();
         let answer: (target: GitCloneTarget) => void = () => undefined;
         let slow = false;
@@ -362,14 +376,13 @@ describe('Clone repository', () => {
                 slow ? new Promise(resolve => (answer = resolve)) : base.getGitCloneTarget(url, folder, signal),
         });
         await aim(REPOSITORY);
-        expect(saveTo()).toContain('~/Clowdy/Projects/booking-api');
+        expect(destination()).toContain('~/Clowdy/Projects/booking-api');
 
         slow = true;
         type(address(), 'https://github.com/acme/booking-ap');
         await afterDelay();
 
-        // Not the empty message of a card that knows nothing: the path it knew, marked as not up to date.
-        expect(saveTo()).toContain('~/Clowdy/Projects/booking-api');
+        expect(destination()).toContain('~/Clowdy/Projects/booking-api');
         expect(document.body.querySelector('[aria-busy="true"]')).not.toBeNull();
         expect(button('Clone')!.disabled).toBe(true);
 
@@ -377,7 +390,7 @@ describe('Clone repository', () => {
             answer({ folder: '/Users/dev/Clowdy/Projects', path: '/Users/dev/Clowdy/Projects/booking-ap' })
         );
 
-        expect(saveTo()).toContain('~/Clowdy/Projects/booking-ap');
+        expect(destination()).toContain('~/Clowdy/Projects/booking-ap');
         expect(document.body.querySelector('[aria-busy="true"]')).toBeNull();
     });
 
@@ -390,38 +403,33 @@ describe('Clone repository', () => {
         });
         await aim('nonsense');
 
-        expect(saveTo()).toContain('/Users/dev/notes.txt is a file');
-        expect(saveTo()).not.toContain('Enter a repository address');
+        expect(destination()).toContain('/Users/dev/notes.txt is a file');
+        expect(destination()).not.toContain(m.desktop_settings_clone_invalid_url());
         expect(button('Clone')!.disabled).toBe(true);
     });
 
-    it('names the default folder again after a folder is reset, not the one that was chosen', async () => {
-        const where = () =>
-            [...document.body.querySelectorAll('span')].find(span => span.textContent === 'Clowdy default folder')
-                ?.parentElement?.textContent;
-
+    it('shows the default folder immediately on reset and returns focus to Browse', async () => {
         await open({}, { chooseDirectories: async () => ['/Users/dev/empty'] });
         await aim(REPOSITORY);
-        await press(button('Choose folder…'));
+        await press(browse());
         await afterDelay();
-        expect(document.body.textContent).toContain('The folder you chose');
+        expect(destination()).toBe('~/empty');
 
-        await press(button('Use default folder'));
+        await press(useDefault());
 
         // At once, before the daemon answers for the reset: the folder it named for the default folder, not the one just left.
-        expect(where()).toContain('~/Clowdy/Projects');
-        expect(where()).not.toContain('empty');
+        expect(destination()).toBe('~/Clowdy/Projects');
         // The button that was pressed is gone with the folder: the focus is in the window, on the way to choose another.
-        expect(document.activeElement).toBe(button('Choose folder…'));
+        expect(document.activeElement).toBe(browse());
     });
 
     it('takes one folder from the system dialog and says so when it hands back several', async () => {
         await open({}, { chooseDirectories: async () => ['/Users/dev/code', '/Users/dev/empty'] });
         await aim(REPOSITORY);
-        await press(button('Choose folder…'));
+        await press(browse());
 
         expect(alertText()).toBe('Choose one folder');
-        expect(document.body.textContent).toContain('Clowdy default folder');
+        expect(destination()).toContain('~/Clowdy/Projects/booking-api');
         expect(button('Clone')!.disabled).toBe(false);
     });
 

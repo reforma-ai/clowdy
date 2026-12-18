@@ -1,91 +1,64 @@
 @reference '@clowdy/styles/rulesets';
 
-.form {
-    display: flex;
-    flex-direction: column;
-    gap: var(--spacing-xxl);
-    padding: var(--spacing-20);
-}
-
 .field {
     display: flex;
     flex-direction: column;
+    min-width: 0;
+}
+
+.fieldHeader,
+.destinationRow {
+    display: flex;
+    align-items: center;
     gap: var(--spacing-md);
 }
 
-/* The two plates of the form, the folder the person gives and the folder it comes to, are one surface, the card the folder list uses. */
-.folder,
-.target {
-    display: flex;
-    min-width: 0;
-    border: 1px solid var(--color-secondary-muted-border);
-    border-radius: calc(var(--radius-xl) * var(--squircle-radius-factor));
-    corner-shape: superellipse(var(--squircle-value));
-    background-color: var(--color-surface-float);
-}
-
-.folder {
-    flex-wrap: wrap;
-    align-items: center;
+.fieldHeader {
     justify-content: space-between;
-    gap: var(--spacing-md) var(--spacing-lg);
-    padding: var(--spacing-lg) var(--spacing-xl);
+    flex-wrap: wrap;
+    margin-block-end: var(--spacing-sm);
 }
 
-.where {
-    display: flex;
-    flex: 1 1 12rem;
-    flex-direction: column;
-    gap: var(--spacing-xxs);
-    min-width: 0;
+.destinationRow {
+    flex-wrap: wrap;
 }
 
-/* The folder in full, wrapped where a name ends: it is not cut with an ellipsis, as it is what the person decides by. */
-.value {
-    overflow-wrap: anywhere;
-}
-
-.buttons {
-    display: flex;
+.destinationRow > button {
     flex: none;
     margin-inline-start: auto;
-    flex-wrap: wrap;
+}
+
+.destination {
+    display: flex;
+    flex: 1 1 10rem;
     align-items: center;
-    justify-content: flex-end;
     gap: var(--spacing-sm);
+    min-width: 0;
+    min-height: var(--spacing-36);
+    padding: var(--spacing-xs) var(--spacing-md);
+    border: 1px solid var(--color-secondary-muted-border);
+    border-radius: calc(var(--radius-lg) * var(--squircle-radius-factor));
+    corner-shape: superellipse(var(--squircle-value));
 }
 
-.target {
-    flex-direction: column;
-    gap: var(--spacing-md);
-    padding: var(--spacing-lg) var(--spacing-xl);
-}
-
-/* The answer is for the address and the folder before the last change: it stays, dimmed, until the daemon answers for these. */
-.target[data-stale] > :not(:first-child) {
-    opacity: 0.55;
-}
-
-/* The path is written in full in the code face, broken where it must be, never cut. The part the person already had is quiet; a folder the clone makes is the strong end of it. */
-.path {
-    @ruleset typography-text-code-sm;
-    overflow-wrap: anywhere;
-    color: var(--color-text);
-    user-select: text;
-}
-
-.head {
+.folderIcon {
+    flex: none;
     color: var(--color-secondary-muted-text);
 }
 
-.name {
-    font-weight: 600;
+.path {
+    @ruleset typography-text-code-sm;
+    min-width: 0;
+    overflow-wrap: anywhere;
+    user-select: text;
 }
 
-.name[data-inside] {
-    color: var(--color-accent-text);
+.destination[aria-busy='true'] .path,
+.path[aria-busy='true'] {
+    color: var(--color-secondary-muted-text);
 }
 
+.feedback,
 .failure {
     display: flex;
     flex-direction: column;
@@ -93,7 +66,6 @@
     overflow-wrap: anywhere;
 }
 
-.actions {
-    display: flex;
-    gap: var(--spacing-md);
+.feedback:not(:empty) {
+    margin-block-start: var(--spacing-sm);
 }
