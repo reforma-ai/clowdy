@@ -26,6 +26,30 @@
                     "fingerprint": "0f1a3a7ee0ec51a10fe68d3bf5f086bf2122ef4f4d47dc2071b55f855c2214c2",
                     "name": "plus",
                     "sourceHash": "487cbe6d8a4a883881bd221bb3c140fd6d71b0c5227cdf16ddfe5a01ae1c753d"
+                },
+                "17087:332": {
+                    "file": "arrow-up.svg",
+                    "fingerprint": "8d1b90eaa9fda9a03cbc5def3aceeb5d47e55f4f0e03fa1edb40d11a38a47df7",
+                    "name": "arrow-up",
+                    "sourceHash": "4d666e7acfb869316719a0a46f3d2267792f6a8e0d6231d0efa2b8b35fb5562f"
+                },
+                "17087:115059": {
+                    "file": "arrow-down.svg",
+                    "fingerprint": "fb54bb92e14944bc2f11a811b06797d27818b7fe19cf194c44082c05ce90e505",
+                    "name": "arrow-down",
+                    "sourceHash": "b57b650fb0640c48abc6453e40f654992c7df2cd6bda57ec1b75b13e09ee3b8e"
+                },
+                "17087:115062": {
+                    "file": "arrow-left.svg",
+                    "fingerprint": "2d461cd4e8dac923bf18d30ad3e2f08d851ef20f059a57012f96847d1fe1243c",
+                    "name": "arrow-left",
+                    "sourceHash": "d68cca6cc16abf67b9d673360ba0091b973d58c0b4434faadba126e7df75d72c"
+                },
+                "17087:115064": {
+                    "file": "arrow-right.svg",
+                    "fingerprint": "ab2aaaa8663b117fee21649abeb2e28503d95b8c98191ddab390c4d0ad3a299d",
+                    "name": "arrow-right",
+                    "sourceHash": "ec4065b07b3197d5628d726681aa0751e57078437191ff194d28b50da8061709"
                 }
             },
             "nodeId": "5777:80081"
@@ -2594,9 +2618,9 @@
                 },
                 "16862:132269": {
                     "file": "merge-into.svg",
-                    "fingerprint": "ac841f6c478d8227e0f05bc3ed0508c475e8b1a2aa41793a98dfb2f61ed04edf",
+                    "fingerprint": "dc36766f0f7153f94eb07288417e74ba5e7b0cfefdc8955f75ab387876f51062",
                     "name": "merge-into",
-                    "sourceHash": "2a3259bb0894e0d7bca2d40fa79a4f97c7e1152f9be92523c87cd91caae2b8fe"
+                    "sourceHash": "41e5bfcdebe0c601e0a5d71ad8662bf764e272bb6094712ee5f58965cacfc803"
                 },
                 "16827:129039": {
                     "file": "diff.svg",

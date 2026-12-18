@@ -411,6 +411,28 @@ describe('copying a branch from the branch picker', () => {
         expect(trigger()?.textContent).toBe('main');
         expect(document.querySelector('[data-branch-context-menu]')).toBeNull();
     });
+
+    it('opens the row actions menu from the hover ellipsis button without switching branches', async () => {
+        const write = vi.fn().mockResolvedValue(undefined);
+        vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText: write } });
+        await start({ branches: ['remote'], clean: true });
+        await open();
+
+        const mainRow = row('main');
+        expect(mainRow.querySelector('[data-show="item-rest"]')).toBeTruthy();
+        const moreButton = mainRow.querySelector<HTMLButtonElement>('button[aria-label="Branch actions"]')!;
+        expect(moreButton.closest('[data-show="item-hover"]')).toBeTruthy();
+
+        await press(moreButton);
+        await settle();
+        expect(document.querySelector('[data-branch-context-menu]')).toBeTruthy();
+        expect(mainRow.querySelector('[data-menu-open]')).toBeTruthy();
+
+        await press(document.querySelector('[role="menuitem"][data-key="copy"]')!);
+        await settle();
+        expect(write).toHaveBeenCalledExactlyOnceWith('main');
+        expect(trigger()?.textContent).toBe('main');
+    });
 });
 
 describe("the branch of the Changes sidebar, for the folder's own checkout", () => {

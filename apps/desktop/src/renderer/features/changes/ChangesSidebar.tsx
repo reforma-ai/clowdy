@@ -5,7 +5,8 @@ import { Scrollable } from '@clowdy/components/Scrollable';
 import { Spinner } from '@clowdy/components/Spinner';
 import { Text } from '@clowdy/components/Text';
 import * as m from '@clowdy/i18n/messages';
-import { ArrowRight, Globe, Version } from '@clowdy/icons/14';
+import { ArrowRight } from '@clowdy/icons/8';
+import { Globe, Version } from '@clowdy/icons/14';
 import { Github, Gitlab } from '@clowdy/icons/logo';
 import { cn } from '@clowdy/lib';
 import { observer } from 'mobx-react-lite';
@@ -15,7 +16,6 @@ import { usePlaceTransport } from '../../daemon/usePlaceTransport';
 import { useGitHubRepositoryAccess } from '../../shared/GitHubRepositoryAccess';
 import { useRootStore } from '../../stores';
 import { openEffects, useFolderGit } from '../openWith';
-import { repositoryLink } from '../openWith/openTarget';
 import { BranchPicker } from './BranchPicker';
 import { BranchPullRequestList, pullRequestRows } from './BranchPullRequestList';
 import { BranchStashEntry } from './BranchStash';
@@ -28,6 +28,7 @@ import { CreatePullRequest } from './CreatePullRequest';
 import { changeComparisonBase } from './changeComparisonBase';
 import { createRepositoryButton } from './changesActions';
 import { mergeChatPullRequestRows, useChatPullRequests } from './chatPullRequests';
+import { resolveRemoteRepository } from './forgeWords';
 import { GitHubAccessCard } from './GitHubAccessCard';
 import { GitHubSetup } from './GitHubSetup';
 import { GitLabSetup } from './GitLabSetup';
@@ -186,15 +187,9 @@ const NativeChangesSidebar = observer(function NativeChangesSidebar({
     const hint = accessHint(facts.access, facts.repo, gitlab);
     // A folder that is no repository gets the sync button too, in its state that makes one.
     const offersRepository = !git?.gone && createRepositoryButton(status, workspaceId, false) !== undefined;
-    const repository = repositoryLink(git);
-    const host = repository && new URL(repository).hostname;
-    const provider = gitlab
-        ? 'GitLab'
-        : host === 'github.com'
-          ? 'GitHub'
-          : host === 'gitlab.com'
-            ? 'GitLab'
-            : undefined;
+    const remote = resolveRemoteRepository(git, gitlab);
+    const repository = remote?.url;
+    const provider = remote?.provider;
     const refreshAccess = useCallback(() => gitFactsOf(transport).refresh(facts.key), [transport, facts.key]);
     const github = useGitHubRepositoryAccess({
         transport,

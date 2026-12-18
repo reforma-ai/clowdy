@@ -214,7 +214,7 @@ describe('placeHistory', () => {
 
 describe('avatarUrlForEmail & GitAvatarCache', () => {
     test('maps GitHub noreply, Gravatar, and Clowdy addresses', () => {
-        expect(avatarUrlForEmail('noreply@clowdy.app')).toBeUndefined();
+        expect(avatarUrlForEmail('noreply@clowdy.app')).toBe('https://github.com/clowdy-app.png?size=64');
         expect(avatarUrlForEmail('123456+octocat@users.noreply.github.com')).toBe(
             'https://avatars.githubusercontent.com/u/123456?s=64'
         );
@@ -316,8 +316,8 @@ describe('HTTP git history & avatar routes', () => {
                 expect(body.nextOffset).toBe(1);
             }
 
-            const clowdyAvatar = await h.fetch('/v1/git/avatar?email=noreply%40clowdy.app');
-            expect(clowdyAvatar.status).toBe(404);
+            const invalidAvatar = await h.fetch('/v1/git/avatar?email=not-an-email');
+            expect(invalidAvatar.status).toBe(400);
         } finally {
             await h.stop();
         }

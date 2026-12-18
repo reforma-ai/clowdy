@@ -55,6 +55,12 @@ vi.mock('./CommitBox', async importOriginal => ({
 vi.mock('./PullRequestChip', async importOriginal => ({
     PullRequestChip: observer((await importOriginal<typeof import('./PullRequestChip')>()).PullRequestChip),
 }));
+vi.mock('./BranchPicker', async importOriginal => ({
+    BranchPicker: observer((await importOriginal<typeof import('./BranchPicker')>()).BranchPicker),
+}));
+vi.mock('./BranchList', async importOriginal => ({
+    BranchList: observer((await importOriginal<typeof import('./BranchList')>()).BranchList),
+}));
 
 const CAR_RENTAL = '/Users/dev/car-rental';
 const WORKTREE: GitPlaceKey = {
@@ -230,8 +236,7 @@ describe('the sync button in the sidebar', () => {
     it('changes the comparison to a branch held elsewhere without switching the worktree', async () => {
         await start({ branches: ['held', 'remote'] });
         const switchBranch = vi.spyOn(transport, 'switchGitBranch');
-        await openMenu();
-        await press(item('Change base'));
+        await press(buttonOf('Comparison base')!);
         await settle();
         const held = document.querySelector<HTMLElement>('[role="option"][data-key="feature/payments"]')!;
         expect(held.getAttribute('aria-disabled')).not.toBe('true');
@@ -248,8 +253,7 @@ describe('the sync button in the sidebar', () => {
     it('offers one local choice for a branch also on origin', async () => {
         await start({ branches: ['remote'] });
         const command = vi.spyOn(store, 'command');
-        await openMenu();
-        await press(item('Change base'));
+        await press(buttonOf('Comparison base')!);
         await settle();
         expect(document.querySelector('[role="option"][data-key="origin/dev"]')).toBeNull();
         await press(document.querySelector('[role="option"][data-key="dev"]')!);
@@ -261,8 +265,7 @@ describe('the sync button in the sidebar', () => {
 
     it('offers remote-only branches as comparison bases', async () => {
         await start({ branches: ['remote'] });
-        await openMenu();
-        await press(item('Change base'));
+        await press(buttonOf('Comparison base')!);
         await settle();
         await press(document.querySelector('[role="option"][data-key="origin/feature/search"]')!);
         await settle();
@@ -280,8 +283,7 @@ describe('the sync button in the sidebar', () => {
             await gate.promise;
             return original(input);
         });
-        await openMenu();
-        await press(item('Change base'));
+        await press(buttonOf('Comparison base')!);
         await settle();
         await press(document.querySelector('[role="option"][data-key="feature/payments"]')!);
         expect(document.querySelector('input[placeholder="Filter branches"]')).toBeNull();
@@ -301,16 +303,14 @@ describe('the sync button in the sidebar', () => {
             requestId: 'failure',
             error: { code: 'unavailable', message: 'Could not save' },
         });
-        await openMenu();
-        await press(item('Change base'));
+        await press(buttonOf('Comparison base')!);
         await settle();
         await press(document.querySelector('[role="option"][data-key="feature/payments"]')!);
         await settle();
         expect(document.querySelector('[role="alertdialog"]')?.textContent).toContain('Could not save');
         expect(await read()).toMatchObject({ base: { name: 'origin/main' } });
         await press([...document.querySelectorAll('button')].find(button => button.textContent?.trim() === 'Close')!);
-        await openMenu();
-        await press(item('Change base'));
+        await press(buttonOf('Comparison base')!);
         await settle();
         await press(document.querySelector('[role="option"][data-key="feature/payments"]')!);
         await settle();
@@ -319,9 +319,11 @@ describe('the sync button in the sidebar', () => {
 
     it('changes the folder base from the main checkout without switching branches', async () => {
         await start({ key: CHECKOUT, branches: ['held'] });
+        await transport.switchGitBranch(FIXTURE_PROJECT_ID, CHECKOUT, 'dev');
+        await act(() => gitFactsOf(transport).refresh(CHECKOUT));
+        await settle();
         const before = await transport.getGitStatus(FIXTURE_PROJECT_ID, CHECKOUT);
-        await openMenu();
-        await press(item('Change base'));
+        await press(buttonOf('Comparison base')!);
         await settle();
         await press(document.querySelector('[role="option"][data-key="feature/payments"]')!);
         await settle();
@@ -376,7 +378,6 @@ describe('the sync button in the sidebar', () => {
             'Fetch origin',
             'Pull origin',
             'Push origin',
-            'Change basemain',
             'GitHub accessGitHub CLI',
             ...mergeLabels.slice(0, 2),
             updateLabel,
@@ -755,7 +756,6 @@ describe('the sync button in the sidebar', () => {
             'Fetch origin',
             'Pull origin',
             'Push origin',
-            'Change basemain',
             ...mergeLabels.slice(0, 2),
             updateLabel,
             mergeLabels[2],
@@ -764,7 +764,6 @@ describe('the sync button in the sidebar', () => {
             true,
             true,
             true,
-            false,
             false,
             false,
             true,
@@ -1878,8 +1877,7 @@ describe('merging branches from the sync menu', () => {
 describe('Create PR in the sidebar', () => {
     it('uses a newly selected base for generated and browser PR creation', async () => {
         await start({ tweak: noPullRequest, gitWrites: { clean: true, remote: 'level' } });
-        await openMenu();
-        await press(item('Change base'));
+        await press(buttonOf('Comparison base')!);
         await settle();
         await press(document.querySelector('[role="option"][data-key="dev"]')!);
         await settle();
@@ -2803,7 +2801,19 @@ describe('Create PR in the sidebar', () => {
         expect(buttonOf('Publish first')).toBeUndefined();
         expect(container.textContent).not.toContain('GitHub PRs');
         expect(container.textContent).not.toContain('PRs unavailable');
-        await press(buttonOf('Open repository in browser')!);
+        await press(buttonOf('Current branch: clowdy/ab12cd34')!);
+        await vi.waitFor(() =>
+            expect(
+                document.querySelector(
+                    '[role="option"][data-key="clowdy/ab12cd34"] button[aria-label="Branch actions"]'
+                )
+            ).toBeTruthy()
+        );
+        await press(
+            document.querySelector('[role="option"][data-key="clowdy/ab12cd34"] button[aria-label="Branch actions"]')!
+        );
+        await settle();
+        await press(document.querySelector('[role="menuitem"][data-key="open-repo"]')!);
         expect(opened).toEqual(['https://git.example.com/acme/app']);
     });
 
@@ -2903,8 +2913,20 @@ describe('Create PR in the sidebar', () => {
         const create = vi.spyOn(transport, 'createGitPullRequest');
         expect(container.textContent).not.toContain('merge request status is unavailable');
         await press(buttonOf('Current branch: clowdy/ab12cd34')!);
+        await vi.waitFor(() =>
+            expect(
+                document.querySelector(
+                    '[role="option"][data-key="clowdy/ab12cd34"] button[aria-label="Branch actions"]'
+                )
+            ).toBeTruthy()
+        );
+        await press(
+            document.querySelector('[role="option"][data-key="clowdy/ab12cd34"] button[aria-label="Branch actions"]')!
+        );
         await settle();
-        await press(document.querySelector('button[aria-label="Open the repository on GitLab"]')!);
+        const openGitLab = document.querySelector('[role="menuitem"][data-key="open-repo"]')!;
+        expect(openGitLab.textContent).toContain('Open on GitLab');
+        await press(openGitLab);
         expect(opened).toEqual(['https://gitlab.com/acme/app']);
         opened = [];
         act(() =>
@@ -3068,9 +3090,20 @@ describe('merge requests of a repository on GitLab', () => {
         expect(buttonOf('Generate MR')).toBeDefined();
 
         await press(buttonOf('Current branch: clowdy/ab12cd34')!);
+        await vi.waitFor(() =>
+            expect(
+                document.querySelector(
+                    '[role="option"][data-key="clowdy/ab12cd34"] button[aria-label="Branch actions"]'
+                )
+            ).toBeTruthy()
+        );
+        await press(
+            document.querySelector('[role="option"][data-key="clowdy/ab12cd34"] button[aria-label="Branch actions"]')!
+        );
         await settle();
-        expect(document.querySelector('button[aria-label="Open the repository on GitLab"]')).toBeTruthy();
-        await press(document.querySelector('button[aria-label="Open the repository on GitLab"]')!);
+        const openGitLab = document.querySelector('[role="menuitem"][data-key="open-repo"]')!;
+        expect(openGitLab.textContent).toContain('Open on GitLab');
+        await press(openGitLab);
         expect(opened).toEqual([`https://${SELF}/acme/car-rental`]);
         opened = [];
 

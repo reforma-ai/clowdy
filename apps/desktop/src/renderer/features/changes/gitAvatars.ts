@@ -3,7 +3,6 @@ import { makeAutoObservable, observable, runInAction } from 'mobx';
 import type { Transport } from '../../daemon/transport';
 
 const MAX_CACHED_AVATARS = 500;
-const CLOWDY_NOREPLY = 'noreply@clowdy.app';
 const HIT_TTL_MS = 60 * 60 * 1000;
 const MISS_TTL_MS = 15 * 60 * 1000;
 const ERROR_RETRY_MS = 30 * 1000;
@@ -39,7 +38,7 @@ export class GitAvatarsStore {
     /** Returns the cached `blob:` URL for `email`, or `undefined` while loading / unavailable. */
     src(email: string | undefined): string | undefined {
         const key = normalizeEmail(email);
-        if (!key || key === CLOWDY_NOREPLY) return undefined;
+        if (!key) return undefined;
 
         const entry = this.urls.get(key);
         if (!entry || entry.expiresAt <= this.now()) {
@@ -53,7 +52,7 @@ export class GitAvatarsStore {
 
     async load(email: string): Promise<void> {
         const key = normalizeEmail(email);
-        if (!key || key === CLOWDY_NOREPLY || this.loading.has(key)) return;
+        if (!key || this.loading.has(key)) return;
 
         const existing = this.urls.get(key);
         if (existing && existing.expiresAt > this.now()) return;

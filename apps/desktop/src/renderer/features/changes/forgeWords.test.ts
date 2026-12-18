@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { forgeWords } from './forgeWords';
+import { commitWebUrl, forgeWords, resolveRemoteRepository } from './forgeWords';
 import { pullRequestLabel, pullRequestNumber } from './PullRequestChip';
 
 const pr = {
@@ -31,5 +31,29 @@ describe('the words of a pull request site', () => {
         expect(pullRequestLabel(pr, 'gitlab')).toBe(
             'Open merge request 12 on GitLab: Open, Charge a weekend surcharge, 1 failed, 2 passed'
         );
+    });
+
+    it('resolves repository providers and commit URLs for GitHub and GitLab', () => {
+        const gh = resolveRemoteRepository({ remoteUrl: 'git@github.com:acme/app.git' }, undefined);
+        expect(gh).toEqual({ url: 'https://github.com/acme/app', provider: 'GitHub' });
+        expect(commitWebUrl(gh, 'abc1234')).toEqual({
+            url: 'https://github.com/acme/app/commit/abc1234',
+            provider: 'GitHub',
+        });
+
+        const gl = resolveRemoteRepository({ remoteUrl: 'https://gitlab.example.com/acme/app.git' }, 'gitlab');
+        expect(gl).toEqual({ url: 'https://gitlab.example.com/acme/app', provider: 'GitLab' });
+        expect(commitWebUrl(gl, 'abc1234')).toEqual({
+            url: 'https://gitlab.example.com/acme/app/-/commit/abc1234',
+            provider: 'GitLab',
+        });
+
+        const ghe = resolveRemoteRepository({ remoteUrl: 'https://git.corp.example/acme/app.git' }, undefined);
+        expect(ghe).toEqual({ url: 'https://git.corp.example/acme/app', provider: undefined });
+        expect(commitWebUrl(ghe, 'abc1234', false)).toBeUndefined();
+        expect(commitWebUrl(ghe, 'abc1234', true)).toEqual({
+            url: 'https://git.corp.example/acme/app/commit/abc1234',
+            provider: 'GitHub',
+        });
     });
 });

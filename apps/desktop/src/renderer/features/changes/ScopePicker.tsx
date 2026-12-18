@@ -27,7 +27,6 @@ function CommitOptionDescription({ commit, now }: { commit: GitCommit; now: numb
             <CommitAvatars commit={commit} />
             <span className={styles.commitAuthors}>{authors}</span>
             {when && <span className={styles.commitTime}>{when}</span>}
-            <span className={styles.commitSha}>{commit.shortSha}</span>
         </span>
     );
 }
@@ -47,9 +46,12 @@ function commitToOption(commit: GitCommit, group: string, groupLabel: () => stri
 
 function currentScopeLabel(model: PlaceChanges, options: ReturnType<typeof scopeOptions>): string {
     const matched = options.find(option => option.scope === model.effectiveScope);
-    if (matched) return matched.label;
+    if (matched && !matched.commit) return matched.label;
     const selected = model.selectedCommit;
-    if (selected) return selected.subject || m.desktop_git_no_commit_message();
+    if (selected) return selected.shortSha;
+    if (model.effectiveScope.startsWith('commit:')) {
+        return model.effectiveScope.slice('commit:'.length, 'commit:'.length + 7);
+    }
     return model.effectiveScope;
 }
 
@@ -150,25 +152,11 @@ export const ScopePicker = observer(function ScopePicker({ model }: { model: Pla
                             setOpen(false);
                         }}
                     />
-                    {(model.historyError || model.historyNextOffset !== undefined) && (
+                    {model.historyError && (
                         <div className={styles.footer}>
-                            {model.historyError && (
-                                <Text variant="xs" color="danger" className={styles.errorNote}>
-                                    {model.historyError}
-                                </Text>
-                            )}
-                            {model.historyNextOffset !== undefined && (
-                                <Button
-                                    variant="transparent"
-                                    color="secondary"
-                                    size="xs"
-                                    fullWidth
-                                    isPending={model.historyLoadingMore}
-                                    onPress={() => void model.loadMoreHistory()}
-                                >
-                                    {m.desktop_workspace_load_more_commits()}
-                                </Button>
-                            )}
+                            <Text variant="xs" color="danger" className={styles.errorNote}>
+                                {model.historyError}
+                            </Text>
                         </div>
                     )}
                 </Popover>

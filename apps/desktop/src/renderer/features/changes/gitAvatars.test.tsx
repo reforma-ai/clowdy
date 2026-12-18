@@ -11,7 +11,7 @@ describe('GitAvatarsStore', () => {
         vi.restoreAllMocks();
     });
 
-    it('re-renders observer components when an avatar finishes loading, skips noreply@clowdy.app, and handles errors', async () => {
+    it('re-renders observer components when an avatar finishes loading, fetches noreply@clowdy.app, and handles errors', async () => {
         let now = 1000;
         const created: string[] = [];
         const revoked: string[] = [];
@@ -28,7 +28,8 @@ describe('GitAvatarsStore', () => {
         const getGitAvatar = vi.fn(async (email: string) => {
             calls++;
             if (email === 'dana@example.com') return new Blob(['png'], { type: 'image/png' });
-            if (email === 'flaky@example.com' && calls === 2) throw new Error('network');
+            if (email === 'noreply@clowdy.app') return new Blob(['clowdy'], { type: 'image/png' });
+            if (email === 'flaky@example.com' && calls === 3) throw new Error('network');
             if (email === 'flaky@example.com') return new Blob(['png2'], { type: 'image/png' });
             return undefined;
         });
@@ -53,26 +54,27 @@ describe('GitAvatarsStore', () => {
             await vi.waitFor(() => expect(container.querySelector('img')?.getAttribute('src')).toBe('blob:avatar-1'));
             expect(getGitAvatar).toHaveBeenCalledTimes(1);
 
-            // Skips built-in noreply@clowdy.app completely.
-            expect(store.src('noreply@clowdy.app')).toBeUndefined();
-            expect(getGitAvatar).toHaveBeenCalledTimes(1);
+            // Resolves noreply@clowdy.app through the daemon like any other author email.
+            await store.load('noreply@clowdy.app');
+            expect(store.src('noreply@clowdy.app')).toBe('blob:avatar-2');
+            expect(getGitAvatar).toHaveBeenCalledTimes(2);
 
             // Failed requests are throttled briefly until TTL elapses, then recover.
             await store.load('flaky@example.com');
             expect(store.src('flaky@example.com')).toBeUndefined();
             await store.load('flaky@example.com');
-            expect(calls).toBe(2);
+            expect(calls).toBe(3);
             now += 31_000;
             await store.load('flaky@example.com');
-            expect(store.src('flaky@example.com')).toBe('blob:avatar-2');
+            expect(store.src('flaky@example.com')).toBe('blob:avatar-3');
 
             // 404 misses stay cached for 15m.
             await store.load('missing@example.com');
             await store.load('missing@example.com');
-            expect(getGitAvatar).toHaveBeenCalledTimes(4);
+            expect(getGitAvatar).toHaveBeenCalledTimes(5);
 
             store.dispose();
-            expect(revoked).toEqual(['blob:avatar-1', 'blob:avatar-2']);
+            expect(revoked).toEqual(['blob:avatar-1', 'blob:avatar-2', 'blob:avatar-3']);
         } finally {
             await act(async () => root.unmount());
             container.remove();

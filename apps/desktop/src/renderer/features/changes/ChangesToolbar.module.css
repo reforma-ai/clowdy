@@ -1,30 +1,5 @@
 @reference '@clowdy/styles/rulesets';
 
-/* Carries the tooltip of the run's scope and is no box: its child is what the header lays out. */
-.titled {
-    display: contents;
-}
-
-/* The scope menu takes the header's room that the buttons leave, and gives way to them. */
-.scope {
-    flex: 0 1 auto;
-    width: auto;
-    min-width: min(100%, 7rem);
-    max-width: 100%;
-}
-
-/* The button is as wide as the choice it shows, and the chevron stays beside it. */
-.scopeTrigger[data-size] {
-    width: auto;
-    max-width: 100%;
-    font-weight: 500;
-}
-
-/* The list leaves room for descriptions and commit subjects. */
-.scopeList {
-    min-width: min(20rem, 90vw);
-}
-
 .filter {
     flex-shrink: 0;
     padding: var(--spacing-6) var(--spacing-12);

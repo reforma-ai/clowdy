@@ -1,5 +1,5 @@
 import { Autocomplete, useAutocompleteEnterAction } from '@clowdy/components/Autocomplete';
-import { ListBox, ListBoxHeader, ListBoxItem, ListBoxSection } from '@clowdy/components/List';
+import { ListBox, ListBoxHeader, ListBoxItem, ListBoxSection, listBoxItemDataShow } from '@clowdy/components/List';
 import { Popover } from '@clowdy/components/Popover';
 import * as m from '@clowdy/i18n/messages';
 import { useAppLocale } from '@clowdy/i18n/react';
@@ -27,6 +27,8 @@ export interface PickerOption {
     shortcut?: string;
     /** A control at the row's very end, after the check of the current option, so it stands where it does whether the row is current or not: put it in `RowControls`. */
     action?: ReactNode;
+    /** When true, `action` (revealed on hover or open menu) occupies the same slot as the current checkmark instead of sitting beside it. */
+    actionReplacesCurrent?: boolean;
     /** The row is shown dimmed and is not picked: the arrows pass it by, and Enter and a press leave it. Say why in `description`. */
     isDisabled?: boolean;
     /** The heading of the group the option is under (`Local`, `Remote`): options that name one are listed in groups, in the order the first of each appeared. Options with none are listed as they come. */
@@ -141,6 +143,8 @@ export function PickerList({
     const list = useRef<HTMLDivElement>(null);
     const scrollRef = useRef<HTMLDivElement>(null);
     const nearEndFired = useRef(false);
+    const scrollNearEndRef = useRef(onScrollNearEnd);
+    scrollNearEndRef.current = onScrollNearEnd;
 
     useEffect(() => {
         const el = scrollRef.current;
@@ -150,7 +154,7 @@ export function PickerList({
             if (distance < 80) {
                 if (!nearEndFired.current) {
                     nearEndFired.current = true;
-                    onScrollNearEnd();
+                    scrollNearEndRef.current?.();
                 }
             } else {
                 nearEndFired.current = false;
@@ -158,7 +162,18 @@ export function PickerList({
         };
         el.addEventListener('scroll', handleScroll, { passive: true });
         return () => el.removeEventListener('scroll', handleScroll);
-    }, [onScrollNearEnd, options.length]);
+    }, [Boolean(onScrollNearEnd)]);
+
+    useEffect(() => {
+        void options;
+        nearEndFired.current = false;
+        const el = scrollRef.current;
+        if (!el || !scrollNearEndRef.current || el.clientHeight === 0) return;
+        if (el.scrollHeight - el.scrollTop - el.clientHeight < 80) {
+            nearEndFired.current = true;
+            scrollNearEndRef.current();
+        }
+    }, [options]);
     const disabled = useMemo(
         () => new Set(options.filter(option => option.isDisabled).map(option => option.id)),
         [options]
@@ -197,7 +212,7 @@ export function PickerList({
     const current = new Set(selectedIds);
     const groups = useMemo(() => groupsOf(options), [options]);
     // The rows are built once per option and kept: what a row reads from here (the mark of the current option) has to be said to the list, or it stays as it was.
-    const dependencies = [selectedIds.join('\n'), highlightSelected, useAppLocale()];
+    const dependencies = [selectedIds.join('\n'), highlightSelected, useAppLocale(), options];
 
     return (
         <Autocomplete
@@ -252,18 +267,45 @@ export function PickerList({
                                         current.has(option.id) ? (
                                             <>
                                                 {option.trailing}
-                                                {current.has(option.id) && (
-                                                    <Check
-                                                        className={styles.current}
-                                                        aria-label={m.desktop_settings_extra_current()}
-                                                    />
+                                                {option.action && option.actionReplacesCurrent ? (
+                                                    <>
+                                                        <span
+                                                            className={cn(
+                                                                styles.actionSlot,
+                                                                current.has(option.id) && styles.hasCurrent
+                                                            )}
+                                                        >
+                                                            {current.has(option.id) && (
+                                                                <Check
+                                                                    className={styles.current}
+                                                                    data-show={listBoxItemDataShow.itemRest}
+                                                                    aria-label={m.desktop_settings_extra_current()}
+                                                                />
+                                                            )}
+                                                            {option.action}
+                                                        </span>
+                                                        {option.shortcut && (
+                                                            <kbd className={styles.shortcut} aria-hidden>
+                                                                {option.shortcut}
+                                                            </kbd>
+                                                        )}
+                                                    </>
+                                                ) : (
+                                                    <>
+                                                        {current.has(option.id) && (
+                                                            <Check
+                                                                className={styles.current}
+                                                                aria-label={m.desktop_settings_extra_current()}
+                                                            />
+                                                        )}
+                                                        {option.shortcut && (
+                                                            <kbd className={styles.shortcut} aria-hidden>
+                                                                {option.shortcut}
+                                                            </kbd>
+                                                        )}
+                                                        {option.action}
+                                                    </>
                                                 )}
-                                                {option.shortcut && (
-                                                    <kbd className={styles.shortcut} aria-hidden>
-                                                        {option.shortcut}
-                                                    </kbd>
-                                                )}
-                                                {option.action}
                                             </>
                                         ) : undefined
                                     }

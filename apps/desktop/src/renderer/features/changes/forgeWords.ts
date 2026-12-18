@@ -1,3 +1,5 @@
+import { type FolderGit, repositoryLink } from '../openWith/openTarget';
+
 /**
  * The words of the site a repository's pull requests are on. GitHub has pull requests (`PR #12`) and GitHub CLI; GitLab has merge requests (`MR !12`) and GitLab CLI. The answers of the
  * daemon say which with `provider: 'gitlab'` (`GitPullRequestInfo`, `GitBranchPullRequests`); absent is GitHub. A self-managed GitLab host can have any name, so the words never follow the host.
@@ -38,4 +40,43 @@ const GITLAB: ForgeWords = {
 /** The words for the daemon's `provider` of a repository. */
 export function forgeWords(provider: 'gitlab' | undefined): ForgeWords {
     return provider === 'gitlab' ? GITLAB : GITHUB;
+}
+
+export interface RemoteRepository {
+    url: string;
+    provider?: 'GitHub' | 'GitLab';
+}
+
+/** Resolves the browser repository URL and known hosting provider (`GitHub` / `GitLab`) from folder git facts. */
+export function resolveRemoteRepository(
+    git: FolderGit | undefined,
+    providerHint: 'gitlab' | undefined
+): RemoteRepository | undefined {
+    const url = repositoryLink(git);
+    if (!url) return undefined;
+    const host = new URL(url).hostname;
+    const provider =
+        providerHint === 'gitlab'
+            ? 'GitLab'
+            : host === 'github.com'
+              ? 'GitHub'
+              : host === 'gitlab.com'
+                ? 'GitLab'
+                : undefined;
+    return { url, provider };
+}
+
+/** Builds a commit URL for known GitHub / GitLab hosts when a repository remote URL exists. */
+export function commitWebUrl(
+    repository: RemoteRepository | undefined,
+    sha: string,
+    hasGitHubRepo = false
+): { url: string; provider: 'GitHub' | 'GitLab' } | undefined {
+    if (!repository) return undefined;
+    const provider = repository.provider ?? (hasGitHubRepo ? 'GitHub' : undefined);
+    if (!provider) return undefined;
+    return {
+        url: provider === 'GitLab' ? `${repository.url}/-/commit/${sha}` : `${repository.url}/commit/${sha}`,
+        provider,
+    };
 }

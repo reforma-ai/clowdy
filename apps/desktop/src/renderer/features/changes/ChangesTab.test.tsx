@@ -96,6 +96,12 @@ vi.mock('./DiffCard', async importOriginal => ({
 vi.mock('./PullRequestChip', async importOriginal => ({
     PullRequestChip: observer((await importOriginal<typeof import('./PullRequestChip')>()).PullRequestChip),
 }));
+vi.mock('./BranchPicker', async importOriginal => ({
+    BranchPicker: observer((await importOriginal<typeof import('./BranchPicker')>()).BranchPicker),
+}));
+vi.mock('./BranchList', async importOriginal => ({
+    BranchList: observer((await importOriginal<typeof import('./BranchList')>()).BranchList),
+}));
 
 /** What watches elements for the scroller's edge: it says nothing until the test says what came near. */
 const watchers = new Set<{ callback: IntersectionObserverCallback; targets: Set<Element> }>();
@@ -725,16 +731,16 @@ const filterRows = [
     'UncommittedStaged, unstaged and untracked changes',
 ];
 const commitRows = [
-    expect.stringMatching(/^Charge a weekend surcharge.*Dana Reyes, Clowdy.*b744444$/),
-    expect.stringMatching(/^Price a booking by the day.*Dana Reyes.*a155555$/),
+    expect.stringMatching(/^Charge a weekend surcharge.*Dana Reyes, Clowdy/),
+    expect.stringMatching(/^Price a booking by the day.*Dana Reyes/),
 ];
 const historyRows = [
-    expect.stringMatching(/^Set up base booking rates.*Alex Rivera.*3333333$/),
-    expect.stringMatching(/^Initial booking module.*Alex Rivera.*3100000$/),
+    expect.stringMatching(/^Set up base booking rates.*Alex Rivera/),
+    expect.stringMatching(/^Initial booking module.*Alex Rivera/),
 ];
 
 describe('comparison base', () => {
-    it('shows the comparison base under the branch in Source control and changes it directly or from the menu', async () => {
+    it('shows the comparison base under the branch in Source control, changes it directly, and omits it from the actions menu', async () => {
         await start();
         await draw();
         expect(button('Comparison base').textContent).toContain('main');
@@ -756,7 +762,7 @@ describe('comparison base', () => {
         expect(button('Comparison base').textContent).toContain('dev');
         const menuButton = button('More source control actions');
         await press(menuButton);
-        expect(document.querySelector('[role="menuitem"][data-key="change-base"]')?.textContent).toContain('dev');
+        expect(document.querySelector('[role="menuitem"][data-key="change-base"]')).toBeNull();
     });
 
     it('hides the redundant comparison base row when the current branch matches its base', async () => {
@@ -810,7 +816,7 @@ describe('the scope', () => {
 
         await selectScope('Price a booking by the day');
 
-        expect(scopeTrigger().textContent).toBe('Price a booking by the day');
+        expect(scopeTrigger().textContent).toBe('a155555');
         expect(cardPaths()).toEqual(['assets/logo.png', 'src/booking/price.test.ts', 'src/booking/price.ts']);
 
         await selectScope('All changes');
@@ -1029,7 +1035,7 @@ describe('the filter', () => {
 });
 
 describe('the sidebar', () => {
-    it('copies the full current branch name from inside the branch picker', async () => {
+    it('copies the full current branch name from the branch row actions menu', async () => {
         const write = vi.fn().mockResolvedValue(undefined);
 
         vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText: write } });
@@ -1039,18 +1045,29 @@ describe('the sidebar', () => {
         const branch = button('Current branch: clowdy/ab12cd34');
         expect(button('Copy branch name')).toBeNull();
         await press(branch);
+        await vi.waitFor(() =>
+            expect(
+                document.querySelector(
+                    '[role="option"][data-key="clowdy/ab12cd34"] button[aria-label="Branch actions"]'
+                )
+            ).toBeTruthy()
+        );
+
+        const rowActions = document.querySelector<HTMLButtonElement>(
+            '[role="option"][data-key="clowdy/ab12cd34"] button[aria-label="Branch actions"]'
+        )!;
+        await press(rowActions);
         await settle();
 
-        const copyButton = [...document.querySelectorAll<HTMLButtonElement>('button')].find(
-            candidate => candidate.textContent?.trim() === 'Copy branch name'
-        )!;
-        await press(copyButton);
+        const copyItem = document.querySelector('[role="menuitem"][data-key="copy"]')!;
+        expect(copyItem.textContent).toContain('Copy branch name');
+        await press(copyItem);
 
         expect(write).toHaveBeenCalledExactlyOnceWith('clowdy/ab12cd34');
-        expect(branch.getAttribute('aria-expanded')).toBe('false');
+        expect(document.querySelector('[data-branch-context-menu]')).toBeNull();
     });
 
-    it('offers a base update and the pull request, and opens the repository on GitHub from inside the branch picker', async () => {
+    it('offers a base update and the pull request, and opens the repository on GitHub from the branch row menu', async () => {
         const open = vi.spyOn(window, 'open').mockReturnValue(null);
 
         await start();
@@ -1060,9 +1077,22 @@ describe('the sidebar', () => {
         expect(sidebar.querySelector('button[aria-label="Open the repository on GitHub"]')).toBeNull();
 
         await press(button('Current branch: clowdy/ab12cd34'));
+        await vi.waitFor(() =>
+            expect(
+                document.querySelector(
+                    '[role="option"][data-key="clowdy/ab12cd34"] button[aria-label="Branch actions"]'
+                )
+            ).toBeTruthy()
+        );
+        await press(
+            document.querySelector('[role="option"][data-key="clowdy/ab12cd34"] button[aria-label="Branch actions"]')!
+        );
         await settle();
-        await press(document.querySelector('button[aria-label="Open the repository on GitHub"]')!);
+        const openRepoItem = document.querySelector('[role="menuitem"][data-key="open-repo"]')!;
+        expect(openRepoItem.textContent).toContain('Open on GitHub');
+        await press(openRepoItem);
         expect(open).toHaveBeenCalledExactlyOnceWith('https://github.com/acme/car-rental', '_blank', 'noopener');
+        expect(button('Current branch: clowdy/ab12cd34').getAttribute('aria-expanded')).toBe('false');
 
         const pullRequest = sidebar.querySelector('[role="row"][aria-label^="Open PR 128"]')!;
         const checks = pullRequest.querySelector('[data-check="failed"]')!;
@@ -1136,6 +1166,58 @@ describe('the sidebar', () => {
         expect(sidebar()).not.toBeNull();
         expect(button('Source control').closest('[aria-label="Changes sidebar"]')).toBe(sidebar());
         expect(button('Source control').nextElementSibling).toBe(button('Close panel'));
+    });
+
+    it('keeps the floating preview open while a branch or menu popover is open even when pointerout fires', async () => {
+        await start();
+        await draw();
+
+        await press(button('Source control'));
+        await settle();
+        const sidebar = () => container.querySelector('[aria-label="Changes sidebar"]');
+        expect(sidebar()).toBeNull();
+
+        await act(async () => {
+            button('Source control').parentElement!.dispatchEvent(
+                new PointerEvent('pointerout', { bubbles: true, pointerType: 'mouse' })
+            );
+            button('Source control').parentElement!.dispatchEvent(
+                new PointerEvent('pointerover', { bubbles: true, pointerType: 'mouse' })
+            );
+        });
+        expect(sidebar()).not.toBeNull();
+
+        await press(button('Current branch: clowdy/ab12cd34'));
+        await vi.waitFor(() => expect(document.querySelector('[data-modal-clickout-layer]')).toBeTruthy());
+
+        // Underlay / portal pointer transitions must not dismiss the preview while the popover is open.
+        await act(async () => {
+            sidebar()!.parentElement!.dispatchEvent(
+                new PointerEvent('pointerout', { bubbles: true, pointerType: 'mouse' })
+            );
+            await new Promise(resolve => setTimeout(resolve, 210));
+        });
+        expect(sidebar()).not.toBeNull();
+        expect(document.querySelector('[data-modal-clickout-layer]')).toBeTruthy();
+
+        // Pick a comparison base inside the previewed sidebar and verify both stay interactive without closing.
+        await act(async () => {
+            document.activeElement?.dispatchEvent(
+                new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })
+            );
+        });
+        await settle();
+        expect(document.querySelector('[data-modal-clickout-layer]')).toBeNull();
+        expect(sidebar()).not.toBeNull();
+
+        // Once no overlay is open, leaving closes the preview.
+        await act(async () => {
+            sidebar()!.parentElement!.dispatchEvent(
+                new PointerEvent('pointerout', { bubbles: true, pointerType: 'mouse' })
+            );
+            await new Promise(resolve => setTimeout(resolve, 210));
+        });
+        expect(sidebar()).toBeNull();
     });
 });
 
@@ -2157,7 +2239,10 @@ describe('the last run of the open chat', () => {
 });
 
 describe('commit history pagination, search, and commit header', () => {
-    it('loads paginated history, filters by query, and navigates commits with the commit header', async () => {
+    it('loads paginated history on scroll, filters by query, and navigates/opens commits from the commit header', async () => {
+        const write = vi.fn().mockResolvedValue(undefined);
+        vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText: write } });
+        const open = vi.spyOn(window, 'open').mockReturnValue(null);
         const extraSha = `41${'0'.repeat(38)}`;
         await start({
             wrap: base =>
@@ -2191,16 +2276,27 @@ describe('commit history pagination, search, and commit header', () => {
 
         await press(scopeTrigger());
         await vi.waitFor(() => expect(document.querySelector('[role="group"][aria-label="History"]')).toBeTruthy());
+        const historyOptions = [
+            ...document.querySelectorAll('[role="group"][aria-label="History"] [role="option"]'),
+        ].map(row => row.textContent);
+        expect(historyOptions).toEqual([historyRows[0]]);
+        expect(historyOptions[0]).not.toContain('3333333');
         expect(
-            [...document.querySelectorAll('[role="group"][aria-label="History"] [role="option"]')].map(
-                row => row.textContent
+            [...document.querySelectorAll<HTMLButtonElement>('button')].find(
+                candidate => candidate.textContent === 'Load more commits'
             )
-        ).toEqual([historyRows[0]]);
+        ).toBeUndefined();
 
-        const loadMore = [...document.querySelectorAll<HTMLButtonElement>('button')].find(
-            candidate => candidate.textContent === 'Load more commits'
-        )!;
-        await press(loadMore);
+        const scrollContainer = document.querySelector('[data-picker-popover] [role="listbox"]')!.parentElement!
+            .parentElement!;
+        Object.defineProperties(scrollContainer, {
+            scrollHeight: { value: 500, configurable: true },
+            clientHeight: { value: 200, configurable: true },
+            scrollTop: { value: 260, configurable: true },
+        });
+        await act(async () => {
+            scrollContainer.dispatchEvent(new Event('scroll'));
+        });
         await vi.waitFor(() =>
             expect(document.querySelectorAll('[role="group"][aria-label="History"] [role="option"]')).toHaveLength(2)
         );
@@ -2230,16 +2326,26 @@ describe('commit history pagination, search, and commit header', () => {
         await press(options().find(option => option.textContent?.startsWith('Charge a weekend surcharge'))!);
         await settle();
 
+        expect(scopeTrigger().textContent).toBe('b744444');
         const commitHeader = container.querySelector('section[aria-label="Charge a weekend surcharge"]')!;
         expect(commitHeader.textContent).toContain('Apply weekend multiplier on Friday through Sunday bookings.');
         expect(commitHeader.textContent).toContain('Dana Reyes, Clowdy');
-        expect(commitHeader.textContent).toContain('b744444');
+        expect(button('Copy commit SHA').textContent).toBe('b744444');
+        await press(button('Copy commit SHA'));
+        expect(write).toHaveBeenCalledExactlyOnceWith('b744444444444444444444444444444444444444');
+
+        await press(button('Open commit on GitHub'));
+        expect(open).toHaveBeenCalledExactlyOnceWith(
+            'https://github.com/acme/car-rental/commit/b744444444444444444444444444444444444444',
+            '_blank',
+            'noopener'
+        );
         expect(button('Previous commit').disabled).toBe(true);
         expect(button('Next commit').disabled).toBe(false);
 
         await press(button('Next commit'));
         await settle();
-        expect(scopeTrigger().textContent).toBe('Price a booking by the day');
+        expect(scopeTrigger().textContent).toBe('a155555');
         expect(container.querySelector('section[aria-label="Price a booking by the day"]')).toBeTruthy();
         expect(button('Previous commit').disabled).toBe(false);
     });

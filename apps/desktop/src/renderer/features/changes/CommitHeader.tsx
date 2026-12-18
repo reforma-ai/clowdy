@@ -1,22 +1,35 @@
 import { Button } from '@clowdy/components/Button';
-import { CopyButton } from '@clowdy/components/CopyButton';
+import { copyWithFeedback, useCopyFeedback } from '@clowdy/components/CopyButton';
 import { Text } from '@clowdy/components/Text';
+import { Tooltip } from '@clowdy/components/Tooltip';
 import * as m from '@clowdy/i18n/messages';
 import { ChevronDown, ChevronUp } from '@clowdy/icons/14';
+import { Github, Gitlab } from '@clowdy/icons/logo';
 import { commitScope } from '@clowdy/protocol';
 import { observer } from 'mobx-react-lite';
+import { useState } from 'react';
 
 import { useNow } from '../../shared/useNow';
+import { openEffects } from '../openWith';
 import { CommitAvatars, formatCommitAuthors } from './CommitAvatars';
 import styles from './CommitHeader.module.css';
 import { commitTime } from './changeScopes';
+import { commitWebUrl, type RemoteRepository } from './forgeWords';
 
 import type { PlaceChanges } from './PlaceChanges';
 
 /** Commit detail card displayed above the summary/diff list when viewing a single `commit:<sha>` scope. */
-export const CommitHeader = observer(function CommitHeader({ model }: { model: PlaceChanges }) {
+export const CommitHeader = observer(function CommitHeader({
+    model,
+    repository,
+}: {
+    model: PlaceChanges;
+    repository?: RemoteRepository;
+}) {
     const commit = model.selectedCommit;
     const now = useNow();
+    const { copied, markCopied } = useCopyFeedback();
+    const [tooltipOpen, setTooltipOpen] = useState(false);
 
     if (!commit) return null;
 
@@ -24,6 +37,7 @@ export const CommitHeader = observer(function CommitHeader({ model }: { model: P
     const authors = formatCommitAuthors(commit);
     const when = commitTime(commit.committedAt, now);
     const { newer } = model.commitNeighbors;
+    const remoteCommit = commitWebUrl(repository, commit.sha, Boolean(model.facts.repo));
 
     return (
         <section className={styles.header} aria-label={subject}>
@@ -81,18 +95,43 @@ export const CommitHeader = observer(function CommitHeader({ model }: { model: P
                 </div>
 
                 <div className={styles.shaGroup}>
-                    <Text variant="xs" color="secondary" select="text" className={styles.sha}>
-                        {commit.shortSha}
-                    </Text>
-                    <CopyButton
-                        value={commit.sha}
-                        size="xs"
-                        variant="filling"
-                        color="secondary"
-                        aria-label={m.desktop_workspace_copy_commit_sha()}
-                        tooltip={m.desktop_workspace_copy_commit_sha()}
-                        tooltipPlacement="bottom"
-                    />
+                    <Tooltip
+                        content={copied ? m.common_copied() : m.desktop_workspace_copy_commit_sha()}
+                        delay={copied ? 0 : undefined}
+                        isOpen={copied || tooltipOpen}
+                        onOpenChange={setTooltipOpen}
+                        placement="bottom"
+                        shouldCloseOnPress={false}
+                    >
+                        <Button
+                            size="xs"
+                            variant="filling"
+                            color="secondary"
+                            className={styles.shaButton}
+                            aria-label={m.desktop_workspace_copy_commit_sha()}
+                            onPress={() => copyWithFeedback(commit.sha, markCopied)}
+                        >
+                            {commit.shortSha}
+                        </Button>
+                    </Tooltip>
+                    {remoteCommit && (
+                        <Button
+                            size="xs"
+                            variant="filling"
+                            color="secondary"
+                            iconOnly
+                            aria-label={m.desktop_git_open_commit_on_provider({ provider: remoteCommit.provider })}
+                            tooltip={m.desktop_git_open_commit_on_provider({ provider: remoteCommit.provider })}
+                            tooltipPlacement="bottom"
+                            onPress={() => openEffects.openUrl(remoteCommit.url)}
+                        >
+                            {remoteCommit.provider === 'GitLab' ? (
+                                <Gitlab size={14} aria-hidden="true" />
+                            ) : (
+                                <Github size={14} aria-hidden="true" />
+                            )}
+                        </Button>
+                    )}
                 </div>
             </div>
         </section>

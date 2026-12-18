@@ -9,6 +9,7 @@ import {
     type KeyboardEvent,
     type PointerEvent,
     type ReactNode,
+    useCallback,
     useEffect,
     useId,
     useLayoutEffect,
@@ -18,11 +19,13 @@ import {
 } from 'react';
 
 import { usePlaceTransport } from '../../daemon/usePlaceTransport';
+import { useFolderGit } from '../openWith';
 import { ClosePanelButton } from '../sidePanel/ClosePanelButton';
 import { ChangesList, type ChangesListHandle } from './ChangesList';
 import { ChangesSidebar } from './ChangesSidebar';
 import { ChangesToolbar } from './ChangesToolbar';
 import styles from './ChangesView.module.css';
+import { resolveRemoteRepository } from './forgeWords';
 import { CHANGES_READING_MIN_WIDTH, CHANGES_SIDEBAR_MIN_WIDTH } from './layout';
 import { placeChangesOf } from './PlaceChanges';
 import { changesSidebarLayout } from './sidebarLayout';
@@ -31,6 +34,29 @@ import { useGitFacts } from './useGitFacts';
 
 import type { Chat, ProjectId } from '@clowdy/protocol';
 import type { Place } from '../sidePanel/currentPlace';
+
+const OVERLAY_SELECTOR = '[data-modal-clickout-layer], [data-modal-window], [data-modal-overlay]';
+
+function hasOpenOverlay(): boolean {
+    return document.querySelector(OVERLAY_SELECTOR) !== null;
+}
+
+function isEditingInside(el: HTMLElement | null): boolean {
+    const active = document.activeElement;
+    if (!el || !active || !el.contains(active)) return false;
+    return (
+        active instanceof HTMLInputElement ||
+        active instanceof HTMLTextAreaElement ||
+        active.hasAttribute('contenteditable')
+    );
+}
+
+function containsPoint(el: HTMLElement | null, x: number, y: number): boolean {
+    if (!el) return false;
+    const rect = el.getBoundingClientRect();
+    if (rect.width === 0 && rect.height === 0) return false;
+    return x >= rect.left && x <= rect.right && y >= rect.top && y <= rect.bottom;
+}
 
 /**
  * The button that shows and hides the sidebar. It stays directly to the left of the panel close button in both states,
@@ -123,9 +149,14 @@ export function ChangesView(props: ChangesViewProps) {
 const NativeChangesView = observer(function NativeChangesView({ projectId, place, chat }: ChangesViewProps) {
     const transport = usePlaceTransport();
     const facts = useGitFacts(projectId, place);
+    const git = useFolderGit(projectId, place.folder.id, place.workspace);
+    const repository = resolveRemoteRepository(git, facts?.provider);
     const model = useMemo(() => (facts ? placeChangesOf(transport, facts) : undefined), [transport, facts]);
     const sidebar = usePanelRef();
     const list = useRef<ChangesListHandle>(null);
+    const previewRef = useRef<HTMLDivElement>(null);
+    const triggerRef = useRef<HTMLDivElement>(null);
+    const pointer = useRef<{ x: number; y: number } | undefined>(undefined);
     const id = useId();
     const [boxRef, width] = useBoxWidth();
     // A group built in a box that has no width yet lays itself out at that width, which squeezes the sidebar to its narrowest and leaves it there once the box grows: it is built when
@@ -172,18 +203,74 @@ const NativeChangesView = observer(function NativeChangesView({ projectId, place
 
     useEffect(() => () => clearTimeout(leaveTimer.current), []);
 
-    if (!model) return null;
+    const scheduleLeave = useCallback(() => {
+        clearTimeout(leaveTimer.current);
+        leaveTimer.current = setTimeout(() => {
+            if (hasOpenOverlay() || isEditingInside(previewRef.current)) return;
+            setPreview(false);
+        }, 180);
+    }, []);
 
     const { open } = changesSidebarLayout;
+    useEffect(() => {
+        if (open || !preview) return;
+
+        let hadOverlay = hasOpenOverlay();
+        const maybeLeaveFromPoint = (x: number, y: number) => {
+            if (hasOpenOverlay() || isEditingInside(previewRef.current)) return;
+            const box = previewRef.current?.getBoundingClientRect();
+            if (!box || (box.width === 0 && box.height === 0)) return;
+            if (!containsPoint(previewRef.current, x, y) && !containsPoint(triggerRef.current, x, y)) {
+                scheduleLeave();
+            } else {
+                clearTimeout(leaveTimer.current);
+            }
+        };
+
+        const onPointer = (event: globalThis.PointerEvent) => {
+            pointer.current = { x: event.clientX, y: event.clientY };
+        };
+        window.addEventListener('pointermove', onPointer, { passive: true, capture: true });
+        window.addEventListener('pointerdown', onPointer, { passive: true, capture: true });
+
+        const previewEl = previewRef.current;
+        const onFocusOut = () => {
+            requestAnimationFrame(() => {
+                if (pointer.current) maybeLeaveFromPoint(pointer.current.x, pointer.current.y);
+            });
+        };
+        previewEl?.addEventListener('focusout', onFocusOut);
+
+        const observer = new MutationObserver(() => {
+            const nowOverlay = hasOpenOverlay();
+            if (nowOverlay) {
+                clearTimeout(leaveTimer.current);
+            } else if (hadOverlay && pointer.current) {
+                maybeLeaveFromPoint(pointer.current.x, pointer.current.y);
+            }
+            hadOverlay = nowOverlay;
+        });
+        observer.observe(document.body, { childList: true });
+
+        return () => {
+            window.removeEventListener('pointermove', onPointer, true);
+            window.removeEventListener('pointerdown', onPointer, true);
+            previewEl?.removeEventListener('focusout', onFocusOut);
+            observer.disconnect();
+        };
+    }, [open, preview, scheduleLeave]);
+
+    if (!model) return null;
+
     const peek = (event: PointerEvent) => {
         if (event.pointerType !== 'mouse' || suppressPeek.current) return;
+        pointer.current = { x: event.clientX, y: event.clientY };
         clearTimeout(leaveTimer.current);
         setPreview(true);
     };
     const leave = () => {
         suppressPeek.current = false;
-        clearTimeout(leaveTimer.current);
-        leaveTimer.current = setTimeout(() => setPreview(false), 180);
+        scheduleLeave();
     };
     const toggleSidebar = (pointerType?: string) => {
         suppressPeek.current = open && pointerType === 'mouse';
@@ -192,7 +279,7 @@ const NativeChangesView = observer(function NativeChangesView({ projectId, place
         changesSidebarLayout.toggle();
     };
     const handleKeyDown = (event: KeyboardEvent) => {
-        if (event.key === 'Escape' && preview) {
+        if (event.key === 'Escape' && preview && !hasOpenOverlay()) {
             setPreview(false);
         }
     };
@@ -215,10 +302,12 @@ const NativeChangesView = observer(function NativeChangesView({ projectId, place
                     <ResizablePanel id={`${id}-reading`} className={styles.reading} minSize={CHANGES_READING_MIN_WIDTH}>
                         <ChangesToolbar
                             model={model}
+                            repository={repository}
                             end={
                                 !open ? (
                                     <>
                                         <div
+                                            ref={triggerRef}
                                             className={styles.peekTrigger}
                                             onPointerEnter={peek}
                                             onPointerLeave={leave}
@@ -252,6 +341,7 @@ const NativeChangesView = observer(function NativeChangesView({ projectId, place
                 </ResizablePanelGroup>
                 {!open && preview && (
                     <div
+                        ref={previewRef}
                         className={styles.preview}
                         style={{ width: changesSidebarLayout.width }}
                         onPointerEnter={peek}

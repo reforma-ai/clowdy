@@ -1,9 +1,17 @@
 @reference '@clowdy/styles/rulesets';
 
+.titled {
+    display: flex;
+    flex: 0 1 auto;
+    min-width: 0;
+    max-width: 100%;
+}
+
 .trigger[data-size][data-variant] {
     flex: 0 1 auto;
     justify-content: flex-start;
     gap: var(--spacing-4);
+    width: auto;
     min-width: 0;
     max-width: 100%;
     font-weight: 500;
@@ -23,28 +31,24 @@
 }
 
 .commitMeta {
-    display: inline-flex;
+    display: flex;
     align-items: center;
     gap: var(--spacing-6);
+    width: 100%;
     min-width: 0;
-    max-width: 100%;
 }
 
 .commitAuthors {
+    flex: 1;
     min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
 }
 
-.commitTime,
-.commitSha {
+.commitTime {
     flex-shrink: 0;
     white-space: nowrap;
-}
-
-.commitSha {
-    font-family: var(--font-mono);
 }
 
 .footer {

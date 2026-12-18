@@ -16,6 +16,24 @@
     color: var(--color-secondary-muted-text);
 }
 
+/* Stack the current check icon and hover row actions in one fixed-size slot so rows never shift on hover. */
+.actionSlot {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+}
+
+.actionSlot.hasCurrent .current {
+    position: absolute;
+    pointer-events: none;
+}
+
+.actionSlot:has([data-menu-open]) .current {
+    opacity: 0;
+}
+
 /* A row's key, after its check, in one column down the list. */
 .shortcut {
     @ruleset typography-text-xs;

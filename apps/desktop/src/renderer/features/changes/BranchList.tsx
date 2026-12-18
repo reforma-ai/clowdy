@@ -1,6 +1,6 @@
 import { Button } from '@clowdy/components/Button';
 import { copyWithFeedback } from '@clowdy/components/CopyButton';
-import { Menu, MenuItem } from '@clowdy/components/List';
+import { listBoxItemDataShow, Menu, MenuItem, RowActionButton, RowControls } from '@clowdy/components/List';
 import { Popover, useContextMenu } from '@clowdy/components/Popover';
 import { Separator } from '@clowdy/components/Separator';
 import { Spinner } from '@clowdy/components/Spinner';
@@ -8,7 +8,7 @@ import { Text } from '@clowdy/components/Text';
 import { toast } from '@clowdy/components/Toast';
 import * as m from '@clowdy/i18n/messages';
 import { ChevronDown } from '@clowdy/icons/8';
-import { Copy, Globe, Plus, Trash } from '@clowdy/icons/14';
+import { Copy, Globe, More, Plus, Trash } from '@clowdy/icons/14';
 import { Github, Gitlab } from '@clowdy/icons/logo';
 import { type KeyboardEvent, type MouseEvent, useEffect, useMemo, useState } from 'react';
 
@@ -66,34 +66,53 @@ export function BranchList({
     );
     // The branch being switched to spins at its row's end; the current branch keeps its check until the switch is made.
     const { running } = model;
-    const rowsShown = useMemo(
-        () =>
-            running === undefined
-                ? visibleOptions
-                : visibleOptions.map(option =>
-                      option.id === running
-                          ? {
-                                ...option,
-                                trailing: (
-                                    <>
-                                        {option.trailing}
-                                        <Spinner
-                                            size="xs"
-                                            aria-label={m.desktop_switching_branch({ name: option.label })}
-                                        />
-                                    </>
-                                ),
-                            }
-                          : option
-                  ),
-        [visibleOptions, running]
-    );
     const contextMenu = useContextMenu();
     const [menuBranch, setMenuBranch] = useState<string>();
     const local = listing?.local.find(branch => branch.name === menuBranch);
     const remote = !local && listing?.remote.find(branch => branch.name === menuBranch);
-    const { close } = contextMenu;
+    const { close, isOpen: menuOpen, openAt } = contextMenu;
     useEffect(() => () => close(), [close, model]);
+
+    const rowsShown = useMemo(
+        () =>
+            visibleOptions.map(option => {
+                const isMenuOpen = menuOpen && menuBranch === option.id;
+                const action = (
+                    <RowControls
+                        key={option.id}
+                        data-show={isMenuOpen ? undefined : listBoxItemDataShow.itemHover}
+                        data-menu-open={isMenuOpen ? '' : undefined}
+                    >
+                        <RowActionButton
+                            icon={<More />}
+                            label={m.desktop_workspace_branch_actions()}
+                            tooltip={null}
+                            excludeFromTabOrder
+                            onPress={event => {
+                                const anchor = (event.target as Element).closest('button') ?? (event.target as Element);
+                                const rect = anchor.getBoundingClientRect();
+                                setMenuBranch(option.id);
+                                openAt(rect.left, rect.bottom);
+                            }}
+                        />
+                    </RowControls>
+                );
+                return {
+                    ...option,
+                    action,
+                    actionReplacesCurrent: true,
+                    ...(running === option.id && {
+                        trailing: (
+                            <>
+                                {option.trailing}
+                                <Spinner size="xs" aria-label={m.desktop_switching_branch({ name: option.label })} />
+                            </>
+                        ),
+                    }),
+                };
+            }),
+        [visibleOptions, running, menuOpen, menuBranch, openAt]
+    );
 
     const selectMenuBranch = (row: Element | null) => {
         const name = row?.getAttribute('data-key');
@@ -142,6 +161,13 @@ export function BranchList({
         if (!branch) return;
         close();
         copyWithFeedback(branch.label, () => toast.success({ message: m.desktop_workspace_branch_name_copied() }));
+    };
+
+    const openRepository = () => {
+        if (!repository) return;
+        close();
+        onSwitched();
+        openEffects.openUrl(repository.url);
     };
 
     const pick = async (name: string) => {
@@ -202,55 +228,6 @@ export function BranchList({
                     <Plus aria-hidden="true" />
                     {m.desktop_git_new_branch()}
                 </Button>
-                {current !== undefined && !localOnly && (
-                    <Button
-                        variant="filling"
-                        color="secondary"
-                        size="sm"
-                        fullWidth
-                        className={styles.action}
-                        contentClassName={styles.actionContent}
-                        onPress={() => {
-                            onSwitched();
-                            copyWithFeedback(current, () =>
-                                toast.success({ message: m.desktop_workspace_branch_name_copied() })
-                            );
-                        }}
-                    >
-                        <Copy aria-hidden="true" />
-                        {m.desktop_workspace_copy_branch_name()}
-                    </Button>
-                )}
-                {repository && (
-                    <Button
-                        variant="filling"
-                        color="secondary"
-                        size="sm"
-                        fullWidth
-                        className={styles.action}
-                        contentClassName={styles.actionContent}
-                        aria-label={
-                            repository.provider
-                                ? m.desktop_git_open_repository_provider({ provider: repository.provider })
-                                : m.desktop_connections_open_repository_in_browser()
-                        }
-                        onPress={() => {
-                            onSwitched();
-                            openEffects.openUrl(repository.url);
-                        }}
-                    >
-                        {repository.provider === 'GitHub' ? (
-                            <Github size={14} aria-hidden="true" />
-                        ) : repository.provider === 'GitLab' ? (
-                            <Gitlab size={14} aria-hidden="true" />
-                        ) : (
-                            <Globe size={14} aria-hidden="true" />
-                        )}
-                        {repository.provider
-                            ? m.desktop_git_open_on_provider({ provider: repository.provider })
-                            : m.desktop_connections_open_repository_in_browser()}
-                    </Button>
-                )}
             </div>
             {contextMenu.isOpen && (local || remote) && (
                 <Popover
@@ -264,6 +241,7 @@ export function BranchList({
                         size="sm"
                         onAction={key => {
                             if (key === 'copy') copyBranchName();
+                            else if (key === 'open-repo') openRepository();
                             else if (key === 'delete') deleteBranch();
                         }}
                     >
@@ -272,6 +250,25 @@ export function BranchList({
                             icon={<Copy aria-hidden="true" />}
                             text={m.desktop_workspace_copy_branch_name()}
                         />
+                        {repository && (
+                            <MenuItem
+                                id="open-repo"
+                                icon={
+                                    repository.provider === 'GitHub' ? (
+                                        <Github size={14} aria-hidden="true" />
+                                    ) : repository.provider === 'GitLab' ? (
+                                        <Gitlab size={14} aria-hidden="true" />
+                                    ) : (
+                                        <Globe size={14} aria-hidden="true" />
+                                    )
+                                }
+                                text={
+                                    repository.provider
+                                        ? m.desktop_git_open_on_provider({ provider: repository.provider })
+                                        : m.desktop_connections_open_repository_in_browser()
+                                }
+                            />
+                        )}
                         <MenuItem
                             id="delete"
                             icon={<Trash aria-hidden="true" />}

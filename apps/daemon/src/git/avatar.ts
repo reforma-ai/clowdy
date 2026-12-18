@@ -23,15 +23,16 @@ type CacheEntry = { ok: true; value: GitAvatarResult; expiresAt: number } | { ok
 
 /**
  * Resolve a commit author/co-author email to an upstream avatar URL.
- * Returns `undefined` when no remote lookup should happen (e.g. `noreply@clowdy.app` is drawn locally).
+ * Uses the official GitHub avatar for `noreply@clowdy.app`, GitHub avatars for noreply addresses,
+ * and SHA-256 Gravatar URLs otherwise.
  */
-export function avatarUrlForEmail(email: string): string | undefined {
+export function avatarUrlForEmail(email: string): string {
     const trimmed = email.trim();
     if (trimmed === '' || trimmed.length > MAX_EMAIL_LENGTH || !trimmed.includes('@')) {
         throw invalid('Invalid avatar email');
     }
     const lower = trimmed.toLowerCase();
-    if (lower === 'noreply@clowdy.app') return undefined;
+    if (lower === 'noreply@clowdy.app') return 'https://github.com/clowdy-app.png?size=64';
 
     const idMatch = GITHUB_ID_NOREPLY.exec(lower);
     if (idMatch?.[1]) {
@@ -60,7 +61,6 @@ export class GitAvatarCache {
 
     async get(email: string): Promise<GitAvatarResult | undefined> {
         const url = avatarUrlForEmail(email);
-        if (!url) return undefined;
 
         const now = this.#now();
         const cached = this.#cache.get(url);

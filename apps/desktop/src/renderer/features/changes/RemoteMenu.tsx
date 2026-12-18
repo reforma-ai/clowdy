@@ -3,26 +3,14 @@ import { Spinner } from '@clowdy/components/Spinner';
 import { SplitButton } from '@clowdy/components/SplitButton';
 import { Text } from '@clowdy/components/Text';
 import * as m from '@clowdy/i18n/messages';
-import {
-    ArrowDown,
-    ArrowDownRight,
-    ArrowUp,
-    ArrowUpRight,
-    Merge,
-    MergeBase,
-    MergeInto,
-    Refresh,
-} from '@clowdy/icons/14';
+import { ArrowDown, ArrowDownRight, ArrowUp, ArrowUpRight, Merge, MergeInto, Refresh } from '@clowdy/icons/14';
 import { useEffect, useId, useRef, useState } from 'react';
 
 import { usePlaceTransport } from '../../daemon/usePlaceTransport';
 import { useNow } from '../../shared/useNow';
 import { useRootStore } from '../../stores';
 import { openBranchMergeDialog, openMainWorktreeMerge } from './BranchMergeDialog';
-import { comparisonBaseLabel } from './baseName';
 import { CommitCountBadge } from './CommitCountBadge';
-import { ComparisonBasePicker } from './ComparisonBasePicker';
-import { changeComparisonBase } from './changeComparisonBase';
 import {
     commitsWords,
     createRepositoryButton,
@@ -144,9 +132,7 @@ export function RemoteMenu({
     const remote = useRemoteActions(facts);
     const repository = useCreateRepository(facts);
     const now = useNow();
-    const anchor = useRef<HTMLDivElement>(null);
     const mergeRequest = useRef<AbortController | undefined>(undefined);
-    const [baseOpen, setBaseOpen] = useState(false);
     const detailId = useId();
     const status = facts.status.value;
     const current = status?.isRepository && status.head.kind === 'branch' ? status.head.name : undefined;
@@ -213,16 +199,12 @@ export function RemoteMenu({
     const tip = off || running !== undefined ? undefined : view.title;
     const detail = off ? undefined : (tip ?? view.line);
     const base = model.base;
-    const selectedBase = base && 'name' in base ? base.name : undefined;
-    const baseLabel = comparisonBaseLabel(base, facts.status.loading);
     const sync = () => {
         if (current !== undefined) void remote.sync({ branch: current });
     };
 
     const run = (key: string) => {
-        if (key === 'change-base') {
-            setBaseOpen(true);
-        } else if (key === 'merge-from' || key === 'merge-into' || key === 'merge-into-checkout') {
+        if (key === 'merge-from' || key === 'merge-into' || key === 'merge-into-checkout') {
             if (key === 'merge-into-checkout' && !destination) return;
             if (current !== undefined && !facts.switching && !facts.creatingPullRequest) {
                 mergeRequest.current?.abort();
@@ -258,7 +240,7 @@ export function RemoteMenu({
     };
 
     return (
-        <div ref={anchor} className={styles.root} data-sync={view.kind}>
+        <div className={styles.root} data-sync={view.kind}>
             <SplitButton
                 variant="filled"
                 color="secondary"
@@ -324,18 +306,6 @@ export function RemoteMenu({
                                 }
                             />
                         ))}
-                        <MenuItem
-                            id="change-base"
-                            icon={<MergeBase aria-hidden="true" />}
-                            preserveLabel
-                            text={m.desktop_git_change_base()}
-                            isDisabled={remote.busy}
-                            endAffix={
-                                <Text variant="xs" color="secondary" truncate title={baseLabel}>
-                                    {baseLabel}
-                                </Text>
-                            }
-                        />
                         {github && hasOrigin && (
                             <GitHubModeMenu controller={github} disabled={remote.busy || creating} />
                         )}
@@ -376,18 +346,6 @@ export function RemoteMenu({
                     <Spinner size="xxs" className={styles.spinner} aria-hidden />
                 )}
             </SplitButton>
-            {baseOpen && (
-                <ComparisonBasePicker
-                    facts={facts}
-                    selected={selectedBase}
-                    anchor={anchor.current}
-                    onPick={base => {
-                        setBaseOpen(false);
-                        void changeComparisonBase(root, facts, base);
-                    }}
-                    onClose={() => setBaseOpen(false)}
-                />
-            )}
             {detail && (
                 <span id={detailId} hidden>
                     {detail}

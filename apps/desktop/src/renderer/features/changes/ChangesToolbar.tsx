@@ -15,6 +15,7 @@ import { ScopePicker } from './ScopePicker';
 import { summaryOf } from './summary';
 import { VIEWED_TEXT } from './viewedMarks';
 
+import type { RemoteRepository } from './forgeWords';
 import type { PlaceChanges } from './PlaceChanges';
 
 /** The line under the filter/commit header: how many files and lines the list has (of the ones the filter shows), and what to know about it. */
@@ -54,7 +55,15 @@ const Summary = observer(function Summary({ model }: { model: PlaceChanges }) {
  * The bars over the cards: the searchable scope/history menu, a toggleable file filter, fold/viewed/wrap buttons,
  * the commit detail header when viewing a single commit, and the summary of the list.
  */
-export function ChangesToolbar({ model, end }: { model: PlaceChanges; end?: ReactNode }) {
+export function ChangesToolbar({
+    model,
+    repository,
+    end,
+}: {
+    model: PlaceChanges;
+    repository?: RemoteRepository;
+    end?: ReactNode;
+}) {
     const [filterOpen, setFilterOpen] = useState(false);
     const filterBoxRef = useRef<HTMLDivElement>(null);
     const showFilter = filterOpen || model.filter !== '';
@@ -142,7 +151,7 @@ export function ChangesToolbar({ model, end }: { model: PlaceChanges; end?: Reac
                     />
                 </div>
             )}
-            {isCommitScope(model.effectiveScope) && <CommitHeader model={model} />}
+            {isCommitScope(model.effectiveScope) && <CommitHeader model={model} repository={repository} />}
             <Summary model={model} />
         </>
     );

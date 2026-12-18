@@ -1,5 +1,4 @@
 import { Avatar } from '@clowdy/components/Avatar';
-import { AiStar } from '@clowdy/icons/14';
 import { Claude, Openai } from '@clowdy/icons/logo';
 import { observer } from 'mobx-react-lite';
 
@@ -35,19 +34,19 @@ export function formatCommitAuthors(commit: Pick<GitCommit, 'author' | 'authorEm
 function builtInMark(person: GitCommitAuthor) {
     const email = person.email?.trim().toLowerCase();
     const name = person.name.trim().toLowerCase();
-    if (email === 'noreply@clowdy.app' || name === 'clowdy') {
-        return (
-            <span className={styles.clowdyMark} aria-hidden="true">
-                <AiStar size={9} />
-            </span>
-        );
-    }
     if (email === 'noreply@anthropic.com' || name.startsWith('claude')) {
         return <Claude size={10} aria-hidden="true" />;
     }
     if (email === 'noreply@openai.com' || name.includes('codex')) {
         return <Openai size={10} aria-hidden="true" />;
     }
+    return undefined;
+}
+
+function avatarEmailOf(person: GitCommitAuthor): string | undefined {
+    const email = person.email?.trim();
+    if (email) return email;
+    if (person.name.trim().toLowerCase() === 'clowdy') return 'noreply@clowdy.app';
     return undefined;
 }
 
@@ -65,18 +64,7 @@ export const CommitAvatars = observer(function CommitAvatars({
         <span className={styles.stack} aria-hidden="true">
             {people.map((person, index) => {
                 const mark = builtInMark(person);
-                if (
-                    mark &&
-                    (person.email?.toLowerCase() === 'noreply@clowdy.app' || person.name.toLowerCase() === 'clowdy')
-                ) {
-                    return (
-                        <span key={`${person.name}-${person.email ?? index}`} className={styles.item}>
-                            {mark}
-                        </span>
-                    );
-                }
-
-                const src = avatars.src(person.email);
+                const src = avatars.src(avatarEmailOf(person));
                 return (
                     <span key={`${person.name}-${person.email ?? index}`} className={styles.item}>
                         <Avatar size="xxs" rounded src={src} fallback={mark ?? initials(person.name)} />

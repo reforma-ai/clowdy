@@ -11,10 +11,11 @@
 
 .compactTrigger[data-size][data-variant] {
     --clowdy-button-justify: flex-start;
+    --clowdy-button-size: var(--spacing-20);
 
     flex: 1 1 auto;
     width: 100%;
-    padding-inline: var(--spacing-4);
+    padding: 0 var(--spacing-4);
 }
 
 .content {
