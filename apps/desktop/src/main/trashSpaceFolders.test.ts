@@ -22,6 +22,7 @@ async function setup({
     refused = false,
     replaceWhilePromptIsOpen = false,
     choice = 'trash' as FolderRemovalChoice,
+    deleteSpace = false,
 } = {}) {
     directory = await realpath(await mkdtemp(join(tmpdir(), 'clowdy-folder-trash-')));
     const main = { id: 'main', path: join(directory, 'main') };
@@ -45,13 +46,19 @@ async function setup({
         folders: [{ id: main.id }],
     };
     let applied = false;
-    const request = vi.fn(async (url: URL) => {
+    const request = vi.fn(async (url: URL, options?: RequestInit) => {
         if (url.pathname === ROUTES.snapshot) {
             return Response.json({
-                projects: [applied ? saved : project, ...(shared || (applied && reattached) ? [other] : [])],
+                projects: [
+                    ...(applied && deleteSpace ? [] : [applied ? saved : project]),
+                    ...(shared || (applied && reattached) ? [other] : []),
+                ],
             });
         }
         if (url.pathname === ROUTES.projectGit(project.id)) return Response.json({ isRepository: false });
+        if (url.pathname === ROUTES.folderTrash(project.id) && !options?.method) {
+            return Response.json({ folderIds: shared ? [main.id] : [main.id, folder.id] });
+        }
         if (url.pathname === ROUTES.commands || url.pathname === ROUTES.folderTrash(project.id)) {
             if (refused) {
                 return Response.json(
@@ -60,7 +67,11 @@ async function setup({
                 );
             }
             applied = true;
-            const result = { ok: true, requestId: 'request', data: { project: saved } };
+            const result = {
+                ok: true,
+                requestId: 'request',
+                data: deleteSpace ? { projectId: project.id } : { project: saved },
+            };
             if (url.pathname === ROUTES.commands) return Response.json(result);
             return new Response(
                 new ReadableStream({
@@ -74,22 +85,24 @@ async function setup({
     const trash = vi.fn(async () => {
         expect(applied).toBe(true);
     });
+    const previews: unknown[] = [];
     const apply = () =>
         trashSpaceFolders(
             edit,
             daemon,
             trash,
             join(directory, 'app-data'),
-            async () => {
+            async preview => {
+                previews.push(preview);
                 if (replaceWhilePromptIsOpen) {
                     await rename(folder.path, folder.path + '-old');
                     await mkdir(folder.path);
                 }
                 return choice;
             },
-            request as typeof fetch
+            { request: request as typeof fetch, deleteSpace }
         );
-    return { apply, trash, folder, request };
+    return { apply, trash, main, folder, request, previews };
 }
 
 test('moves the removed folder to Trash after saving the new folder list', async () => {
@@ -148,5 +161,29 @@ test('leaves a different folder that replaced the one shown in confirmation', as
 
     await expect(apply()).rejects.toThrow('has moved or changed');
     expect(request.mock.calls.some(([url]) => url.pathname === ROUTES.folderTrash('space'))).toBe(false);
+    expect(trash).not.toHaveBeenCalled();
+});
+
+test('deletes the space and moves only the folders listed for Trash in the confirmation', async () => {
+    const { apply, trash, main, folder, previews, request } = await setup({ deleteSpace: true, shared: true });
+
+    expect(await apply()).toMatchObject({ result: { ok: true, data: { projectId: 'space' } }, notTrashed: [] });
+    expect(previews).toEqual([{ type: 'delete', name: 'Space', paths: [main.path], kept: [folder.path] }]);
+    expect(trash).toHaveBeenCalledExactlyOnceWith(main.path);
+    const post = request.mock.calls.find(
+        ([url, options]) => url.pathname === ROUTES.folderTrash('space') && options?.method === 'POST'
+    );
+    expect(JSON.parse(String(post?.[1]?.body))).toMatchObject({
+        command: { type: 'project.delete', projectId: 'space' },
+        folderIds: [main.id],
+    });
+});
+
+test('deletes the space and keeps all its folders when Trash is unchecked', async () => {
+    const { apply, trash, request } = await setup({ deleteSpace: true, choice: 'detach' });
+
+    expect(await apply()).toMatchObject({ result: { ok: true, data: { projectId: 'space' } }, notTrashed: [] });
+    const command = request.mock.calls.find(([url]) => url.pathname === ROUTES.commands);
+    expect(JSON.parse(String(command?.[1]?.body))).toMatchObject({ type: 'project.delete', projectId: 'space' });
     expect(trash).not.toHaveBeenCalled();
 });

@@ -5,7 +5,7 @@ import { isAbsolute, relative, resolve, sep } from 'node:path';
 import * as m from '@clowdy/i18n/messages';
 import { commandSchema, ROUTES } from '@clowdy/protocol';
 
-import type { CommandResult, FolderGit, Project, RootSnapshot } from '@clowdy/protocol';
+import type { CommandResult, FolderGit, Project, ProjectFolder, RootSnapshot } from '@clowdy/protocol';
 import type { AppliedSpaceFolderEdit, SpaceFolderTrashResult } from '../shared/spaceFolders';
 
 const pathKey = (path: string) => {
@@ -37,6 +37,10 @@ async function identity(path: string) {
 }
 
 export type FolderRemovalChoice = 'cancel' | 'detach' | 'trash';
+
+export type FolderRemovalPreview =
+    | { type: 'edit'; paths: string[]; nextMain: string; currentMain: string }
+    | { type: 'delete'; name: string; paths: string[]; kept: string[] };
 
 /** Keeps the response open while the native operation holds the daemon's folder reservations. */
 async function readReservedEdit(response: Response) {
@@ -71,12 +75,12 @@ export async function trashSpaceFolders(
     daemon: { url: string; token: string },
     moveToTrash: (path: string) => Promise<void>,
     appData: string,
-    confirm: (paths: string[], nextMain: string, currentMain: string) => Promise<FolderRemovalChoice>,
-    request = fetch
+    confirm: (preview: FolderRemovalPreview) => Promise<FolderRemovalChoice>,
+    { request = fetch, deleteSpace = false }: { request?: typeof fetch; deleteSpace?: boolean } = {}
 ): Promise<SpaceFolderTrashResult> {
     const edit = input as { projectId?: unknown; folders?: unknown; expectedFolders?: unknown } | null;
     const parsed = commandSchema.safeParse({
-        type: 'project.update',
+        type: deleteSpace ? 'project.delete' : 'project.update',
         requestId: randomUUID(),
         projectId: edit?.projectId,
         folders: edit?.folders,
@@ -84,15 +88,15 @@ export async function trashSpaceFolders(
     });
     if (
         !parsed.success ||
-        parsed.data.type !== 'project.update' ||
-        !parsed.data.folders ||
+        (parsed.data.type !== 'project.update' && parsed.data.type !== 'project.delete') ||
+        (parsed.data.type === 'project.update' && !parsed.data.folders) ||
         !parsed.data.expectedFolders
     ) {
         throw new Error('Invalid space folder edit');
     }
     const command = parsed.data;
     const expected = parsed.data.expectedFolders;
-    const replacement = parsed.data.folders;
+    const replacement = command.type === 'project.update' ? (command.folders ?? []) : [];
     const send = (route: string, body?: unknown, signal = AbortSignal.timeout(20_000)) =>
         request(new URL(route, daemon.url), {
             ...(body === undefined ? {} : { method: 'POST', body: JSON.stringify(body) }),
@@ -124,57 +128,94 @@ export async function trashSpaceFolders(
         throw new Error('The edit must remove a space folder to move it to Trash');
     }
 
-    const first = replacement[0];
-    const nextMain =
-        first && ('path' in first ? first.path : project.folders.find(folder => folder.id === first.id)?.path);
-    if (!nextMain) throw new Error(m.desktop_settings_trash_verify_failed());
-    const initial = await Promise.all(removed.map(folder => identity(folder.path).catch(() => undefined)));
-    const choice = await confirm(
-        removed.map(folder => folder.path),
-        nextMain,
-        project.folders[0]!.path
-    );
+    const canonicalAppData = await realpath(appData).catch(() => appData);
+    const removedIds = new Set(removed.map(folder => folder.id));
+    const checkTarget = async ({ id, path }: ProjectFolder) => {
+        if (
+            !isAbsolute(path) ||
+            contains(path, homedir()) ||
+            overlaps(path, canonicalAppData) ||
+            inUse(path, projects, removedIds) ||
+            replacement.some(folder => 'path' in folder && overlaps(path, folder.path))
+        ) {
+            throw new Error(m.daemon_trash_folder_in_use({ path }));
+        }
+        const git = await read<FolderGit>(`${ROUTES.projectGit(project.id)}?folderId=${encodeURIComponent(id)}`);
+        if (git.isRepository && git.worktrees.some(worktree => pathKey(worktree.path) !== pathKey(path))) {
+            throw new Error(m.daemon_trash_linked_worktrees({ path }));
+        }
+        return identity(path);
+    };
+
+    let preview: FolderRemovalPreview;
+    let candidates = removed;
+    if (command.type === 'project.delete') {
+        // A desktop can be running alongside an older local daemon. Its normal deletion still works.
+        const { folderIds } = await read<{ folderIds: string[] }>(ROUTES.folderTrash(project.id)).catch(() => ({
+            folderIds: [] as string[],
+        }));
+        const checked = await Promise.all(
+            removed
+                .filter(folder => folderIds.includes(folder.id))
+                .map(async folder => {
+                    try {
+                        await checkTarget(folder);
+                        return folder;
+                    } catch {
+                        return undefined;
+                    }
+                })
+        );
+        candidates = checked.filter(folder => folder !== undefined);
+        const eligibleIds = new Set(candidates.map(folder => folder.id));
+        preview = {
+            type: 'delete',
+            name: project.name,
+            paths: candidates.map(folder => folder.path),
+            kept: removed.filter(folder => !eligibleIds.has(folder.id)).map(folder => folder.path),
+        };
+    } else {
+        const first = replacement[0];
+        const nextMain =
+            first && ('path' in first ? first.path : project.folders.find(folder => folder.id === first.id)?.path);
+        if (!nextMain) throw new Error(m.desktop_settings_trash_verify_failed());
+        preview = {
+            type: 'edit',
+            paths: removed.map(folder => folder.path),
+            nextMain,
+            currentMain: project.folders[0]!.path,
+        };
+    }
+
+    const initial = await Promise.all(candidates.map(folder => identity(folder.path).catch(() => undefined)));
+    const choice = await confirm(preview);
     if (choice === 'cancel') return { canceled: true };
-    if (choice === 'detach') {
+    if (choice === 'detach' || !candidates.length) {
         const response = await send(ROUTES.commands, command);
-        const result = (await response.json()) as CommandResult<{ project: Project }>;
+        const result = (await response.json()) as CommandResult;
         return { result, notTrashed: [] };
     }
 
-    const canonicalAppData = await realpath(appData).catch(() => appData);
-    const removedIds = new Set(removed.map(folder => folder.id));
     const targets = await Promise.all(
-        removed.map(async (folder, index) => {
-            const { id, path } = folder;
-            if (
-                !isAbsolute(path) ||
-                contains(path, homedir()) ||
-                overlaps(path, canonicalAppData) ||
-                inUse(path, projects, removedIds) ||
-                replacement.some(folder => 'path' in folder && overlaps(path, folder.path))
-            ) {
-                throw new Error(m.daemon_trash_folder_in_use({ path }));
-            }
-            const git = await read<FolderGit>(`${ROUTES.projectGit(project.id)}?folderId=${encodeURIComponent(id)}`);
-            if (git.isRepository && git.worktrees.some(worktree => pathKey(worktree.path) !== pathKey(path))) {
-                throw new Error(m.daemon_trash_linked_worktrees({ path }));
-            }
+        candidates.map(async (folder, index) => {
             const saved = initial[index];
-            const current = await identity(path);
+            const current = await checkTarget(folder);
             if (saved?.dev !== current.dev || saved.ino !== current.ino) {
-                throw new Error(m.desktop_settings_trash_folder_changed({ path }));
+                throw new Error(m.desktop_settings_trash_folder_changed({ path: folder.path }));
             }
-            return { path, ...saved };
+            return { path: folder.path, ...saved };
         })
     );
+    const body =
+        command.type === 'project.delete' ? { command, folderIds: candidates.map(folder => folder.id) } : command;
 
     const abort = new AbortController();
     const timer = setTimeout(() => abort.abort(), 20_000);
     let reserved: Awaited<ReturnType<typeof readReservedEdit>>;
     try {
-        const response = await send(ROUTES.folderTrash(project.id), command, abort.signal);
+        const response = await send(ROUTES.folderTrash(project.id), body, abort.signal);
         if (!response.ok) {
-            const result = (await response.json()) as CommandResult<{ project: Project }>;
+            const result = (await response.json()) as CommandResult;
             return { result, notTrashed: [] };
         }
         reserved = await readReservedEdit(response);

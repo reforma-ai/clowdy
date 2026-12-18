@@ -4,7 +4,7 @@ Major product additions by date, newest first. Dates describe implementation mil
 
 ## 2026-12-18
 
-- Added one editor for a space’s folders, with a single save for additions, removals and reordering. Local desktop removals can also move the folders to the system Trash (awaiting integration).
+- Added one editor for a space’s folders, with a single save for additions, removals and reordering. When removing folders or an entire space on a local desktop, the confirmation can move eligible folders to the system Trash (awaiting integration).
 
 ## 2026-12-14
 

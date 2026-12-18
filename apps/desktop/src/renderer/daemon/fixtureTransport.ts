@@ -3419,6 +3419,18 @@ export class FixtureTransport implements Transport {
 
                 if (!project) return fail('not_found', 'No such space');
 
+                const expected = command.expectedFolders;
+                if (
+                    expected &&
+                    (expected.length !== project.folders.length ||
+                        expected.some(
+                            (folder, index) =>
+                                folder.id !== project.folders[index]?.id || folder.path !== project.folders[index]?.path
+                        ))
+                ) {
+                    return fail('conflict', 'The space folders changed. Try again');
+                }
+
                 if (project.personal) return fail('conflict', 'The personal space cannot be removed');
 
                 if (this.#activeRuns(project.id) > 0)

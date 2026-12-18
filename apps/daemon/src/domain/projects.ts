@@ -392,6 +392,15 @@ function nextFolders(current: Project, entries: readonly FolderEntry[]): Project
 const sameFolders = (a: readonly ProjectFolder[], b: readonly Pick<ProjectFolder, 'id' | 'path'>[]) =>
     a.length === b.length && a.every((folder, index) => folder.id === b[index]?.id && folder.path === b[index]?.path);
 
+export function assertExpectedFolders(
+    project: Project,
+    expected: readonly Pick<ProjectFolder, 'id' | 'path'>[] | undefined
+): void {
+    if (expected && !sameFolders(project.folders, expected)) {
+        throw conflict('The space folders changed. Try again');
+    }
+}
+
 /**
  * Renames the project, gives it another list of folders, or changes its settings. New folders, and a folder moved to another path, take the checks of `addProject`;
  * a new main folder, or the main folder moved, waits until no agent of the project is working, as the agents work in it. The personal space keeps its name and its one folder.
@@ -404,9 +413,7 @@ export function updateProject(
 ): Project {
     return store.tx(() => {
         const current = requireProject(store, projectId);
-        if (patch.folders && patch.expectedFolders && !sameFolders(current.folders, patch.expectedFolders)) {
-            throw conflict('The space folders changed. Try again');
-        }
+        if (patch.folders) assertExpectedFolders(current, patch.expectedFolders);
         const name = patch.name === undefined ? current.name : cleanName(patch.name);
         const folders = patch.folders === undefined ? current.folders : nextFolders(current, patch.folders);
         const foldersChanged = !sameFolders(folders, current.folders);

@@ -510,7 +510,7 @@ export function registerIpc(
         return openPath(path, app);
     });
 
-    ipcMain.handle(IPC_CHANNELS.trashSpaceFolders, async (event, edit: unknown) => {
+    const confirmFolderRemoval = async (event: Sender, edit: unknown, deleteSpace: boolean) => {
         assertTrustedSender(event, trustedOrigin);
         const window = BrowserWindow.fromWebContents(event.sender);
         const daemon = await getDaemon();
@@ -521,33 +521,52 @@ export function registerIpc(
             daemon,
             path => shell.trashItem(path),
             app.getPath('userData'),
-            async (paths, main, previous) => {
+            async preview => {
+                const { paths } = preview;
+                const deleting = preview.type === 'delete';
+                const title = deleting
+                    ? m.desktop_remove_name({ name: preview.name })
+                    : m.desktop_settings_confirm_folder_changes();
+                const detail = deleting
+                    ? [
+                          m.desktop_settings_project_remove({ name: preview.name }),
+                          ...(paths.length ? ['', m.desktop_settings_trash_space_available(), ...paths] : []),
+                          ...(preview.kept.length ? ['', m.desktop_settings_trash_space_kept(), ...preview.kept] : []),
+                      ].join('\n')
+                    : [
+                          ...paths,
+                          '',
+                          preview.nextMain !== preview.currentMain &&
+                              m.desktop_settings_confirm_new_main({ main: preview.nextMain }),
+                          m.desktop_settings_confirm_removed_folders({ main: preview.nextMain }),
+                      ]
+                          .filter(line => line !== false)
+                          .join('\n');
+                const checkboxLabel = deleting
+                    ? m.desktop_settings_trash_space_folders()
+                    : paths.length === 1
+                      ? m.desktop_settings_trash_removed_folder()
+                      : m.desktop_settings_trash_removed_folders();
                 const { response, checkboxChecked } = await dialog.showMessageBox(window, {
                     type: 'warning',
-                    title: m.desktop_settings_confirm_folder_changes(),
-                    message: m.desktop_settings_confirm_folder_changes(),
-                    detail: [
-                        ...paths,
-                        '',
-                        main !== previous && m.desktop_settings_confirm_new_main({ main }),
-                        m.desktop_settings_confirm_removed_folders({ main }),
-                    ]
-                        .filter(line => line !== false)
-                        .join('\n'),
-                    buttons: [m.common_cancel(), m.common_save()],
+                    title,
+                    message: title,
+                    detail,
+                    buttons: [m.common_cancel(), deleting ? m.desktop_settings_copy_remove_space() : m.common_save()],
                     defaultId: 0,
                     cancelId: 0,
-                    checkboxLabel:
-                        paths.length === 1
-                            ? m.desktop_settings_trash_removed_folder()
-                            : m.desktop_settings_trash_removed_folders(),
-                    checkboxChecked: false,
+                    ...(paths.length && { checkboxLabel, checkboxChecked: false }),
                     noLink: true,
                 });
                 return response !== 1 ? 'cancel' : checkboxChecked ? 'trash' : 'detach';
-            }
+            },
+            { deleteSpace }
         );
-    });
+    };
+    ipcMain.handle(IPC_CHANNELS.trashSpaceFolders, (event, edit: unknown) => confirmFolderRemoval(event, edit, false));
+    ipcMain.handle(IPC_CHANNELS.removeSpaceWithTrash, (event, deletion: unknown) =>
+        confirmFolderRemoval(event, deletion, true)
+    );
 
     ipcMain.handle(IPC_CHANNELS.clipboardFiles, event => {
         assertTrustedSender(event, trustedOrigin);

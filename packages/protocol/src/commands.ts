@@ -610,6 +610,11 @@ export const mcpServerInputSchema = z
         }
     });
 
+const expectedProjectFolders = z
+    .array(z.object({ id: z.string().min(1), path: z.string().min(1) }))
+    .max(MAX_PROJECT_FOLDERS)
+    .optional();
+
 export const commandSchema = z.discriminatedUnion('type', [
     /* Projects */
     /**
@@ -642,10 +647,7 @@ export const commandSchema = z.discriminatedUnion('type', [
         aiMember: aiMemberSchema.optional(),
         name: z.string().min(1).optional(),
         /** The ordered folders the editor started from. Refuse a replacement if another edit changed them. */
-        expectedFolders: z
-            .array(z.object({ id: z.string().min(1), path: z.string().min(1) }))
-            .max(MAX_PROJECT_FOLDERS)
-            .optional(),
+        expectedFolders: expectedProjectFolders,
         folders: z
             .array(
                 z.union([
@@ -705,7 +707,12 @@ export const commandSchema = z.discriminatedUnion('type', [
         }),
     }),
     /** Removes the project with its chats, tasks, runs, streams and attachments; its folder and the files in it stay. Refused for the personal space and while any run of the project is unfinished. */
-    z.object({ ...base, type: z.literal('project.delete'), projectId: z.string() }),
+    z.object({
+        ...base,
+        type: z.literal('project.delete'),
+        projectId: z.string(),
+        expectedFolders: expectedProjectFolders,
+    }),
     /** Puts the projects in this order, after the personal space. A project that is not listed keeps its place below the listed ones; an unknown id is refused. */
     z.object({ ...base, type: z.literal('project.reorder'), projectIds: z.array(z.string()).max(1000) }),
 

@@ -301,8 +301,28 @@ export async function locateFolderByDialog(root: RootStore, project: Project, fo
     return path ? locateFolder(root, project, folder, path) : false;
 }
 
-/** Asks, then removes the project from Clowdy. Its folders are never touched. */
-export function removeProject(root: RootStore, project: Project, info: ProjectInfo | undefined): void {
+/** Asks before removing the space. The local desktop can offer to move safe folders to Trash. */
+export async function removeProject(root: RootStore, project: Project, info: ProjectInfo | undefined): Promise<void> {
+    const removeWithTrash = window.desktop?.removeSpaceWithTrash;
+    if (removeWithTrash && !isRemoteDaemon(root.transportFor({ projectId: project.id }))) {
+        try {
+            const response = await removeWithTrash({
+                projectId: project.id,
+                expectedFolders: project.folders.map(({ id, path }) => ({ id, path })),
+            });
+            if ('canceled' in response) return;
+            if (!response.result.ok) throw new Error(displayError(response.result.error));
+            if (response.notTrashed.length) {
+                toast.error({
+                    message: m.desktop_settings_trash_deleted_space_failed({ paths: response.notTrashed.join(', ') }),
+                });
+            }
+        } catch (error) {
+            toast.error({ message: displayError(error) });
+        }
+        return;
+    }
+
     openConfirmModal({
         title: m.desktop_remove_name({ name: project.name }),
         message: removalMessage(

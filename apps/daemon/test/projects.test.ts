@@ -413,6 +413,66 @@ describe('the order of projects', () => {
 });
 
 describe('project.delete', () => {
+    test('deleting the space reserves just the confirmed folders and leaves shared folders with their other spaces', async () => {
+        const h = await setup();
+        const project = h.openRepo('main');
+        const shared = h.openRepo('shared');
+        const added = h.ok('project.update', {
+            projectId: project.id,
+            folders: [{ path: project.path }, { path: shared.path }],
+        }).project;
+        const [main, sharedFolder] = added.folders;
+        const path = ROUTES.folderTrash(project.id);
+
+        expect(await (await h.fetch(path)).json()).toEqual({ folderIds: [main.id] });
+
+        const remove = (folderIds: string[]) =>
+            h.fetch(path, {
+                method: 'POST',
+                body: JSON.stringify({
+                    command: command('project.delete', { projectId: project.id, expectedFolders: added.folders }),
+                    folderIds,
+                }),
+            });
+
+        const refused = await remove([sharedFolder.id]);
+        expect(refused.status).toBe(409);
+        expect(pathsOf(projectOf(h, project.id))).toEqual([project.path, shared.path]);
+
+        const response = await remove([main.id]);
+        expect(response.status).toBe(200);
+        const reader = response.body!.getReader();
+        try {
+            const { value } = await reader.read();
+            expect(JSON.parse(new TextDecoder().decode(value).trim())).toMatchObject({
+                ok: true,
+                data: { projectId: project.id },
+            });
+            expect(projectOf(h, project.id)).toBeUndefined();
+            expect(pathsOf(projectOf(h, shared.id))).toEqual([shared.path]);
+            expect(failure(h.send('project.add', { folders: [project.path] })).code).toBe('conflict');
+        } finally {
+            await reader.cancel();
+        }
+        await waitFor(
+            () => h.send('project.add', { folders: [project.path] }).ok,
+            'the folder reservation to be released'
+        );
+    });
+
+    test('refuses to delete a space when the list of folders changed after confirmation opened', async () => {
+        const h = await setup();
+        const project = h.openRepo('main');
+        const expectedFolders = projectOf(h, project.id).folders;
+        const newPath = realpathSync.native(makeRepo(h.config.projectsDir, 'extra'));
+        h.ok('project.update', { projectId: project.id, folders: [{ id: expectedFolders[0].id }, { path: newPath }] });
+
+        const result = h.send('project.delete', { projectId: project.id, expectedFolders });
+
+        expect(failure(result).code).toBe('conflict');
+        expect(pathsOf(projectOf(h, project.id))).toEqual([project.path, newPath]);
+    });
+
     /** A project with everything that hangs from one: a chat run by the fake engine (orchestrator and its sub-agents, tasks, links, streams), a task chain, an artifact and files. */
     async function fill(h: Harness, name: string) {
         const project = h.openRepo(name);

@@ -406,6 +406,7 @@ const desktop: DesktopBridge = {
     getOpenApps: () => ipcRenderer.invoke(IPC_CHANNELS.openApps),
     openPath: (path, app) => ipcRenderer.invoke(IPC_CHANNELS.openPath, path, app),
     trashSpaceFolders: edit => invokePlain(IPC_CHANNELS.trashSpaceFolders, edit),
+    removeSpaceWithTrash: deletion => invokePlain(IPC_CHANNELS.removeSpaceWithTrash, deletion),
     readClipboardFiles: () => ipcRenderer.invoke(IPC_CHANNELS.clipboardFiles),
     writeClipboardFiles: paths => ipcRenderer.invoke(IPC_CHANNELS.copyFiles, paths),
     pasteClipboardFiles: (folder, items) => ipcRenderer.invoke(IPC_CHANNELS.pasteFiles, folder, items),

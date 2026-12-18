@@ -1,11 +1,15 @@
-import type { Command, CommandResult, Project } from '@clowdy/protocol';
+import type { Command, CommandResult } from '@clowdy/protocol';
 
 type ProjectUpdate = Extract<Command, { type: 'project.update' }>;
 
 export type SpaceFolderEdit = Required<Pick<ProjectUpdate, 'projectId' | 'folders' | 'expectedFolders'>>;
 
+export type SpaceDeletion = Required<
+    Pick<Extract<Command, { type: 'project.delete' }>, 'projectId' | 'expectedFolders'>
+>;
+
 export interface AppliedSpaceFolderEdit {
-    result: CommandResult<{ project: Project }>;
+    result: CommandResult;
     /** Absolute paths that could not be moved after the space edit succeeded. */
     notTrashed: string[];
 }

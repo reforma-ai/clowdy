@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, realpath, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { BrowserWindow, dialog, Notification, screen, shell, systemPreferences } from 'electron';
@@ -111,6 +111,47 @@ test('asks for local folder removal with Trash unchecked and saves nothing on ca
         expect(read).toHaveBeenCalledTimes(1);
     } finally {
         vi.unstubAllGlobals();
+    }
+});
+
+test('the space deletion confirmation names the folders for Trash and the folders kept on disk', async () => {
+    const directory = await realpath(await mkdtemp(join(tmpdir(), 'clowdy-delete-space-')));
+    const folders = [
+        { id: 'main', path: join(directory, 'main') },
+        { id: 'shared', path: join(directory, 'shared') },
+    ];
+    const window = { isFocused: () => true };
+    const showMessageBox = vi.fn(async () => ({ response: 0, checkboxChecked: false }));
+    const read = vi
+        .fn()
+        .mockResolvedValueOnce(Response.json({ projects: [{ id: 'space', name: 'Space', folders }] }))
+        .mockResolvedValueOnce(Response.json({ folderIds: ['main'] }))
+        .mockResolvedValueOnce(Response.json({ isRepository: false }));
+    try {
+        await Promise.all(folders.map(folder => mkdir(folder.path)));
+        vi.mocked(BrowserWindow.fromWebContents).mockReturnValueOnce(window as never);
+        Object.assign(dialog, { showMessageBox });
+        vi.stubGlobal('fetch', read);
+        const handler = register({ getDaemon: async () => ADDRESS }).handlers.get(IPC_CHANNELS.removeSpaceWithTrash)!;
+        const result = await handler(callFrom({ url: `${TRUSTED}/` }), {
+            projectId: 'space',
+            expectedFolders: folders,
+        });
+
+        expect(showMessageBox).toHaveBeenCalledExactlyOnceWith(
+            window,
+            expect.objectContaining({
+                buttons: ['Cancel', 'Remove space'],
+                checkboxChecked: false,
+                detail: expect.stringContaining(
+                    `Folders eligible for Trash\n${folders[0].path}\n\nFolders excluded from Trash\n${folders[1].path}`
+                ),
+            })
+        );
+        expect(result).toEqual({ canceled: true });
+    } finally {
+        vi.unstubAllGlobals();
+        await rm(directory, { recursive: true, force: true });
     }
 });
 

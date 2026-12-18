@@ -77,7 +77,7 @@ import { compactDatabase, databaseInfo } from '../maintenance/database';
 import { briefbackStatus, checkBriefbackUpdate, installBriefback } from '../skills/briefback';
 import { backendWorkerRoutes } from './backendWorker';
 import { BodyTooLarge, declaredLength, JSON_BODY_LIMIT, readJson, readText } from './body';
-import { folderTrashRoute } from './folderTrash';
+import { folderTrashRoutes } from './folderTrash';
 import { commandResponse, failure, json } from './responses';
 import { serverRoutes } from './servers';
 import { eventStream, gitCloneStream, gitSyncStream, resumeRefusal } from './sse';
@@ -416,7 +416,7 @@ export function createRoutes(context: RouteContext): Route[] {
     const baseRoutes: Route[] = [
         ...serverRoutes(context),
         ...worktreeRemovalRoutes(context),
-        folderTrashRoute(context),
+        ...folderTrashRoutes(context),
         ...backendWorkerRoutes(context),
         {
             method: 'GET',
