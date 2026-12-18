@@ -34,6 +34,7 @@ import styles from './StreamView.module.css';
 import { captureScrollPosition, LATEST_THRESHOLD, restoreScrollPosition, type ScrollMemory } from './scrollPosition';
 import { ToolGroup } from './ToolGroup';
 import { TurnRail } from './TurnRail';
+import { classifyTool } from './toolView';
 import { turnMarks } from './turnMarks';
 import { forkPointId, hasMessageActions, type StreamBlock, streamBlocks } from './turns';
 import { ViewedImages } from './ViewedImages';
@@ -113,7 +114,7 @@ export interface StreamViewProps {
     active?: boolean;
     /**
      * The run is going: ends the stream with a live line. A string replaces the default "Working…", and says the run waits for something else (a free slot, background
-     * work) instead of working. With `true`, a collapsed tool group at the end can show its latest running tool on the live line.
+     * work) instead of working. With `true`, the live line can preview a running tool in the last group or a command still running after the agent wrote.
      */
     working?: boolean | string;
     /** A usage limit that will resume: shown in the conversation until the run continues. */
@@ -149,6 +150,24 @@ export interface StreamViewProps {
      * many milliseconds: how long the agent's provider keeps the cache. Left out, the line is not drawn: a page that only reads a run, a sub-agent, an agent whose provider says nothing.
      */
     idleNoticeAfter?: number;
+}
+
+/** Find a running command the agent has written past in this turn. Interrupted tools in history stay out of the live line. */
+function commandBeforeReply(items: readonly StreamItem[]) {
+    let sawReply = false;
+
+    for (let index = items.length - 1; index >= 0; index--) {
+        const { body } = items[index];
+        if (body.kind === 'user') return undefined;
+        if (body.kind === 'assistant') sawReply = true;
+        if (
+            sawReply &&
+            body.kind === 'tool' &&
+            body.state === 'running' &&
+            classifyTool(body.name, body.input).activity === 'command'
+        )
+            return body;
+    }
 }
 
 /**
@@ -405,12 +424,17 @@ export const StreamView = observer(function StreamView({
     const last = lastItem?.body;
     const lastBlock = blocks.at(-1);
     const endsWithCompaction = last?.kind === 'tool' && last.name === COMPACT_TOOL && last.state === 'done';
-    const liveToolGroup = working === true && lastBlock?.kind === 'tools' ? lastBlock : undefined;
+    const compacting = last?.kind === 'tool' && last.name === COMPACT_TOOL && last.state === 'running';
+    const command = active && working === true && !compacting ? commandBeforeReply(items) : undefined;
+    const liveToolGroup =
+        working === true &&
+        lastBlock?.kind === 'tools' &&
+        (!command || lastBlock.items.some(({ body }) => body.kind === 'tool' && body.state === 'running'))
+            ? lastBlock
+            : undefined;
     // A message or a thought that is still arriving carries its own marker, and so does a compaction that runs (Reforma hides its pending line the same way).
-    const live =
-        ((last?.kind === 'assistant' || last?.kind === 'reasoning') && !last.done) ||
-        (last?.kind === 'tool' && last.name === COMPACT_TOOL && last.state === 'running');
-    const showWorking = Boolean(working) && !live && !liveToolGroup;
+    const live = compacting || ((last?.kind === 'assistant' || last?.kind === 'reasoning') && !last.done);
+    const showWorking = !liveToolGroup && (Boolean(command) || (Boolean(working) && !live));
 
     // A frame closed with the focus in it (Escape, the X) hands the focus back to its message's Edit button.
     const editedId = editing?.itemId;
@@ -593,7 +617,10 @@ export const StreamView = observer(function StreamView({
                                         }
                                     })}
                                     {showWorking && (
-                                        <WorkingLine text={typeof working === 'string' ? working : undefined} />
+                                        <WorkingLine
+                                            text={typeof working === 'string' ? working : undefined}
+                                            tool={command}
+                                        />
                                     )}
                                     {idleNoticeAfter !== undefined && !active && lastItem && !endsWithCompaction && (
                                         <IdleNotice since={lastItem.at} after={idleNoticeAfter} />

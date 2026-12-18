@@ -705,6 +705,53 @@ describe('runs of tool calls', () => {
         expect(container.textContent).not.toContain('date');
     });
 
+    it('keeps a command visible under the assistant message until the command finishes', async () => {
+        const command = (state: 'running' | 'done') =>
+            item(2, {
+                kind: 'tool',
+                toolCallId: 'background-command',
+                name: 'run_command',
+                input: { CommandLine: 'bun test', WaitMsBeforeAsync: 1000 },
+                state,
+            });
+        const response = said(3, 'The tests are running in the background.', false);
+        const thought = item(4, { kind: 'reasoning', text: 'Checking what else is needed', done: false });
+        const laterPhase = [thought, bash(5, 'git status'), bash(6, 'git diff')];
+        const drawCommand = (state: 'running' | 'done', later: StreamItem[] = []) =>
+            act(async () =>
+                root.render(
+                    <StreamView items={[asked, bash(1, 'pwd'), command(state), response, ...later]} active working />
+                )
+            );
+
+        await drawCommand('running');
+        expect(group('Ran 1 command')?.getAttribute('aria-expanded')).toBe('false');
+        expect(status()?.textContent).toContain('bun test');
+
+        await drawCommand('running', [thought]);
+        expect(status()?.textContent).toContain('bun test');
+
+        await drawCommand('running', laterPhase);
+        expect(status()?.textContent).toContain('bun test');
+
+        await drawCommand('done', laterPhase);
+        expect(status()?.textContent).not.toContain('bun test');
+    });
+
+    it('leaves a command from a previous turn out of the live status', async () => {
+        const stream = [
+            asked,
+            bash(1, 'bun test', 'running'),
+            said(2, 'The tests are running.'),
+            item(3, { kind: 'user', text: 'Check the logs instead' }),
+            said(4, 'Checking.', false),
+        ];
+
+        await act(async () => root.render(<StreamView items={stream} active working />));
+
+        expect(status()).toBeNull();
+    });
+
     it('groups the calls inside the fold of a finished turn, closed', async () => {
         const stream = [asked, said(1, 'Checking.'), bash(2, 'pwd'), bash(3, 'whoami'), said(4, 'All fine.')];
 
