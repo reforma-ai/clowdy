@@ -4,7 +4,7 @@ import { expect, it, vi } from 'vitest';
 import { FixtureTransport } from '../daemon/fixtureTransport';
 import { Backends } from '../features/backends/backendsStore';
 import { keyOf } from '../features/backends/sharedSpaceDirectory';
-import { LOCAL, mockBackends, ok, TEAM_BACKEND } from '../features/backends/testing';
+import { CLOUD_IN, mockBackends, ok, TEAM_BACKEND } from '../features/backends/testing';
 import { RootStore } from './RootStore';
 
 it('selects same-named backend Spaces without local writes and refuses a revoked captured selection', async () => {
@@ -12,7 +12,7 @@ it('selects same-named backend Spaces without local writes and refuses a revoked
     let teamAccess = true;
     let archived = false;
     const space = { id: 'space_site', teamId: 'team', name: 'Website' };
-    const bridge = mockBackends([LOCAL, TEAM_BACKEND], {
+    const bridge = mockBackends([CLOUD_IN, TEAM_BACKEND], {
         'GET /v1/spaces': request =>
             ok(request.connectionId === 'team' && !teamAccess ? [] : [{ ...space, archivedAt: archived ? 100 : null }]),
         'GET /v1/spaces/space_site/tasks': ok({
@@ -33,8 +33,8 @@ it('selects same-named backend Spaces without local writes and refuses a revoked
         await started.loaded;
         await root.refreshSharedSpaces();
         expect(root.sharedSpaces).toHaveLength(2);
-        const [local, team] = root.sharedSpaces;
-        expect(keyOf(local)).not.toBe(keyOf(team));
+        const [cloud, team] = root.sharedSpaces;
+        expect(keyOf(cloud)).not.toBe(keyOf(team));
         root.selectProject(keyOf(team));
         const selected = root.selectedProject!;
         expect(selected.backendOnly).toBe(true);
@@ -56,11 +56,11 @@ it('selects same-named backend Spaces without local writes and refuses a revoked
         ).toBe(false);
         archived = false;
         await root.refreshSharedSpaces();
-        expect(root.navigationProjects.map(project => project.id)).toEqual([keyOf(local), keyOf(team)]);
+        expect(root.navigationProjects.map(project => project.id)).toEqual([keyOf(cloud), keyOf(team)]);
         teamAccess = false;
         await root.refreshSharedSpaces();
         expect(root.projectState(selected.id)).toBeUndefined();
-        expect(root.navigationProjects.map(project => project.id)).toEqual([keyOf(local)]);
+        expect(root.navigationProjects.map(project => project.id)).toEqual([keyOf(cloud)]);
         const result = await root.commandForProject(selected, {
             type: 'task.create',
             projectId: selected.id,

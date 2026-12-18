@@ -689,6 +689,10 @@ export async function migrateSpaceToBackend(
             backendId: targetConnection.backendId,
             spaceId: createdSpace.id,
         });
+        // Retire the migrated local-backend copy so it doesn't linger in This computer's DB.
+        if (sourceConnection.kind === 'local') {
+            await store.request(sourceConnection.id, 'PATCH', sourceBase, { archived: true }).catch(() => undefined);
+        }
         await store.refresh();
 
         return { ok: true };

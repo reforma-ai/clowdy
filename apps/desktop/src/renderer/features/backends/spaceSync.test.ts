@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 
 import { migrateSpaceToBackend } from './backendActions';
 import { Backends } from './backendsStore';
+import { readSharedSpaces } from './sharedSpaceDirectory';
 import { isPortableGitUrl, portableGitUrl, resolveBackendFolderId, syncLocalSpaceFolders } from './spaceSync';
 import { LOCAL, mockBackends, mockDaemon, ok, TEAM_BACKEND } from './testing';
 
@@ -116,6 +117,7 @@ describe('migrateSpaceToBackend', () => {
     it('copies tasks, folders, comments, labels, and binary attachments to the new backend Space and relinks', async () => {
         const importedPayloads: unknown[] = [];
         const uploadedPaths: string[] = [];
+        const archivedLocal: unknown[] = [];
         const createdFolders: unknown[] = [];
 
         const bridge = mockBackends([LOCAL, TEAM_BACKEND], {
@@ -171,6 +173,10 @@ describe('migrateSpaceToBackend', () => {
                 uploadedPaths.push(req.path);
                 return ok({ id: 'att_2', name: 'spec.png', mediaType: 'image/png', bytes: 4 });
             },
+            'PATCH /v1/spaces/s_local': req => {
+                archivedLocal.push(req.body);
+                return ok({ id: 's_local', archivedAt: 1234 });
+            },
         });
         bridge.readBinary.mockResolvedValue({
             ok: true,
@@ -218,6 +224,7 @@ describe('migrateSpaceToBackend', () => {
         expect(createdFolders).toEqual([{ name: 'web', gitUrl: 'git@github.com:acme/web.git' }]);
         expect(importedPayloads).toHaveLength(1);
         expect(uploadedPaths).toEqual(['/v1/spaces/s_cloud/tasks/tsk_1/attachments?name=spec.png']);
+        expect(archivedLocal).toEqual([{ archived: true }]);
         expect(daemon.linkProjectToBackend).toHaveBeenCalledWith('p1', {
             backendId: TEAM_BACKEND.backendId,
             spaceId: 's_cloud',
@@ -290,6 +297,34 @@ describe('migrateSpaceToBackend', () => {
 
         expect(result).toEqual({ ok: true });
         expect(maxActiveReads).toBeLessThanOrEqual(8);
+        stop();
+    });
+
+    it('excludes orphaned unlinked Spaces on the local backend from sharedSpaces', async () => {
+        const bridge = mockBackends([LOCAL, TEAM_BACKEND], {
+            'GET /v1/spaces': req =>
+                ok(
+                    req.connectionId === 'local'
+                        ? [{ id: 's_local_orphan', teamId: 't_local', name: 'Personal' }]
+                        : [{ id: 's_team', teamId: 't_team', name: 'Design' }]
+                ),
+        });
+        const daemon = mockDaemon({
+            memberships: [
+                { backendId: LOCAL.backendId!, url: LOCAL.url, machineId: 'm_mac', pinnedCa: false },
+                { backendId: TEAM_BACKEND.backendId!, url: TEAM_BACKEND.url, machineId: 'm_mac', pinnedCa: false },
+            ],
+            links: [],
+        });
+
+        const store = new Backends();
+        const { stop, loaded } = store.start(bridge, daemon.transport);
+        await loaded;
+        await store.refreshWorker();
+
+        const result = await readSharedSpaces(store);
+
+        expect(result.spaces.map(choice => choice.space.id)).toEqual(['s_team']);
         stop();
     });
 });
