@@ -997,18 +997,19 @@
     "desktop_settings_project_missing_personal": "This folder no longer exists. Clowdy makes it again the next time it starts.",
     "desktop_settings_project_missing_main": "This folder no longer exists, so the agents of this space cannot work. If it moved, locate its new place.",
     "desktop_settings_project_missing_folder": "This folder no longer exists, so the agents leave it out",
-    "desktop_settings_project_main_removed": "{projectName} will work in {next} from now on, and {removed} leaves the space. An agent that worked in the old main folder starts a new conversation, so what it remembered may not carry over.",
+    "desktop_settings_project_main_removed": "After removing {name}, {next} will become the main folder",
     "desktop_settings_project_main_changed": "{projectName} will work in {next} from now on. Nothing is moved or copied. An agent that worked in the old main folder starts a new conversation, so what it remembered may not carry over.",
-    "desktop_settings_project_folder_removed": [
+    "desktop_settings_archive_removed_folder_chats": [
         {
-            "declarations": ["input count", "input folderName", "input main", "local category = count: plural"],
+            "declarations": ["input count", "local category = count: plural"],
             "selectors": ["category"],
             "match": {
-                "category=one": "1 chat works in {folderName}. It moves to {main}, the main folder, and the next message starts a new conversation there, so what the agent remembered may not carry over.",
-                "category=*": "{count} chats work in {folderName}. They move to {main}, the main folder, and the next message starts a new conversation there, so what the agent remembered may not carry over."
+                "category=one": "1 chat will be archived. Restoring it opens it in the main folder.",
+                "category=*": "{count} chats will be archived. Restoring them opens them in the main folder."
             }
         }
     ],
+    "desktop_settings_folder_archive_retention": "Archived chats are deleted after {days} days",
     "desktop_settings_project_chat_count": [
         {
             "declarations": ["input count", "local category = count: plural"],
@@ -1788,7 +1789,6 @@
     "desktop_settings_edit_space_folders": "Edit folders",
     "desktop_settings_edit_space_folders_action": "Edit folders…",
     "desktop_settings_space_folders_reopen": "The space folders changed. Reopen the editor to see the latest list.",
-    "desktop_settings_confirm_removed_folders": "Chats using removed folders will move to the main folder ({main}) and start a new conversation on their next turn.",
     "desktop_settings_trash_folder_and_worktrees": "Move the folder and its worktrees to Trash",
     "desktop_settings_trash_linked_worktrees": "Linked worktrees",
     "desktop_settings_trash_removed_folder": "Move the folder to Trash",

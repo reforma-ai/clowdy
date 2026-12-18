@@ -17,6 +17,12 @@ export const PROTOCOL_VERSION = 2;
 
 export const PROTOCOL_HEADER = 'x-clowdy-protocol';
 
+export interface FolderRemovalPreview {
+    chatCount: number;
+    archiveToken: string;
+    archiveRetention: ArchiveRetention;
+}
+
 /** A consistent history snapshot page with an independent change cursor. Missing before means the beginning was reached.
  * Latest pages also carry older decision cards so unresolved interactions stay accessible.
  * The cursor is independent of item sequence numbers and survives daemon restart.
@@ -238,6 +244,8 @@ export const ROUTES = {
     snapshot: '/v1/snapshot',
     projectsInfo: '/v1/projects/info',
     folderTrash: (projectId: string) => `/v1/projects/${encodeURIComponent(projectId)}/folder-trash`,
+    folderRemovalPreview: (projectId: string, folderId: string) =>
+        `/v1/projects/${encodeURIComponent(projectId)}/folder-removal?folderId=${encodeURIComponent(folderId)}`,
     projectSnapshot: (projectId: string) => `/v1/projects/${encodeURIComponent(projectId)}/snapshot`,
     events: '/v1/events',
     commands: '/v1/commands',

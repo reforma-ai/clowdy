@@ -648,6 +648,8 @@ export const commandSchema = z.discriminatedUnion('type', [
         name: z.string().min(1).optional(),
         /** The ordered folders the editor started from. Refuse a replacement if another edit changed them. */
         expectedFolders: expectedProjectFolders,
+        /** Identifies the folder and affected chats shown in the folder removal confirmation. */
+        folderArchiveToken: z.string().min(1).max(256).optional(),
         folders: z
             .array(
                 z.union([

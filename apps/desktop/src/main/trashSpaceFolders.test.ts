@@ -55,6 +55,10 @@ async function setup({
                 ],
             });
         }
+        if (url.pathname === `/v1/projects/${project.id}/folder-removal`) {
+            expect(url.searchParams.get('folderId')).toBe(folder.id);
+            return Response.json({ chatCount: 1, archiveToken: 'confirmed-archive', archiveRetention: 7 });
+        }
         if (url.pathname === ROUTES.projectGit(project.id)) return Response.json({ isRepository: false });
         if (url.pathname === ROUTES.folderTrash(project.id) && !options?.method) {
             const folderId = url.searchParams.get('folderId');
@@ -101,9 +105,12 @@ async function setup({
 }
 
 test('moves the removed folder to Trash after saving the new folder list', async () => {
-    const { apply, trash, folder } = await setup();
+    const { apply, message, request, trash, folder } = await setup();
 
+    expect(message).toContain('1 chat will be archived');
     expect(await apply(true)).toMatchObject({ result: { ok: true }, notTrashed: [] });
+    const post = request.mock.calls.find(([, options]) => options?.method === 'POST');
+    expect(JSON.parse(String(post?.[1]?.body))).toMatchObject({ folderArchiveToken: 'confirmed-archive' });
     expect(trash).toHaveBeenCalledExactlyOnceWith(folder.path);
 });
 

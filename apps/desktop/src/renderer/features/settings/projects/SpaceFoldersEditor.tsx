@@ -138,8 +138,7 @@ export const SpaceFoldersEditor = observer(function SpaceFoldersEditor({
                     return !view;
                 }
                 if (!view) return false;
-                const chats = info?.folders.find(folder => folder.folderId === view.folder.id)?.chats;
-                return change(() => removeFolder(root, project, view.folder, chats, !view.missing));
+                return change(() => removeFolder(root, project, view.folder, !view.missing));
             }}
             onReorder={next => {
                 const reordered = next.flatMap(entry => entry.view?.folder ?? []);

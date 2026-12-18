@@ -1,4 +1,7 @@
 {
+    "daemon_folder_archive_confirmation_required": "Update Clowdy to confirm archiving chats before removing this folder",
+    "daemon_folder_archives_changed": "The chats in the removed folders changed. Reopen the confirmation.",
+    "daemon_folder_archives_running": "A chat in this group is still running. Stop it before removing the folder.",
     "daemon_trash_folder_in_use": "Can’t move {path} to Trash because it overlaps a folder still in use",
     "daemon_trash_linked_worktrees": "Remove linked worktrees before moving {path} to Trash",
     "daemon_7dc1715aa242": "Pi could not list its models",

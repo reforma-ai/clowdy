@@ -200,14 +200,22 @@ export function setForkPoint(db: Database, chatId: string, atSeq: number): void 
  * Takes the folder off every chat of the project that chose one outside `folderIds` (a folder the project no longer has), and its worktree with it (a worktree
  * is a checkout of that folder, and a chat that works in one has the folder it was made for), and returns those chats as they are now. The worktree stays on disk.
  */
-export function clearChatFolders(db: Database, projectId: string, folderIds: readonly string[]): Chat[] {
+export function clearChatFolders(
+    db: Database,
+    projectId: string,
+    folderIds: readonly string[],
+    resetChatIds: readonly string[] = []
+): Chat[] {
     const rows = db
         .query(`
         UPDATE chats SET folder_id = NULL, workspace_id = NULL
-        WHERE project_id = ? AND folder_id IS NOT NULL AND folder_id NOT IN (SELECT value FROM json_each(?))
+        WHERE project_id = ? AND (
+            (folder_id IS NOT NULL AND folder_id NOT IN (SELECT value FROM json_each(?)))
+            OR id IN (SELECT value FROM json_each(?))
+        )
         RETURNING *
     `)
-        .all(projectId, JSON.stringify(folderIds)) as ChatRow[];
+        .all(projectId, JSON.stringify(folderIds), JSON.stringify(resetChatIds)) as ChatRow[];
 
     return rows.map(toChat);
 }

@@ -13,7 +13,7 @@ import {
     writeFileSync,
 } from 'node:fs';
 import { join, sep } from 'node:path';
-import { STOPPED_TOOL } from '@clowdy/protocol';
+import { ROUTES, STOPPED_TOOL } from '@clowdy/protocol';
 
 import { getChat } from '../src/db/chats';
 import { listItems } from '../src/db/items';
@@ -2457,7 +2457,7 @@ describe('what a turn works in', () => {
         expect(stepOf(fork)).toHaveLength(before);
     });
 
-    test('goes back to the folder when the folder of a worktree leaves the project, the worktree staying on the disk', async () => {
+    test('archives a chat when its worktree folder leaves the project and restores it into the main folder', async () => {
         const { h, engine, project, repo, root, store, make, send, chatOf } = await setup();
         const api = makeRepo(root, 'shop-api');
         const folders = (
@@ -2474,8 +2474,14 @@ describe('what a turn works in', () => {
 
         const cursor = h.store.headCursor();
 
-        h.ok('project.update', { projectId: project.id, folders: [{ id: folders[0].id }] });
+        const { archiveToken } = await (await h.fetch(ROUTES.folderRemovalPreview(project.id, folders[1].id))).json();
+        h.ok('project.update', {
+            projectId: project.id,
+            folders: [{ id: folders[0].id }],
+            folderArchiveToken: archiveToken,
+        });
 
+        expect(chatOf(chat.id).archivedAt).toBeTypeOf('number');
         expect(chatOf(chat.id)).not.toHaveProperty('workspace');
         expect(chatOf(chat.id)).not.toHaveProperty('folderId');
         expect(chatOf(inMain.id).workspace?.id).toBe(inMain.workspace!.id);
@@ -2483,10 +2489,11 @@ describe('what a turn works in', () => {
             h
                 .events(cursor)
                 .flatMap(event => (event.data.type === 'chat.upserted' ? [event.data.chat] : []))
-                .map(each => [each.id, each.workspace?.id])
-        ).toEqual([[chat.id, undefined]]);
+                .at(-1)
+        ).toMatchObject({ id: chat.id, archivedAt: expect.any(Number) });
         expect(existsSync(chat.workspace!.path)).toBe(true);
         expect(getWorkspace(store.db, chat.workspace!.id)).toBeDefined();
+        h.ok('chat.setArchived', { chatId: chat.id, archived: false });
         await send(chat, 'Again');
         expect(engine.turns.at(-1)?.cwd).toBe(repo);
     });

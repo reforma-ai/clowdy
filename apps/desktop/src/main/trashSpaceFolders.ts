@@ -5,7 +5,16 @@ import { isAbsolute, relative, resolve, sep } from 'node:path';
 import * as m from '@clowdy/i18n/messages';
 import { commandSchema, folderNames, ROUTES } from '@clowdy/protocol';
 
-import type { CommandResult, FolderGit, Project, ProjectFolder, RootSnapshot } from '@clowdy/protocol';
+import { folderRemovalMessage } from '../shared/folderRemovalMessage';
+
+import type {
+    CommandResult,
+    FolderGit,
+    FolderRemovalPreview,
+    Project,
+    ProjectFolder,
+    RootSnapshot,
+} from '@clowdy/protocol';
 import type { AppliedSpaceFolderEdit, SpaceFolderRemovalDialog } from '../shared/spaceFolders';
 
 const pathKey = (path: string) => {
@@ -127,6 +136,14 @@ export async function prepareSpaceFolderRemoval(
         throw new Error('The edit must remove a space folder to move it to Trash');
     }
 
+    const archivePreview =
+        command.type === 'project.update'
+            ? await read<FolderRemovalPreview>(ROUTES.folderRemovalPreview(project.id, removed[0]!.id))
+            : undefined;
+    if (command.type === 'project.update' && archivePreview) {
+        command.folderArchiveToken = archivePreview.archiveToken;
+    }
+
     const canonicalAppData = await realpath(appData).catch(() => appData);
     const removedIds = new Set(removed.map(folder => folder.id));
     const checkPath = async (path: string) => {
@@ -193,15 +210,9 @@ export async function prepareSpaceFolderRemoval(
 
     const names = folderNames(project.folders);
     const name = deleteSpace ? project.name : (names[project.folders.indexOf(removed[0]!)] ?? removed[0]!.path);
-    const message = deleteSpace
-        ? m.desktop_settings_project_remove({ name })
-        : removed[0] === project.folders[0]
-          ? m.desktop_settings_project_main_removed({
-                projectName: project.name,
-                next: kept[0]!.path,
-                removed: removed[0]!.path,
-            })
-          : m.desktop_settings_confirm_removed_folders({ main: names[0] ?? project.folders[0]!.path });
+    const message = archivePreview
+        ? folderRemovalMessage(name, archivePreview, removed[0] === project.folders[0] ? kept[0]!.path : undefined)
+        : m.desktop_settings_project_remove({ name });
     return {
         title: m.desktop_remove_name({ name }),
         message,

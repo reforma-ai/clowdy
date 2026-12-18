@@ -28,10 +28,8 @@ export function useFolderRepair(folder: ProjectFolder, missing: boolean): Folder
 
     if (!canLocate && !canRemove) return undefined;
 
-    const chats = [...state.chats.values()].filter(chat => chat.folderId === folder.id).length;
-
     return {
         locate: canLocate ? () => void locateFolderByDialog(root, state.project, folder) : undefined,
-        remove: canRemove ? () => void removeFolder(root, state.project, folder, chats) : undefined,
+        remove: canRemove ? () => void removeFolder(root, state.project, folder) : undefined,
     };
 }

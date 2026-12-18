@@ -4,10 +4,11 @@ import * as m from '@clowdy/i18n/messages';
 import { folderNames, mainFolder, NO_PROJECT_ICON } from '@clowdy/protocol';
 import { runInAction } from 'mobx';
 
+import { folderRemovalMessage } from '../../../../shared/folderRemovalMessage';
 import { displayError } from '../../../shared/i18nDaemon';
 import { perform } from '../../chats/commands';
 import { isRemoteDaemon, nativeFolderDialog } from '../../remote/useRemoteMode';
-import { newMainMessage, removalMessage, removedFolderMessage } from './projectView';
+import { newMainMessage, removalMessage } from './projectView';
 import { MAX_ICON_SOURCE_BYTES, squareIcon } from './squareIcon';
 
 import type { Project, ProjectFolder, ProjectInfo, ProjectSettings } from '@clowdy/protocol';
@@ -151,7 +152,8 @@ async function saveSpaceFolders(
     root: RootStore,
     project: Project,
     paths: readonly string[],
-    trashed?: AppliedSpaceFolderEdit
+    trashed?: AppliedSpaceFolderEdit,
+    folderArchiveToken?: string
 ): Promise<Project> {
     const initial = project.folders;
     const matches = (candidate: Project | undefined) =>
@@ -169,7 +171,11 @@ async function saveSpaceFolders(
     }
 
     const { result, notTrashed } = trashed ?? {
-        result: await root.command({ type: 'project.update', ...spaceFolderEdit(project, paths) }),
+        result: await root.command({
+            type: 'project.update',
+            ...spaceFolderEdit(project, paths),
+            folderArchiveToken,
+        }),
         notTrashed: [],
     };
     if (!result.ok) throw new Error(displayError(result.error));
@@ -189,7 +195,6 @@ export async function removeFolder(
     root: RootStore,
     project: Project,
     folder: ProjectFolder,
-    chats?: number,
     offerTrash = false
 ): Promise<boolean> {
     const remaining = project.folders.filter(other => other.id !== folder.id);
@@ -205,22 +210,23 @@ export async function removeFolder(
     }
     const names = folderNames(project.folders);
     const name = names[project.folders.findIndex(other => other.id === folder.id)] ?? folder.path;
-    const isMain = folder.id === mainFolder(project).id;
-
-    return confirmFolderChange(
-        {
-            title: m.desktop_remove_name({ name }),
-            message: isMain
-                ? newMainMessage(project.name, mainFolder({ folders: remaining }).path, folder.path)
-                : chats === undefined
-                  ? m.desktop_settings_confirm_removed_folders({ main: names[0] ?? mainFolder(project).path })
-                  : chats > 0
-                    ? removedFolderMessage(chats, name, names[0] ?? mainFolder(project).path)
-                    : m.desktop_settings_remove_folder_from_space({ name }),
-            confirmLabel: m.desktop_remove_folder(),
-        },
-        () => saveSpaceFolders(root, project, paths)
-    );
+    const nextMain = folder.id === mainFolder(project).id ? mainFolder({ folders: remaining }).path : undefined;
+    try {
+        const preview = await root
+            .transportFor({ projectId: project.id })
+            .getFolderRemovalPreview(project.id, folder.id);
+        return confirmFolderChange(
+            {
+                title: m.desktop_remove_name({ name }),
+                message: folderRemovalMessage(name, preview, nextMain),
+                confirmLabel: m.desktop_remove_folder(),
+            },
+            () => saveSpaceFolders(root, project, paths, undefined, preview.archiveToken)
+        );
+    } catch (error) {
+        toast.error({ message: displayError(error) });
+        return false;
+    }
 }
 
 /** An ordinary reorder applies immediately. Changing the main folder asks first. */

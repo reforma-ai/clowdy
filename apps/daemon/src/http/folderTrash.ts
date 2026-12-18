@@ -308,15 +308,16 @@ export function folderTrashRoutes({ services, keepOpen, actorOf }: RouteContext)
                             for (const folder of command.folders ?? []) {
                                 if ('path' in folder) assertWorkspaceAvailable(store, folder.path);
                             }
-                            reserve();
                             const updated = updateProject(
                                 store,
                                 projectId,
                                 {
                                     folders: command.folders,
                                     expectedFolders: command.expectedFolders,
+                                    folderArchiveToken: command.folderArchiveToken,
                                 },
-                                { mcp, skills }
+                                { mcp, skills },
+                                reserve
                             );
                             if (
                                 updated.folders.some(folder =>

@@ -109,21 +109,9 @@ export function missingFolderNote(_project: Pick<Project, 'personal'>, isMain: b
     return isMain ? m.desktop_settings_project_missing_main() : m.desktop_settings_project_missing_folder();
 }
 
-/**
- * What a new main folder means, for its confirmation: the agents move to `next`, and an agent that worked in the
- * old main folder starts over. `removed` is the old main folder when it leaves the project.
- */
-export function newMainMessage(projectName: string, next: string, removed?: string): string {
-    return removed
-        ? m.desktop_settings_project_main_removed({ projectName, next, removed })
-        : m.desktop_settings_project_main_changed({ projectName, next });
-}
-
-/**
- * What taking a folder out of the project means for the chats that work in it, for its confirmation: they go back to the main folder, and their next message starts a new conversation there.
- */
-export function removedFolderMessage(chats: number, folderName: string, main: string): string {
-    return m.desktop_settings_project_folder_removed({ count: chats, folderName, main });
+/** What using a different main folder means for chats. */
+export function newMainMessage(projectName: string, next: string): string {
+    return m.desktop_settings_project_main_changed({ projectName, next });
 }
 
 /** What a project holds, as the marks of its row. A count of none is left out. */

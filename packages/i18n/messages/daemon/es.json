@@ -1,4 +1,7 @@
 {
+    "daemon_folder_archive_confirmation_required": "Actualiza Clowdy para confirmar el archivado de los chats antes de quitar esta carpeta",
+    "daemon_folder_archives_changed": "Los chats de las carpetas que se van a quitar han cambiado. Abre la confirmación de nuevo.",
+    "daemon_folder_archives_running": "Hay un chat de este grupo en ejecución. Detenlo antes de quitar la carpeta.",
     "daemon_trash_folder_in_use": "No se puede mover {path} a la papelera porque se solapa con una carpeta que sigue en uso",
     "daemon_trash_linked_worktrees": "Quita los árboles de trabajo vinculados antes de mover {path} a la papelera",
     "daemon_7dc1715aa242": "Pi no pudo obtener la lista de modelos",
