@@ -740,11 +740,18 @@ const historyRows = [
 ];
 
 describe('comparison base', () => {
-    it('shows the comparison base under the branch in Source control, changes it directly, and omits it from the actions menu', async () => {
+    it('shows the comparison base on the branch button, changes it from the Base branch tab, and omits it from the actions menu', async () => {
         await start();
         await draw();
-        expect(button('Comparison base').textContent).toContain('main');
-        await press(button('Comparison base'));
+        const branchButton = () =>
+            container.querySelector<HTMLButtonElement>('button[aria-label^="Current branch: clowdy/ab12cd34"]')!;
+        expect(branchButton().textContent).toContain('main');
+        await press(branchButton());
+        await settle();
+        const baseTab = [...document.querySelectorAll<HTMLElement>('[role="radiogroup"] [role="radio"]')].find(
+            candidate => candidate.textContent === 'Base branch'
+        )!;
+        await press(baseTab);
         await vi.waitFor(() => expect(document.querySelector('[role="option"][data-key="dev"]')).toBeTruthy());
         await press(document.querySelector('[role="option"][data-key="dev"]')!);
         await vi.waitFor(() =>
@@ -759,18 +766,18 @@ describe('comparison base', () => {
                 }).base
             ).toMatchObject({ name: 'dev' })
         );
-        expect(button('Comparison base').textContent).toContain('dev');
+        expect(branchButton().textContent).toContain('dev');
         const menuButton = button('More source control actions');
         await press(menuButton);
         expect(document.querySelector('[role="menuitem"][data-key="change-base"]')).toBeNull();
     });
 
-    it('hides the redundant comparison base row when the current branch matches its base', async () => {
+    it('hides the redundant comparison base line when the current branch matches its base', async () => {
         await start({ chat: null });
         await draw();
 
         expect(button('Current branch: main')).toBeTruthy();
-        expect(button('Comparison base')).toBeNull();
+        expect(button('Current branch: main').textContent).toBe('main');
     });
 });
 
@@ -1042,7 +1049,9 @@ describe('the sidebar', () => {
         await start();
         await draw();
 
-        const branch = button('Current branch: clowdy/ab12cd34');
+        const branch = container.querySelector<HTMLButtonElement>(
+            'button[aria-label^="Current branch: clowdy/ab12cd34"]'
+        )!;
         expect(button('Copy branch name')).toBeNull();
         await press(branch);
         await vi.waitFor(() =>
@@ -1076,7 +1085,7 @@ describe('the sidebar', () => {
         const sidebar = container.querySelector('[aria-label="Changes sidebar"]')!;
         expect(sidebar.querySelector('button[aria-label="Open the repository on GitHub"]')).toBeNull();
 
-        await press(button('Current branch: clowdy/ab12cd34'));
+        await press(container.querySelector('button[aria-label^="Current branch: clowdy/ab12cd34"]')!);
         await vi.waitFor(() =>
             expect(
                 document.querySelector(
@@ -1092,7 +1101,11 @@ describe('the sidebar', () => {
         expect(openRepoItem.textContent).toContain('Open on GitHub');
         await press(openRepoItem);
         expect(open).toHaveBeenCalledExactlyOnceWith('https://github.com/acme/car-rental', '_blank', 'noopener');
-        expect(button('Current branch: clowdy/ab12cd34').getAttribute('aria-expanded')).toBe('false');
+        expect(
+            container
+                .querySelector('button[aria-label^="Current branch: clowdy/ab12cd34"]')!
+                .getAttribute('aria-expanded')
+        ).toBe('false');
 
         const pullRequest = sidebar.querySelector('[role="row"][aria-label^="Open PR 128"]')!;
         const checks = pullRequest.querySelector('[data-check="failed"]')!;
@@ -1187,7 +1200,7 @@ describe('the sidebar', () => {
         });
         expect(sidebar()).not.toBeNull();
 
-        await press(button('Current branch: clowdy/ab12cd34'));
+        await press(container.querySelector('button[aria-label^="Current branch: clowdy/ab12cd34"]')!);
         await vi.waitFor(() => expect(document.querySelector('[data-modal-clickout-layer]')).toBeTruthy());
 
         // Underlay / portal pointer transitions must not dismiss the preview while the popover is open.

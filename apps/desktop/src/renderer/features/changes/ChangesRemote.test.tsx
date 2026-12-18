@@ -232,12 +232,20 @@ describe('the sync button in the sidebar', () => {
     const place = { folderId: WORKTREE.folderId, workspaceId: WORKTREE.workspaceId };
     const branch = 'clowdy/ab12cd34';
     const read = () => transport.getGitStatus(FIXTURE_PROJECT_ID, place);
+    const openBaseTab = async () => {
+        await press(container.querySelector<HTMLButtonElement>('button[aria-label^="Current branch:"]')!);
+        await settle();
+        const baseTab = [...document.querySelectorAll<HTMLElement>('[role="radiogroup"] [role="radio"]')].find(
+            candidate => candidate.textContent === 'Base branch'
+        )!;
+        await press(baseTab);
+        await settle();
+    };
 
     it('changes the comparison to a branch held elsewhere without switching the worktree', async () => {
         await start({ branches: ['held', 'remote'] });
         const switchBranch = vi.spyOn(transport, 'switchGitBranch');
-        await press(buttonOf('Comparison base')!);
-        await settle();
+        await openBaseTab();
         const held = document.querySelector<HTMLElement>('[role="option"][data-key="feature/payments"]')!;
         expect(held.getAttribute('aria-disabled')).not.toBe('true');
         await press(held);
@@ -253,8 +261,7 @@ describe('the sync button in the sidebar', () => {
     it('offers one local choice for a branch also on origin', async () => {
         await start({ branches: ['remote'] });
         const command = vi.spyOn(store, 'command');
-        await press(buttonOf('Comparison base')!);
-        await settle();
+        await openBaseTab();
         expect(document.querySelector('[role="option"][data-key="origin/dev"]')).toBeNull();
         await press(document.querySelector('[role="option"][data-key="dev"]')!);
         await settle();
@@ -265,8 +272,7 @@ describe('the sync button in the sidebar', () => {
 
     it('offers remote-only branches as comparison bases', async () => {
         await start({ branches: ['remote'] });
-        await press(buttonOf('Comparison base')!);
-        await settle();
+        await openBaseTab();
         await press(document.querySelector('[role="option"][data-key="origin/feature/search"]')!);
         await settle();
         expect(await read()).toMatchObject({
@@ -283,8 +289,7 @@ describe('the sync button in the sidebar', () => {
             await gate.promise;
             return original(input);
         });
-        await press(buttonOf('Comparison base')!);
-        await settle();
+        await openBaseTab();
         await press(document.querySelector('[role="option"][data-key="feature/payments"]')!);
         expect(document.querySelector('input[placeholder="Filter branches"]')).toBeNull();
         expect(buttonOf('Changing base')).toBeDefined();
@@ -303,15 +308,13 @@ describe('the sync button in the sidebar', () => {
             requestId: 'failure',
             error: { code: 'unavailable', message: 'Could not save' },
         });
-        await press(buttonOf('Comparison base')!);
-        await settle();
+        await openBaseTab();
         await press(document.querySelector('[role="option"][data-key="feature/payments"]')!);
         await settle();
         expect(document.querySelector('[role="alertdialog"]')?.textContent).toContain('Could not save');
         expect(await read()).toMatchObject({ base: { name: 'origin/main' } });
         await press([...document.querySelectorAll('button')].find(button => button.textContent?.trim() === 'Close')!);
-        await press(buttonOf('Comparison base')!);
-        await settle();
+        await openBaseTab();
         await press(document.querySelector('[role="option"][data-key="feature/payments"]')!);
         await settle();
         expect(await read()).toMatchObject({ base: { name: 'feature/payments' } });
@@ -323,8 +326,7 @@ describe('the sync button in the sidebar', () => {
         await act(() => gitFactsOf(transport).refresh(CHECKOUT));
         await settle();
         const before = await transport.getGitStatus(FIXTURE_PROJECT_ID, CHECKOUT);
-        await press(buttonOf('Comparison base')!);
-        await settle();
+        await openBaseTab();
         await press(document.querySelector('[role="option"][data-key="feature/payments"]')!);
         await settle();
         const after = await transport.getGitStatus(FIXTURE_PROJECT_ID, CHECKOUT);
@@ -1877,7 +1879,12 @@ describe('merging branches from the sync menu', () => {
 describe('Create PR in the sidebar', () => {
     it('uses a newly selected base for generated and browser PR creation', async () => {
         await start({ tweak: noPullRequest, gitWrites: { clean: true, remote: 'level' } });
-        await press(buttonOf('Comparison base')!);
+        await press(container.querySelector<HTMLButtonElement>('button[aria-label^="Current branch:"]')!);
+        await settle();
+        const baseTab = [...document.querySelectorAll<HTMLElement>('[role="radiogroup"] [role="radio"]')].find(
+            candidate => candidate.textContent === 'Base branch'
+        )!;
+        await press(baseTab);
         await settle();
         await press(document.querySelector('[role="option"][data-key="dev"]')!);
         await settle();
@@ -2801,7 +2808,9 @@ describe('Create PR in the sidebar', () => {
         expect(buttonOf('Publish first')).toBeUndefined();
         expect(container.textContent).not.toContain('GitHub PRs');
         expect(container.textContent).not.toContain('PRs unavailable');
-        await press(buttonOf('Current branch: clowdy/ab12cd34')!);
+        await press(
+            container.querySelector<HTMLButtonElement>('button[aria-label^="Current branch: clowdy/ab12cd34"]')!
+        );
         await vi.waitFor(() =>
             expect(
                 document.querySelector(
@@ -2912,7 +2921,9 @@ describe('Create PR in the sidebar', () => {
         });
         const create = vi.spyOn(transport, 'createGitPullRequest');
         expect(container.textContent).not.toContain('merge request status is unavailable');
-        await press(buttonOf('Current branch: clowdy/ab12cd34')!);
+        await press(
+            container.querySelector<HTMLButtonElement>('button[aria-label^="Current branch: clowdy/ab12cd34"]')!
+        );
         await vi.waitFor(() =>
             expect(
                 document.querySelector(
@@ -3089,7 +3100,9 @@ describe('merge requests of a repository on GitLab', () => {
         expect(createPRButton()).toBeUndefined();
         expect(buttonOf('Generate MR')).toBeDefined();
 
-        await press(buttonOf('Current branch: clowdy/ab12cd34')!);
+        await press(
+            container.querySelector<HTMLButtonElement>('button[aria-label^="Current branch: clowdy/ab12cd34"]')!
+        );
         await vi.waitFor(() =>
             expect(
                 document.querySelector(

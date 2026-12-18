@@ -12,17 +12,13 @@ import { cachedBranchListing, readBranchListing } from './branchListings';
 
 import type { PlaceFacts } from './gitFacts';
 
-export function ComparisonBasePicker({
+export function ComparisonBaseContent({
     facts,
     selected,
-    anchor,
-    onClose,
     onPick,
 }: {
     facts: PlaceFacts;
     selected?: string;
-    anchor: Element | null;
-    onClose: () => void;
     onPick: (base: string) => void;
 }) {
     const transport = usePlaceTransport();
@@ -55,6 +51,35 @@ export function ComparisonBasePicker({
     }, [transport, facts]);
 
     return (
+        <div className={styles.body}>
+            {(listing || loading) && (
+                <ComparisonList listing={listing} loading={loading} selected={selected} onPick={onPick} />
+            )}
+            {error && (
+                <div className={styles.reason} role="alert">
+                    <Text variant="xs" color="danger" select="text">
+                        {error}
+                    </Text>
+                </div>
+            )}
+        </div>
+    );
+}
+
+export function ComparisonBasePicker({
+    facts,
+    selected,
+    anchor,
+    onClose,
+    onPick,
+}: {
+    facts: PlaceFacts;
+    selected?: string;
+    anchor: Element | null;
+    onClose: () => void;
+    onPick: (base: string) => void;
+}) {
+    return (
         <PickerPopover
             anchor={anchor}
             aria-label={m.desktop_workspace_comparison_base()}
@@ -63,7 +88,6 @@ export function ComparisonBasePicker({
             onClose={onClose}
             content={
                 <div
-                    className={styles.body}
                     onKeyDown={event => {
                         if (event.key !== 'Escape') return;
                         event.preventDefault();
@@ -74,16 +98,7 @@ export function ComparisonBasePicker({
                         });
                     }}
                 >
-                    {(listing || loading) && (
-                        <ComparisonList listing={listing} loading={loading} selected={selected} onPick={onPick} />
-                    )}
-                    {error && (
-                        <div className={styles.reason} role="alert">
-                            <Text variant="xs" color="danger" select="text">
-                                {error}
-                            </Text>
-                        </div>
-                    )}
+                    <ComparisonBaseContent facts={facts} selected={selected} onPick={onPick} />
                 </div>
             }
         />

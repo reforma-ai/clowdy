@@ -94,6 +94,7 @@ const type = (input: HTMLInputElement, text: string) =>
 
 /** The button that names the branch in the sidebar header. */
 const trigger = () => container.querySelector<HTMLButtonElement>('button[aria-label^="Current branch"]');
+const branchLabel = () => trigger()?.querySelector('[data-branch-name]')?.textContent;
 const popover = () => document.querySelector<HTMLElement>('[data-modal-clickout-layer]');
 const search = () => document.querySelector<HTMLInputElement>('input[placeholder="Filter branches"]')!;
 const rows = () => [...document.querySelectorAll<HTMLElement>('[role="option"][data-key]')];
@@ -248,7 +249,7 @@ describe('deleting a branch from the branch picker', () => {
         await open();
         await press(row('dev'));
         await settle();
-        expect(trigger()?.textContent).toBe('dev');
+        expect(branchLabel()).toBe('dev');
         const remove = vi.spyOn(transport, 'deleteGitBranch');
 
         await open();
@@ -316,6 +317,25 @@ describe('deleting a branch from the branch picker', () => {
         await settle();
         expect(confirmation()).toBeUndefined();
         expect(remove.mock.calls.map(call => call[2].action)).toEqual(['preview']);
+    });
+
+    it('does not open a stale confirmation after reopening the popover while a deletion preview is pending', async () => {
+        await start({ branches: ['remote'], clean: true });
+        let finish: (result: GitBranchDeleteResult) => void = () => undefined;
+        vi.spyOn(transport, 'deleteGitBranch').mockImplementationOnce(
+            () =>
+                new Promise(resolve => {
+                    finish = resolve;
+                })
+        );
+
+        await open();
+        await ask('dev');
+        await open();
+        await act(async () => finish({ state: 'preview', branch: 'dev', localCommit: FIXTURE_BASE_COMMIT }));
+        await settle();
+        expect(confirmation()).toBeUndefined();
+        expect(popover()).not.toBeNull();
     });
 
     it('closes confirmation while deletion is pending and reports success', async () => {
@@ -453,7 +473,9 @@ describe("the branch of the Changes sidebar, for the folder's own checkout", () 
         await open();
 
         expect(read).toHaveBeenCalledExactlyOnceWith(FIXTURE_PROJECT_ID, { folderId: 'fld_car_rental' });
-        expect(popover()?.textContent).not.toContain('Current branch');
+        expect(
+            [...popover()!.querySelectorAll('[role="radiogroup"] [role="radio"]')].map(el => el.textContent)
+        ).toEqual(['Current branch', 'Base branch']);
         expect(search()).not.toBeNull();
         // The list is drawn while the branches are read, so the search field takes focus after its 50 ms, as in every picker.
         await vi.waitFor(() => expect(document.activeElement).toBe(search()));
@@ -544,7 +566,8 @@ describe("the branch of the Changes sidebar, for the folder's own checkout", () 
         await settle();
 
         expect(popover()).toBeNull();
-        expect(trigger()?.textContent).toBe('dev');
+        expect(branchLabel()).toBe('dev');
+        expect(trigger()?.textContent).toContain('main');
         expect(status).toHaveBeenCalled();
         expect(info).toHaveBeenCalled();
     });
@@ -567,7 +590,7 @@ describe("the branch of the Changes sidebar, for the folder's own checkout", () 
             undefined,
             undefined
         );
-        expect(trigger()?.textContent).toBe('feature/search');
+        expect(branchLabel()).toBe('feature/search');
 
         await open();
         expect(row('feature/search').textContent).toBe('feature/search');
@@ -584,7 +607,7 @@ describe("the branch of the Changes sidebar, for the folder's own checkout", () 
         await settle();
         await settle();
 
-        expect(trigger()?.textContent).toBe('dev');
+        expect(branchLabel()).toBe('dev');
         expect(popover()).toBeNull();
     });
 
@@ -676,7 +699,7 @@ describe("the branch of the Changes sidebar, for the folder's own checkout", () 
             'leave'
         );
         expect(popover()).toBeNull();
-        expect(trigger()?.textContent).toBe('dev');
+        expect(branchLabel()).toBe('dev');
         expect(await transport.getGitStatus(FIXTURE_PROJECT_ID, { folderId: 'fld_car_rental' })).toMatchObject({
             entries: [],
         });
@@ -703,7 +726,7 @@ describe("the branch of the Changes sidebar, for the folder's own checkout", () 
         await settle();
         await settle();
 
-        expect(trigger()?.textContent).toBe('dev');
+        expect(branchLabel()).toBe('dev');
         const status = await transport.getGitStatus(FIXTURE_PROJECT_ID, { folderId: 'fld_car_rental' });
         expect(status.isRepository && status.entries).toHaveLength(3);
         expect(await transport.listGitStashes(FIXTURE_PROJECT_ID, { folderId: 'fld_car_rental' })).toEqual([]);
@@ -767,6 +790,7 @@ describe("the branch of the Changes sidebar, for the folder's own checkout", () 
         });
 
         expect(trigger()?.querySelector('[data-size]')).not.toBeNull();
+        expect(trigger()?.disabled).toBe(false);
         expect(row('dev').querySelector('[aria-label="Switching to dev"]')).not.toBeNull();
         expect(row('main').querySelector('[aria-label="Current"]')).not.toBeNull();
         expect(row('main').querySelector('[aria-label^="Switching"]')).toBeNull();
@@ -782,7 +806,7 @@ describe("the branch of the Changes sidebar, for the folder's own checkout", () 
         vi.useRealTimers();
         await settle();
         expect(popover()).toBeNull();
-        expect(trigger()?.textContent).toBe('dev');
+        expect(branchLabel()).toBe('dev');
     });
 
     it("keeps the popover open on a hook's complaint after a switch that was made, and says both", async () => {
@@ -860,7 +884,7 @@ describe('the form of a new branch in the popover', () => {
             undefined
         );
         expect(popover()).toBeNull();
-        expect(trigger()?.textContent).toBe('feature/weekend');
+        expect(branchLabel()).toBe('feature/weekend');
     });
 
     it('makes it from the current branch when that is chosen, and Enter in the field creates it', async () => {
@@ -885,7 +909,7 @@ describe('the form of a new branch in the popover', () => {
             { start: 'current' },
             undefined
         );
-        expect(trigger()?.textContent).toBe('wip');
+        expect(branchLabel()).toBe('wip');
     });
 
     it('shows what the daemon refused under the choices, keeps what was typed and shuts nothing', async () => {
@@ -955,7 +979,7 @@ describe('the form of a new branch in the popover', () => {
             'carry'
         );
         expect(popover()).toBeNull();
-        expect(trigger()?.textContent).toBe('feature/x');
+        expect(branchLabel()).toBe('feature/x');
     });
 
     it('shuts on Escape from the form', async () => {
@@ -1146,7 +1170,7 @@ describe("the branch of the Changes sidebar, for a chat's worktree", () => {
             undefined,
             undefined
         );
-        expect(trigger()?.textContent).toBe('dev');
+        expect(branchLabel()).toBe('dev');
         expect(popover()).toBeNull();
         expect(await transport.getGitStatus(FIXTURE_PROJECT_ID, { folderId: WORKTREE.folderId })).toMatchObject({
             head: { name: 'main' },
@@ -1161,7 +1185,7 @@ describe("the branch of the Changes sidebar, for a chat's worktree", () => {
         await settle();
 
         expect(alert()?.textContent).toContain('Merge this branch into origin/main before switching');
-        expect(trigger()?.textContent).toBe('clowdy/ab12cd34');
+        expect(branchLabel()).toBe('clowdy/ab12cd34');
         expect(popover()).not.toBeNull();
     });
 
@@ -1173,7 +1197,7 @@ describe("the branch of the Changes sidebar, for a chat's worktree", () => {
         await settle();
 
         expect(popover()?.textContent).toContain('Leave my changes on clowdy/ab12cd34');
-        expect(trigger()?.textContent).toBe('clowdy/ab12cd34');
+        expect(branchLabel()).toBe('clowdy/ab12cd34');
     });
 });
 

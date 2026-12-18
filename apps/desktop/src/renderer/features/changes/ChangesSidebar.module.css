@@ -8,25 +8,57 @@
     container-type: inline-size;
 }
 
-/* Unified card holding the branch icon, branch picker, and comparison base picker. */
+/* Unified branch and comparison base button matching the Sync split button height below it. */
+.branchButton[data-size][data-variant] {
+    --clowdy-button-justify: flex-start;
+    --clowdy-button-transform-pressed: none;
+
+    width: 100%;
+    min-width: 0;
+    max-width: 100%;
+    height: auto;
+    min-height: var(--clowdy-button-size);
+    padding-block: var(--spacing-4);
+    text-align: start;
+}
+
+.branchButtonContent {
+    flex: 1;
+    justify-content: flex-start;
+    gap: var(--spacing-6);
+    min-width: 0;
+}
+
+.branchWords {
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    flex: 1;
+    min-width: 0;
+}
+
+.baseLine {
+    display: flex;
+    align-items: center;
+    gap: var(--spacing-4);
+    min-width: 0;
+}
+
+.tabsHeader {
+    padding: var(--spacing-2) var(--spacing-2) var(--spacing-4);
+}
+
+/* Fallback box when HEAD is unborn or the worktree is gone and picking is unavailable. */
 .branchCard {
     display: flex;
     align-items: center;
     gap: var(--spacing-6);
     min-width: 0;
     min-height: var(--spacing-30);
-    padding: var(--spacing-2) var(--spacing-6) var(--spacing-2) var(--spacing-10);
+    padding: var(--spacing-4) var(--spacing-10);
     border-radius: calc(var(--radius-md) * var(--squircle-radius-factor));
     corner-shape: superellipse(var(--squircle-value));
     background: var(--color-secondary);
-}
-
-.branchRows {
-    display: flex;
-    flex-direction: column;
-    gap: 0;
-    flex: 1;
-    min-width: 0;
 }
 
 .floating {
@@ -43,29 +75,13 @@
     display: flex;
     align-items: center;
     gap: var(--spacing-2);
+    flex: 1;
     min-width: 0;
-    padding-inline-start: var(--spacing-4);
 }
 
 .branchIcon {
     flex-shrink: 0;
     color: var(--color-secondary-muted-text);
-}
-
-.baseTrigger[data-size][data-variant] {
-    --clowdy-button-justify: flex-start;
-    --clowdy-button-size: var(--spacing-18);
-
-    width: 100%;
-    min-width: 0;
-    max-width: 100%;
-    padding: 0 var(--spacing-4);
-}
-
-.baseContent {
-    justify-content: flex-start;
-    gap: var(--spacing-4);
-    min-width: 0;
 }
 
 .baseArrow {

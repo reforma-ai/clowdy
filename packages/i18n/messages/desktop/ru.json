@@ -4066,5 +4066,8 @@
     "desktop_workspace_next_commit": "Следующий коммит",
     "desktop_workspace_copy_commit_sha": "Скопировать SHA коммита",
     "desktop_workspace_no_common_history": "{name} (нет общей истории)",
-    "desktop_workspace_base_label": "База"
+    "desktop_workspace_base_label": "База",
+    "desktop_workspace_tab_current_branch": "Текущая ветка",
+    "desktop_workspace_tab_base_branch": "Базовая ветка",
+    "desktop_workspace_branch_and_base": "Ветка и база"
 }
