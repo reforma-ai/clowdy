@@ -14,9 +14,9 @@ import type { AutopilotLevel, ChatMode } from '@clowdy/protocol';
 import type { ReactNode } from 'react';
 
 const LEVELS: ReadonlyArray<{ id: AutopilotLevel; label: () => string }> = [
+    { id: 'off', label: () => m.desktop_autopilot_manual() },
     { id: 'safe', label: () => m.desktop_autopilot_safe() },
     { id: 'full', label: () => m.desktop_autopilot_full() },
-    { id: 'off', label: () => m.desktop_autopilot_manual() },
 ];
 
 export interface NewChatChoicesProps {
@@ -85,6 +85,12 @@ export function NewChatChoices({
                     description={m.desktop_settings_extra_whether_a_new_chat_decides_on_its_own_last_used_keeps_the_choice_of_your_previous_chat()}
                 >
                     <div className={styles.autopilotControls}>
+                        {onConfigureAutopilot && (
+                            <Button size="sm" variant="filling" color="secondary" onPress={onConfigureAutopilot}>
+                                <Sliders aria-hidden="true" />
+                                {m.desktop_autopilot_configure_role()}
+                            </Button>
+                        )}
                         <Select
                             aria-label={m.desktop_conversation_autopilot()}
                             size="sm"
@@ -96,12 +102,6 @@ export function NewChatChoices({
                         >
                             {choice => <ListBoxItem id={choice.id} text={choice.label} />}
                         </Select>
-                        {onConfigureAutopilot && (
-                            <Button size="sm" variant="filling" color="secondary" onPress={onConfigureAutopilot}>
-                                <Sliders aria-hidden="true" />
-                                {m.desktop_autopilot_configure_role()}
-                            </Button>
-                        )}
                     </div>
                 </SettingsLayout.Row>
                 {children}

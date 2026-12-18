@@ -258,6 +258,14 @@ describe('ChatPage', () => {
 
     it('saves new chat choices and clears them with Last used', async () => {
         expect([select('Agent').textContent, select('Agent mode').textContent]).toEqual(['Last used', 'Last used']);
+        await press(select('Agent mode'));
+        expect([...document.body.querySelectorAll('[role="option"]')].map(item => item.textContent)).toEqual([
+            'Last used',
+            'Manual',
+            'Copilot',
+            'Autopilot',
+        ]);
+        await press(select('Agent mode'));
         await choose('Agent', 'Codex');
         await choose('Agent mode', 'Manual');
         expect([newChatDefaults.engine, newChatDefaults.mode, newChatDefaults.autopilotLevel]).toEqual([
@@ -323,6 +331,8 @@ describe('ChatPage', () => {
             button => button.textContent?.trim() === 'Configure'
         )!;
         expect(configure).toBeDefined();
+        const modeSelect = select('Agent mode');
+        expect(Boolean(configure.compareDocumentPosition(modeSelect) & Node.DOCUMENT_POSITION_FOLLOWING)).toBe(true);
         await press(configure);
         await act(async () => undefined);
 
