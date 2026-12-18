@@ -284,6 +284,15 @@
         max-width: 100%;
     }
 
+    /* Top-level tables in the stream may expand past the reading column while keeping 28px side clearance from the scroll edge and TurnRail. */
+    [data-streamdown='table-container'][data-breakout='true'] {
+        left: 50%;
+        translate: -50% 0;
+        width: max-content;
+        min-width: 100%;
+        max-width: max(100%, calc(100cqi - var(--spacing-28) * 2));
+    }
+
     /*
      * The button floats over the header's end corner, so the table keeps its place and its scrollbars. The header's last cell leaves room for it,
      * and its fill is the ghost button's tint laid on the header's own background, so a table scrolled under it does not show through.
@@ -333,14 +342,21 @@
     }
 
     [data-streamdown='table'][data-wrap='true'] {
-        width: 100%;
-        table-layout: fixed;
-        overflow-wrap: anywhere;
+        width: auto;
+        min-width: 100%;
+        table-layout: auto;
+        overflow-wrap: break-word;
+    }
+
+    [data-streamdown='table'][data-wrap='true'] [data-streamdown='table-header-cell'],
+    [data-streamdown='table'][data-wrap='true'] [data-streamdown='table-cell'] {
+        min-width: 7.5rem;
     }
 
     [data-streamdown='table'][data-wrap='true'] [data-streamdown='inline-code-chip'] > *,
     [data-streamdown='table'][data-wrap='true'] [data-streamdown='inline-code-chip'] [data-shape] {
         white-space: normal;
+        overflow-wrap: anywhere;
         box-decoration-break: clone;
     }
 
