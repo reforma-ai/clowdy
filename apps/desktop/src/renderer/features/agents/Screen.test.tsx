@@ -198,13 +198,13 @@ afterEach(() => {
     chatListPreferences.setShowWorkingSummary(true);
 });
 
-const drag = async (from: string, to: string, before = false) => {
+const drag = async (from: string, to: string, before = false, point?: { clientX: number; clientY: number }) => {
     const transfer = new DataTransfer();
     transfer.setDragImage = vi.fn();
     const source = rowOf(from).querySelector<HTMLElement>('[draggable="true"]')!;
     const target = rowOf(to);
     const event = (type: string) => {
-        const drag = new MouseEvent(type, { bubbles: true, cancelable: true, clientY: before ? -1 : 0 });
+        const drag = new MouseEvent(type, { bubbles: true, cancelable: true, clientY: before ? -1 : 0, ...point });
         Object.defineProperty(drag, 'dataTransfer', { value: transfer });
         return drag;
     };
@@ -897,18 +897,14 @@ describe('grouped by folder', () => {
         return data;
     }
 
-    it.each([
-        ['heading', head(MAIN)],
-        ['chat row', 'c-3'],
-    ])('moves an idle chat to another folder by its %s', async (_label, target) => {
+    it('moves an idle chat to another folder by its heading', async () => {
         await restart();
         const notice = vi.spyOn(toast, 'success').mockReturnValue('notice');
         try {
-            await drag('c-2', target);
+            await drag('c-2', head(MAIN));
 
             expect(project().chats.get('c-2')?.folderId).toBe(MAIN);
-            if (target === head(MAIN)) expect(ui().chatOrder).toEqual([]);
-            else expect(ui().chatOrder.indexOf('c-2')).toBe(ui().chatOrder.indexOf(target) + 1);
+            expect(ui().chatOrder).toEqual([]);
         } finally {
             notice.mockRestore();
         }
@@ -4077,12 +4073,25 @@ describe('worktree cards', () => {
         expect(read).toHaveBeenCalledWith(FIXTURE_PROJECT_ID);
     });
 
-    it('moves a chat into the gap between two chats in another worktree', async () => {
+    it('leaves a chat in place when dropped on a row in another worktree', async () => {
         await restart();
         await draw(() => ui().setGroupByWorktree(true));
-        const sourceId = FIXTURE_WORKSPACE_CHAT_ID;
-        const source = rowOf(sourceId).querySelector<HTMLElement>('[draggable="true"]')!;
-        const target = rowOf('c-3');
+        const workspace = project().chats.get(FIXTURE_WORKSPACE_CHAT_ID)?.workspace;
+        const before = rowKeys();
+        await drag(FIXTURE_WORKSPACE_CHAT_ID, 'c-3');
+        expect(project().chats.get(FIXTURE_WORKSPACE_CHAT_ID)?.workspace).toEqual(workspace);
+        expect(rowKeys()).toEqual(before);
+        expect(ui().chatOrder).toEqual([]);
+    });
+
+    it('uses the reorder preview only within the source worktree', async () => {
+        await restart();
+        await draw(() => ui().setGroupByWorktree(true));
+        const before = rowKeys();
+        const first = before.indexOf('c-4');
+        const second = before.indexOf('c-5');
+        expect(second).toBe(first + 1);
+
         const rows = Array.from(container.querySelectorAll('[role="row"][data-depth]'));
         const rect = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (
             this: HTMLElement
@@ -4090,92 +4099,19 @@ describe('worktree cards', () => {
             const index = rows.indexOf(this);
             return index < 0 ? new DOMRect(0, 0, 200, 1000) : new DOMRect(0, index * 38, 200, 36);
         });
-        const notice = vi.spyOn(toast, 'success').mockReturnValue('notice');
-        const transfer = new DataTransfer();
-        transfer.setDragImage = vi.fn();
-        const event = (type: string) => {
-            const e = new MouseEvent(type, {
-                bubbles: true,
-                cancelable: true,
-                clientX: 50,
-                clientY: target.getBoundingClientRect().top - 1,
-            });
-            Object.defineProperty(e, 'dataTransfer', { value: transfer });
-            return e;
-        };
         try {
-            await act(async () => {
-                source.dispatchEvent(event('dragstart'));
-                target.parentElement!.dispatchEvent(event('dragover'));
-            });
-            expect(target.dataset.dropPosition).toBe('before');
-            await act(async () => {
-                target.parentElement!.dispatchEvent(event('drop'));
-                source.dispatchEvent(event('dragend'));
-            });
-            await draw();
+            const point = { clientX: 50, clientY: rowOf('c-4').getBoundingClientRect().top + 1 };
+            // A live target in a different worktree can overlap a stale preview rectangle after a layout change.
+            await drag('c-5', FIXTURE_WORKSPACE_CHAT_ID, true, point);
+            expect(ui().chatOrder).toEqual([]);
+            expect(rowKeys()).toEqual(before);
 
-            expect(project().chats.get(sourceId)?.workspace).toBeUndefined();
-            expect(rowOf(sourceId).closest('[data-worktree-card]')?.getAttribute('data-worktree-card')).toBe(mainKey());
-            const index = rowKeys().indexOf(sourceId);
-            expect(rowKeys().slice(index - 1, index + 2)).toEqual(['c-5', sourceId, 'c-3']);
-            expect(ui().chatOrder.indexOf(sourceId)).toBe(ui().chatOrder.indexOf('c-3') - 1);
+            await drag('c-5', 'c-4', true, point);
+            const expected = [...before];
+            expected.splice(first, 2, 'c-5', 'c-4');
+            expect(rowKeys()).toEqual(expected);
         } finally {
-            notice.mockRestore();
             rect.mockRestore();
-        }
-    });
-
-    it('keeps the chat and its order in place if the daemon rejects a move between rows', async () => {
-        await restart();
-        await draw(() => ui().setGroupByWorktree(true));
-        const rows = rowKeys();
-        const command = vi.spyOn(store, 'commandForProject').mockResolvedValueOnce({
-            ok: false,
-            requestId: 'move',
-            error: { code: 'conflict', message: 'The chat’s working folder has changed' },
-        });
-        const notice = vi.spyOn(toast, 'error').mockReturnValue('notice');
-        try {
-            await drag(FIXTURE_WORKSPACE_CHAT_ID, 'c-3');
-
-            expect(command.mock.calls[0]?.[1].type).toBe('chat.move');
-            expect(notice).toHaveBeenCalledOnce();
-            expect(rowKeys()).toEqual(rows);
-            expect(ui().chatOrder).toEqual([]);
-        } finally {
-            notice.mockRestore();
-            command.mockRestore();
-        }
-    });
-
-    it('keeps the chosen position when the list layout changes while the daemon moves the chat', async () => {
-        await restart();
-        await draw(() => ui().setChatListLayout('worktree'));
-        let complete!: () => void;
-        const waiting = new Promise<void>(resolve => {
-            complete = resolve;
-        });
-        const send = store.commandForProject.bind(store);
-        const command = vi.spyOn(store, 'commandForProject').mockImplementationOnce(async (project, input) => {
-            await waiting;
-            return send(project, input);
-        });
-        const notice = vi.spyOn(toast, 'success').mockReturnValue('notice');
-        try {
-            await drag(FIXTURE_WORKSPACE_CHAT_ID, 'c-3');
-            expect(ui().chatOrder).toEqual([]);
-            await draw(() => ui().setChatListLayout('simple'));
-            await act(async () => complete());
-            await draw();
-
-            expect(project().chats.get(FIXTURE_WORKSPACE_CHAT_ID)?.workspace).toBeUndefined();
-            const index = rowKeys().indexOf('c-3');
-            expect(rowKeys()[index + 1]).toBe(FIXTURE_WORKSPACE_CHAT_ID);
-        } finally {
-            complete();
-            notice.mockRestore();
-            command.mockRestore();
         }
     });
 
