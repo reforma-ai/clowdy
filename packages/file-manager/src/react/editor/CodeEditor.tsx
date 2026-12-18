@@ -1,4 +1,4 @@
-import { codeLanguage } from '@clowdy/components/codeLanguages';
+import { fileCodeLanguage } from '@clowdy/components/codeLanguages';
 import {
     elementScrollAxisSource,
     ScrollChromeBars,
@@ -9,7 +9,7 @@ import { EditorView } from '@codemirror/view';
 import { observer } from 'mobx-react-lite';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
-import { basename, extname } from '../../paths';
+import { basename } from '../../paths';
 import styles from './CodeEditor.module.css';
 import { localizedEditorPhrases, observeEditorLocale } from './editorPhrases';
 import { baseExtensions } from './extensions';
@@ -84,16 +84,17 @@ export const CodeEditor = observer(function CodeEditor({ document, extensions }:
         }
 
         let current = true;
+        const filename = basename(document.path);
         const configure = (language: Extension) => {
             document.configure([
                 baseExtensions,
                 localizedEditorPhrases(),
                 language,
-                EditorView.contentAttributes.of({ 'aria-label': basename(document.path) }),
+                EditorView.contentAttributes.of({ 'aria-label': filename }),
                 extensions ?? [],
             ]);
         };
-        const language = codeLanguage(extname(document.path));
+        const language = fileCodeLanguage(filename);
 
         configure(language instanceof Promise ? [] : (language ?? []));
         view.setState(document.state!);

@@ -196,7 +196,7 @@ Clowdy contains design-system code, icon packs, a file manager, an animation and
 
 ## npm packages
 
-516 packages from the production dependencies of the desktop app, the daemon and the backend's web pages, with the license each declares in its `package.json`. The copyright column is the notice from the package's own license file, line by line.
+542 packages from the production dependencies of the desktop app, the daemon and the backend's web pages, with the license each declares in its `package.json`. The copyright column is the notice from the package's own license file, line by line.
 
 | Package | Version | License | Copyright | Source |
 | --- | --- | --- | --- | --- |
@@ -211,13 +211,30 @@ Clowdy contains design-system code, icon packs, a file manager, an animation and
 | `@chevrotain/utils` | 13.2.0 | Apache-2.0 | Copyright (c) Shahar Soel † | https://github.com/Chevrotain/chevrotain |
 | `@codemirror/autocomplete` | 6.20.4 | MIT | Copyright (C) 2018-2021 by Marijn Haverbeke \<marijn@haverbeke.berlin\> and others | https://code.haverbeke.berlin/codemirror/autocomplete |
 | `@codemirror/commands` | 6.11.1 | MIT | Copyright (C) 2018-2021 by Marijn Haverbeke \<marijn@haverbeke.berlin\> and others | https://code.haverbeke.berlin/codemirror/commands |
+| `@codemirror/lang-angular` | 0.1.4 | MIT | Copyright (C) 2018-2021 by Marijn Haverbeke \<marijn@haverbeke.berlin\> and others | https://github.com/codemirror/lang-angular |
+| `@codemirror/lang-cpp` | 6.0.3 | MIT | Copyright (C) 2018-2021 by Marijn Haverbeke \<marijn@haverbeke.berlin\> and others | https://github.com/codemirror/lang-cpp |
 | `@codemirror/lang-css` | 6.3.1 | MIT | Copyright (C) 2018-2021 by Marijn Haverbeke \<marijn@haverbeke.berlin\> and others | https://github.com/codemirror/lang-css |
+| `@codemirror/lang-go` | 6.0.1 | MIT | Copyright (C) 2024 by Marijn Haverbeke \<marijn@haverbeke.berlin\> and others | https://github.com/codemirror/lang-go |
 | `@codemirror/lang-html` | 6.4.12 | MIT | Copyright (C) 2018-2021 by Marijn Haverbeke \<marijn@haverbeke.berlin\> and others | https://code.haverbeke.berlin/codemirror/lang-html |
+| `@codemirror/lang-java` | 6.0.3 | MIT | Copyright (C) 2018-2021 by Marijn Haverbeke \<marijn@haverbeke.berlin\> and others | https://code.haverbeke.berlin/codemirror/lang-java |
 | `@codemirror/lang-javascript` | 6.2.5 | MIT | Copyright (C) 2018-2021 by Marijn Haverbeke \<marijn@haverbeke.berlin\> and others | https://github.com/codemirror/lang-javascript |
+| `@codemirror/lang-jinja` | 6.0.1 | MIT | Copyright (C) 2025 by Marijn Haverbeke \<marijn@haverbeke.berlin\> and others | https://code.haverbeke.berlin/codemirror/lang-jinja |
 | `@codemirror/lang-json` | 6.0.2 | MIT | Copyright (C) 2018-2021 by Marijn Haverbeke \<marijn@haverbeke.berlin\> and others | https://github.com/codemirror/lang-json |
 | `@codemirror/lang-less` | 6.0.2 | MIT | Copyright (C) 2018-2021 by Marijn Haverbeke \<marijn@haverbeke.berlin\> and others | https://github.com/codemirror/lang-less |
+| `@codemirror/lang-liquid` | 6.3.4 | MIT | Copyright (C) 2018-2023 by Marijn Haverbeke \<marijn@haverbeke.berlin\> and others | https://code.haverbeke.berlin/codemirror/lang-liquid |
 | `@codemirror/lang-markdown` | 6.5.2 | MIT | Copyright (C) 2018-2021 by Marijn Haverbeke \<marijn@haverbeke.berlin\> and others | https://code.haverbeke.berlin/codemirror/lang-markdown |
+| `@codemirror/lang-php` | 6.0.2 | MIT | Copyright (C) 2018-2021 by Marijn Haverbeke \<marijn@haverbeke.berlin\> and others | https://github.com/codemirror/lang-php |
+| `@codemirror/lang-python` | 6.2.1 | MIT | Copyright (C) 2018-2021 by Marijn Haverbeke \<marijn@haverbeke.berlin\> and others | https://github.com/codemirror/lang-python |
+| `@codemirror/lang-rust` | 6.0.2 | MIT | Copyright (C) 2018-2021 by Marijn Haverbeke \<marijn@haverbeke.berlin\> and others | https://github.com/codemirror/lang-rust |
+| `@codemirror/lang-sass` | 6.0.2 | MIT | Copyright (C) 2018-2021 by Marijn Haverbeke \<marijn@haverbeke.berlin\> and others | https://github.com/codemirror/lang-sass |
+| `@codemirror/lang-sql` | 6.10.0 | MIT | Copyright (C) 2018-2021 by Marijn Haverbeke \<marijn@haverbeke.berlin\> and others | https://github.com/codemirror/lang-sql |
+| `@codemirror/lang-vue` | 0.1.3 | MIT | Copyright (C) 2018-2021 by Marijn Haverbeke \<marijn@haverbeke.berlin\> and others | https://github.com/codemirror/lang-vue |
+| `@codemirror/lang-wast` | 6.0.2 | MIT | Copyright (C) 2018-2021 by Marijn Haverbeke \<marijn@haverbeke.berlin\> and others | https://github.com/codemirror/lang-wast |
+| `@codemirror/lang-xml` | 6.1.0 | MIT | Copyright (C) 2018-2021 by Marijn Haverbeke \<marijn@haverbeke.berlin\> and others | https://github.com/codemirror/lang-xml |
+| `@codemirror/lang-yaml` | 6.1.4 | MIT | Copyright (C) 2024 by Marijn Haverbeke \<marijn@haverbeke.berlin\> and others | https://code.haverbeke.berlin/codemirror/lang-yaml |
 | `@codemirror/language` | 6.13.1 | MIT | Copyright (C) 2018-2021 by Marijn Haverbeke \<marijn@haverbeke.berlin\> and others | https://code.haverbeke.berlin/codemirror/language |
+| `@codemirror/language-data` | 6.5.2 | MIT | Copyright (C) 2018-2021 by Marijn Haverbeke \<marijn@haverbeke.berlin\> and others | https://github.com/codemirror/language-data |
+| `@codemirror/legacy-modes` | 6.5.5 | MIT | Copyright (C) 2018-2021 by Marijn Haverbeke \<marijn@haverbeke.berlin\> and others | https://code.haverbeke.berlin/codemirror/legacy-modes |
 | `@codemirror/lint` | 6.9.8 | MIT | Copyright (C) 2018-2021 by Marijn Haverbeke \<marijn@haverbeke.berlin\> and others | https://code.haverbeke.berlin/codemirror/lint |
 | `@codemirror/merge` | 6.12.3 | MIT | Copyright (C) 2018-2022 by Marijn Haverbeke \<marijn@haverbeke.berlin\> and others | https://code.haverbeke.berlin/codemirror/merge |
 | `@codemirror/search` | 6.7.2 | MIT | Copyright (C) 2018-2021 by Marijn Haverbeke \<marijn@haverbeke.berlin\> and others | https://code.haverbeke.berlin/codemirror/search |
@@ -245,13 +262,22 @@ Clowdy contains design-system code, icon packs, a file manager, an animation and
 | `@jitl/quickjs-singlefile-cjs-release-sync` | 0.32.0 | MIT | Copyright (c) 2017-2021 Fabrice Bellard<br>Copyright (c) 2017-2021 Charlie Gordon | https://github.com/justjake/quickjs-emscripten |
 | `@juggle/resize-observer` | 3.4.0 | Apache-2.0 | Copyright 2019 JUGGLE LTD | https://github.com/juggle/resize-observer |
 | `@lezer/common` | 1.5.5 | MIT | Copyright (C) 2018 by Marijn Haverbeke \<marijn@haverbeke.berlin\> and others | https://code.haverbeke.berlin/lezer/common |
+| `@lezer/cpp` | 1.1.6 | MIT | Copyright (C) 2020 by Marijn Haverbeke \<marijn@haverbeke.berlin\> and others | https://code.haverbeke.berlin/lezer/cpp |
 | `@lezer/css` | 1.3.9 | MIT | Copyright (C) 2018 by Marijn Haverbeke \<marijn@haverbeke.berlin\> and others | https://code.haverbeke.berlin/lezer/css |
+| `@lezer/go` | 1.0.3 | MIT | Copyright (C) 2020 by Marijn Haverbeke \<marijn@haverbeke.berlin\> and others | https://code.haverbeke.berlin/lezer/go |
 | `@lezer/highlight` | 1.2.5 | MIT | Copyright (C) 2018 by Marijn Haverbeke \<marijn@haverbeke.berlin\> and others | https://code.haverbeke.berlin/lezer/highlight |
 | `@lezer/html` | 1.3.13 | MIT | Copyright (C) 2018 by Marijn Haverbeke \<marijn@haverbeke.berlin\> and others | https://github.com/lezer-parser/html |
+| `@lezer/java` | 1.2.4 | MIT | Copyright (C) 2020 by Marijn Haverbeke \<marijn@haverbeke.berlin\> and others | https://code.haverbeke.berlin/lezer/java |
 | `@lezer/javascript` | 1.5.6 | MIT | Copyright (C) 2018 by Marijn Haverbeke \<marijn@haverbeke.berlin\> and others | https://code.haverbeke.berlin/lezer/javascript |
 | `@lezer/json` | 1.0.3 | MIT | Copyright (C) 2020 by Marijn Haverbeke \<marijn@haverbeke.berlin\>, Arun Srinivasan \<rulfzid@gmail.com\>, and others | https://github.com/lezer-parser/json |
 | `@lezer/lr` | 1.4.12 | MIT | Copyright (C) 2018 by Marijn Haverbeke \<marijn@haverbeke.berlin\> and others | https://code.haverbeke.berlin/lezer/lr |
 | `@lezer/markdown` | 1.8.1 | MIT | Copyright (C) 2020 by Marijn Haverbeke \<marijn@haverbeke.berlin\> and others | https://code.haverbeke.berlin/lezer/markdown |
+| `@lezer/php` | 1.0.6 | MIT | Copyright (C) 2018 by Marijn Haverbeke \<marijn@haverbeke.berlin\> and others | https://code.haverbeke.berlin/lezer/php |
+| `@lezer/python` | 1.1.22 | MIT | Copyright (C) 2020 by Marijn Haverbeke \<marijn@haverbeke.berlin\> and others | https://code.haverbeke.berlin/lezer/python |
+| `@lezer/rust` | 1.0.3 | MIT | Copyright (C) 2018 by Marijn Haverbeke \<marijn@haverbeke.berlin\> and others | https://code.haverbeke.berlin/lezer/rust |
+| `@lezer/sass` | 1.1.0 | MIT | Copyright (C) 2018 by Marijn Haverbeke \<marijn@haverbeke.berlin\> and others | https://github.com/lezer-parser/sass |
+| `@lezer/xml` | 1.0.7 | MIT | Copyright (C) 2018 by Marijn Haverbeke \<marijn@haverbeke.berlin\> and others | https://code.haverbeke.berlin/lezer/xml |
+| `@lezer/yaml` | 1.1.0 | MIT | Copyright (C) 2024 by Marijn Haverbeke \<marijnh@gmail.com\> and others | https://code.haverbeke.berlin/lezer/yaml |
 | `@marijn/find-cluster-break` | 1.0.4 | MIT | Copyright (C) 2024 by Marijn Haverbeke \<marijn@haverbeke.berlin\> | https://code.haverbeke.berlin/marijn/find-cluster-break |
 | `@mermaid-js/parser` | 2.0.1 | MIT | Copyright (c) 2023 Yokozuna59 | https://github.com/mermaid-js/mermaid |
 | `@modelcontextprotocol/sdk` | 1.32.2 | MIT | Copyright (c) 2024 Anthropic, PBC | https://github.com/modelcontextprotocol/typescript-sdk |

@@ -1,1 +1,1 @@
-export { codeHighlighter, codeLanguage } from './codeLanguages';
+export { codeHighlighter, codeLanguage, fileCodeLanguage } from './codeLanguages';

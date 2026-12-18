@@ -1,4 +1,4 @@
-import { codeHighlighter, codeLanguage } from '@clowdy/components/codeLanguages';
+import { codeHighlighter, fileCodeLanguage } from '@clowdy/components/codeLanguages';
 import {
     elementScrollAxisSource,
     ScrollChromeBars,
@@ -14,7 +14,7 @@ import { Compartment, EditorState, RangeSetBuilder, Text } from '@codemirror/sta
 import { Decoration, drawSelection, EditorView, highlightSpecialChars, keymap, lineNumbers } from '@codemirror/view';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
-import { basename, extname } from '../../paths';
+import { basename } from '../../paths';
 import { localizedEditorPhrases, observeEditorLocale } from '../editor/editorPhrases';
 import styles from './DiffView.module.css';
 import { estimateDiffLines } from './estimateDiffLines';
@@ -42,7 +42,7 @@ const hostExtensions = new Compartment();
 const lineWrapping = new Compartment();
 
 export interface DiffViewProps {
-    /** The file's path: its extension picks the language and its name labels the text for screen readers. */
+    /** The file's path: its name picks the language and labels the text for screen readers. */
     path: string;
     /** The text before the change; `null` for a file that is not there yet, so everything shows as added. */
     original: string | null;
@@ -59,9 +59,9 @@ export interface DiffViewProps {
     className?: string;
 }
 
-/** The language of the path's extension: `undefined` while it loads or while the view is not wanted, `null` for plain text. */
+/** The language for the file: `undefined` while it loads or while the view is not wanted, `null` for plain text. */
 function useCodeLanguage(path: string, enabled: boolean): LanguageSupport | null | undefined {
-    const result = enabled ? codeLanguage(extname(path)) : undefined;
+    const result = enabled ? fileCodeLanguage(basename(path)) : undefined;
     // The language the editor has now: a path that changes to a language still loading keeps it, instead of tearing the editor down.
     const [current, setCurrent] = useState<LanguageSupport | null | undefined>(undefined);
     const settled = result instanceof Promise ? undefined : result;

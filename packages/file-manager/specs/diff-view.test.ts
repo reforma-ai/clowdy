@@ -2,7 +2,7 @@
 
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { codeLanguage } from '@clowdy/components/codeLanguages';
+import { fileCodeLanguage } from '@clowdy/components/codeLanguages';
 import { language } from '@codemirror/language';
 import { getChunks } from '@codemirror/merge';
 import { EditorView, ViewPlugin } from '@codemirror/view';
@@ -21,7 +21,7 @@ import type { DiffViewProps } from '../src/react/diff/DiffView';
 vi.mock('@clowdy/components/codeLanguages', async importOriginal => {
     const actual = await importOriginal<typeof import('@clowdy/components/codeLanguages')>();
 
-    return { ...actual, codeLanguage: vi.fn(actual.codeLanguage) };
+    return { ...actual, fileCodeLanguage: vi.fn(actual.fileCodeLanguage) };
 });
 
 let host: HTMLDivElement;
@@ -98,17 +98,17 @@ async function until(done: () => unknown) {
     }
 }
 
-/** Holds the language of an extension back until the returned function is called, so a test sees the editor while it waits however fast the import is. */
-async function holdLanguage(extension: string) {
-    const { codeLanguage: actual } = await vi.importActual<typeof import('@clowdy/components/codeLanguages')>(
+/** Holds a file's language back until the returned function is called, so a test sees the editor while it waits however fast the import is. */
+async function holdLanguage(filename: string) {
+    const { fileCodeLanguage: actual } = await vi.importActual<typeof import('@clowdy/components/codeLanguages')>(
         '@clowdy/components/codeLanguages'
     );
     let release = () => {};
     const held = new Promise<void>(resolve => {
         release = resolve;
-    }).then(() => actual(extension));
+    }).then(() => actual(filename));
 
-    vi.mocked(codeLanguage).mockImplementation(name => (name === extension ? held : actual(name)));
+    vi.mocked(fileCodeLanguage).mockImplementation(name => (name === filename ? held : actual(name)));
 
     return () => act(async () => release());
 }
@@ -145,7 +145,7 @@ afterEach(async () => {
     await act(async () => root.unmount());
     host.remove();
     vi.unstubAllGlobals();
-    vi.mocked(codeLanguage).mockReset();
+    vi.mocked(fileCodeLanguage).mockReset();
 });
 
 describe('DiffView', () => {
@@ -374,10 +374,13 @@ describe('DiffView', () => {
         expect(log.destroyed).toBe(log.views.length);
     });
 
-    it('should use the language of the path', async () => {
-        const release = await holdLanguage('ts');
+    it.each([
+        ['app.ts', 'const a = 1', 'const a = 2'],
+        ['Dockerfile', 'FROM alpine:3.21', 'FROM alpine:3.22'],
+    ])('should wait for the language of %s', async (filename, original, modified) => {
+        const release = await holdLanguage(filename);
 
-        await render({ path: 'src/app.ts', original: 'const a = 1', modified: 'const a = 2' });
+        await render({ path: `src/${filename}`, original, modified });
 
         // The text is not drawn plain first: the editor waits for the language.
         expect(editorDom()).toBeNull();
@@ -493,10 +496,12 @@ describe('DiffView', () => {
         });
 
         it('should not load a language before the view is near', async () => {
+            vi.mocked(fileCodeLanguage).mockClear();
             await render({ lazy: true, path: 'src/app.ts' });
             await settle();
 
             expect(editorDom()).toBeNull();
+            expect(fileCodeLanguage).not.toHaveBeenCalled();
 
             await act(async () => FakeIntersectionObserver.lazy[0].show(true));
             await until(editorDom);

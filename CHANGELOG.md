@@ -4,6 +4,7 @@ Major product additions by date, newest first. Dates describe implementation mil
 
 ## 2026-12-18
 
+- Added syntax highlighting for the CodeMirror language catalog in Files, Changes and the Markdown editor. Languages are detected from filenames or fence labels and loaded on demand (awaiting integration).
 - Commands and development servers can ask for arguments before starting. Set defaults in the launch file, including the current Git branch (awaiting integration).
 - Info always shows Commands and links. Add scripts from the repository's `package.json` to its launch configuration with one click (awaiting integration).
 - Added paginated, searchable commit history with author/co-author avatars in the Changes scope selector, a commit detail header with adjacent-commit navigation, a collapsible file filter toggle, and stacked branch/comparison base controls in the Source control sidebar (awaiting integration).
