@@ -1,8 +1,10 @@
 import './styles';
+import './space-folder-removal.css';
 
 import { Alert, AlertDescription } from '@clowdy/components/Alert';
 import { Box } from '@clowdy/components/Box';
 import { Button } from '@clowdy/components/Button';
+import { Card } from '@clowdy/components/Card';
 import { Checkbox } from '@clowdy/components/Checkbox';
 import { DialogLayout } from '@clowdy/components/modals';
 import { Text } from '@clowdy/components/Text';
@@ -73,18 +75,23 @@ function Confirmation({ title, message, folderPath, deleting, paths, kept }: Spa
         }
     };
 
+    const confirmLabel = deleting
+        ? m.desktop_settings_copy_remove_space()
+        : trash
+          ? m.desktop_settings_move_to_trash_action()
+          : m.desktop_settings_remove_folder_from_space_action();
     const actions = (
         <Box direction="row" gap="md" fullWidth equalWidth>
             <Button variant="bordered" autoFocus isDisabled={working} onPress={() => void bridge.close()}>
                 {m.common_cancel()}
             </Button>
             <Button
-                color={deleting ? 'danger' : 'contrast'}
+                color={deleting || trash ? 'danger' : 'contrast'}
                 isPending={working}
                 isDisabled={working}
                 onPress={() => void apply()}
             >
-                {deleting ? m.desktop_settings_copy_remove_space() : m.desktop_remove_folder()}
+                {confirmLabel}
             </Button>
         </Box>
     );
@@ -99,11 +106,7 @@ function Confirmation({ title, message, folderPath, deleting, paths, kept }: Spa
                 if (event.key === 'Escape' && !working) void bridge.close();
             }}
         >
-            <DialogLayout
-                title={title}
-                description={folderPath && <PathText path={folderPath} variant="md" color="secondary" />}
-                actions={actions}
-            >
+            <DialogLayout title={title} actions={actions}>
                 <Box gap="md">
                     {message && (
                         <Text variant="md" color="secondary">
@@ -122,11 +125,6 @@ function Confirmation({ title, message, folderPath, deleting, paths, kept }: Spa
                             </Text>
                         )
                     )}
-                    {!deleting && paths.length > 1 && (
-                        <Box className="max-h-40 overflow-y-auto">
-                            <RemovalPaths title={m.desktop_settings_trash_linked_worktrees()} paths={paths.slice(1)} />
-                        </Box>
-                    )}
                     {paths.length > 0 && (
                         <Checkbox isSelected={trash} onChange={setTrash} isDisabled={working}>
                             {deleting
@@ -135,6 +133,19 @@ function Confirmation({ title, message, folderPath, deleting, paths, kept }: Spa
                                   ? m.desktop_settings_trash_folder_and_worktrees()
                                   : m.desktop_settings_trash_removed_folder()}
                         </Checkbox>
+                    )}
+                    {!deleting && folderPath && (
+                        <Card size="sm" padding="md" gap="sm">
+                            <PathText path={folderPath} variant="md" />
+                            {paths.length > 1 && (
+                                <Box className="max-h-40 overflow-y-auto">
+                                    <RemovalPaths
+                                        title={m.desktop_settings_trash_linked_worktrees()}
+                                        paths={paths.slice(1)}
+                                    />
+                                </Box>
+                            )}
+                        </Card>
                     )}
                     {error && (
                         <Alert color="danger">

@@ -1819,6 +1819,8 @@
     "desktop_settings_edit_space_folders": "Редактировать папки",
     "desktop_settings_edit_space_folders_action": "Редактировать папки…",
     "desktop_settings_space_folders_reopen": "Папки спейса изменились. Откройте редактор заново, чтобы увидеть актуальный список.",
+    "desktop_settings_remove_folder_from_space_action": "Убрать из спейса",
+    "desktop_settings_move_to_trash_action": "Переместить в корзину",
     "desktop_settings_trash_folder_and_worktrees": "Переместить папку и её ворктри в корзину",
     "desktop_settings_trash_linked_worktrees": "Связанные ворктри",
     "desktop_settings_trash_removed_folder": "Переместить папку в корзину",

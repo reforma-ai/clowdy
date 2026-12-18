@@ -1790,6 +1790,8 @@
     "desktop_settings_edit_space_folders": "Edit folders",
     "desktop_settings_edit_space_folders_action": "Edit folders…",
     "desktop_settings_space_folders_reopen": "The space folders changed. Reopen the editor to see the latest list.",
+    "desktop_settings_remove_folder_from_space_action": "Remove from space",
+    "desktop_settings_move_to_trash_action": "Move to Trash",
     "desktop_settings_trash_folder_and_worktrees": "Move the folder and its worktrees to Trash",
     "desktop_settings_trash_linked_worktrees": "Linked worktrees",
     "desktop_settings_trash_removed_folder": "Move the folder to Trash",
