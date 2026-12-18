@@ -1,8 +1,8 @@
-import { STOPPED_TOOL, STOPPED_TOOL_MESSAGE } from '@clowdy/protocol';
+import { resolveAutopilotPolicy, STOPPED_TOOL, STOPPED_TOOL_MESSAGE } from '@clowdy/protocol';
 
 import { getChatOwner } from '../actor';
 import { toAttachment } from '../attachments/service';
-import { getDelegationSnapshot, setDelegationSnapshot } from '../db/appSettings';
+import { getDelegationSnapshot, readAutopilotProfiles, setDelegationSnapshot } from '../db/appSettings';
 import { upsertChat } from '../db/chats';
 import { itemRef, latestForkItemId, listItemsWithRefs } from '../db/items';
 import { countRunsWithRole, getRunWork, setRunWork, upsertRun } from '../db/runs';
@@ -157,7 +157,14 @@ export async function prepareFork(services: ForkDeps, chatId: string, itemId?: s
             projectId: source.projectId,
             title,
             mode: thread ? 'autopilot' : source.mode,
-            ...(!thread && source.autopilotPolicy && { autopilotPolicy: source.autopilotPolicy }),
+            ...(!thread &&
+                source.autopilotPolicy && {
+                    autopilotPolicy: resolveAutopilotPolicy(
+                        source.autopilotPolicy,
+                        source.mode,
+                        readAutopilotProfiles(store.db)
+                    ),
+                }),
             ...choiceOf(run),
             orchestratorRunId: runId,
             ...(thread && { parentChatId: source.id, delegationRole: thread.role }),

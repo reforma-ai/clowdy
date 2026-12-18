@@ -53,6 +53,7 @@ import {
     readRememberedAutopilotPolicy,
     readRememberedMode,
     startingAutopilotPolicy,
+    writeAutopilotProfiles,
     writeRememberedAutopilotPolicy,
 } from './chatModeMemory';
 import { isRunActive, isRunBusy } from './chatRun';
@@ -422,12 +423,13 @@ export function Composer({
     const draftLocked = Boolean(start && (inFlight || checking || unresolved || discarding));
     // The mode a new chat starts in: what was picked on this page for this project, else the initial level/mode or the last pick.
     const [rememberedPolicy, setRememberedPolicy] = useState(readRememberedAutopilotPolicy);
-    const [rememberedProfiles] = useState(readAutopilotProfiles);
+    const [rememberedProfiles, setRememberedProfiles] = useState(readAutopilotProfiles);
     const [rememberedMode] = useState(readRememberedMode);
     const [pickedPolicy, setPickedPolicy] = useState<{ projectId: ProjectId | undefined; policy: AutopilotPolicy }>();
     const storeProfiles = root.autopilotProfiles;
-    const activeProfiles = storeProfiles && Object.keys(storeProfiles).length > 0 ? storeProfiles : rememberedProfiles;
-    const draftPolicy =
+    const activeProfiles =
+        typeof root.saveAutopilotProfiles === 'function' ? (storeProfiles ?? {}) : rememberedProfiles;
+    const draftBase =
         pickedPolicy && pickedPolicy.projectId === start?.projectId
             ? pickedPolicy.policy
             : startingAutopilotPolicy(
@@ -437,6 +439,7 @@ export function Composer({
                   rememberedMode,
                   activeProfiles
               );
+    const draftPolicy = resolveAutopilotPolicy(draftBase, chatModeForAutopilotLevel(draftBase.level), activeProfiles);
     const draftMode = chatModeForAutopilotLevel(draftPolicy.level);
     // The chat a first message made, when sending the message then failed. It belongs to the project, the folder and the place in it (`where`: its worktree is fixed from
     // the start) it was made for: the page of another project, folder or place (the same composer, drawn again) starts its own chat, and a model picked there is not picked for this one.
@@ -1928,7 +1931,9 @@ export function Composer({
                         chat?.parentChatId ? undefined : (
                             <AutopilotToggle
                                 policy={
-                                    target ? resolveAutopilotPolicy(target.autopilotPolicy, target.mode) : draftPolicy
+                                    target
+                                        ? resolveAutopilotPolicy(target.autopilotPolicy, target.mode, activeProfiles)
+                                        : draftPolicy
                                 }
                                 profiles={activeProfiles}
                                 // While the orchestrator works the mode still changes, from its next message on.
@@ -1943,11 +1948,13 @@ export function Composer({
                                 }
                                 gitContext={personal ? PERSONAL_GIT_CONTEXT : undefined}
                                 onConfigureRole={() => root.ui.openSettings('delegation')}
-                                onProfilesChange={
-                                    typeof root.saveAutopilotProfiles === 'function'
-                                        ? next => root.saveAutopilotProfiles(next)
-                                        : undefined
-                                }
+                                onProfilesChange={next => {
+                                    if (typeof root.saveAutopilotProfiles === 'function') {
+                                        return root.saveAutopilotProfiles(next);
+                                    }
+                                    setRememberedProfiles(next);
+                                    writeAutopilotProfiles(next);
+                                }}
                                 onChange={picked => {
                                     if (chat) {
                                         void perform(root, {

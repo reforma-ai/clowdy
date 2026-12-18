@@ -1,6 +1,5 @@
 import {
     ACTIVE_RUN_STATUSES,
-    applyAutopilotLevel,
     autopilotPermissionTier,
     clampAutopilotPolicyForLevel,
     defaultAutopilotPolicy,
@@ -338,14 +337,9 @@ export class RunService {
         const chatId = run.chatId ?? getRun(this.store.db, run.rootRunId)?.chatId;
         const chat = chatId ? getChat(this.store.db, chatId) : undefined;
         if (!chat) return defaultAutopilotPolicy('safe');
-        const resolveRootPolicy = (target: Chat): AutopilotPolicy => {
-            if (target.autopilotPolicy) return resolveAutopilotPolicy(target.autopilotPolicy, target.mode);
-            const profiles = readAutopilotProfiles(this.store.db);
-            const level = target.mode === 'default' ? 'off' : 'safe';
-            return profiles[level]
-                ? applyAutopilotLevel(defaultAutopilotPolicy(level), level, profiles)
-                : resolveAutopilotPolicy(undefined, target.mode);
-        };
+        const profiles = readAutopilotProfiles(this.store.db);
+        const resolveRootPolicy = (target: Chat): AutopilotPolicy =>
+            resolveAutopilotPolicy(target.autopilotPolicy, target.mode, profiles);
         if (!chat.parentChatId) return resolveRootPolicy(chat);
 
         let root: Chat = chat;

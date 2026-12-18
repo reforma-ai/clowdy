@@ -96,7 +96,10 @@ describe('chatModeMemory', () => {
 
         expect(startingAutopilotPolicy(undefined, 'off', tweakedFull)).toEqual(defaultAutopilotPolicy('off'));
         expect(startingAutopilotPolicy('default', undefined, tweakedFull)).toEqual(defaultAutopilotPolicy('off'));
-        expect(startingAutopilotPolicy(undefined, undefined, tweakedFull)).toEqual(tweakedFull);
+        expect(startingAutopilotPolicy(undefined, undefined, tweakedFull)).toEqual(defaultAutopilotPolicy('full'));
+        expect(startingAutopilotPolicy(undefined, undefined, tweakedFull, undefined, {})).toEqual(
+            defaultAutopilotPolicy('full')
+        );
         expect(startingAutopilotPolicy(undefined, undefined, undefined, 'default')).toEqual(
             defaultAutopilotPolicy('off')
         );

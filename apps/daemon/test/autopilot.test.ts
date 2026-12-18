@@ -636,30 +636,48 @@ describe('granular Autopilot policies', () => {
         expect(made.mode).toBe('autopilot');
         expect(made.autopilotPolicy).toEqual(defaultAutopilotPolicy('safe'));
 
-        const customSafe = {
-            ...defaultAutopilotPolicy('safe'),
+        // Global profiles define mode settings for all chats; existing chats inherit changes immediately.
+        const customSafePrefs = {
+            ...preferencesFromAutopilotPolicy(defaultAutopilotPolicy('safe')),
             review: { code: true, visual: true },
             delivery: {
                 mode: 'merge-checkout' as const,
                 triage: { enabled: false, comments: 'bots' as const, autoReply: false, mergeWhenReady: false },
             },
         };
-        const { chat: updated } = h.ok('chat.setAutopilot', { chatId: made.id, policy: customSafe }) as { chat: Chat };
+        h.ok('settings.setAutopilotProfiles', { profiles: { safe: customSafePrefs } });
+        const existingRun = h.daemon.services.runs.createRun({
+            project: getProject(h.store.db, made.projectId)!,
+            role: 'orchestrator',
+            chatId: made.id,
+            summary: 'Check live global profile',
+            nextPrompt: 'Check',
+        });
+        expect(h.daemon.services.runs.policyOf(existingRun)).toMatchObject({
+            level: 'safe',
+            review: customSafePrefs.review,
+            delivery: { mode: 'merge-checkout', triage: { enabled: false } },
+        });
+
+        const { chat: updated } = h.ok('chat.setAutopilot', {
+            chatId: made.id,
+            policy: defaultAutopilotPolicy('safe'),
+        }) as { chat: Chat };
         expect(updated.autopilotPolicy).toMatchObject({
             level: 'safe',
             lastActiveLevel: 'safe',
-            review: customSafe.review,
-            delivery: { mode: customSafe.delivery.mode, triage: { enabled: false } },
+            review: customSafePrefs.review,
+            delivery: { mode: customSafePrefs.delivery.mode, triage: { enabled: false } },
         });
 
-        // Switching to Off via setMode keeps customized review/delivery fields while setting legacy mode to default.
+        // Switching to Off via setMode applies the global Off profile while preserving lastActiveLevel.
         const { chat: off } = h.ok('chat.setMode', { chatId: made.id, mode: 'default' }) as { chat: Chat };
         expect(off.mode).toBe('default');
         expect(off.autopilotPolicy).toMatchObject({
             level: 'off',
             lastActiveLevel: 'safe',
-            review: customSafe.review,
-            delivery: { mode: customSafe.delivery.mode, triage: { enabled: false } },
+            review: defaultAutopilotPolicy('off').review,
+            delivery: { mode: 'keep', triage: { enabled: false } },
         });
 
         // Turning off via chat.setAutopilot without lastActiveLevel preserves a previous Full active level.
@@ -687,45 +705,50 @@ describe('granular Autopilot policies', () => {
                 yield* [];
             })
         );
-        const safeNoVisual = chat({ autopilotPolicy: defaultAutopilotPolicy('safe') });
-        const safeVisual = chat({
-            autopilotPolicy: { ...defaultAutopilotPolicy('safe'), review: { code: true, visual: true } },
-        });
-        const offVisual = chat({
-            autopilotPolicy: { ...defaultAutopilotPolicy('off'), review: { code: false, visual: true } },
+        const safeChat = chat({ autopilotPolicy: defaultAutopilotPolicy('safe') });
+        const offChat = chat({ autopilotPolicy: defaultAutopilotPolicy('off') });
+        const childOfOff = createChat(h.store, {
+            projectId: offChat.projectId,
+            parentChatId: offChat.id,
+            mode: 'autopilot',
         });
         const fullChat = chat({ autopilotPolicy: defaultAutopilotPolicy('full') });
 
         const runs = h.daemon.services.runs;
-        const rVisual = h.run(send(safeVisual.id, 'Go').runId);
-        const rOffVisual = h.run(send(offVisual.id, 'Go').runId);
-        const childOfOffVisual = h.run(
-            send(
-                createChat(h.store, {
-                    projectId: offVisual.projectId,
-                    parentChatId: offVisual.id,
-                    mode: 'autopilot',
-                }).id,
-                'Go'
-            ).runId
-        );
+        const rSafe = h.run(send(safeChat.id, 'Go').runId);
+        const rOff = h.run(send(offChat.id, 'Go').runId);
+        const rChildOfOff = h.run(send(childOfOff.id, 'Go').runId);
         const rFull = h.run(send(fullChat.id, 'Go').runId);
-        const rNoVisual = h.run(send(safeNoVisual.id, 'Go').runId);
-        await waitFor(() => h.run(rNoVisual.id).status === 'running', 'runs to enter running state');
+        await waitFor(() => h.run(rSafe.id).status === 'running', 'runs to enter running state');
 
-        expect(await runs.approveSite(rVisual, 'https://example.com', AbortSignal.timeout(500))).toBe(true);
-        expect(await runs.approveSite(rOffVisual, 'https://example.com', AbortSignal.timeout(500))).toBe(true);
-        expect(await runs.approveSite(childOfOffVisual, 'https://example.com', AbortSignal.timeout(500))).toBe(true);
         expect(await runs.approveSite(rFull, 'https://example.com', AbortSignal.timeout(500))).toBe(true);
 
+        // Without visual review enabled in global Safe profile, site approval requires confirmation.
         const controller = new AbortController();
-        const pending = runs.approveSite(rNoVisual, 'https://example.com', controller.signal);
+        const pending = runs.approveSite(rSafe, 'https://example.com', controller.signal);
         await waitFor(
-            () => listItems(h.store.db, rNoVisual.id, 0).some(item => item.body.kind === 'approval'),
+            () => listItems(h.store.db, rSafe.id, 0).some(item => item.body.kind === 'approval'),
             'site approval'
         );
         controller.abort();
         expect(await pending).toBe(false);
+
+        // Enabling visual review in global Safe and Off profiles allows approvals immediately across existing chats.
+        h.ok('settings.setAutopilotProfiles', {
+            profiles: {
+                safe: {
+                    ...preferencesFromAutopilotPolicy(defaultAutopilotPolicy('safe')),
+                    review: { code: true, visual: true },
+                },
+                off: {
+                    ...preferencesFromAutopilotPolicy(defaultAutopilotPolicy('off')),
+                    review: { code: false, visual: true },
+                },
+            },
+        });
+        expect(await runs.approveSite(rSafe, 'https://example.com', AbortSignal.timeout(500))).toBe(true);
+        expect(await runs.approveSite(rOff, 'https://example.com', AbortSignal.timeout(500))).toBe(true);
+        expect(await runs.approveSite(rChildOfOff, 'https://example.com', AbortSignal.timeout(500))).toBe(true);
         gate.release();
     });
 
@@ -1076,10 +1099,29 @@ describe('granular Autopilot policies', () => {
         });
     });
 
-    test('setChatAutopilot enforces Safe ceiling on mergeWhenReady and autoReply', async () => {
+    test('setChatAutopilot and settings.setAutopilotProfiles enforce Safe ceiling on mergeWhenReady and autoReply', async () => {
         const { h, chat } = await setup(stopsWith([]));
         const safePrChat = chat({ autopilotPolicy: defaultAutopilotPolicy('safe') });
 
+        h.ok('settings.setAutopilotProfiles', {
+            profiles: {
+                safe: {
+                    ...preferencesFromAutopilotPolicy(defaultAutopilotPolicy('safe')),
+                    delivery: {
+                        mode: 'pr',
+                        triage: {
+                            enabled: true,
+                            conflicts: true,
+                            ci: true,
+                            bots: true,
+                            humans: true,
+                            autoReply: true,
+                            mergeWhenReady: true,
+                        },
+                    },
+                },
+            },
+        });
         const updated = setChatAutopilot(h.daemon.services.store, safePrChat.id, {
             ...defaultAutopilotPolicy('safe'),
             delivery: {

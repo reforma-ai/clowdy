@@ -1066,6 +1066,21 @@ describe('autopilot policies', () => {
         expect(chatModeForAutopilotLevel('full')).toBe('autopilot');
         expect(resolveAutopilotPolicy(undefined, 'default').level).toBe('off');
         expect(resolveAutopilotPolicy(undefined, 'autopilot')).toEqual(defaultAutopilotPolicy('safe'));
+        // With global profiles provided, stale per-chat fields are ignored while level and lastActiveLevel remain.
+        expect(
+            resolveAutopilotPolicy(
+                { ...defaultAutopilotPolicy('off'), review: { code: true, visual: false }, lastActiveLevel: 'full' },
+                'default',
+                {}
+            )
+        ).toEqual({ ...defaultAutopilotPolicy('off'), lastActiveLevel: 'full' });
+        expect(
+            resolveAutopilotPolicy({ ...defaultAutopilotPolicy('off'), lastActiveLevel: 'full' }, 'autopilot', profiles)
+        ).toMatchObject({
+            level: 'full',
+            grill: false,
+            review: { code: false, visual: true },
+        });
 
         // Mode ceiling clamping and upward-only auto-promotion.
         const prSafe = {
