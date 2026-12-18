@@ -4,7 +4,7 @@ import { SettingsLayout } from '@clowdy/components/SettingsLayout';
 import { SortableList, type SortableListDropContext } from '@clowdy/components/SortableList';
 import { Text } from '@clowdy/components/Text';
 import * as m from '@clowdy/i18n/messages';
-import { Folder, Plus, Version } from '@clowdy/icons/14';
+import { Plus, Version } from '@clowdy/icons/14';
 import { type ReactNode, useEffect, useRef, useState } from 'react';
 
 import { nativeFolderDialog, useRemoteMode } from '../features/remote/useRemoteMode';
@@ -213,6 +213,11 @@ function FolderAdder({
     // The system's dialog picks a folder of this computer, so for a daemon on a server the path is typed, or the repository is cloned there.
     const { remote } = useRemoteMode(transport);
     const choose = nativeFolderDialog(transport);
+    const pickFolders = choose
+        ? () => void choose().then(onAdd, () => undefined)
+        : remote && transport?.listDirectories
+          ? () => openBrowseFolderDialog(transport, onAdd)
+          : undefined;
     const clone = transport && (
         <button
             type="button"
@@ -230,14 +235,10 @@ function FolderAdder({
         </button>
     );
 
-    if (choose) {
+    if (pickFolders) {
         return (
             <div className={styles.adders} data-folder-adder>
-                <button
-                    type="button"
-                    className={styles.add} // A dialog that fails to open is a dialog that was closed: nothing is added.
-                    onClick={() => void choose().then(onAdd, () => undefined)}
-                >
+                <button type="button" className={styles.add} onClick={pickFolders}>
                     <Plus />
                     {m.desktop_settings_folder_add_folders()}
                 </button>
@@ -274,12 +275,6 @@ function FolderAdder({
                     {m.desktop_settings_folder_add()}
                 </Button>
             </div>
-            {remote && transport?.listDirectories && (
-                <button type="button" className={styles.add} onClick={() => openBrowseFolderDialog(transport, onAdd)}>
-                    <Folder />
-                    {m.desktop_settings_folder_browse_remote()}
-                </button>
-            )}
             {clone}
         </div>
     );

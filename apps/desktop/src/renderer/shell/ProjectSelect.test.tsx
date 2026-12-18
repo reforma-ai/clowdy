@@ -15,7 +15,7 @@ import {
 import { FixtureTransport } from '../daemon/fixtureTransport';
 import { Backends } from '../features/backends/backendsStore';
 import { keyOf } from '../features/backends/sharedSpaceDirectory';
-import { LOCAL, mockBackends, ok, TEAM_BACKEND } from '../features/backends/testing';
+import { CLOUD_IN, mockBackends, ok, TEAM_BACKEND } from '../features/backends/testing';
 import { hotkeys } from '../hotkeys';
 import { RootStore, RootStoreProvider } from '../stores';
 import { ProjectSelect } from './ProjectSelect';
@@ -256,7 +256,7 @@ describe('ProjectSelect', () => {
         const backends = new Backends();
         const space = { id: 'site', teamId: 'team', name: 'Website' };
         const started = backends.start(
-            mockBackends([LOCAL, TEAM_BACKEND], {
+            mockBackends([CLOUD_IN, TEAM_BACKEND], {
                 'GET /v1/spaces': ok([space]),
                 'GET /v1/spaces/site/tasks': ok({
                     space,
@@ -273,7 +273,7 @@ describe('ProjectSelect', () => {
             await open(createFixtureData(), { backends });
             const shared = items().filter(item => item.textContent?.includes('Website'));
             expect(shared).toHaveLength(2);
-            expect(shared[0].textContent).toContain('This computer');
+            expect(shared[0].textContent).toContain('Clowdy Cloud');
             expect(shared[1].textContent).toContain('Design team');
             await act(async () => shared[1].click());
             expect(store.selectedProjectId).toBe(keyOf(store.sharedSpaces[1]));

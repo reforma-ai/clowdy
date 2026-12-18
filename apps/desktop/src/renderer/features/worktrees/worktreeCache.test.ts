@@ -174,4 +174,64 @@ describe('worktree cache', () => {
         await Promise.all([first, same, later]);
         expect(cache.projects.entry('p').value.refreshing).toBe(false);
     });
+
+    it('resolves superseded reads only after the latest read completes and reports failure', async () => {
+        const firstRead = deferred<FolderWorktrees[]>();
+        const secondRead = deferred<FolderWorktrees[]>();
+        const getProjectWorktrees = vi
+            .fn<Transport['getProjectWorktrees']>()
+            .mockImplementationOnce(() => firstRead.promise)
+            .mockImplementationOnce(() => secondRead.promise)
+            .mockRejectedValueOnce(new Error('offline'));
+        const daemon = {
+            getProjectWorktrees,
+            getProjectSnapshot: vi.fn(async () => ({}) as ProjectSnapshot),
+        } as unknown as Transport;
+        const cache = new WorktreeCache(daemon);
+
+        const first = cache.project('p');
+        await Promise.resolve();
+        const second = cache.project('p');
+        await Promise.resolve();
+
+        firstRead.resolve(groups([tree('/stale')]));
+        let firstDone = false;
+        void first.then(() => {
+            firstDone = true;
+        });
+        await Promise.resolve();
+        await Promise.resolve();
+        expect(firstDone).toBe(false);
+
+        secondRead.resolve(groups([tree('/fresh')]));
+        expect(await Promise.all([first, second])).toEqual([true, true]);
+        expect(cache.projects.entry('p').value.folders?.[0]?.worktrees.map(row => row.path)).toEqual(['/fresh']);
+        expect(await cache.project('p')).toBe(false);
+    });
+
+    it('resolves an older superseded read with the newer read result even when the newer read finishes first', async () => {
+        const olderRead = deferred<FolderWorktrees[]>();
+        const newerRead = deferred<FolderWorktrees[]>();
+        const getProjectWorktrees = vi
+            .fn<Transport['getProjectWorktrees']>()
+            .mockImplementationOnce(() => olderRead.promise)
+            .mockImplementationOnce(() => newerRead.promise);
+        const daemon = {
+            getProjectWorktrees,
+            getProjectSnapshot: vi.fn(async () => ({}) as ProjectSnapshot),
+        } as unknown as Transport;
+        const cache = new WorktreeCache(daemon);
+
+        const older = cache.project('p');
+        await Promise.resolve();
+        const newer = cache.project('p');
+        await Promise.resolve();
+
+        newerRead.resolve(groups([tree('/newer')]));
+        expect(await newer).toBe(true);
+
+        olderRead.resolve(groups([tree('/older')]));
+        expect(await older).toBe(true);
+        expect(cache.projects.entry('p').value.folders?.[0]?.worktrees.map(row => row.path)).toEqual(['/newer']);
+    });
 });

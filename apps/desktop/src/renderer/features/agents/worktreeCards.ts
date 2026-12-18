@@ -64,7 +64,8 @@ export function worktreeCards(
     folders: readonly ProjectFolder[],
     actual: readonly FolderWorktrees[] | undefined,
     info: ProjectInfo | undefined,
-    order: readonly string[]
+    order: readonly string[],
+    unsettledWorkspaces?: ReadonlySet<string>
 ): WorktreeCard[] {
     const cards = new Map<string, WorktreeCard>();
     const names = folderNames(folders);
@@ -120,7 +121,11 @@ export function worktreeCards(
         card.linkedChats.push(chat);
         if (!card.actual) {
             card.pending = !workspace.ready;
-            card.missing = workspace.ready && (state?.exists === false || (actual !== undefined && !state?.exists));
+            // A workspace that just became ready must not flash missing while the refreshed worktree read is still catching up.
+            card.missing =
+                workspace.ready &&
+                !unsettledWorkspaces?.has(workspace.id) &&
+                (state?.exists === false || (actual !== undefined && !state?.exists));
             card.branch = state?.detached ? undefined : (state?.branch ?? workspace.branch);
             card.head = state?.detached ? state.branch : undefined;
         }

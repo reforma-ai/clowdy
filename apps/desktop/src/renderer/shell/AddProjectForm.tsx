@@ -8,6 +8,7 @@ import { Select } from '@clowdy/components/Select';
 import { Text } from '@clowdy/components/Text';
 import { toast } from '@clowdy/components/Toast';
 import * as m from '@clowdy/i18n/messages';
+import { Laptop, Server } from '@clowdy/icons/14';
 import { observer } from 'mobx-react-lite';
 import { type FormEvent, useEffect, useId, useRef, useState } from 'react';
 
@@ -228,6 +229,14 @@ export const AddProjectForm = observer(function AddProjectForm({
             });
     }, []);
 
+    const isRemoteDevice = selectedDaemonId !== LOCAL_DAEMON_ID;
+    const selectedMachine = machines.find(machine => machine.daemonId === selectedDaemonId) ?? machines[0];
+    const SelectedMachineIcon = selectedMachine?.isLocal !== false ? Laptop : Server;
+    const selectedConnection = selectedMachine?.backendId
+        ? backends.connectionOfBackend(selectedMachine.backendId)
+        : undefined;
+    const syncTargetName = selectedConnection ? connectionName(selectedConnection) : targetName;
+
     return (
         <form className={styles.form} onSubmit={event => void submit(event)}>
             <Text variant="heading-3">{m.desktop_settings_copy_add_space()}</Text>
@@ -244,26 +253,38 @@ export const AddProjectForm = observer(function AddProjectForm({
                 />
             </FormField>
 
-            {machines.length > 1 && (
-                <FormField layout="vertical">
-                    <FormField.Label>{m.desktop_settings_copy_machine()}</FormField.Label>
-                    <Select
-                        aria-label={m.desktop_settings_copy_machine()}
-                        items={machines}
-                        selectedKey={selectedDaemonId}
-                        onSelectionChange={(key: unknown) => {
-                            if (key !== null) void switchMachine(String(key));
-                        }}
-                    >
-                        {machine => <ListBoxItem id={machine.daemonId} text={machine.name} />}
-                    </Select>
-                </FormField>
-            )}
-
             <div className={styles.field} role="group" aria-labelledby={foldersId}>
-                <Text id={foldersId} variant="heading-5">
-                    {m.desktop_settings_copy_folders()}
-                </Text>
+                <div className={styles.foldersHeader}>
+                    <Text id={foldersId} variant="heading-5">
+                        {m.desktop_settings_copy_folders()}
+                    </Text>
+                    {machines.length > 1 && (
+                        <Select
+                            aria-label={m.desktop_settings_copy_machine()}
+                            size="xs"
+                            variant="filling"
+                            placement="bottom end"
+                            className={styles.deviceSelect}
+                            icon={<SelectedMachineIcon aria-hidden="true" />}
+                            items={machines}
+                            selectedKey={selectedDaemonId}
+                            onSelectionChange={(key: unknown) => {
+                                if (key !== null) void switchMachine(String(key));
+                            }}
+                        >
+                            {machine => {
+                                const ItemIcon = machine.isLocal !== false ? Laptop : Server;
+                                return (
+                                    <ListBoxItem
+                                        id={machine.daemonId}
+                                        text={machine.name}
+                                        icon={<ItemIcon aria-hidden="true" />}
+                                    />
+                                );
+                            }}
+                        </Select>
+                    )}
+                </div>
                 <FolderList
                     items={entries}
                     getKey={entry => entry.path}
@@ -280,12 +301,14 @@ export const AddProjectForm = observer(function AddProjectForm({
                 />
             </div>
 
-            {backends.available && selectedDaemonId === LOCAL_DAEMON_ID && (
+            {backends.available && (
                 <div className={styles.syncOption}>
                     <Checkbox
                         size="sm"
-                        isSelected={syncToCloud}
+                        isSelected={isRemoteDevice ? true : syncToCloud}
+                        isDisabled={isRemoteDevice}
                         onChange={next => {
+                            if (isRemoteDevice) return;
                             if (remoteReady) {
                                 setSyncTouched(true);
                                 setSyncChoice(next);
@@ -303,12 +326,14 @@ export const AddProjectForm = observer(function AddProjectForm({
                             }
                         }}
                     >
-                        {m.desktop_connections_sync_with_v0({ v0: targetName })}
+                        {m.desktop_connections_sync_with_v0({ v0: syncTargetName })}
                     </Checkbox>
                     <Text variant="xs" color="secondary" className={styles.syncHint}>
-                        {remoteReady
-                            ? m.desktop_settings_space_sync_new_desc({ v0: targetName })
-                            : m.desktop_settings_space_sync_sign_in_desc({ v0: targetName })}
+                        {isRemoteDevice
+                            ? m.desktop_settings_space_sync_remote_desc({ v0: syncTargetName })
+                            : remoteReady
+                              ? m.desktop_settings_space_sync_new_desc({ v0: targetName })
+                              : m.desktop_settings_space_sync_sign_in_desc({ v0: targetName })}
                     </Text>
                 </div>
             )}

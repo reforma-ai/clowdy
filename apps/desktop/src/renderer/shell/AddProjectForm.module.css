@@ -11,6 +11,20 @@
     gap: var(--spacing-md);
 }
 
+.foldersHeader {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--spacing-md);
+    min-width: 0;
+}
+
+.deviceSelect {
+    --clowdy-select-width: fit-content;
+    max-width: 220px;
+    flex-shrink: 0;
+}
+
 .syncOption {
     display: flex;
     flex-direction: column;

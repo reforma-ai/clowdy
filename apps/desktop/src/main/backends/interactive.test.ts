@@ -261,3 +261,37 @@ test('queued background deadlines include admission time and do not block anothe
     await Promise.all(active);
     expect(f.requests()).toBe(3);
 });
+
+test('sends large space imports over HTTP instead of the 1 MiB interactive socket limit', async () => {
+    const httpBodies: number[] = [];
+    const server = createServer((req, res) => {
+        const chunks: Buffer[] = [];
+        req.on('data', chunk => chunks.push(chunk as Buffer));
+        req.on('end', () => {
+            if (req.url === '/v1/spaces/s1/import' && req.method === 'POST') {
+                httpBodies.push(Buffer.concat(chunks).length);
+                res.writeHead(200, { 'content-type': 'application/json' });
+                res.end(JSON.stringify({ imported: 1 }));
+                return;
+            }
+            res.writeHead(404);
+            res.end();
+        });
+    });
+    await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+    cleanup.push(() => {
+        server.closeAllConnections();
+        server.close();
+    });
+    const pool = new InteractiveBackendPool();
+    cleanup.push(() => pool.dispose());
+
+    const largePayload = { tasks: [{ title: 'x'.repeat(1_200_000) }] };
+    const response = await pool.call(
+        { url: `http://127.0.0.1:${(server.address() as { port: number }).port}`, token: 'client' },
+        { method: 'POST', path: '/v1/spaces/s1/import', body: largePayload }
+    );
+
+    expect(response).toEqual({ ok: true, status: 200, body: { imported: 1 } });
+    expect(httpBodies[0]).toBeGreaterThan(1_024 * 1024);
+});

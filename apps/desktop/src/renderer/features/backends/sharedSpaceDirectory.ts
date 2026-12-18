@@ -11,7 +11,11 @@ export interface SharedSpace {
 export async function readSharedSpaces(store = backends): Promise<{ spaces: SharedSpace[]; warning: string }> {
     const results = await Promise.allSettled(
         store.connected
-            .filter(connection => store.connectionOfBackend(connection.backendId!)?.id === connection.id)
+            .filter(
+                connection =>
+                    connection.kind !== 'local' &&
+                    store.connectionOfBackend(connection.backendId!)?.id === connection.id
+            )
             .map(async connection => {
                 const spaces = await store.request<BackendSpace[]>(connection.id, 'GET', '/v1/spaces');
                 const current = store.connectionOf(connection.id);

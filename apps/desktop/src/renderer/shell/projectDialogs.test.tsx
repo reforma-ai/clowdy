@@ -632,5 +632,84 @@ describe('the Add space form', () => {
                 started.stop();
             }
         });
+
+        it('keeps Sync with Clowdy Cloud checked and disabled when a remote device is selected, with the same folder adder UI', async () => {
+            desktop();
+            const bridge = mockBackends([LOCAL, CLOUD_IN], {
+                'GET /v1/teams': ok([{ id: 't1', name: 'Personal', role: 'admin' }]),
+                'GET /v1/machines': ok([
+                    machine({ id: 'm_mac', name: 'Mac', ownerUserId: 'user_max', workspace: { access: 'owner' } }),
+                    machine({
+                        id: 'm_linux',
+                        name: 'Docker 1',
+                        platform: 'linux',
+                        ownerUserId: 'user_max',
+                        online: true,
+                        workspace: { access: 'owner' },
+                    }),
+                ]),
+            });
+            const daemon = mockDaemon({
+                memberships: [
+                    { backendId: CLOUD_IN.backendId!, url: CLOUD_IN.url, machineId: 'm_mac', pinnedCa: false },
+                ],
+                links: [],
+            });
+            const base = new FixtureTransport();
+            const transport = overrideTransport(base, {
+                getBackendWorker: daemon.transport.getBackendWorker,
+                linkProjectToBackend: daemon.transport.linkProjectToBackend,
+            });
+            const started = backends.start(bridge, transport);
+            try {
+                await started.loaded;
+                await backends.refreshDirectory(backends.connectionOf(CLOUD_IN.id)!);
+                await backends.refreshWorker();
+
+                store = new RootStore(transport, { storage: memoryStorage(), backends });
+                await store.load();
+                const remoteMachine = store
+                    .availableCreateMachines()
+                    .find(candidate => candidate.machineId === 'm_linux')!;
+                expect(remoteMachine).toBeDefined();
+                const remotePeerTransport = overrideTransport(new FixtureTransport(), { isLocal: false });
+                vi.spyOn(store, 'openEnrolledDaemon').mockResolvedValue({
+                    daemonId: remoteMachine.daemonId,
+                    connectionId: remoteMachine.connectionId!,
+                    machineId: remoteMachine.machineId!,
+                    backendId: remoteMachine.backendId,
+                    transport: remotePeerTransport,
+                    gatedTransport: remotePeerTransport,
+                    streams: store.streams,
+                    models: store.models,
+                    github: store.github,
+                    gitlab: store.gitlab,
+                    states: new Map(),
+                    projects: [],
+                    agents: [],
+                    agentsStatus: 'ready',
+                    agentsError: '',
+                    spaceLinks: [],
+                    cursor: 0,
+                    loadError: '',
+                    phase: 'ready',
+                });
+
+                act(() => openAddProject(store, { daemonId: remoteMachine.daemonId }));
+                await settle();
+
+                const checkbox = [...document.body.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')].find(
+                    el => el.closest('label')?.textContent?.includes('Sync with Clowdy Cloud')
+                )!;
+                expect(checkbox).toBeDefined();
+                expect(checkbox.checked).toBe(true);
+                expect(checkbox.disabled).toBe(true);
+                expect(document.body.textContent).toContain('Spaces on remote devices always sync with Clowdy Cloud');
+                expect(button('Add folders…')).toBeDefined();
+                expect(button('Clone repository…')).toBeDefined();
+            } finally {
+                started.stop();
+            }
+        });
     });
 });
