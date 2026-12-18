@@ -10,7 +10,7 @@ import { Folder, Search } from '@clowdy/icons/14';
 import { cn } from '@clowdy/lib';
 import { formatDate, formatRelativeDate } from '@clowdy/lib/date';
 import { observer } from 'mobx-react-lite';
-import { type KeyboardEvent, useEffect, useId, useRef } from 'react';
+import { type KeyboardEvent, useEffect, useId, useLayoutEffect, useRef } from 'react';
 
 import { CommandHotkey } from '../../hotkeys';
 import { ChatIcon } from '../agents/ChatIcon';
@@ -203,12 +203,23 @@ function LineRow({ found }: { found: FoundLine }) {
 export const QuickSearch = observer(function QuickSearch({ model, folder }: QuickSearchProps) {
     const { modal } = useModalContext();
     const field = useRef<HTMLInputElement>(null);
+    const historySelection = useRef(false);
     const list = useId();
     const { tab, query, sections, rows, active, pending, error, answered, blank } = model;
     const activeIndex = active ? rows.indexOf(active) : -1;
 
     // After a tab was pressed with the pointer, the keys are still the field's.
     useEffect(() => field.current?.focus(), [tab]);
+
+    useLayoutEffect(() => {
+        if (!historySelection.current) return;
+
+        historySelection.current = false;
+
+        // A recalled query can be replaced or browsed in either direction. A restored draft can be continued.
+        if (model.historyDraft !== null) field.current?.select();
+        else field.current?.setSelectionRange(query.length, query.length);
+    }, [model, query]);
 
     // The row the keys moved to comes into view.
     useEffect(() => {
@@ -224,7 +235,29 @@ export const QuickSearch = observer(function QuickSearch({ model, folder }: Quic
 
         if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
             event.preventDefault();
-            model.move(event.key === 'ArrowDown' ? 1 : -1);
+            const step = event.key === 'ArrowDown' ? 1 : -1;
+            const input = field.current;
+
+            if (
+                input &&
+                event.target === input &&
+                !event.shiftKey &&
+                !event.altKey &&
+                !event.ctrlKey &&
+                !event.metaKey
+            ) {
+                const { selectionStart, selectionEnd } = input;
+                const atEdge = step === -1 ? selectionStart === 0 : selectionEnd === query.length;
+                const recalled = model.historyDraft !== null && selectionStart === 0 && selectionEnd === query.length;
+
+                if (atEdge && (selectionStart === selectionEnd || recalled) && model.moveHistory(step)) {
+                    historySelection.current = true;
+
+                    return;
+                }
+            }
+
+            model.move(step);
         } else if (event.key === 'Enter') {
             event.preventDefault();
             open();

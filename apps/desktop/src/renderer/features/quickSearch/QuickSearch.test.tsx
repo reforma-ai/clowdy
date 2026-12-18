@@ -270,9 +270,10 @@ describe('the quick search palette', () => {
         expect(manager().tabs.active?.path).toBe('src/booking/price.test.ts');
     });
 
-    it('opens a line of text with its match selected', async () => {
+    it('opens a line with its match selected and restores the query and results on reopening', async () => {
         await open('text');
         await search('weekendRate');
+        const matches = names();
         press('Enter');
         await settle(200);
 
@@ -280,6 +281,79 @@ describe('the quick search palette', () => {
 
         expect(active?.path).toBe('src/booking/price.ts');
         expect(manager().tabs.active?.state?.selection.main.empty).toBe(false);
+
+        await open('text');
+
+        expect(field().value).toBe('weekendRate');
+        expect(matches.length).toBeGreaterThan(0);
+        expect(names()).toEqual(matches);
+    });
+
+    it('browses past searches at the field boundaries and restores unfinished text', async () => {
+        await open('files');
+        await search('schema');
+        await search('price');
+
+        field().setSelectionRange(2, 2);
+        press('ArrowUp');
+        expect(field().value).toBe('price');
+        expect(selected()).toBe(rows()[1]);
+
+        type('unfinished');
+        field().setSelectionRange(0, 0);
+        press('ArrowUp');
+        expect(field().value).toBe('price');
+        press('ArrowUp');
+        expect(field().value).toBe('schema');
+        press('ArrowDown');
+        expect(field().value).toBe('price');
+        press('ArrowDown');
+        expect(field().value).toBe('unfinished');
+        expect(field().selectionStart).toBe('unfinished'.length);
+        expect(field().selectionEnd).toBe('unfinished'.length);
+
+        type('schema');
+        field().setSelectionRange(0, 0);
+        press('ArrowUp');
+        expect(field().value).toBe('price');
+        press('ArrowDown');
+        expect(field().value).toBe('schema');
+    });
+
+    it('keeps separate search history for a folder and its worktree', async () => {
+        const { id: folderId, path } = store.selectedProject!.project.folders[0]!;
+        const ui = store.ui.forProject(FIXTURE_PROJECT_ID);
+        const worktree = {
+            id: 'wks_search_history',
+            folderId,
+            path: `${path}-worktree`,
+            branch: 'worktree',
+            managed: true,
+            ready: true,
+        };
+        act(() => ui.openDraft([], folderId));
+        await open('chats');
+        type('booking');
+        press('Escape');
+        await settle();
+
+        act(() => {
+            ui.openDraft([], folderId, { mode: 'existing', path: worktree.path });
+            ui.setDraftWorkspaceRow(worktree);
+        });
+        await open('chats');
+        press('ArrowUp');
+        expect(field().value).toBe('');
+        type('architecture');
+        press('Escape');
+        await settle();
+
+        act(() => ui.openDraft([], folderId));
+        await open('chats');
+        expect(field().value).toBe('booking');
+        type('');
+        press('ArrowUp');
+        expect(field().value).toBe('booking');
     });
 
     it('opens a row that is pressed', async () => {

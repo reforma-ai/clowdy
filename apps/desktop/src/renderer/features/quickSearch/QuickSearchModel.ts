@@ -106,6 +106,7 @@ export interface QuickSearchSource {
 
 /** Typing searches once it pauses this long. */
 export const TYPING_DELAY = 150;
+const QUERY_HISTORY_LIMIT = 50;
 /** The rows of each list: the tab of one kind lists up to its own, the All tab a few of each. Documents come before files: they are what the project's work is written down in. */
 export const CHAT_ROWS = 50;
 export const FILE_ROWS = 50;
@@ -131,6 +132,10 @@ interface Done<T> {
 export class QuickSearchModel {
     query = '';
     tab: QuickSearchTab;
+    /** Distinct searches in most recently used order. */
+    history: readonly string[];
+    /** The text to return to when browsing history from a new or cleared field. */
+    historyDraft: string | null = null;
     /** What the latest finished searches found, with the query each was for. */
     files: Done<string[]> | null = null;
     docs: Done<string[]> | null = null;
@@ -151,10 +156,12 @@ export class QuickSearchModel {
     constructor(
         private readonly source: QuickSearchSource,
         tab: QuickSearchTab = 'all',
-        query = ''
+        query = '',
+        history: readonly string[] = []
     ) {
         this.tab = tab;
         this.query = query;
+        this.history = history;
         makeAutoObservable<QuickSearchModel, 'source'>(this, { source: false });
 
         if (query.trim() !== '') this.#search();
@@ -287,17 +294,74 @@ export class QuickSearchModel {
     }
 
     setQuery(query: string): void {
-        this.query = query;
-        this.activeId = null;
-        clearTimeout(this.#typing);
+        this.historyDraft = null;
+        this.#replaceQuery(query);
 
         if (this.blank) {
             this.#clear();
+        } else {
+            this.#typing = setTimeout(() => {
+                this.#rememberTypedQuery();
+                this.#search();
+            }, TYPING_DELAY);
+        }
+    }
 
-            return;
+    get #previousQuery(): string | undefined {
+        return this.history[this.history.indexOf(this.query) + 1];
+    }
+
+    get #nextQuery(): string | undefined {
+        const index = this.history.indexOf(this.query);
+
+        if (index < 0) return undefined;
+
+        if (index > 0) return this.history[index - 1];
+
+        const draft = this.historyDraft;
+
+        return draft !== null && !this.history.includes(draft) ? draft : undefined;
+    }
+
+    moveHistory(step: -1 | 1): boolean {
+        // Retyping an old search makes it the latest, even if the debounce has not fired yet.
+        if (this.#typing !== undefined && this.history.includes(this.query)) {
+            if (step === 1 || this.history.length === 1) return false;
+
+            this.#rememberTypedQuery();
         }
 
-        this.#typing = setTimeout(() => this.#search(), TYPING_DELAY);
+        const query = step === -1 ? this.#previousQuery : this.#nextQuery;
+
+        if (query === undefined) return false;
+
+        this.historyDraft ??= this.query;
+        if (query === this.historyDraft) this.historyDraft = null;
+
+        this.#replaceQuery(query);
+        this.#clear();
+        if (!this.blank) this.#search();
+
+        return true;
+    }
+
+    #replaceQuery(query: string): void {
+        this.query = query;
+        this.activeId = null;
+        clearTimeout(this.#typing);
+        this.#typing = undefined;
+    }
+
+    #rememberTypedQuery(): void {
+        if (this.#typing === undefined) return;
+
+        clearTimeout(this.#typing);
+        this.#typing = undefined;
+        const { query } = this;
+
+        runInAction(() => {
+            this.history = [query, ...this.history.filter(entry => entry !== query)].slice(0, QUERY_HISTORY_LIMIT);
+        });
     }
 
     setTab(tab: QuickSearchTab): void {
@@ -306,7 +370,7 @@ export class QuickSearchModel {
 
         // Right away: the person asked for this list, and the pause of typing is not theirs to wait out.
         if (!this.blank) {
-            clearTimeout(this.#typing);
+            this.#rememberTypedQuery();
             this.#search();
         }
     }
@@ -343,7 +407,7 @@ export class QuickSearchModel {
     }
 
     dispose(): void {
-        clearTimeout(this.#typing);
+        this.#rememberTypedQuery();
         this.#filesRun++;
         this.#docsRun++;
         this.#linesRun++;

@@ -1,7 +1,7 @@
 import { Modal } from '@clowdy/components/Modal';
 import { folderNames } from '@clowdy/protocol';
 
-import { currentPlace } from '../sidePanel/currentPlace';
+import { currentPlace, placeKey } from '../sidePanel/currentPlace';
 import { showQuickSearch } from './QuickSearch';
 import { QuickSearchModel, type QuickSearchTab } from './QuickSearchModel';
 import { quickSearchSource, selectedText } from './quickSearchSource';
@@ -11,9 +11,12 @@ import type { RootStore } from '../../stores';
 /** The palette that is open: there is one at a time, and a key that asks for it again changes its tab. */
 let current: QuickSearchModel | null = null;
 
+/** Remember queries for each folder or worktree for the lifetime of the window. */
+const searches = new WeakMap<RootStore, Map<string, { query: string; history: readonly string[] }>>();
+
 /**
  * Opens the quick search palette on a tab, for the place the window is working in (the folder, or the worktree of the open chat: the one the side panel's Files tab shows). Where it is open already it goes
- * to that tab, and over another dialog it does not open. The text tab starts with what the open file has selected, when it has a line of it.
+ * to that tab, and over another dialog it does not open. The text tab can start with the open file's selection when there is no saved search.
  */
 export function openQuickSearch(root: RootStore, tab: QuickSearchTab = 'all'): void {
     if (current) {
@@ -39,7 +42,13 @@ export function openQuickSearch(root: RootStore, tab: QuickSearchTab = 'all'): v
     const place = currentPlace(project, ui);
     const { folder } = place;
     const { folders } = project.project;
-    const model = new QuickSearchModel(quickSearchSource(root, project, place), tab);
+    const key = `${project.id}\0${placeKey(place)}`;
+    let byPlace = searches.get(root);
+
+    if (!byPlace) searches.set(root, (byPlace = new Map()));
+
+    const saved = byPlace.get(key);
+    const model = new QuickSearchModel(quickSearchSource(root, project, place), tab, saved?.query, saved?.history);
 
     current = model;
     showQuickSearch(
@@ -54,14 +63,17 @@ export function openQuickSearch(root: RootStore, tab: QuickSearchTab = 'all'): v
                 if (current !== model) return;
 
                 model.dispose();
+                if (!model.blank || model.history.length > 0) {
+                    byPlace.set(key, { query: model.query, history: model.history });
+                }
                 current = null;
             },
         }
     );
 
-    if (tab === 'text') {
+    if (tab === 'text' && !saved) {
         void selectedText(root, project.id, place).then(text => {
-            if (text && current === model && model.blank) model.setQuery(text);
+            if (text && current === model && model.tab === 'text' && model.blank) model.setQuery(text);
         });
     }
 }
