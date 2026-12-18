@@ -53,8 +53,11 @@ export function useProjectWorktrees(projectId: ProjectId, enabled = true, daemon
     const { cache, subscribe, reload } = useWorktreeReads(projectId, enabled, true, daemonId);
     const snapshot = useCallback(() => cache.projects.entry(projectId).value, [cache, projectId]);
     const current = useSyncExternalStore(subscribe, snapshot);
+    const reloadVoid = useCallback(async () => {
+        await reload();
+    }, [reload]);
 
-    return { ...current, reload };
+    return { ...current, reload: reloadVoid };
 }
 
 /**
@@ -64,7 +67,7 @@ export function useProjectWorktrees(projectId: ProjectId, enabled = true, daemon
 export function useProjectWorktreeFolders(
     projectId: ProjectId,
     enabled = true
-): { folders: FolderWorktrees[] | undefined; reload: () => Promise<void> } {
+): { folders: FolderWorktrees[] | undefined; reload: () => Promise<boolean> } {
     const { cache, subscribe, reload } = useWorktreeReads(projectId, enabled);
     const snapshot = useCallback(() => cache.projects.entry(projectId).value.folders, [cache, projectId]);
     const folders = useSyncExternalStore(subscribe, snapshot);

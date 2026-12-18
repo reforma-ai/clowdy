@@ -184,8 +184,10 @@ export function AgentList({
     isCovered,
     projectInfo,
     sidebarWorktrees,
+    unsettledWorkspaces,
     bindings,
     worktreesByDaemon,
+    unsettledByDaemon,
     infoByDaemon,
     missingByDaemon,
     activeBinding,
@@ -198,8 +200,10 @@ export function AgentList({
     isCovered: boolean;
     projectInfo?: ProjectInfo;
     sidebarWorktrees?: readonly FolderWorktrees[];
+    unsettledWorkspaces?: ReadonlySet<string>;
     bindings?: readonly DaemonProjectBinding[];
     worktreesByDaemon?: ReadonlyMap<string, readonly FolderWorktrees[]>;
+    unsettledByDaemon?: ReadonlyMap<string, ReadonlySet<string>>;
     infoByDaemon?: ReadonlyMap<string, ProjectInfo>;
     missingByDaemon?: ReadonlyMap<string, ReadonlySet<FolderId>>;
     activeBinding?: DaemonProjectBinding;
@@ -459,6 +463,9 @@ export function AgentList({
         const bWorktrees = binding.isLocal
             ? (worktreesByDaemon?.get(binding.daemonId) ?? sidebarWorktrees)
             : worktreesByDaemon?.get(binding.daemonId);
+        const bUnsettled = binding.isLocal
+            ? (unsettledByDaemon?.get(binding.daemonId) ?? unsettledWorkspaces)
+            : unsettledByDaemon?.get(binding.daemonId);
         const bInfo = binding.isLocal
             ? (infoByDaemon?.get(binding.daemonId) ?? projectInfo)
             : infoByDaemon?.get(binding.daemonId);
@@ -483,7 +490,8 @@ export function AgentList({
             bFolders,
             bWorktrees,
             bInfo,
-            ui.worktreeOrder
+            ui.worktreeOrder,
+            bUnsettled
         ).map(stamp);
 
         for (const draft of draftItems) {
