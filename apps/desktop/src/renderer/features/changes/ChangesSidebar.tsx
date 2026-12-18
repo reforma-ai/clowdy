@@ -5,7 +5,7 @@ import { Popover, PopoverTrigger } from '@clowdy/components/Popover';
 import { Scrollable } from '@clowdy/components/Scrollable';
 import { Text } from '@clowdy/components/Text';
 import * as m from '@clowdy/i18n/messages';
-import { ChevronDown } from '@clowdy/icons/10';
+import { ChevronDown } from '@clowdy/icons/8';
 import { Globe } from '@clowdy/icons/14';
 import { Github, Gitlab } from '@clowdy/icons/logo';
 import { cn } from '@clowdy/lib';
@@ -93,7 +93,7 @@ const ComparisonBaseControl = observer(function ComparisonBaseControl({ facts }:
                 <Text weight="medium" truncate className={branchStyles.label}>
                     {baseLabel}
                 </Text>
-                <ChevronDown size={10} aria-hidden="true" className={branchStyles.chevron} />
+                <ChevronDown size={8} aria-hidden="true" className={branchStyles.chevron} />
             </Button>
             <Popover
                 placement="bottom start"
@@ -211,87 +211,85 @@ const NativeChangesSidebar = observer(function NativeChangesSidebar({
             </PanelHeader>
 
             <Scrollable className={styles.body} contentClass={styles.bodyContent}>
-                {(branch !== undefined ||
-                    displayRows.length > 0 ||
-                    hint ||
-                    status?.isRepository === true ||
-                    offersRepository) && (
-                    <div className={styles.facts}>
-                        {branch !== undefined && (
-                            <div className={styles.branchRows}>
-                                <div className={styles.branchField}>
-                                    <Text variant="sm" color="secondary" className={styles.fieldLabel}>
-                                        {m.desktop_branch_label()}
+                {branch !== undefined && (
+                    <div className={styles.branchRows}>
+                        <div className={styles.branchField}>
+                            <Text variant="sm" color="secondary" className={styles.fieldLabel}>
+                                {m.desktop_branch_label()}
+                            </Text>
+                            {canPickBranch ? (
+                                <BranchPicker
+                                    facts={facts}
+                                    label={branch}
+                                    repository={repository ? { url: repository, provider } : undefined}
+                                />
+                            ) : (
+                                <div className={styles.fallbackBranchRow}>
+                                    <Text
+                                        variant="sm"
+                                        weight="medium"
+                                        truncate
+                                        title={branch}
+                                        className={styles.branchName}
+                                    >
+                                        {branch}
                                     </Text>
-                                    {canPickBranch ? (
-                                        <BranchPicker
-                                            facts={facts}
-                                            label={branch}
-                                            repository={repository ? { url: repository, provider } : undefined}
+                                    {branchName !== undefined && (
+                                        <CopyButton
+                                            value={branchName}
+                                            size="xs"
+                                            variant="filling"
+                                            color="secondary"
+                                            aria-label={m.desktop_workspace_copy_branch_name()}
+                                            tooltip={m.desktop_workspace_copy_branch_name()}
+                                            tooltipPlacement="bottom"
                                         />
-                                    ) : (
-                                        <div className={styles.fallbackBranchRow}>
-                                            <Text
-                                                variant="sm"
-                                                weight="medium"
-                                                truncate
-                                                title={branch}
-                                                className={styles.branchName}
-                                            >
-                                                {branch}
-                                            </Text>
-                                            {branchName !== undefined && (
-                                                <CopyButton
-                                                    value={branchName}
-                                                    size="xs"
-                                                    variant="filling"
-                                                    color="secondary"
-                                                    aria-label={m.desktop_workspace_copy_branch_name()}
-                                                    tooltip={m.desktop_workspace_copy_branch_name()}
-                                                    tooltipPlacement="bottom"
-                                                />
+                                    )}
+                                    {repository && (
+                                        <Button
+                                            size="xs"
+                                            variant="filling"
+                                            color="secondary"
+                                            iconOnly
+                                            aria-label={
+                                                provider
+                                                    ? m.desktop_git_open_repository_provider({ provider })
+                                                    : m.desktop_connections_open_repository_in_browser()
+                                            }
+                                            tooltip={
+                                                provider
+                                                    ? m.desktop_git_open_on_provider({ provider })
+                                                    : m.desktop_connections_open_repository_in_browser()
+                                            }
+                                            tooltipPlacement="bottom"
+                                            onPress={() => openEffects.openUrl(repository)}
+                                        >
+                                            {provider === 'GitHub' ? (
+                                                <Github size={14} aria-hidden="true" />
+                                            ) : provider === 'GitLab' ? (
+                                                <Gitlab size={14} aria-hidden="true" />
+                                            ) : (
+                                                <Globe size={14} aria-hidden="true" />
                                             )}
-                                            {repository && (
-                                                <Button
-                                                    size="xs"
-                                                    variant="filling"
-                                                    color="secondary"
-                                                    iconOnly
-                                                    aria-label={
-                                                        provider
-                                                            ? m.desktop_git_open_repository_provider({ provider })
-                                                            : m.desktop_connections_open_repository_in_browser()
-                                                    }
-                                                    tooltip={
-                                                        provider
-                                                            ? m.desktop_git_open_on_provider({ provider })
-                                                            : m.desktop_connections_open_repository_in_browser()
-                                                    }
-                                                    tooltipPlacement="bottom"
-                                                    onPress={() => openEffects.openUrl(repository)}
-                                                >
-                                                    {provider === 'GitHub' ? (
-                                                        <Github size={14} aria-hidden="true" />
-                                                    ) : provider === 'GitLab' ? (
-                                                        <Gitlab size={14} aria-hidden="true" />
-                                                    ) : (
-                                                        <Globe size={14} aria-hidden="true" />
-                                                    )}
-                                                </Button>
-                                            )}
-                                        </div>
+                                        </Button>
                                     )}
                                 </div>
-                                {canPickBranch && showBase && (
-                                    <div className={styles.branchField}>
-                                        <Text variant="sm" color="secondary" className={styles.fieldLabel}>
-                                            {m.desktop_workspace_base_label()}
-                                        </Text>
-                                        <ComparisonBaseControl facts={facts} />
-                                    </div>
-                                )}
+                            )}
+                        </div>
+                        {canPickBranch && showBase && (
+                            <div className={styles.branchField}>
+                                <Text variant="sm" color="secondary" className={styles.fieldLabel}>
+                                    {m.desktop_workspace_base_label()}
+                                </Text>
+                                <ComparisonBaseControl facts={facts} />
                             </div>
                         )}
+                    </div>
+                )}
+
+                {((!git?.gone && (status?.isRepository === true || offersRepository || hint)) ||
+                    displayRows.length > 0) && (
+                    <div className={styles.facts}>
                         {!git?.gone && (
                             <RemoteMenu
                                 facts={facts}

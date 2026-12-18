@@ -2,7 +2,7 @@ import { Button } from '@clowdy/components/Button';
 import { Popover, PopoverTrigger } from '@clowdy/components/Popover';
 import { Text } from '@clowdy/components/Text';
 import * as m from '@clowdy/i18n/messages';
-import { ChevronDown } from '@clowdy/icons/10';
+import { ChevronDown } from '@clowdy/icons/8';
 import { observer } from 'mobx-react-lite';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 
@@ -134,7 +134,7 @@ export const BranchPickerView = observer(function BranchPickerView({
             <Text weight="medium" truncate className={styles.label} data-branch-name="">
                 {label}
             </Text>
-            <ChevronDown size={10} aria-hidden="true" className={styles.chevron} />
+            <ChevronDown size={8} aria-hidden="true" className={styles.chevron} />
         </Button>
     );
 

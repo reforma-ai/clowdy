@@ -8,18 +8,22 @@
     container-type: inline-size;
 }
 
-/* Compact branch and comparison base rows above the Sync split button. */
+/* Compact branch and comparison base rows separated above the Sync split button. */
 .branchRows {
     display: flex;
     flex-direction: column;
-    gap: var(--spacing-2);
+    gap: 0;
+    flex-shrink: 0;
     min-width: 0;
+    padding: var(--spacing-8) var(--spacing-12);
+    border-bottom: 1px solid var(--color-surface-border);
 }
 
 .branchField {
     display: flex;
     align-items: center;
-    gap: var(--spacing-4);
+    justify-content: space-between;
+    gap: var(--spacing-8);
     min-width: 0;
 }
 
@@ -33,13 +37,14 @@
 }
 
 .branchName {
-    flex: 1;
+    flex: 0 1 auto;
     min-width: 0;
 }
 
 .fallbackBranchRow {
     display: flex;
     align-items: center;
+    justify-content: flex-end;
     gap: var(--spacing-2);
     flex: 1;
     min-width: 0;
