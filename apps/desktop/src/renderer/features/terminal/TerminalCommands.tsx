@@ -74,16 +74,14 @@ export const TerminalCommandsContent = observer(function TerminalCommandsContent
             {actions.canEdit !== false && (
                 <GridListItem
                     id="edit"
-                    textValue={m.desktop_workspace_edit_commands_and_links()}
+                    className={rows.length > 0 ? styles.editSeparated : undefined}
                     icon={<Settings />}
                     onAction={() => {
                         close();
                         void actions.addServer('Couldn’t open the launch file');
                     }}
                 >
-                    {rows.length === 0
-                        ? m.desktop_workspace_add_a_command_or_link()
-                        : m.desktop_workspace_edit_commands_and_links()}
+                    {m.desktop_workspace_edit_commands_and_links()}
                 </GridListItem>
             )}
         </GridList>

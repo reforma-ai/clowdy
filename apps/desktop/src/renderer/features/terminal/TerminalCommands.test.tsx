@@ -109,12 +109,12 @@ describe('the commands of the Terminal tab', () => {
         expect(control('buzz-api', 'start')).not.toBeNull();
     });
 
-    it('opens the launch file from its last row, which offers to add the first command while the list is empty', async () => {
+    it('opens the launch file from the Edit commands and links row while the list is empty', async () => {
         await setup({ none: true });
         await draw();
 
         expect(rows()).toHaveLength(0);
-        expect(container.textContent).toBe('Add a command or link');
+        expect(container.textContent).toBe('Edit commands and links');
 
         await press(container.querySelector('[role="row"]'));
 
