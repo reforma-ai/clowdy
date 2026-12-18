@@ -224,4 +224,72 @@ describe('migrateSpaceToBackend', () => {
         });
         stop();
     });
+
+    it('bounds task detail reads so migrating a Space with 100+ tasks never triggers the 64-call busy limit', async () => {
+        const tasks = Array.from({ length: 100 }, (_, i) => ({
+            id: `tsk_${i}`,
+            number: i + 1,
+            title: `Task ${i + 1}`,
+            statusId: 'st_1',
+            createdAt: 100 + i,
+            updatedAt: 100 + i,
+        }));
+        let activeReads = 0;
+        let maxActiveReads = 0;
+
+        const bridge = mockBackends([LOCAL, TEAM_BACKEND], {
+            'GET /v1/spaces/s_local/tasks': ok({
+                prefix: 'BIG',
+                statuses: [{ id: 'st_1', name: 'Todo', category: 'todo' }],
+                labels: [],
+                tasks,
+                counts: { active: tasks.length, archived: 0 },
+            }),
+            'GET /v1/spaces/s_local/ai-members': ok([]),
+            'GET /v1/spaces/s_local/folders': ok([]),
+            'GET /v1/spaces/s_local/archive?limit=100': ok({ tasks: [], nextCursor: null }),
+            'GET /v1/teams': ok([{ id: 't1', name: 'Personal', role: 'admin' }]),
+            'POST /v1/spaces': ok({ id: 's_cloud', teamId: 't1', name: 'Large Space' }),
+            'GET /v1/machines': ok([]),
+            'POST /v1/machines/m_mac/spaces': ok({ ok: true }),
+            'POST /v1/spaces/s_cloud/import': ok({ imported: tasks.length }),
+        });
+        const originalRequest = bridge.request.getMockImplementation()!;
+        bridge.request.mockImplementation(async req => {
+            if (req.method === 'GET' && req.path.startsWith('/v1/spaces/s_local/tasks/')) {
+                activeReads++;
+                maxActiveReads = Math.max(maxActiveReads, activeReads);
+                await Promise.resolve();
+                activeReads--;
+                const id = req.path.split('/').at(-1)!;
+                const task = tasks.find(candidate => candidate.id === id)!;
+                return ok({ task, comments: [], attachments: [] });
+            }
+            return originalRequest(req);
+        });
+
+        const daemon = mockDaemon({
+            memberships: [
+                { backendId: LOCAL.backendId!, url: LOCAL.url, machineId: 'm_mac', pinnedCa: false },
+                { backendId: TEAM_BACKEND.backendId!, url: TEAM_BACKEND.url, machineId: 'm_mac', pinnedCa: false },
+            ],
+            links: [{ projectId: 'p1', backendId: LOCAL.backendId!, spaceId: 's_local' }],
+        });
+
+        const store = new Backends();
+        const { stop, loaded } = store.start(bridge, daemon.transport);
+        await loaded;
+        await store.refreshWorker();
+
+        const result = await migrateSpaceToBackend(store, {
+            projectId: 'p1',
+            projectName: 'Large Space',
+            targetConnection: TEAM_BACKEND,
+            teamId: 't1',
+        });
+
+        expect(result).toEqual({ ok: true });
+        expect(maxActiveReads).toBeLessThanOrEqual(8);
+        stop();
+    });
 });

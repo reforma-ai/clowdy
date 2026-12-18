@@ -470,6 +470,22 @@ export async function redeemControllerPairing(
     return result.machine;
 }
 
+const MIGRATE_TASK_CONCURRENCY = 8;
+
+async function mapConcurrent<T, R>(items: readonly T[], limit: number, fn: (item: T) => Promise<R>): Promise<R[]> {
+    if (items.length === 0) return [];
+    const results = new Array<R>(items.length);
+    let cursor = 0;
+    const workers = Array.from({ length: Math.min(limit, items.length) }, async () => {
+        while (cursor < items.length) {
+            const index = cursor++;
+            results[index] = await fn(items[index]!);
+        }
+    });
+    await Promise.all(workers);
+    return results;
+}
+
 /**
  * Migrates an existing linked Space (e.g. from the private local backend) to a new Space on `targetConnection`
  * (Clowdy Cloud or self-hosted) and switches the local daemon's `project_links` atomically after import completes.
@@ -521,13 +537,11 @@ export async function migrateSpaceToBackend(
         } while (after !== null);
 
         const allTasks = [...board.tasks, ...archivedTasks];
-        const details = await Promise.all(
-            allTasks.map(task =>
-                store.request<BackendTaskDetail>(
-                    sourceConnection.id,
-                    'GET',
-                    `${sourceBase}/tasks/${encodeURIComponent(task.id)}`
-                )
+        const details = await mapConcurrent(allTasks, MIGRATE_TASK_CONCURRENCY, task =>
+            store.request<BackendTaskDetail>(
+                sourceConnection.id,
+                'GET',
+                `${sourceBase}/tasks/${encodeURIComponent(task.id)}`
             )
         );
 

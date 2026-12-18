@@ -249,8 +249,16 @@ export class InteractiveBackendPool extends BackendPool {
 
     override async call(target: BackendTarget, call: BackendCall): Promise<BackendResponse> {
         if (this.stopped) return failure('not_started', 'Backend connections are shutting down');
-        if (call.binary || !target.token || call.path.startsWith('/auth/') || call.path === '/v1/session/revoke')
-            return callBackend(target, call);
+        const isSpaceImport = call.method === 'POST' && /^\/v1\/spaces\/[^/]+\/import(?:\?|$)/.test(call.path);
+        if (
+            call.binary ||
+            !target.token ||
+            call.path.startsWith('/auth/') ||
+            call.path === '/v1/session/revoke' ||
+            isSpaceImport
+        ) {
+            return callBackend(target, isSpaceImport ? { ...call, timeoutMs: call.timeoutMs ?? 120_000 } : call);
+        }
         const scope = target.scope ?? randomUUID();
         const key = createHash('sha256')
             .update(`${target.url}\0${target.ca ?? ''}\0${target.token}`)
