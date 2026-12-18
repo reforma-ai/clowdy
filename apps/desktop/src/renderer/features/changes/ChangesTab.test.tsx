@@ -740,18 +740,13 @@ const historyRows = [
 ];
 
 describe('comparison base', () => {
-    it('shows the comparison base on the branch button, changes it from the Base branch tab, and omits it from the actions menu', async () => {
+    it('shows the comparison base picker button, changes the base, and omits it from the actions menu', async () => {
         await start();
         await draw();
-        const branchButton = () =>
-            container.querySelector<HTMLButtonElement>('button[aria-label^="Current branch: clowdy/ab12cd34"]')!;
-        expect(branchButton().textContent).toContain('main');
-        await press(branchButton());
-        await settle();
-        const baseTab = [...document.querySelectorAll<HTMLElement>('[role="radiogroup"] [role="radio"]')].find(
-            candidate => candidate.textContent === 'Base branch'
-        )!;
-        await press(baseTab);
+        const baseButton = () => container.querySelector<HTMLButtonElement>('button[aria-label^="Comparison base:"]')!;
+        expect(baseButton().textContent).toBe('main');
+        expect(baseButton().getAttribute('aria-label')).toBe('Comparison base: main');
+        await press(baseButton());
         await vi.waitFor(() => expect(document.querySelector('[role="option"][data-key="dev"]')).toBeTruthy());
         await press(document.querySelector('[role="option"][data-key="dev"]')!);
         await vi.waitFor(() =>
@@ -766,7 +761,8 @@ describe('comparison base', () => {
                 }).base
             ).toMatchObject({ name: 'dev' })
         );
-        expect(branchButton().textContent).toContain('dev');
+        expect(baseButton().textContent).toBe('dev');
+        expect(baseButton().getAttribute('aria-label')).toBe('Comparison base: dev');
         const menuButton = button('More source control actions');
         await press(menuButton);
         expect(document.querySelector('[role="menuitem"][data-key="change-base"]')).toBeNull();
@@ -778,6 +774,7 @@ describe('comparison base', () => {
 
         expect(button('Current branch: main')).toBeTruthy();
         expect(button('Current branch: main').textContent).toBe('main');
+        expect(container.querySelector('button[aria-label^="Comparison base:"]')).toBeNull();
     });
 });
 

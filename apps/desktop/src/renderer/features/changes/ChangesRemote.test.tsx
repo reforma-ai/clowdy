@@ -233,12 +233,7 @@ describe('the sync button in the sidebar', () => {
     const branch = 'clowdy/ab12cd34';
     const read = () => transport.getGitStatus(FIXTURE_PROJECT_ID, place);
     const openBaseTab = async () => {
-        await press(container.querySelector<HTMLButtonElement>('button[aria-label^="Current branch:"]')!);
-        await settle();
-        const baseTab = [...document.querySelectorAll<HTMLElement>('[role="radiogroup"] [role="radio"]')].find(
-            candidate => candidate.textContent === 'Base branch'
-        )!;
-        await press(baseTab);
+        await press(container.querySelector<HTMLButtonElement>('button[aria-label^="Comparison base:"]')!);
         await settle();
     };
 
@@ -293,6 +288,12 @@ describe('the sync button in the sidebar', () => {
         await press(document.querySelector('[role="option"][data-key="feature/payments"]')!);
         expect(document.querySelector('input[placeholder="Filter branches"]')).toBeNull();
         expect(buttonOf('Changing base')).toBeDefined();
+        expect(container.querySelector<HTMLButtonElement>('button[aria-label^="Comparison base:"]')?.disabled).toBe(
+            false
+        );
+        expect(container.querySelector<HTMLButtonElement>('button[aria-label^="Current branch:"]')?.disabled).toBe(
+            true
+        );
         expect(dropdown().disabled).toBe(true);
         await act(async () => gate.resolve());
         await settle();
@@ -1879,12 +1880,7 @@ describe('merging branches from the sync menu', () => {
 describe('Create PR in the sidebar', () => {
     it('uses a newly selected base for generated and browser PR creation', async () => {
         await start({ tweak: noPullRequest, gitWrites: { clean: true, remote: 'level' } });
-        await press(container.querySelector<HTMLButtonElement>('button[aria-label^="Current branch:"]')!);
-        await settle();
-        const baseTab = [...document.querySelectorAll<HTMLElement>('[role="radiogroup"] [role="radio"]')].find(
-            candidate => candidate.textContent === 'Base branch'
-        )!;
-        await press(baseTab);
+        await press(container.querySelector<HTMLButtonElement>('button[aria-label^="Comparison base:"]')!);
         await settle();
         await press(document.querySelector('[role="option"][data-key="dev"]')!);
         await settle();

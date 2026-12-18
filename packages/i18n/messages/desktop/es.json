@@ -3965,8 +3965,5 @@
     "desktop_workspace_copy_commit_sha": "Copiar SHA del commit",
     "desktop_workspace_no_common_history": "{name} (sin historial común)",
     "desktop_workspace_base_label": "Base",
-    "desktop_workspace_tab_current_branch": "Rama actual",
-    "desktop_workspace_tab_base_branch": "Rama base",
-    "desktop_workspace_branch_and_base": "Rama y base",
     "desktop_workspace_scope_commit": "Commit {sha}"
 }

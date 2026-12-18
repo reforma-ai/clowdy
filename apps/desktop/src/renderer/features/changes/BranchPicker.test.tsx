@@ -319,7 +319,7 @@ describe('deleting a branch from the branch picker', () => {
         expect(remove.mock.calls.map(call => call[2].action)).toEqual(['preview']);
     });
 
-    it('does not open a stale confirmation after reopening the popover while a deletion preview is pending', async () => {
+    it('disables the branch button while a deletion preview is pending', async () => {
         await start({ branches: ['remote'], clean: true });
         let finish: (result: GitBranchDeleteResult) => void = () => undefined;
         vi.spyOn(transport, 'deleteGitBranch').mockImplementationOnce(
@@ -331,11 +331,13 @@ describe('deleting a branch from the branch picker', () => {
 
         await open();
         await ask('dev');
-        await open();
+        expect(trigger()?.disabled).toBe(true);
+        await press(trigger()!);
+        expect(popover()).toBeNull();
         await act(async () => finish({ state: 'preview', branch: 'dev', localCommit: FIXTURE_BASE_COMMIT }));
         await settle();
-        expect(confirmation()).toBeUndefined();
-        expect(popover()).not.toBeNull();
+        expect(confirmation()).toBeDefined();
+        expect(trigger()?.disabled).toBe(false);
     });
 
     it('closes confirmation while deletion is pending and reports success', async () => {
@@ -473,9 +475,6 @@ describe("the branch of the Changes sidebar, for the folder's own checkout", () 
         await open();
 
         expect(read).toHaveBeenCalledExactlyOnceWith(FIXTURE_PROJECT_ID, { folderId: 'fld_car_rental' });
-        expect(
-            [...popover()!.querySelectorAll('[role="radiogroup"] [role="radio"]')].map(el => el.textContent)
-        ).toEqual(['Current branch', 'Base branch']);
         expect(search()).not.toBeNull();
         // The list is drawn while the branches are read, so the search field takes focus after its 50 ms, as in every picker.
         await vi.waitFor(() => expect(document.activeElement).toBe(search()));
@@ -567,7 +566,7 @@ describe("the branch of the Changes sidebar, for the folder's own checkout", () 
 
         expect(popover()).toBeNull();
         expect(branchLabel()).toBe('dev');
-        expect(trigger()?.textContent).toContain('main');
+        expect(container.querySelector('button[aria-label^="Comparison base:"]')?.textContent).toBe('main');
         expect(status).toHaveBeenCalled();
         expect(info).toHaveBeenCalled();
     });

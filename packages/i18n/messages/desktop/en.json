@@ -3962,8 +3962,5 @@
     "desktop_workspace_copy_commit_sha": "Copy commit SHA",
     "desktop_workspace_no_common_history": "{name} (no common history)",
     "desktop_workspace_base_label": "Base",
-    "desktop_workspace_tab_current_branch": "Current branch",
-    "desktop_workspace_tab_base_branch": "Base branch",
-    "desktop_workspace_branch_and_base": "Branch and base",
     "desktop_workspace_scope_commit": "Commit {sha}"
 }

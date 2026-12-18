@@ -1,12 +1,14 @@
 @reference '@clowdy/styles/rulesets';
 
-/* The button is the header's title: the branch the place is on, which gives way to the buttons at the header's end, and a chevron that says it opens. */
+/* Compact trigger button for `BranchPicker` and `ComparisonBaseControl` in the Changes sidebar. */
 .trigger[data-size][data-variant] {
+    --clowdy-button-justify: flex-start;
+
     flex: 0 1 auto;
     justify-content: flex-start;
     min-width: 0;
     max-width: 100%;
-    padding-inline: var(--spacing-xs) var(--spacing-2);
+    padding-inline: var(--spacing-6) var(--spacing-4);
 }
 
 .content {
@@ -14,7 +16,6 @@
     gap: var(--spacing-xs);
 }
 
-.icon,
 .chevron {
     flex-shrink: 0;
     color: var(--color-secondary-muted-text);
@@ -22,13 +23,6 @@
 
 .label {
     min-width: 0;
-}
-
-/* At the sidebar's narrowest the name needs the room: the mark before it goes, and the chevron and the tooltip say the rest. */
-@container (max-width: 200px) {
-    .icon {
-        display: none;
-    }
 }
 
 /*

@@ -2,8 +2,7 @@ import { Button } from '@clowdy/components/Button';
 import { Popover, PopoverTrigger } from '@clowdy/components/Popover';
 import { Text } from '@clowdy/components/Text';
 import * as m from '@clowdy/i18n/messages';
-import { ChevronDown } from '@clowdy/icons/8';
-import { Version } from '@clowdy/icons/14';
+import { ChevronDown } from '@clowdy/icons/10';
 import { observer } from 'mobx-react-lite';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 
@@ -120,22 +119,22 @@ export const BranchPickerView = observer(function BranchPickerView({
         <Button
             variant="filling"
             color="secondary"
-            size="sm"
+            size="xs"
             className={styles.trigger}
             contentClassName={styles.content}
             isPending={model.running !== undefined}
-            isDisabled={previewing || (model.busy && model.running === undefined)}
+            isDisabled={previewing || facts.changingBase || (model.busy && model.running === undefined)}
             spinnerPlacement="start"
             aria-label={m.desktop_git_current_branch_label({ label })}
             // Constant while the popover is open or not: a button that gains or loses its tooltip is drawn in another place of the tree, and would lose the focus the popover gives back.
             tooltip={m.desktop_git_current_branch_label({ label })}
             tooltipPlacement="bottom"
+            tooltipDisabled={isOpen}
         >
-            {model.running === undefined && <Version aria-hidden="true" className={styles.icon} />}
-            <Text weight="medium" truncate className={styles.label}>
+            <Text weight="medium" truncate className={styles.label} data-branch-name="">
                 {label}
             </Text>
-            <ChevronDown aria-hidden="true" className={styles.chevron} />
+            <ChevronDown size={10} aria-hidden="true" className={styles.chevron} />
         </Button>
     );
 
