@@ -42,7 +42,7 @@ Your last message each turn is your report. The daemon delivers it to your paren
 
 ## Threads of your own
 
-You may use native sub-agents and start Clowdy threads of your own. `clowdy thread spawn` says when the depth limit prevents another thread. Do not start a separate reviewer if review is already assigned or deferred by your parent. Request one only for a required review or material risk not covered by the brief. Stay within your brief and ownership; coordinate concurrent edits. <!-- skill:orchestrate -->Follow clowdy:orchestrate, "Delegating with threads". <!-- /skill -->Integrate and verify their work and collect their results in your report: your parent sees only that report. No separate reviewer available: review yourself and report that limit.
+You may use native sub-agents (when supported and enabled for this agent in Clowdy) and start Clowdy threads of your own. `clowdy thread spawn` says when the depth limit prevents another thread. Do not start a separate reviewer if review is already assigned or deferred by your parent. Request one only for a required review or material risk not covered by the brief. Stay within your brief and ownership; coordinate concurrent edits. <!-- skill:orchestrate -->Follow clowdy:orchestrate, "Delegating with threads". <!-- /skill -->Integrate and verify their work and collect their results in your report: your parent sees only that report. No separate reviewer available: review yourself and report that limit.
 
 ## Shared files and git
 

@@ -2,12 +2,12 @@ import { defaultAutopilotPolicy } from '@clowdy/protocol';
 import { describe, expect, it } from 'vitest';
 
 import {
-    readCustomAutopilotPreset,
+    readAutopilotProfiles,
     readRememberedAutopilotPolicy,
     readRememberedMode,
     startingAutopilotPolicy,
     startingMode,
-    writeCustomAutopilotPreset,
+    writeAutopilotProfile,
     writeRememberedAutopilotPolicy,
     writeRememberedMode,
 } from './chatModeMemory';
@@ -59,42 +59,118 @@ describe('chatModeMemory', () => {
         ).toBeUndefined();
     });
 
-    it('starts a chat in the mode its project asks for, else the last one picked, else Autopilot on', () => {
+    it('starts a chat in the mode its project asks for, else the last one picked, else Manual (default)', () => {
         expect(startingMode('default', 'autopilot')).toBe('default');
         expect(startingMode(undefined, 'default')).toBe('default');
-        expect(startingMode(undefined, undefined)).toBe('autopilot');
+        expect(startingMode(undefined, undefined)).toBe('default');
     });
 
-    it('persists and restores remembered AutopilotPolicy and derives starting policy precedence', () => {
+    it('persists and restores remembered AutopilotPolicy, migrates legacy custom entries, and derives starting policy precedence', () => {
         const storage = memory();
-        const custom = {
+        const tweakedFull = {
             ...defaultAutopilotPolicy('full'),
-            level: 'custom' as const,
-            lastActiveLevel: 'custom' as const,
             review: { code: true, visual: false },
         };
 
         expect(readRememberedAutopilotPolicy(storage)).toBeUndefined();
-        expect(readCustomAutopilotPreset(storage)).toBeUndefined();
-        writeRememberedAutopilotPolicy(custom, storage);
-        expect(readRememberedAutopilotPolicy(storage)).toEqual(custom);
-        expect(readCustomAutopilotPreset(storage)).toEqual(custom);
+        writeRememberedAutopilotPolicy(tweakedFull, storage);
+        expect(readRememberedAutopilotPolicy(storage)).toEqual(tweakedFull);
         expect(readRememberedMode(storage)).toBe('autopilot');
 
-        const standaloneCustom = {
-            ...defaultAutopilotPolicy('custom'),
-            review: { code: false, visual: true },
-        };
-        writeCustomAutopilotPreset(standaloneCustom, storage);
-        expect(
-            startingAutopilotPolicy(undefined, 'custom', undefined, undefined, readCustomAutopilotPreset(storage))
-        ).toEqual(standaloneCustom);
+        storage.setItem('clowdy:autopilot-policy', JSON.stringify(JSON.stringify({ ...tweakedFull, level: 'custom' })));
+        expect(readRememberedAutopilotPolicy(storage)?.level).toBe('full');
 
-        expect(startingAutopilotPolicy(undefined, 'off', custom)).toEqual(defaultAutopilotPolicy('off'));
-        expect(startingAutopilotPolicy('default', undefined, custom)).toEqual(defaultAutopilotPolicy('off'));
-        expect(startingAutopilotPolicy(undefined, undefined, custom)).toEqual(custom);
+        storage.setItem(
+            'clowdy:autopilot-policy',
+            JSON.stringify({
+                ...defaultAutopilotPolicy('off'),
+                lastActiveLevel: 'custom',
+                delivery: { ...defaultAutopilotPolicy('off').delivery, mode: 'push' },
+            })
+        );
+        expect(readRememberedAutopilotPolicy(storage)).toMatchObject({
+            level: 'off',
+            lastActiveLevel: 'safe',
+            delivery: { mode: 'keep' },
+        });
+
+        expect(startingAutopilotPolicy(undefined, 'off', tweakedFull)).toEqual(defaultAutopilotPolicy('off'));
+        expect(startingAutopilotPolicy('default', undefined, tweakedFull)).toEqual(defaultAutopilotPolicy('off'));
+        expect(startingAutopilotPolicy(undefined, undefined, tweakedFull)).toEqual(tweakedFull);
         expect(startingAutopilotPolicy(undefined, undefined, undefined, 'default')).toEqual(
             defaultAutopilotPolicy('off')
         );
+        expect(startingAutopilotPolicy(undefined, undefined, undefined, undefined)).toEqual(
+            defaultAutopilotPolicy('off')
+        );
+
+        const offPrefs = {
+            permissions: 'full' as const,
+            grill: false,
+            tests: true,
+            review: { code: true, visual: false },
+            delivery: { ...defaultAutopilotPolicy('off').delivery, mode: 'merge-checkout' as const },
+        };
+        const safePrefs = {
+            permissions: 'full' as const,
+            grill: true,
+            tests: false,
+            review: { code: true, visual: true },
+            delivery: {
+                mode: 'pr' as const,
+                triage: {
+                    enabled: true,
+                    conflicts: true,
+                    ci: true,
+                    bots: true,
+                    humans: false,
+                    comments: 'bots' as const,
+                    autoReply: true,
+                    mergeWhenReady: true,
+                },
+            },
+        };
+        const fullPrefs = {
+            permissions: 'full' as const,
+            grill: false,
+            tests: true,
+            review: { code: false, visual: true },
+            delivery: defaultAutopilotPolicy('full').delivery,
+        };
+        writeAutopilotProfile('off', offPrefs, storage);
+        writeAutopilotProfile('safe', safePrefs, storage);
+        writeAutopilotProfile('full', fullPrefs, storage);
+        expect(readAutopilotProfiles(storage)).toEqual({
+            off: offPrefs,
+            safe: safePrefs,
+            full: fullPrefs,
+        });
+
+        const profiles = readAutopilotProfiles(storage);
+        // Remembered per-level profiles apply independently to new chats and clamp to each level's ceiling.
+        expect(startingAutopilotPolicy(undefined, 'off', undefined, undefined, profiles)).toMatchObject({
+            level: 'off',
+            permissions: 'full',
+            grill: false,
+            tests: true,
+            review: { code: true, visual: false },
+            delivery: { mode: 'merge-checkout', triage: { enabled: false, autoReply: false, mergeWhenReady: false } },
+        });
+        expect(startingAutopilotPolicy(undefined, 'safe', undefined, undefined, profiles)).toMatchObject({
+            level: 'safe',
+            permissions: 'full',
+            grill: true,
+            tests: false,
+            review: { code: true, visual: true },
+            delivery: { mode: 'pr', triage: { enabled: true, autoReply: false, mergeWhenReady: false } },
+        });
+        expect(startingAutopilotPolicy(undefined, 'full', undefined, undefined, profiles)).toMatchObject({
+            level: 'full',
+            permissions: 'full',
+            grill: false,
+            tests: true,
+            review: { code: false, visual: true },
+            delivery: { mode: 'pr', triage: { enabled: true, autoReply: true, mergeWhenReady: true } },
+        });
     });
 });

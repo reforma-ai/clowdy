@@ -1,11 +1,10 @@
-import * as m from '@clowdy/i18n/messages';
-import { type ChatId, type ChatPullRequestItem, type ProjectId, parsePullRequestUrl } from '@clowdy/protocol';
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { usePlaceTransport } from '../../daemon/usePlaceTransport';
 import { useRootStore } from '../../stores';
 import { pullRequestNumber } from './PullRequestChip';
 
+import type { ChatId, ChatPullRequestItem, ProjectId } from '@clowdy/protocol';
 import type { ProjectState } from '../../stores/ProjectState';
 import type { PullRequestRow } from './BranchPullRequestList';
 
@@ -22,7 +21,7 @@ function rootChatIdOf(project: ProjectState | undefined, chatId: ChatId | undefi
     return current?.id ?? chatId;
 }
 
-/** Load and mutate pull requests linked to a root chat (including descendant worktree threads). */
+/** Load pull requests linked to a root chat and allow removing a link. */
 export function useChatPullRequests({
     projectId,
     chatId,
@@ -43,8 +42,6 @@ export function useChatPullRequests({
         targetKey,
         items: [],
     });
-    const [linking, setLinking] = useState(false);
-    const [error, setError] = useState<string | null>(null);
     const requestRef = useRef(0);
     const items = state.targetKey === targetKey ? state.items : [];
 
@@ -66,7 +63,6 @@ export function useChatPullRequests({
 
     useEffect(() => {
         setState(current => (current.targetKey === targetKey ? current : { targetKey, items: [] }));
-        setError(null);
         if (!chatId || typeof transport.getChatPullRequests !== 'function') return;
 
         let active = true;
@@ -86,30 +82,6 @@ export function useChatPullRequests({
         };
     }, [chatId, projectId, targetKey, transport, revision, refreshKey]);
 
-    const link = useCallback(
-        async (rawUrl: string): Promise<boolean> => {
-            if (!chatId || typeof transport.linkChatPullRequest !== 'function') return false;
-            const trimmed = rawUrl.trim();
-            if (!parsePullRequestUrl(trimmed)) {
-                setError(m.desktop_git_link_pr_invalid());
-                return false;
-            }
-            setLinking(true);
-            setError(null);
-            try {
-                await transport.linkChatPullRequest(projectId, chatId, trimmed);
-                await load();
-                return true;
-            } catch (err) {
-                setError(err instanceof Error ? err.message : m.desktop_git_link_pr_invalid());
-                return false;
-            } finally {
-                setLinking(false);
-            }
-        },
-        [chatId, load, projectId, transport]
-    );
-
     const unlink = useCallback(
         async (url: string) => {
             if (!chatId || typeof transport.unlinkChatPullRequest !== 'function') return;
@@ -127,9 +99,7 @@ export function useChatPullRequests({
         [chatId, load, projectId, targetKey, transport]
     );
 
-    const clearError = useCallback(() => setError(null), []);
-
-    return { items, link, unlink, linking, error, clearError };
+    return { items, unlink };
 }
 
 /** Combine current-branch PR rows with deduplicated chat-linked PR rows. */

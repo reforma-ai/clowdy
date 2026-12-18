@@ -3,6 +3,7 @@ import { ToastRegion } from '@clowdy/components/Toast';
 import { LocaleProvider } from '@clowdy/i18n/react';
 import { useEffect } from 'react';
 
+import { NativeActivityPopover } from './features/native-activity/ActivityPopover';
 import { root } from './root';
 import { useColorScheme } from './shared/useColorScheme';
 import { Shell } from './shell/Shell';
@@ -34,6 +35,7 @@ export function App() {
             <RootStoreProvider value={root}>
                 <FileIconColorScheme value={scheme}>
                     <Shell />
+                    <NativeActivityPopover />
                     <ToastRegion wheelInversion={wheelInversion} />
                 </FileIconColorScheme>
             </RootStoreProvider>

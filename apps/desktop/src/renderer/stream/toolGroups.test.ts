@@ -2,7 +2,7 @@ import { getLocale, setLocale } from '@clowdy/i18n';
 import { STOPPED_TOOL } from '@clowdy/protocol';
 import { describe, expect, it } from 'vitest';
 
-import { clowdyGroupOf, summarizeTools, toolGroupIcon } from './toolGroups';
+import { clowdyGroupOf, gitGroupIcon, summarizeTools, toolGroupIcon } from './toolGroups';
 
 import type { StreamItemBody } from '@clowdy/protocol';
 
@@ -59,6 +59,19 @@ describe('tool group icon', () => {
     it('distinguishes different tools that share a generic MCP icon', () => {
         expect(toolGroupIcon([call('mcp__one__read'), call('mcp__one__write')])).toBe('tool');
         expect(toolGroupIcon([call('mcp__one__read'), call('mcp__one__read')])).toBe('mcp');
+    });
+
+    it('gives Git command runs their shared icon or VCS icon, and falls back when mixed with other commands', () => {
+        const diff1 = call('Bash', { command: 'git diff a.ts' });
+        const diff2 = call('Bash', { command: 'rtk git diff b.ts' });
+        const status = call('Bash', { command: 'git status' });
+
+        expect(gitGroupIcon([diff1, diff2])).toBe('diff');
+        expect(gitGroupIcon([status, diff1])).toBe('status');
+        expect(gitGroupIcon([status, run()])).toBeUndefined();
+        expect(gitGroupIcon([status, clowdy('task list')])).toBeUndefined();
+        expect(gitGroupIcon([status, read('a.ts')])).toBeUndefined();
+        expect(summarizeTools([status, diff1])).toBe('Ran 2 commands');
     });
 });
 

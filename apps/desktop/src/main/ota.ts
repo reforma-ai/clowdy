@@ -90,6 +90,8 @@ export interface OtaOptions {
     /** The app's own copy: the floor every choice falls back to. */
     own: RunningBundle;
     shellVersion: string;
+    /** Oldest bundle that can use the shell's preload API. */
+    minBundleVersion?: number;
     /**
      * The shell's `PROTOCOL_VERSION`. A bundle must speak it: the shell compares daemons against it, so a protocol change
      * ships as a shell release (`publish-ota.ts` holds bundles back until one is out).
@@ -565,7 +567,11 @@ export function createOta(options: OtaOptions) {
     }
 
     function compatible(manifest: BundleManifest): boolean {
-        return manifest.protocol === options.protocol && !isVersionAheadOf(manifest.minShell, options.shellVersion);
+        return (
+            manifest.version >= (options.minBundleVersion ?? 0) &&
+            manifest.protocol === options.protocol &&
+            !isVersionAheadOf(manifest.minShell, options.shellVersion)
+        );
     }
 
     /**

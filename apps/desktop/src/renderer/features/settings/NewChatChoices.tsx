@@ -1,29 +1,32 @@
+import { Button } from '@clowdy/components/Button';
 import { ListBoxItem } from '@clowdy/components/List';
 import { Select } from '@clowdy/components/Select';
 import { SettingsLayout } from '@clowdy/components/SettingsLayout';
 import * as m from '@clowdy/i18n/messages';
+import { Sliders } from '@clowdy/icons/14';
 import { LAST_USED } from '@clowdy/protocol';
 
 import { useAgents } from '../../stores';
+import styles from './NewChatChoices.module.css';
 import { isUsableProvider, providerAgents } from './providers/providerView';
 
 import type { AutopilotLevel, ChatMode } from '@clowdy/protocol';
 import type { ReactNode } from 'react';
 
 const LEVELS: ReadonlyArray<{ id: AutopilotLevel; label: () => string }> = [
+    { id: 'off', label: () => m.desktop_autopilot_manual() },
     { id: 'safe', label: () => m.desktop_autopilot_safe() },
     { id: 'full', label: () => m.desktop_autopilot_full() },
-    { id: 'custom', label: () => m.desktop_autopilot_custom() },
-    { id: 'off', label: () => m.desktop_conversation_off() },
 ];
 
 export interface NewChatChoicesProps {
     /** What is chosen: an agent's id, `LAST_USED`. */
     engine: string;
-    /** An Autopilot level (`off`, `safe`, `full`, `custom`), legacy `ChatMode`, or `LAST_USED`. */
+    /** An Autopilot level (`off`, `safe`, `full`), legacy `ChatMode`, or `LAST_USED`. */
     mode: string;
     onEngineChange: (next: string) => void;
     onModeChange: (next: string) => void;
+    onConfigureAutopilot?: () => void;
     children?: ReactNode;
 }
 
@@ -31,7 +34,14 @@ export interface NewChatChoicesProps {
  * The New chats section, in Settings > Chat: the agent a new chat starts
  * with and its Autopilot preset. "Last used" starts it where the last chat left off on this computer; a chat can still choose for itself.
  */
-export function NewChatChoices({ engine, mode, onEngineChange, onModeChange, children }: NewChatChoicesProps) {
+export function NewChatChoices({
+    engine,
+    mode,
+    onEngineChange,
+    onModeChange,
+    onConfigureAutopilot,
+    children,
+}: NewChatChoicesProps) {
     const { agents } = useAgents();
     const providers = providerAgents(agents);
     const agentChoices = [
@@ -74,17 +84,25 @@ export function NewChatChoices({ engine, mode, onEngineChange, onModeChange, chi
                     title={m.desktop_conversation_autopilot()}
                     description={m.desktop_settings_extra_whether_a_new_chat_decides_on_its_own_last_used_keeps_the_choice_of_your_previous_chat()}
                 >
-                    <Select
-                        aria-label={m.desktop_conversation_autopilot()}
-                        size="sm"
-                        items={modeChoices}
-                        selectedKey={selectedMode}
-                        onSelectionChange={(key: unknown) => {
-                            if (typeof key === 'string' && key !== selectedMode) onModeChange(key);
-                        }}
-                    >
-                        {choice => <ListBoxItem id={choice.id} text={choice.label} />}
-                    </Select>
+                    <div className={styles.autopilotControls}>
+                        {onConfigureAutopilot && (
+                            <Button size="sm" variant="filling" color="secondary" onPress={onConfigureAutopilot}>
+                                <Sliders aria-hidden="true" />
+                                {m.desktop_autopilot_configure_role()}
+                            </Button>
+                        )}
+                        <Select
+                            aria-label={m.desktop_conversation_autopilot()}
+                            size="sm"
+                            items={modeChoices}
+                            selectedKey={selectedMode}
+                            onSelectionChange={(key: unknown) => {
+                                if (typeof key === 'string' && key !== selectedMode) onModeChange(key);
+                            }}
+                        >
+                            {choice => <ListBoxItem id={choice.id} text={choice.label} />}
+                        </Select>
+                    </div>
                 </SettingsLayout.Row>
                 {children}
             </SettingsLayout.Card>

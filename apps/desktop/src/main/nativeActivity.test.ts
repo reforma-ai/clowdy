@@ -26,8 +26,11 @@ class FakeTray extends EventEmitter {
     setContextMenu(menu: EventEmitter) {
         this.menu = menu;
     }
+    popUpContextMenu = vi.fn((menu: EventEmitter) => {
+        this.menu = menu;
+    });
     getBounds() {
-        return { x: 0, y: 0, width: 100, height: 33 };
+        return { x: 1400, y: 0, width: 40, height: 33 };
     }
     destroy() {
         this.destroyed = true;
@@ -41,12 +44,28 @@ const fakeImage = (): FakeImage & Record<string, unknown> => {
         image.template = template;
     };
     image.toPNG = () => Buffer.alloc(0);
+    image.getSize = () => ({ width: 36, height: 36 });
+    image.toBitmap = () => Buffer.alloc(0);
     return image;
 };
+const theme = Object.assign(new EventEmitter(), { shouldUseDarkColors: true });
+let lastMenuTemplate: Array<{ label?: string; click?: () => void }> = [];
+let lastMenu: (EventEmitter & { popup: ReturnType<typeof vi.fn> }) | undefined;
 vi.mock('electron', () => ({
     app: { isPackaged: false, getAppPath: () => '/nowhere' },
-    nativeImage: { createEmpty: fakeImage, createFromDataURL: fakeImage },
-    Menu: { buildFromTemplate: () => new EventEmitter() },
+    nativeImage: {
+        createEmpty: fakeImage,
+        createFromDataURL: fakeImage,
+        createFromBitmap: fakeImage,
+    },
+    nativeTheme: theme,
+    Menu: {
+        buildFromTemplate: (template: Array<{ label?: string; click?: () => void }>) => {
+            lastMenuTemplate = template;
+            lastMenu = Object.assign(new EventEmitter(), { popup: vi.fn() });
+            return lastMenu;
+        },
+    },
     Tray: FakeTray,
 }));
 
@@ -93,6 +112,9 @@ describe('native activity tray', () => {
         trays.length = 0;
         report = undefined;
         stopped = 0;
+        theme.shouldUseDarkColors = true;
+        theme.removeAllListeners();
+        lastMenuTemplate = [];
     });
 
     it('shows the template logo with no counts and a colored badge with some', () => {
@@ -171,5 +193,238 @@ describe('native activity tray', () => {
         expect(trays.at(-1)!.image.template).toBe(false);
         later!('dark');
         expect(trays.at(-1)!.image.template).toBe(false);
+    });
+
+    it('toggles the unified popover on left click and opens the context menu on right click', () => {
+        const togglePopover = vi.fn();
+        const hidePopover = vi.fn();
+        const openSettings = vi.fn();
+        const native = new NativeActivity(
+            { open: () => {}, openSettings, togglePopover, hidePopover, quit: () => {} },
+            () => undefined
+        );
+        native.update(snapshot({ working: 1 }));
+        const tray = trays[0];
+        tray.emit('click', {}, { x: 1400, y: 0, width: 40, height: 33 });
+        expect(togglePopover).toHaveBeenCalledWith({ x: 1400, y: 0, width: 40, height: 33, source: 'tray' });
+
+        tray.emit('right-click');
+        expect(hidePopover).toHaveBeenCalledOnce();
+        expect(tray.popUpContextMenu).toHaveBeenCalledOnce();
+        lastMenuTemplate.find(item => item.label === 'Notification settings')?.click?.();
+        expect(openSettings).toHaveBeenCalledOnce();
+        native.dispose();
+    });
+
+    it('renders taskbar-themed tray icons on Windows and redraws on system theme changes', () => {
+        const originalPlatform = Object.getOwnPropertyDescriptor(process, 'platform')!;
+        Object.defineProperty(process, 'platform', { configurable: true, value: 'win32' });
+        try {
+            const native = new NativeActivity({ open: () => {}, quit: () => {} });
+            native.update(snapshot({ working: 1 }));
+            const tray = trays[0];
+            expect(tray.image.template).toBe(false);
+            expect(opaqueColors(tray)).toEqual(new Set(['255,255,255', '92,155,108']));
+
+            const darkImage = tray.image;
+            theme.shouldUseDarkColors = false;
+            theme.emit('updated');
+            expect(tray.image).not.toBe(darkImage);
+            expect(opaqueColors(tray)).toEqual(new Set(['92,155,108']));
+            native.dispose();
+        } finally {
+            Object.defineProperty(process, 'platform', originalPlatform);
+        }
+    });
+
+    it('uses the notch wing when available, hides when idle if configured, and falls back to tray when unavailable', () => {
+        let notchAvailable = true;
+        const updates: Array<{ visible: boolean; idle: boolean; indicators: Array<{ kind: string; count: number }> }> =
+            [];
+        let callbacks:
+            | {
+                  onClick: (anchor: { x: number; y: number; width: number; height: number }) => void;
+                  onRightClick: (anchor: { x: number; y: number; width: number; height: number }) => void;
+                  onAvailabilityChange: (available: boolean) => void;
+              }
+            | undefined;
+        let disposed = 0;
+        const togglePopover = vi.fn();
+        const hidePopover = vi.fn();
+        const onCapabilitiesChange = vi.fn();
+
+        const native = new NativeActivity(
+            { open: () => {}, togglePopover, hidePopover, onCapabilitiesChange, quit: () => {} },
+            () => undefined,
+            () => ({
+                hasNotch: () => notchAvailable,
+                create: cbs => {
+                    callbacks = cbs;
+                    return {
+                        update: payload => updates.push(payload),
+                        dispose: () => {
+                            disposed++;
+                        },
+                    };
+                },
+            })
+        );
+
+        expect(native.capabilities()).toEqual({ tray: true, notch: true, dynamicIsland: false });
+
+        native.update({
+            ...snapshot({ working: 2, unread: 1, attention: 1, drafts: 3 }),
+            placement: 'notch',
+            hideWhenIdle: true,
+        });
+        expect(trays).toHaveLength(0);
+        expect(updates.at(-1)).toEqual({
+            visible: true,
+            idle: false,
+            indicators: [
+                { kind: 'attention', count: 1 },
+                { kind: 'working', count: 2 },
+            ],
+        });
+
+        callbacks!.onClick({ x: 956, y: 0, width: 62, height: 32 });
+        expect(togglePopover).toHaveBeenCalledWith({ x: 956, y: 0, width: 62, height: 32, source: 'notch' });
+
+        callbacks!.onRightClick({ x: 956, y: 0, width: 62, height: 32 });
+        expect(hidePopover).toHaveBeenCalledOnce();
+        expect(lastMenu!.popup).toHaveBeenCalledOnce();
+
+        // Idle hides the wing when hideWhenIdle is true, keeps it visible when false.
+        native.update({ ...snapshot({}), placement: 'notch', hideWhenIdle: true });
+        expect(updates.at(-1)).toEqual({ visible: false, idle: true, indicators: [] });
+
+        native.update({ ...snapshot({}), placement: 'notch', hideWhenIdle: false });
+        expect(updates.at(-1)).toEqual({ visible: true, idle: true, indicators: [] });
+
+        // Clamshell / external-only display: falls back to the tray automatically and restores when reopened.
+        notchAvailable = false;
+        callbacks!.onAvailabilityChange(false);
+        expect(onCapabilitiesChange).toHaveBeenCalledWith({ tray: true, notch: false, dynamicIsland: false });
+        expect(trays).toHaveLength(1);
+        expect(updates.at(-1)).toEqual({ visible: false, idle: true, indicators: [] });
+
+        notchAvailable = true;
+        callbacks!.onAvailabilityChange(true);
+        expect(trays[0].destroyed).toBe(true);
+        expect(updates.at(-1)).toEqual({ visible: true, idle: true, indicators: [] });
+
+        native.dispose();
+        expect(disposed).toBe(1);
+    });
+
+    it('drives Live Activity when Dynamic Island is available and falls back cleanly when unavailable', () => {
+        let islandAvailable = true;
+        const updates: Array<{
+            visible: boolean;
+            working: number;
+            unread: number;
+            attention: number;
+            drafts: number;
+            headline: string;
+            entriesJson: string;
+        }> = [];
+        const ends: boolean[] = [];
+
+        const native = new NativeActivity(
+            { open: () => {}, quit: () => {} },
+            () => undefined,
+            () => ({
+                hasNotch: () => true,
+                create: () => ({ update: () => {}, dispose: () => {} }),
+            }),
+            () => ({
+                isAvailable: () => islandAvailable,
+                update: payload => updates.push(payload),
+                end: (blocking = false) => ends.push(blocking),
+            })
+        );
+
+        expect(native.capabilities()).toEqual({ tray: true, notch: true, dynamicIsland: true });
+
+        native.update({
+            ...snapshot({ working: 2, unread: 1, attention: 1, drafts: 3 }),
+            placement: 'dynamic-island',
+            hideWhenIdle: true,
+            groups: [
+                {
+                    projectId: 'p1',
+                    name: 'Clowdy',
+                    entries: [
+                        {
+                            id: 'c1',
+                            title: 'Run tests',
+                            target: { projectId: 'p1', chatId: 'c1' },
+                            depth: 0,
+                            working: true,
+                            unread: false,
+                            attention: false,
+                            draft: true,
+                            context: false,
+                        },
+                        {
+                            id: 'c2',
+                            title: 'Approve deploy',
+                            target: { projectId: 'p1', chatId: 'c2' },
+                            depth: 0,
+                            working: false,
+                            unread: false,
+                            attention: true,
+                            draft: false,
+                            context: false,
+                        },
+                    ],
+                },
+            ],
+        });
+
+        expect(native.enabled).toBe(true);
+        expect(trays).toHaveLength(0);
+        expect(updates).toHaveLength(1);
+        expect(updates[0]).toMatchObject({
+            visible: true,
+            working: 2,
+            unread: 1,
+            attention: 1,
+            drafts: 3,
+        });
+        expect(JSON.parse(updates[0].entriesJson)).toEqual([
+            { id: 'c2', title: 'Approve deploy', project: 'Clowdy', status: 'attention', draft: false },
+            { id: 'c1', title: 'Run tests', project: 'Clowdy', status: 'working', draft: true },
+        ]);
+
+        // Idle with hideWhenIdle stops displaying the Live Activity while keeping native mode enabled.
+        native.update({ ...snapshot({}), placement: 'dynamic-island', hideWhenIdle: true });
+        expect(updates.at(-1)?.visible).toBe(false);
+        expect(native.enabled).toBe(true);
+
+        // Unavailable Dynamic Island (for example dev build) falls back to the notch wing instead of losing output.
+        islandAvailable = false;
+        native.update({ ...snapshot({ working: 1 }), placement: 'dynamic-island', hideWhenIdle: true });
+        expect(ends).toContain(false);
+
+        native.dispose();
+    });
+
+    it('ends Live Activity synchronously when disposed', () => {
+        const ends: boolean[] = [];
+        const native = new NativeActivity(
+            { open: () => {}, quit: () => {} },
+            () => undefined,
+            () => undefined,
+            () => ({
+                isAvailable: () => true,
+                update: () => {},
+                end: (blocking = false) => ends.push(blocking),
+            })
+        );
+
+        native.update({ ...snapshot({ working: 1 }), placement: 'dynamic-island', hideWhenIdle: true });
+        native.dispose();
+        expect(ends).toEqual([true]);
     });
 });

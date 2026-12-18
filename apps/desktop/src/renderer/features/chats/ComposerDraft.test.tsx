@@ -244,8 +244,8 @@ describe('Composer without a chat', () => {
             {
                 type: 'chat.create',
                 projectId: 'p',
-                mode: 'autopilot',
-                autopilotPolicy: defaultAutopilotPolicy('safe'),
+                mode: 'default',
+                autopilotPolicy: defaultAutopilotPolicy('off'),
                 engine: 'claude',
                 model: 'opus',
                 effort: 'high',
@@ -333,8 +333,8 @@ describe('Composer without a chat', () => {
             type: 'chat.create',
             projectId: 'p',
             folderId: 'fld-api',
-            mode: 'autopilot',
-            autopilotPolicy: defaultAutopilotPolicy('safe'),
+            mode: 'default',
+            autopilotPolicy: defaultAutopilotPolicy('off'),
             engine: 'claude',
             model: 'opus',
             effort: 'high',
@@ -426,10 +426,10 @@ describe('Composer without a chat', () => {
         expect(sent[1]).toMatchObject({ type: 'chat.send', chatId: 'c-main' });
     });
 
-    it('starts the chat with Autopilot on', async () => {
+    it('starts the chat in Manual mode by default', async () => {
         await mount(input => (input.type === 'chat.create' ? accepted({ chat: made }) : accepted()));
 
-        expect(container.textContent).toContain('Autopilot');
+        expect(container.textContent).toContain('Manual');
     });
 
     it('is as tall as the page asks while empty, and one line otherwise', async () => {

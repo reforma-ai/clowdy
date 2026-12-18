@@ -100,6 +100,7 @@ async function setup(options: ArchiveRetentionOptions = {}) {
         const chat = createChat(h.store, {
             projectId: project.id,
             title: extra.title ?? 'Old chat',
+            mode: 'autopilot',
             parentChatId: extra.parent?.id,
         });
 
@@ -134,12 +135,12 @@ async function finishedRunOf(h: Harness, chat: Chat): Promise<Run> {
 }
 
 describe('the setting', () => {
-    test('is 30 days while nothing is stored, and never is a stored choice of its own', async () => {
+    test('is 7 days while nothing is stored, and never is a stored choice of its own', async () => {
         const { h, retention } = await setup();
         const stored = () => h.store.db.query("SELECT value FROM app_settings WHERE key = 'archiveRetention'").get();
 
         expect(stored()).toBeNull();
-        expect(retention.value()).toBe(30);
+        expect(retention.value()).toBe(7);
 
         expect(retention.set('never')).toBe('never');
         expect(stored()).toEqual({ value: 'never' });
@@ -228,13 +229,13 @@ describe('the setting', () => {
                 body: JSON.stringify(body),
             });
 
-        expect(await (await h.fetch('/v1/archive-retention')).json()).toEqual({ value: 30 });
+        expect(await (await h.fetch('/v1/archive-retention')).json()).toEqual({ value: 7 });
 
         for (const bad of [{ value: 5 }, { value: '7' }, { value: 'Never' }, {}, { value: null }]) {
             expect((await post(bad)).status).toBe(400);
         }
 
-        expect(await (await h.fetch('/v1/archive-retention')).json()).toEqual({ value: 30 });
+        expect(await (await h.fetch('/v1/archive-retention')).json()).toEqual({ value: 7 });
         expect(await (await post({ value: 'never' })).json()).toEqual({ value: 'never' });
         expect(await (await h.fetch('/v1/archive-retention')).json()).toEqual({ value: 'never' });
 
@@ -253,10 +254,10 @@ describe('the setting', () => {
 });
 
 describe('what a sweep deletes', () => {
-    test('with nothing stored it uses 30 days: older goes, newer stays', async () => {
+    test('with nothing stored it uses 7 days: older goes, newer stays', async () => {
         const { retention, archived, exists } = await setup();
-        const old = archived(31 * DAY_MS);
-        const fresh = archived(29 * DAY_MS);
+        const old = archived(8 * DAY_MS);
+        const fresh = archived(6 * DAY_MS);
 
         await retention.sweep();
 
@@ -508,7 +509,11 @@ describe('what goes with a chat, and what never does', () => {
 
     test('a worktree, its branch and its files stay when the chat that worked in it goes', async () => {
         const { h, project, retention, exists } = await setup();
-        const { chat } = (await h.okAsync('chat.create', { projectId: project.id, workspace: { mode: 'new' } })) as {
+        const { chat } = (await h.okAsync('chat.create', {
+            projectId: project.id,
+            mode: 'autopilot',
+            workspace: { mode: 'new' },
+        })) as {
             chat: Chat;
         };
 
@@ -537,7 +542,7 @@ describe('what goes with a chat, and what never does', () => {
 
     test('everything stored for a chat is gone: runs, streams, links, workflow runs, notices, images', async () => {
         const { h, project, retention, archived } = await setup();
-        const chat = createChat(h.store, { projectId: project.id, title: 'Busy' });
+        const chat = createChat(h.store, { projectId: project.id, title: 'Busy', mode: 'autopilot' });
         const thread = createChat(h.store, { projectId: project.id, title: 'Thread', parentChatId: chat.id });
 
         h.ok('chat.send', { chatId: chat.id, text: 'Simplify the booking flow so users book in two steps' });

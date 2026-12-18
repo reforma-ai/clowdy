@@ -130,4 +130,19 @@ describe('worktree cards', () => {
             ['/thread', false],
         ]);
     });
+
+    it('does not mark an unsettled ready workspace missing while the refreshed worktree read is still catching up', () => {
+        const created = chat('created', { workspace: workspace('/just-prepared', true) });
+        const info = {
+            projectId: 'p',
+            folders: [],
+            chats: 1,
+            tasks: 0,
+            activeRuns: 0,
+            workspaces: [{ workspaceId: created.workspace!.id, exists: false }],
+        };
+        const cards = worktreeCards([created], [created], folders, actual, info, [], new Set([created.workspace!.id]));
+        const card = cards.find(candidate => candidate.path === '/just-prepared');
+        expect(card).toMatchObject({ pending: false, missing: false, branch: 'just-prepared' });
+    });
 });

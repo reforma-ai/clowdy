@@ -89,7 +89,12 @@ export function GitHubAppConnection({
                     {m.desktop_settings_github_app_connect()}
                 </Button>
             )}
-            {status.connected && (
+            {status.connected && compact && !error && (
+                <Button size="xs" variant="bordered" isDisabled={checking} onPress={onChanged}>
+                    {m.desktop_try_again()}
+                </Button>
+            )}
+            {status.connected && !compact && (
                 <>
                     <Button
                         size={settings ? 'sm' : 'xs'}

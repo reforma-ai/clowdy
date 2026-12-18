@@ -5,7 +5,7 @@ import { spawnInOwnGroup } from '../process';
 import { buildAgentEnv, withCli, withRtk } from './env';
 import { classifyThrown, failureEvent } from './failure';
 import { wait } from './layer';
-import { classify, optionFor } from './permission';
+import { classify, isSafeClowdyCommand, optionFor } from './permission';
 import { systemPromptFile } from './system-prompt-file';
 import { noFork, V1Layer } from './v1';
 import { V2Layer } from './v2';
@@ -251,7 +251,11 @@ export class AcpSession implements EngineSession {
      */
     async fork(sessionId: string, ref: string): Promise<EngineFork> {
         const { registry, agentId } = this.deps;
-        const resolution = await registry.resolve(agentId, this.options.permissionOverride);
+        const resolution = await registry.resolve(
+            agentId,
+            this.options.permissionOverride,
+            this.options.permissionPreset
+        );
 
         if (!resolution.ok) {
             throw new EngineFailure(resolution.message, false, 'engine_missing');
@@ -478,7 +482,11 @@ export class AcpSession implements EngineSession {
         }
 
         const { registry, agentId } = this.deps;
-        const resolution = await registry.resolve(agentId, this.options.permissionOverride);
+        const resolution = await registry.resolve(
+            agentId,
+            this.options.permissionOverride,
+            this.options.permissionPreset
+        );
 
         if (!resolution.ok) {
             yield { type: 'error', message: resolution.message, code: 'engine_missing' };
@@ -765,6 +773,17 @@ export class AcpSession implements EngineSession {
             return optionFor(request.options, 'allow_once');
         }
 
+        const approval = classify(request);
+
+        if (
+            this.access?.cli &&
+            this.deps.shim &&
+            approval.subject.kind === 'command' &&
+            isSafeClowdyCommand(approval.subject.command, this.deps.shim.command)
+        ) {
+            return optionFor(request.options, 'allow_once');
+        }
+
         if (!approve) {
             return optionFor(request.options, 'reject');
         }
@@ -776,7 +795,7 @@ export class AcpSession implements EngineSession {
         }
 
         try {
-            const decision = await approve(classify(request), ended);
+            const decision = await approve(approval, ended);
 
             // Allow for session is Clowdy's own grant (`RunService.askApproval`), so the agent gets its one-time allow. Its own lasting option writes a rule that
             // outlives the run: Claude Code's goes to `.claude/settings.local.json` of the project, Codex's to `~/.codex/rules/default.rules` and holds for every project

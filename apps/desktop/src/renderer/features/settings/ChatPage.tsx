@@ -5,11 +5,12 @@ import { Switch } from '@clowdy/components/Switch';
 import { ToggleButtonGroup, ToggleButtonGroupItem } from '@clowdy/components/ToggleButtonGroup';
 import * as m from '@clowdy/i18n/messages';
 import { LAST_USED, type QueuedMessageMode } from '@clowdy/protocol';
-import { useEffect } from 'react';
+import { type ReactNode, useEffect } from 'react';
 
 import { hotkeys } from '../../hotkeys/registry';
 import { useAgents, useRootStore } from '../../stores';
 import { CHAT_LIST_OPTIONS } from '../agents/chatListPreferences';
+import { openAutopilotConfigureDialog } from '../chats/AutopilotConfigureDialog';
 import { busyEnter } from '../chats/busyEnter';
 import {
     type BannerVisibility,
@@ -23,7 +24,6 @@ import { swipeToReply } from '../chats/swipeReplyPreference';
 import { ArchiveRetentionRow } from './ArchiveRetentionRow';
 import { autopilotLevelOf, NewChatChoices } from './NewChatChoices';
 import { ChatTitlesRow } from './providers/ChatTitlesRow';
-import { PermissionsRow } from './providers/PermissionsRow';
 import { providerAgents } from './providers/providerView';
 import { ReadFailed } from './ReadFailed';
 import { SharedAgentSwitch } from './SharedAgentSwitch';
@@ -110,15 +110,32 @@ export function ChatPage() {
     useEffect(() => {
         void root.refreshAgents();
     }, [root]);
+    const providers = providerAgents(agents);
+    const agentDependentRow = (title: string, render: () => ReactNode) =>
+        agents.length > 0 ? (
+            render()
+        ) : status === 'failed' ? (
+            <SettingsLayout.Row
+                title={title}
+                footer={
+                    <ReadFailed message={`The agents could not be loaded. ${error}`} onRetry={() => void refresh()} />
+                }
+            />
+        ) : (
+            <SettingsLayout.Row
+                title={title}
+                description={
+                    status === 'loading'
+                        ? m.desktop_settings_providers_looking()
+                        : m.desktop_settings_providers_not_listed()
+                }
+            />
+        );
+
     return (
         <SettingsLayout.Page description={m.desktop_settings_copy_choose_how_chats_look_and_behave()}>
             <SettingsLayout.Section title={m.desktop_settings_copy_messages()}>
                 <SettingsLayout.Card divided>
-                    <SharedAgentSwitch
-                        id="promptSuggestions"
-                        title={m.desktop_settings_copy_suggest_next_messages()}
-                        description={m.desktop_settings_copy_let_supported_agents_suggest_your_next_message_in_new_sessions()}
-                    />
                     <SettingsLayout.Row
                         title={m.desktop_settings_copy_send_a_message_while_the_agent_is_working()}
                         description={m.desktop_settings_chat_busy_enter_help({ shortcut: OTHER_KEY })}
@@ -150,6 +167,11 @@ export function ChatPage() {
                             onChange={enabled => swipeToReply.setEnabled(enabled)}
                         />
                     </SettingsLayout.Row>
+                    <SharedAgentSwitch
+                        id="promptSuggestions"
+                        title={m.desktop_settings_copy_suggest_next_messages()}
+                        description={m.desktop_settings_copy_let_supported_agents_suggest_your_next_message_in_new_sessions()}
+                    />
                     <SettingsLayout.Row
                         title={m.desktop_settings_copy_show_recaps()}
                         description={m.desktop_settings_copy_show_short_summaries_and_progress_checklists_below_agent_messages()}
@@ -162,63 +184,6 @@ export function ChatPage() {
                     </SettingsLayout.Row>
                 </SettingsLayout.Card>
             </SettingsLayout.Section>
-
-            <SettingsLayout.Section title={m.desktop_settings_copy_permissions()}>
-                <SettingsLayout.Card>
-                    {agents.length > 0 ? (
-                        <PermissionsRow agents={providerAgents(agents)} isDisabled={status === 'loading'} />
-                    ) : status === 'failed' ? (
-                        <SettingsLayout.Row
-                            title={m.desktop_settings_copy_agent_permissions()}
-                            footer={
-                                <ReadFailed
-                                    message={`The agents could not be loaded. ${error}`}
-                                    onRetry={() => void refresh()}
-                                />
-                            }
-                        />
-                    ) : (
-                        <SettingsLayout.Row
-                            title={m.desktop_settings_copy_agent_permissions()}
-                            description={
-                                status === 'loading'
-                                    ? m.desktop_settings_providers_looking()
-                                    : m.desktop_settings_providers_not_listed()
-                            }
-                        />
-                    )}
-                </SettingsLayout.Card>
-            </SettingsLayout.Section>
-
-            <NewChatChoices
-                engine={newChatDefaults.engine ?? LAST_USED}
-                mode={newChatDefaults.autopilotLevel ?? newChatDefaults.mode ?? LAST_USED}
-                onEngineChange={next => newChatDefaults.setEngine(next === LAST_USED ? undefined : next)}
-                onModeChange={next => newChatDefaults.setAutopilotLevel(autopilotLevelOf(next))}
-            >
-                {agents.length > 0 ? (
-                    <ChatTitlesRow agents={providerAgents(agents)} isDisabled={status === 'loading'} />
-                ) : status === 'failed' ? (
-                    <SettingsLayout.Row
-                        title={m.desktop_settings_copy_title_provider()}
-                        footer={
-                            <ReadFailed
-                                message={`The agents could not be loaded. ${error}`}
-                                onRetry={() => void refresh()}
-                            />
-                        }
-                    />
-                ) : (
-                    <SettingsLayout.Row
-                        title={m.desktop_settings_copy_title_provider()}
-                        description={
-                            status === 'loading'
-                                ? m.desktop_settings_providers_looking()
-                                : m.desktop_settings_providers_not_listed()
-                        }
-                    />
-                )}
-            </NewChatChoices>
 
             <SettingsLayout.Section title={m.desktop_settings_copy_above_the_composer()}>
                 <SettingsLayout.Card divided>
@@ -244,6 +209,25 @@ export function ChatPage() {
                     ))}
                 </SettingsLayout.Card>
             </SettingsLayout.Section>
+
+            <NewChatChoices
+                engine={newChatDefaults.engine ?? LAST_USED}
+                mode={newChatDefaults.autopilotLevel ?? newChatDefaults.mode ?? LAST_USED}
+                onEngineChange={next => newChatDefaults.setEngine(next === LAST_USED ? undefined : next)}
+                onModeChange={next => newChatDefaults.setAutopilotLevel(autopilotLevelOf(next))}
+                onConfigureAutopilot={() =>
+                    openAutopilotConfigureDialog({
+                        initialLevel: newChatDefaults.autopilotLevel ?? 'off',
+                        profiles: root.autopilotProfiles,
+                        onSaveProfiles: next => root.saveAutopilotProfiles(next),
+                        onConfigureRole: () => root.ui.openSettings('delegation'),
+                    })
+                }
+            >
+                {agentDependentRow(m.desktop_settings_copy_title_provider(), () => (
+                    <ChatTitlesRow agents={providers} isDisabled={status === 'loading'} />
+                ))}
+            </NewChatChoices>
 
             <SettingsLayout.Section title={m.desktop_settings_copy_agents_list()}>
                 <SettingsLayout.Card divided>

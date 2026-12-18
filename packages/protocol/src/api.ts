@@ -53,7 +53,7 @@ export interface RunPromptSuggestion {
  * GET  /v1/health                         -> Health
  * GET  /v1/power                          -> PowerSettings (computer-wide idle sleep preference, kept by the daemon)
  * POST /v1/power                          -> PowerSettings (body PowerSettings; changes the idle sleep preference immediately)
- * GET  /v1/archive-retention              -> ArchiveRetentionSettings (when the daemon deletes archived chats for good; 30 days while the person chose nothing)
+ * GET  /v1/archive-retention              -> ArchiveRetentionSettings (the saved choice or `DEFAULT_ARCHIVE_RETENTION`)
  * POST /v1/archive-retention              -> ArchiveRetentionSettings (body ArchiveRetentionSettings: `never`, 3, 7, 10, 14 or 30, anything else is `invalid`; stores it and
  *                                            starts a sweep soon unless it is `never`)
  * GET  /v1/archive-retention/preview?value= -> ArchiveRetentionPreview (how many chats a sweep with that choice would delete now; nothing is deleted)

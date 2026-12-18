@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
+import { Modal } from '@clowdy/components/Modal';
 import { getLocale, setLocale } from '@clowdy/i18n';
-import { type AutopilotPolicy, defaultAutopilotPolicy } from '@clowdy/protocol';
+import { type AutopilotLevelProfiles, type AutopilotPolicy, defaultAutopilotPolicy } from '@clowdy/protocol';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -8,6 +9,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { PlaceTransportProvider } from '../../daemon/usePlaceTransport';
 import { type AutopilotGitContext } from './AutopilotPopover';
 import { AutopilotToggle } from './AutopilotToggle';
+import { writeAutopilotProfile } from './chatModeMemory';
 
 import type { Transport } from '../../daemon/transport';
 
@@ -16,38 +18,50 @@ import type { Transport } from '../../daemon/transport';
 let container: HTMLDivElement;
 let root: Root;
 
-const pill = () => container.querySelector<HTMLButtonElement>('button[aria-label="Autopilot"]')!;
+const pill = () => container.querySelector<HTMLButtonElement>('button[aria-label="Agent mode"]')!;
 
 const draw = (
     policy: AutopilotPolicy,
     onChange = vi.fn(),
     options: {
-        isDisabled?: boolean;
         appliesLater?: boolean;
+        isDisabled?: boolean;
         gitContext?: AutopilotGitContext;
+        profiles?: Partial<AutopilotLevelProfiles>;
+        onProfilesChange?: (next: Partial<AutopilotLevelProfiles>) => void;
         onConfigureRole?: (role: 'review' | 'design') => void;
     } = {}
 ) =>
-    act(async () =>
+    act(async () => {
         root.render(
             <AutopilotToggle
                 policy={policy}
-                onChange={onChange}
-                isDisabled={options.isDisabled}
+                profiles={options.profiles}
                 appliesLater={options.appliesLater}
+                isDisabled={options.isDisabled}
                 gitContext={options.gitContext}
                 onConfigureRole={options.onConfigureRole}
+                onProfilesChange={options.onProfilesChange}
+                onChange={onChange}
             />
-        )
-    );
+        );
+    });
 
-function clickMenuItem(label: string) {
-    const items = [
-        ...document.body.querySelectorAll<HTMLElement>('[role="menuitem"], [role="menuitemcheckbox"], [role="option"]'),
-    ];
-    const match = items.find(item => item.textContent?.includes(label));
+function clickCheckbox(label: string) {
+    const input = document.body.querySelector<HTMLInputElement>(`input[type="checkbox"][aria-label="${label}"]`);
+    if (!input) {
+        throw new Error(`Checkbox "${label}" not found`);
+    }
+    return act(async () => {
+        input.click();
+    });
+}
+
+function clickMenuItem(text: string) {
+    const items = [...document.body.querySelectorAll<HTMLElement>('[role="option"], [role="menuitemcheckbox"]')];
+    const match = items.find(item => item.textContent?.includes(text));
     if (!match) {
-        throw new Error(`Menu item "${label}" not found among: ${items.map(i => i.textContent).join(' | ')}`);
+        throw new Error(`Menu item "${text}" not found`);
     }
     return act(async () => {
         match.dispatchEvent(
@@ -68,66 +82,114 @@ function cmdClick(target: HTMLElement) {
     });
 }
 
+function clickButton(label: string, exactText = false) {
+    const button = exactText
+        ? [...document.body.querySelectorAll<HTMLButtonElement>('button')].find(
+              candidate => candidate.textContent?.trim() === label
+          )
+        : document.body.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`);
+    if (!button) {
+        throw new Error(`Button "${label}" not found`);
+    }
+    return act(async () => {
+        button.dispatchEvent(
+            new PointerEvent('pointerdown', { bubbles: true, pointerType: 'mouse', button: 0, isPrimary: true })
+        );
+        button.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, button: 0 }));
+        button.dispatchEvent(
+            new PointerEvent('pointerup', { bubbles: true, pointerType: 'mouse', button: 0, isPrimary: true })
+        );
+        button.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, cancelable: true, button: 0 }));
+        button.click();
+    });
+}
+
 beforeEach(() => {
+    const create = Modal.create.bind(Modal);
+    vi.spyOn(Modal, 'create').mockImplementation(options => create({ ...options, animate: false }));
+    localStorage.clear();
     container = document.createElement('div');
     document.body.append(container);
     root = createRoot(container);
 });
 
-afterEach(() => {
+afterEach(async () => {
+    for (const modal of [...Modal.opened].reverse()) await act(async () => modal.close(false));
     act(() => root.unmount());
     container.remove();
+    vi.restoreAllMocks();
     document.body.innerHTML = '';
 });
 
 describe('AutopilotToggle', () => {
     it.each([
-        ['en', 'Autopilot'],
-        ['es', 'Autopilot'],
-        ['ru', 'Автопилот'],
-    ] as const)('renders a single select pill with Off, Safe, Full, Custom statuses in %s', async (locale, name) => {
-        const previous = getLocale();
-        try {
-            setLocale(locale);
-            await draw(defaultAutopilotPolicy('safe'));
-            const main = () => container.querySelector(`button[aria-label="${name}"]`);
-            expect(container.querySelectorAll('button')).toHaveLength(1);
-            expect(main()?.textContent).toBe('Safe');
-            expect(main()?.querySelectorAll('svg')).toHaveLength(2);
+        ['en', 'Agent mode', 'Manual'],
+        ['es', 'Modo de agente', 'Manual'],
+        ['ru', 'Режим агента', 'Manual'],
+    ] as const)(
+        'renders a single select pill showing the active mode label in %s',
+        async (locale, name, manualLabel) => {
+            const previous = getLocale();
+            try {
+                setLocale(locale);
+                await draw(defaultAutopilotPolicy('safe'));
+                const main = () => container.querySelector(`button[aria-label="${name}"]`);
+                expect(container.querySelectorAll('button')).toHaveLength(1);
+                expect(main()?.textContent).toBe('Copilot');
+                expect(main()?.querySelectorAll('svg')).toHaveLength(2);
+                const safeIcon = main()?.querySelector('svg')?.innerHTML;
 
-            await draw(defaultAutopilotPolicy('full'));
-            expect(main()?.textContent).toBe('Full');
+                await draw({ ...defaultAutopilotPolicy('safe'), grill: true });
+                expect(main()?.textContent).toBe('Copilot');
 
-            await draw(defaultAutopilotPolicy('custom'));
-            expect(main()?.textContent).toBe('Custom');
+                await draw(defaultAutopilotPolicy('full'));
+                expect(main()?.textContent).toBe('Autopilot');
+                const fullIcon = main()?.querySelector('svg')?.innerHTML;
 
-            await draw(defaultAutopilotPolicy('off'));
-            expect(main()?.textContent).toBe('Off');
-        } finally {
-            act(() => setLocale(previous));
+                await draw({ ...defaultAutopilotPolicy('full'), grill: true });
+                expect(main()?.textContent).toBe('Autopilot');
+
+                await draw(defaultAutopilotPolicy('off'));
+                expect(main()?.textContent).toBe(manualLabel);
+                const offIcon = main()?.querySelector('svg')?.innerHTML;
+                expect(new Set([safeIcon, fullIcon, offIcon]).size).toBe(3);
+
+                await draw({
+                    ...defaultAutopilotPolicy('off'),
+                    grill: false,
+                    review: { code: true, visual: false },
+                    delivery: { ...defaultAutopilotPolicy('off').delivery, mode: 'merge-checkout' },
+                });
+                expect(main()?.textContent).toBe(manualLabel);
+
+                await draw({ ...defaultAutopilotPolicy('off'), grill: false });
+                expect(main()?.textContent).toBe(manualLabel);
+            } finally {
+                act(() => setLocale(previous));
+            }
         }
-    });
+    );
 
-    it('quick-toggles Off <-> last active policy on Cmd+Click without opening the popover', async () => {
+    it('quick-toggles Manual <-> last active policy on Cmd+Click without opening the popover', async () => {
         const onChange = vi.fn();
-        const customized: AutopilotPolicy = {
-            ...defaultAutopilotPolicy('custom'),
-            review: { code: true, visual: true },
+        const fullTweaked: AutopilotPolicy = {
+            ...defaultAutopilotPolicy('full'),
+            review: { code: true, visual: false },
             delivery: {
                 mode: 'merge-checkout',
                 triage: { enabled: false, comments: 'bots', autoReply: false, mergeWhenReady: false },
             },
         };
 
-        await draw(customized, onChange);
+        await draw(fullTweaked, onChange);
         await cmdClick(pill());
         expect(document.body.querySelector('[role="dialog"]')).toBeNull();
         const off = onChange.mock.calls.at(-1)?.[0] as AutopilotPolicy;
         expect(off).toMatchObject({
             level: 'off',
-            lastActiveLevel: 'custom',
-            review: { code: true, visual: true },
-            delivery: { mode: 'merge-checkout' },
+            lastActiveLevel: 'full',
+            review: { code: false, visual: false },
+            delivery: { mode: 'keep' },
         });
 
         await draw(off, onChange);
@@ -135,9 +197,47 @@ describe('AutopilotToggle', () => {
         expect(document.body.querySelector('[role="dialog"]')).toBeNull();
         expect(onChange).toHaveBeenLastCalledWith(
             expect.objectContaining({
-                level: 'custom',
-                review: { code: true, visual: true },
-                delivery: { mode: 'merge-checkout', triage: off.delivery.triage },
+                level: 'full',
+                grill: false,
+                review: { code: true, visual: false },
+                delivery: expect.objectContaining({ mode: 'merge-checkout' }),
+            })
+        );
+
+        // With per-level profiles saved, Cmd+Click Manual <-> Full restores each mode's own choices.
+        const fullWithGrill: AutopilotPolicy = { ...fullTweaked, grill: true };
+        writeAutopilotProfile('full', {
+            permissions: 'full',
+            grill: true,
+            review: { code: true, visual: false },
+            delivery: fullWithGrill.delivery,
+        });
+        writeAutopilotProfile('off', {
+            permissions: 'accept-edits',
+            grill: false,
+            review: { code: false, visual: false },
+            delivery: defaultAutopilotPolicy('off').delivery,
+        });
+        await draw(fullWithGrill, onChange);
+        await cmdClick(pill());
+        const savedOff = onChange.mock.calls.at(-1)?.[0] as AutopilotPolicy;
+        expect(savedOff).toMatchObject({
+            level: 'off',
+            lastActiveLevel: 'full',
+            permissions: 'accept-edits',
+            grill: false,
+            review: { code: false, visual: false },
+            delivery: { mode: 'keep' },
+        });
+        await draw(savedOff, onChange);
+        await cmdClick(pill());
+        expect(onChange).toHaveBeenLastCalledWith(
+            expect.objectContaining({
+                level: 'full',
+                permissions: 'full',
+                grill: true,
+                review: { code: true, visual: false },
+                delivery: expect.objectContaining({ mode: 'merge-checkout' }),
             })
         );
     });
@@ -157,7 +257,6 @@ describe('AutopilotToggle', () => {
         await act(async () => pill().click());
         expect(document.body.querySelector('[role="dialog"]')).not.toBeNull();
 
-        // Simulate realistic pointerdown + click outside into the chat.
         await act(async () => {
             outside.dispatchEvent(
                 new PointerEvent('pointerdown', { bubbles: true, pointerType: 'mouse', button: 0, isPrimary: true })
@@ -171,59 +270,28 @@ describe('AutopilotToggle', () => {
         });
         expect(document.body.querySelector('[role="dialog"]')).toBeNull();
 
-        // Re-open, then simulate realistic pointerdown + click on the trigger button: closes and stays closed.
         await act(async () => pill().click());
         expect(document.body.querySelector('[role="dialog"]')).not.toBeNull();
+
         await act(async () => {
-            pill().dispatchEvent(
+            const trigger = pill();
+            trigger.dispatchEvent(
                 new PointerEvent('pointerdown', { bubbles: true, pointerType: 'mouse', button: 0, isPrimary: true })
             );
-            pill().dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 0 }));
-            pill().dispatchEvent(
+            trigger.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 0 }));
+            trigger.dispatchEvent(
                 new PointerEvent('pointerup', { bubbles: true, pointerType: 'mouse', button: 0, isPrimary: true })
             );
-            pill().dispatchEvent(new MouseEvent('mouseup', { bubbles: true, button: 0 }));
-            pill().click();
+            trigger.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, button: 0 }));
+            trigger.click();
         });
         expect(document.body.querySelector('[role="dialog"]')).toBeNull();
     });
 
-    function clickCheckbox(label: string) {
-        const input = document.body.querySelector<HTMLInputElement>(`input[type="checkbox"][aria-label="${label}"]`);
-        if (!input) {
-            throw new Error(`Checkbox "${label}" not found`);
-        }
-        return act(async () => {
-            input.click();
-        });
-    }
-
-    function clickButton(label: string) {
-        const button =
-            document.body.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`) ??
-            document.body.querySelector<HTMLButtonElement>(`button[aria-labelledby]`);
-        if (!button) {
-            throw new Error(`Button "${label}" not found`);
-        }
-        return act(async () => {
-            button.dispatchEvent(
-                new PointerEvent('pointerdown', { bubbles: true, pointerType: 'mouse', button: 0, isPrimary: true })
-            );
-            button.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, button: 0 }));
-            button.dispatchEvent(
-                new PointerEvent('pointerup', { bubbles: true, pointerType: 'mouse', button: 0, isPrimary: true })
-            );
-            button.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, cancelable: true, button: 0 }));
-            button.click();
-        });
-    }
-
-    it('renders flat Grill + Review rows, configures roles, adapts Deliver to git context, and toggles Grill on slider moves', async () => {
+    it('renders compact popover with Manual/Safe/Full slider, live summary, stop tooltips, and drag preview', async () => {
         const onChange = vi.fn();
-        const onConfigureRole = vi.fn();
 
         await draw(defaultAutopilotPolicy('off'), onChange, {
-            appliesLater: true,
             gitContext: {
                 isRepository: true,
                 hasRemote: true,
@@ -231,259 +299,190 @@ describe('AutopilotToggle', () => {
                 targetBranch: 'feat/v2',
                 baseBranch: 'main',
             },
-            onConfigureRole,
         });
 
         await act(async () => pill().click());
         const popover = document.body.querySelector('[role="dialog"]')!;
-        expect(popover).not.toBeNull();
-        expect(popover.textContent).not.toContain('applies from the next message');
-        expect(popover.querySelector<HTMLInputElement>('input[type="checkbox"][aria-label="Grill"]')?.checked).toBe(
-            true
-        );
-        expect(popover.textContent).toContain('Review code');
-        expect(popover.textContent).toContain('Review visual');
-        expect(popover.textContent).toContain('Current branch');
+        expect(popover.querySelector('h3')?.textContent).toBe('Manual mode');
+        expect(popover.textContent).toContain('Manual');
+        expect(popover.textContent).toContain('Copilot');
+        expect(popover.textContent).toContain('Autopilot');
+        expect(popover.querySelector('button[aria-label="Configure"]')).not.toBeNull();
+        expect(popover.textContent).toContain('Grills decisions with you and commits to current branch');
+        expect(popover.querySelector('input[type="checkbox"]')).toBeNull();
 
-        await clickCheckbox('Review visual');
-        expect(onChange).toHaveBeenLastCalledWith(
-            expect.objectContaining({
-                level: 'off',
-                review: { code: false, visual: true },
-            })
-        );
-
-        const configureCode = popover.querySelector<HTMLButtonElement>('button[aria-label="Configure: Review code"]');
-        const configureVisual = popover.querySelector<HTMLButtonElement>(
-            'button[aria-label="Configure: Review visual"]'
-        );
-        expect(configureCode).not.toBeNull();
-        expect(configureVisual).not.toBeNull();
-        await act(async () => configureCode!.click());
-        expect(onConfigureRole).toHaveBeenCalledWith('review');
-
-        await act(async () => pill().click());
-        await clickButton('Deliver');
-        const listboxes = [...document.body.querySelectorAll('[role="listbox"]')];
-        const deliveryList = listboxes.at(-1)!;
-        expect(deliveryList.closest('[aria-hidden="true"]')).toBeNull();
-        expect(deliveryList.textContent).toContain('Main worktree (feat/v2)');
-        expect(deliveryList.textContent).toContain('Pull Request to main');
-        expect(deliveryList.textContent).toContain('Pull Request & Merge');
-        expect(deliveryList.textContent).not.toContain('Push');
-
-        // Pressing Escape closes only the submenu while keeping the outer Autopilot popover open.
+        const fullStop = popover.querySelector<HTMLButtonElement>('button[data-stop="full"]')!;
         await act(async () => {
-            deliveryList.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+            document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true }));
+            fullStop.focus();
         });
-        expect(document.body.querySelector('[role="dialog"]')).not.toBeNull();
-    });
+        expect(document.querySelector('[role="tooltip"]')?.textContent).toBe(
+            'Runs autonomously including auto-merge and PR replies'
+        );
 
-    it('hides Deliver without a repository, allows multi-select Triage checkboxes, and promotes Safe to Full on unsafe options', async () => {
-        const onChange = vi.fn();
-
-        await draw(defaultAutopilotPolicy('safe'), onChange, {
-            gitContext: { isRepository: false, hasRemote: false, isWorktree: false },
+        const slider = popover.querySelector<HTMLElement>('[role="slider"]')!;
+        slider.getBoundingClientRect = () => ({
+            left: 0,
+            right: 200,
+            width: 200,
+            top: 0,
+            bottom: 20,
+            height: 20,
+            x: 0,
+            y: 0,
+            toJSON: () => ({}),
         });
-        await act(async () => pill().click());
-        let popover = document.body.querySelector('[role="dialog"]')!;
-        expect(popover.textContent).toContain('Review code');
-        expect(popover.textContent).not.toContain('Current branch');
-        await act(async () => pill().click());
-
-        await draw(
-            {
-                ...defaultAutopilotPolicy('safe'),
-                delivery: {
-                    mode: 'pr',
-                    triage: {
-                        enabled: true,
-                        conflicts: true,
-                        ci: true,
-                        bots: true,
-                        humans: false,
-                        autoReply: false,
-                        mergeWhenReady: false,
-                    },
-                },
-            },
-            onChange,
-            {
-                gitContext: { isRepository: true, hasRemote: true, isWorktree: false, baseBranch: 'main' },
-            }
-        );
-        await act(async () => pill().click());
-        popover = document.body.querySelector('[role="dialog"]')!;
-        expect(popover.textContent).toContain('Pull Request to main');
-        expect(popover.textContent).toContain('Conflicts, CI, Bots');
-
-        // Multi-select Triage menu keeps open while toggling multiple checkboxes.
-        await clickButton('Triage');
-        const triageMenu = [...document.body.querySelectorAll('[role="menu"]')].at(-1)!;
-        expect(triageMenu.textContent).toContain('Resolve conflicts');
-        expect(triageMenu.textContent).toContain('Solve CI issues');
-        expect(triageMenu.textContent).toContain('Resolve bot comments');
-        expect(triageMenu.textContent).toContain('Resolve human comments');
-        expect(triageMenu.textContent).toContain('Auto-reply to comments');
-
-        await clickMenuItem('Resolve human comments');
-        expect(document.body.querySelector('[role="menu"]')).not.toBeNull();
-        expect(
-            triageMenu.querySelector('[data-key="bots"], [aria-checked]')?.getAttribute('aria-checked')
-        ).toBeDefined();
-        expect(onChange).toHaveBeenLastCalledWith(
-            expect.objectContaining({
-                level: 'custom',
-                delivery: expect.objectContaining({
-                    triage: expect.objectContaining({ humans: true, autoReply: false }),
-                }),
-            })
-        );
-
-        await draw(
-            {
-                ...defaultAutopilotPolicy('safe'),
-                delivery: {
-                    mode: 'pr',
-                    triage: {
-                        enabled: false,
-                        conflicts: false,
-                        ci: false,
-                        bots: false,
-                        humans: false,
-                        autoReply: true,
-                        mergeWhenReady: false,
-                    },
-                },
-            },
-            onChange,
-            {
-                gitContext: { isRepository: true, hasRemote: true, isWorktree: false },
-            }
-        );
-        expect(document.body.querySelector<HTMLButtonElement>('button[aria-label="Triage"]')?.textContent).toBe('Off');
-
-        await draw(onChange.mock.calls.at(-1)![0] as AutopilotPolicy, onChange, {
-            gitContext: { isRepository: true, hasRemote: true, isWorktree: false },
-        });
-        await clickMenuItem('Auto-reply to comments');
-        expect(onChange).toHaveBeenLastCalledWith(
-            expect.objectContaining({
-                level: 'custom',
-                lastActiveLevel: 'custom',
-                delivery: expect.objectContaining({
-                    triage: expect.objectContaining({ humans: true, autoReply: true }),
-                }),
-            })
-        );
-
+        slider.setPointerCapture = () => {};
+        slider.hasPointerCapture = () => true;
+        slider.releasePointerCapture = () => {};
         await act(async () => {
-            triageMenu.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+            fullStop.blur();
+            slider.dispatchEvent(
+                new PointerEvent('pointerdown', { bubbles: true, button: 0, clientX: 200, pointerId: 1 })
+            );
         });
-        await clickButton('Deliver');
-        const deliveryList = [...document.body.querySelectorAll('[role="listbox"]')].at(-1)!;
-        expect(deliveryList.textContent).not.toContain('Main worktree');
-        await clickMenuItem('Pull Request & Merge');
+        expect(popover.querySelector('h3')?.textContent).toBe('Autopilot mode');
+        expect(document.querySelector('[role="tooltip"]')).toBeNull();
+        await act(async () => {
+            slider.dispatchEvent(
+                new PointerEvent('pointerup', { bubbles: true, button: 0, clientX: 200, pointerId: 1 })
+            );
+        });
         expect(onChange).toHaveBeenLastCalledWith(
             expect.objectContaining({
-                level: 'custom',
+                level: 'full',
+                permissions: 'full',
                 delivery: expect.objectContaining({
                     mode: 'pr',
                     triage: expect.objectContaining({ mergeWhenReady: true }),
                 }),
             })
         );
-
-        await draw(defaultAutopilotPolicy('full'), onChange, {
-            gitContext: { isRepository: true, hasRemote: true, isWorktree: false },
-        });
-        expect(document.body.querySelector<HTMLButtonElement>('button[aria-label="Triage"]')?.textContent).toBe(
-            'All, auto-reply'
-        );
     });
 
-    it('restores lastActiveLevel Full on option toggle from Off, hides remote Deliver without a remote, and unchecks Grill via slider', async () => {
+    it('opens 3-tab Configure modal with per-mode restrictions, role config, and isolated profile memory', async () => {
         const onChange = vi.fn();
+        const onProfilesChange = vi.fn();
+        const onConfigureRole = vi.fn();
 
-        await draw(
-            {
-                ...defaultAutopilotPolicy('off'),
-                lastActiveLevel: 'full',
+        await draw(defaultAutopilotPolicy('safe'), onChange, {
+            gitContext: {
+                isRepository: true,
+                hasRemote: true,
+                isWorktree: true,
+                targetBranch: 'next',
+                baseBranch: 'main',
             },
-            onChange,
-            {
-                gitContext: { isRepository: true, hasRemote: false, isWorktree: true, targetBranch: 'main' },
-            }
-        );
+            onProfilesChange,
+            onConfigureRole,
+        });
 
         await act(async () => pill().click());
-        const popover = document.body.querySelector('[role="dialog"]')!;
-        expect(popover.textContent).toContain('Current branch');
-        expect(popover.textContent).not.toContain('Pull Request to');
+        await clickButton('Configure');
+        await act(async () => undefined);
+
+        const modal = document.body.querySelector('[role="dialog"]')!;
+        expect(modal).not.toBeNull();
+        expect(modal.textContent).toContain('Agent permissions');
+        expect(modal.textContent).toContain('Automatically check changes with a review agent');
+        expect(modal.textContent).toContain('Automatically inspect UI in live app or browser');
+        expect(modal.textContent).toContain('Deliver');
+        expect(modal.textContent!.indexOf('Deliver')).toBeLessThan(modal.textContent!.indexOf('Agent permissions'));
+        expect([...modal.querySelectorAll('button')].some(button => button.textContent?.trim() === 'Done')).toBe(false);
+
+        // Active Safe tab allows Full access while omitting Pull Request & Merge.
+        await clickButton('Agent permissions');
+        const safePermList = [...document.body.querySelectorAll('[role="listbox"]')].at(-1)!;
+        expect(safePermList.textContent).toContain('Accept edits');
+        expect(safePermList.textContent).toContain('Smart approval');
+        expect(safePermList.textContent).toContain('Full access');
+        await clickMenuItem('Accept edits');
+
+        expect(onChange).toHaveBeenLastCalledWith(
+            expect.objectContaining({
+                level: 'safe',
+                permissions: 'accept-edits',
+            })
+        );
+        expect(onProfilesChange).toHaveBeenLastCalledWith(
+            expect.objectContaining({
+                safe: expect.objectContaining({ permissions: 'accept-edits' }),
+            })
+        );
 
         await clickButton('Deliver');
-        const deliveryList = [...document.body.querySelectorAll('[role="listbox"]')].at(-1)!;
-        expect(deliveryList.textContent).toContain('Main worktree (main)');
-        expect(deliveryList.textContent).not.toContain('Push');
-        expect(deliveryList.textContent).not.toContain('Pull Request to');
-        await clickMenuItem('Main worktree (main)');
-        expect(onChange).toHaveBeenLastCalledWith(
-            expect.objectContaining({
-                level: 'custom',
-                grill: false,
-                delivery: expect.objectContaining({ mode: 'merge-checkout' }),
-            })
-        );
+        const safeDeliveryList = [...document.body.querySelectorAll('[role="listbox"]')].at(-1)!;
+        expect(safeDeliveryList.textContent).toContain('Pull Request to main');
+        expect(safeDeliveryList.textContent).not.toContain('Pull Request & Merge');
+        await clickMenuItem('Pull Request to main');
 
-        await clickCheckbox('Review code');
-        expect(onChange).toHaveBeenLastCalledWith(
-            expect.objectContaining({
-                level: 'off',
-                review: { code: true, visual: false },
-            })
-        );
-
-        const fullStop = [...popover.querySelectorAll<HTMLButtonElement>('button')].find(
-            button => button.textContent === 'Full'
-        )!;
-        await act(async () => fullStop.click());
-        expect(onChange).toHaveBeenLastCalledWith({
-            ...defaultAutopilotPolicy('full'),
-            grill: false,
-        });
-
-        const safeStop = [...popover.querySelectorAll<HTMLButtonElement>('button')].find(
-            button => button.textContent === 'Safe'
-        )!;
-        await act(async () => safeStop.click());
-        expect(onChange).toHaveBeenLastCalledWith({
-            ...defaultAutopilotPolicy('safe'),
-            grill: false,
-        });
-
-        // Pressing End lands on Custom (stop 4) and restores the globally saved Custom preset.
-        const slider = popover.querySelector<HTMLElement>('[role="slider"]')!;
+        // Safe tab shows Triage without Auto-reply.
+        await clickButton('Triage');
+        const safeTriageMenu = [...document.body.querySelectorAll('[role="menu"]')].at(-1)!;
+        expect(safeTriageMenu.textContent).toContain('Resolve conflicts');
+        expect(safeTriageMenu.textContent).not.toContain('Auto-reply to comments');
         await act(async () => {
-            slider.dispatchEvent(new KeyboardEvent('keydown', { key: 'End', bubbles: true }));
+            safeTriageMenu.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
         });
-        expect(onChange).toHaveBeenLastCalledWith(
+
+        // Switch to Manual tab: does NOT switch active chat policy, allows Full access, hides PR delivery.
+        const onChangeCallsBeforeManual = onChange.mock.calls.length;
+        await clickButton('Manual', true);
+        await clickButton('Deliver');
+        const manualDeliveryList = [...document.body.querySelectorAll('[role="listbox"]')].at(-1)!;
+        expect(manualDeliveryList.textContent).toContain("Don't commit");
+        expect(manualDeliveryList.textContent).toContain('Main worktree (next)');
+        expect(manualDeliveryList.textContent).not.toContain('Pull Request');
+        await clickMenuItem("Don't commit");
+        expect(onProfilesChange).toHaveBeenLastCalledWith(
             expect.objectContaining({
-                level: 'custom',
-                lastActiveLevel: 'custom',
-                delivery: expect.objectContaining({ mode: 'merge-checkout' }),
+                off: expect.objectContaining({
+                    delivery: expect.objectContaining({ mode: 'none' }),
+                }),
+            })
+        );
+        await clickButton('Deliver');
+        await clickMenuItem('Main worktree (next)');
+        await clickCheckbox('Review code');
+        await clickCheckbox('Run tests');
+
+        expect(onChange.mock.calls.length).toBe(onChangeCallsBeforeManual);
+        expect(onProfilesChange).toHaveBeenLastCalledWith(
+            expect.objectContaining({
+                off: expect.objectContaining({
+                    tests: false,
+                    review: { code: true, visual: false },
+                    delivery: expect.objectContaining({ mode: 'merge-checkout' }),
+                }),
+                safe: expect.objectContaining({
+                    permissions: 'accept-edits',
+                    delivery: expect.objectContaining({ mode: 'pr' }),
+                }),
             })
         );
 
-        const offStop = [...popover.querySelectorAll<HTMLButtonElement>('button')].find(
-            button => button.textContent === 'Off'
-        )!;
-        await act(async () => offStop.click());
-        expect(onChange).toHaveBeenLastCalledWith(
-            expect.objectContaining({
-                level: 'off',
-                grill: true,
-            })
-        );
+        // Autopilot tab includes Pull Request & Merge and Auto-reply, with icons on each triage item.
+        await clickButton('Autopilot', true);
+        await clickButton('Deliver');
+        const fullDeliveryList = [...document.body.querySelectorAll('[role="listbox"]')].at(-1)!;
+        expect(fullDeliveryList.textContent).toContain('Pull Request & Merge');
+        await act(async () => {
+            fullDeliveryList.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+        });
+        await clickButton('Triage');
+        const fullTriageMenu = [...document.body.querySelectorAll('[role="menu"]')].at(-1)!;
+        expect(fullTriageMenu.textContent).toContain('Auto-reply to comments');
+        const fullTriageItems = [...fullTriageMenu.querySelectorAll('[role="menuitemcheckbox"]')];
+        expect(fullTriageItems).toHaveLength(5);
+        expect(fullTriageItems.every(item => item.querySelector('svg') !== null)).toBe(true);
+        await act(async () => {
+            fullTriageMenu.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+        });
+
+        // Clicking role configure inside the modal closes modal and forwards to onConfigureRole.
+        const configureCode = modal.querySelector<HTMLButtonElement>('button[aria-label="Configure: Review code"]')!;
+        await act(async () => configureCode.click());
+        expect(onConfigureRole).toHaveBeenCalledWith('review');
     });
 
     it('reads git context lazily only when the configuration popover opens', async () => {
@@ -521,13 +520,9 @@ describe('AutopilotToggle', () => {
         });
 
         expect(getGitStatus).toHaveBeenCalledTimes(1);
-        await clickButton('Deliver');
-        const deliveryList = [...document.body.querySelectorAll('[role="listbox"]')].at(-1)!;
-        expect(deliveryList.textContent).toContain('Main worktree (next)');
-        expect(deliveryList.textContent).not.toContain('Push');
     });
 
-    it('explains what Autopilot does on keyboard focus and when a change applies on the next message', async () => {
+    it('summarizes active Autopilot features in a compact pill tooltip on focus', async () => {
         const reach = () =>
             act(async () => {
                 pill().blur();
@@ -536,14 +531,175 @@ describe('AutopilotToggle', () => {
             });
         const tooltip = () => document.querySelector('[role="tooltip"]')?.textContent;
 
-        await draw(defaultAutopilotPolicy('off'));
+        await draw({
+            ...defaultAutopilotPolicy('off'),
+            grill: false,
+            delivery: { ...defaultAutopilotPolicy('off').delivery, mode: 'none' },
+        });
         await reach();
-        expect(tooltip()).toContain('Autopilot mode decides on its own and orchestrates tasks and agents');
-        expect(tooltip()).toContain('stops only when it needs something from you');
+        expect(tooltip()).toBe("Manual modeDoesn't ask about decisions and leaves changes uncommitted");
+
+        await draw({
+            ...defaultAutopilotPolicy('off'),
+            tests: false,
+            review: { code: true, visual: false },
+        });
+        await reach();
+        expect(tooltip()).toBe(
+            'Manual modeGrills decisions with you, skips tests, auto-reviews code, and commits to current branch'
+        );
         expect(tooltip()).not.toContain('next message');
 
-        await draw(defaultAutopilotPolicy('off'), vi.fn(), { appliesLater: true });
+        await draw(defaultAutopilotPolicy('full'), vi.fn(), { appliesLater: true });
         await reach();
+        expect(tooltip()).toContain(
+            "Autopilot modeDoesn't ask about decisions, auto-reviews code and UI, and opens and merges PR with full triage and auto-reply"
+        );
         expect(tooltip()).toContain('A change applies from the next message');
+    });
+
+    it('warns per mode when Main worktree delivery targets the base branch on a remote repo', async () => {
+        const offDefaults = defaultAutopilotPolicy('off');
+        const safeDefaults = defaultAutopilotPolicy('safe');
+        const fullDefaults = defaultAutopilotPolicy('full');
+        const policy: AutopilotPolicy = {
+            ...safeDefaults,
+            delivery: { ...safeDefaults.delivery, mode: 'merge-checkout' },
+        };
+        const profiles: Partial<AutopilotLevelProfiles> = {
+            off: {
+                permissions: offDefaults.permissions ?? 'auto',
+                grill: offDefaults.grill ?? true,
+                tests: offDefaults.tests ?? true,
+                review: offDefaults.review,
+                delivery: { ...offDefaults.delivery, mode: 'merge-checkout' },
+            },
+            safe: {
+                permissions: safeDefaults.permissions ?? 'full',
+                grill: safeDefaults.grill ?? false,
+                tests: safeDefaults.tests ?? true,
+                review: safeDefaults.review,
+                delivery: { ...safeDefaults.delivery, mode: 'merge-checkout' },
+            },
+            full: {
+                permissions: fullDefaults.permissions ?? 'full',
+                grill: fullDefaults.grill ?? false,
+                tests: fullDefaults.tests ?? true,
+                review: fullDefaults.review,
+                delivery: { ...fullDefaults.delivery, mode: 'merge-checkout' },
+            },
+        };
+
+        await draw(policy, vi.fn(), {
+            gitContext: {
+                isRepository: true,
+                hasRemote: true,
+                isWorktree: true,
+                targetBranch: 'main',
+                baseBranch: 'main',
+            },
+            profiles,
+        });
+
+        await act(async () => pill().click());
+        await clickButton('Configure');
+        await act(async () => undefined);
+
+        const modal = document.body.querySelector('[role="dialog"]')!;
+        expect(modal.textContent).toContain(
+            'Main worktree is on main; if it is protected, opens a Pull Request instead'
+        );
+
+        await clickButton('Deliver');
+        const list = [...document.body.querySelectorAll('[role="listbox"]')].at(-1)!;
+        expect(list.textContent).toContain(
+            'Main worktree is on main; if it is protected, opens a Pull Request instead'
+        );
+        await act(async () => {
+            list.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+        });
+
+        await clickButton('Manual', true);
+        expect(modal.textContent).toContain(
+            'Main worktree is on main; if it is protected, commits stay on your branch'
+        );
+
+        await clickButton('Autopilot', true);
+        expect(modal.textContent).toContain(
+            'Main worktree is on main; if it is protected, opens and merges a Pull Request instead'
+        );
+
+        for (const openModal of [...Modal.opened].reverse()) await act(async () => openModal.close(false));
+
+        await draw(policy, vi.fn(), {
+            gitContext: {
+                isRepository: true,
+                hasRemote: true,
+                isWorktree: true,
+                targetBranch: 'next',
+                baseBranch: 'main',
+            },
+            profiles,
+        });
+        await act(async () => pill().click());
+        await clickButton('Configure');
+        await act(async () => undefined);
+
+        const nextModal = document.body.querySelector('[role="dialog"]')!;
+        expect(nextModal.textContent).not.toContain('Main worktree is on');
+
+        for (const openModal of [...Modal.opened].reverse()) await act(async () => openModal.close(false));
+
+        // Local-only repo (hasRemote: false): no protected-remote warning even when targeting baseBranch.
+        await draw(policy, vi.fn(), {
+            gitContext: {
+                isRepository: true,
+                hasRemote: false,
+                isWorktree: true,
+                targetBranch: 'main',
+                baseBranch: 'main',
+            },
+            profiles,
+        });
+        await act(async () => pill().click());
+        await clickButton('Configure');
+        await act(async () => undefined);
+        expect(document.body.querySelector('[role="dialog"]')!.textContent).not.toContain('Main worktree is on');
+
+        for (const openModal of [...Modal.opened].reverse()) await act(async () => openModal.close(false));
+
+        // Undefined targetBranch / omitted gitContext: do not assume main worktree targets baseBranch.
+        await draw(policy, vi.fn(), { profiles });
+        await act(async () => pill().click());
+        await clickButton('Configure');
+        await act(async () => undefined);
+        expect(document.body.querySelector('[role="dialog"]')!.textContent).not.toContain('Main worktree is on');
+
+        for (const openModal of [...Modal.opened].reverse()) await act(async () => openModal.close(false));
+
+        // Different delivery mode selected: inline warning hidden, but Deliver dropdown option explains protected fallback.
+        const keepPolicy: AutopilotPolicy = {
+            ...safeDefaults,
+            delivery: { ...safeDefaults.delivery, mode: 'keep' },
+        };
+        await draw(keepPolicy, vi.fn(), {
+            gitContext: {
+                isRepository: true,
+                hasRemote: true,
+                isWorktree: true,
+                targetBranch: 'main',
+                baseBranch: 'main',
+            },
+            profiles: { ...profiles, safe: { ...profiles.safe!, delivery: keepPolicy.delivery } },
+        });
+        await act(async () => pill().click());
+        await clickButton('Configure');
+        await act(async () => undefined);
+        expect(document.body.querySelector('[role="dialog"]')!.textContent).not.toContain('Main worktree is on');
+        await clickButton('Deliver');
+        const keepList = [...document.body.querySelectorAll('[role="listbox"]')].at(-1)!;
+        expect(keepList.textContent).toContain(
+            'Main worktree is on main; if it is protected, opens a Pull Request instead'
+        );
     });
 });

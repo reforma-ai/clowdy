@@ -9,7 +9,7 @@ export type ArchiveRetentionDays = (typeof ARCHIVE_RETENTION_DAYS)[number];
 export type ArchiveRetention = 'never' | ArchiveRetentionDays;
 
 /** What the daemon sweeps with while nothing is stored: archived chats older than this many days are deleted. */
-export const DEFAULT_ARCHIVE_RETENTION: ArchiveRetention = 30;
+export const DEFAULT_ARCHIVE_RETENTION: ArchiveRetention = 7;
 
 export const archiveRetentionSchema = z.union([
     z.literal('never'),

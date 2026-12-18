@@ -5,7 +5,7 @@ import { commandArgv } from './clowdyActivity/shell';
 import { formatTask } from './clowdyActivity/task';
 import { formatThread } from './clowdyActivity/thread';
 import { formatWorkflow } from './clowdyActivity/workflow';
-import { COMMAND_TOOLS, isRecord, toolKey } from './toolView';
+import { extractShellCommand } from './shellCommand';
 
 import type { ClowdyActivity } from './clowdyActivity/types';
 
@@ -20,20 +20,8 @@ export interface ClowdyCommand {
 
 /** Recognize the invocation independently of its result and execution state. */
 export function clowdyCommand(name: string, input: unknown): ClowdyCommand | undefined {
-    if (!COMMAND_TOOLS.includes(toolKey(name))) return undefined;
-    const command =
-        typeof input === 'string'
-            ? input
-            : isRecord(input)
-              ? (input.command ?? input.cmd ?? input.CommandLine)
-              : undefined;
-    const argv = Array.isArray(command)
-        ? command.every(part => typeof part === 'string')
-            ? commandArgv(command)
-            : undefined
-        : typeof command === 'string'
-          ? commandArgv(command)
-          : undefined;
+    const command = extractShellCommand(name, input);
+    const argv = command === undefined ? undefined : commandArgv(command);
     if (!argv || !argv[1] || !argv[2] || argv[1].startsWith('-') || argv[2].startsWith('-')) return undefined;
     const [, group, operation, ...args] = argv;
     return { group, operation, args, externalInput: args.some(arg => /^--[^=]+-file(?:=|$)/.test(arg)) };

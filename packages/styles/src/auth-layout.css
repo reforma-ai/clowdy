@@ -1,0 +1,114 @@
+.auth-page {
+    --form-column: max(420px, 0.4 * (100vw - 3 * var(--spacing-40)));
+
+    display: grid;
+    grid-template-columns: var(--form-column) minmax(0, 1fr);
+    gap: var(--spacing-40);
+    min-height: 100dvh;
+    padding: var(--spacing-40);
+    background: var(--color-surface);
+}
+
+.auth-column {
+    display: grid;
+    /* The last row stands where Reforma keeps its one-line footer, so the form centres at the same height. */
+    grid-template-rows: auto 1fr var(--spacing-16);
+    gap: var(--spacing-40);
+    min-width: 0;
+}
+
+.auth-brand {
+    display: flex;
+    align-items: center;
+    gap: var(--spacing-sm);
+    padding-bottom: var(--spacing-40);
+}
+
+.auth-brand-icon {
+    flex-shrink: 0;
+    width: var(--spacing-32);
+    height: var(--spacing-32);
+    background: var(--auth-logo) center / contain no-repeat;
+}
+
+.auth-body {
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    gap: var(--spacing-30);
+    /* As Reforma's form: at least 420px, wider for a longer line up to 500px. */
+    min-width: min(100%, 420px);
+    max-width: min(100%, 500px);
+    margin: 0 auto;
+    overflow-wrap: anywhere;
+    animation: auth-enter 180ms ease-out both;
+}
+
+@keyframes auth-enter {
+    from {
+        opacity: 0;
+        transform: translateX(12px);
+    }
+    to {
+        opacity: 1;
+        transform: none;
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .auth-body {
+        animation: none;
+    }
+}
+
+.auth-heading {
+    margin: 0;
+    font-family: Onest, system-ui, sans-serif;
+    font-weight: 500;
+    font-size: var(--text-xxl);
+    line-height: var(--leading-xxl);
+}
+
+.auth-caption {
+    font-size: var(--text-xl);
+    line-height: var(--leading-xl);
+    margin-top: var(--spacing-xl);
+    color: var(--color-secondary-muted-text);
+}
+
+.auth-presentation {
+    --dot-field-figure: var(--auth-figure, var(--color-primary-300));
+    position: fixed;
+    inset: 0 0 0 calc(var(--form-column) + 2 * var(--spacing-40));
+    pointer-events: none;
+    overflow: hidden;
+    background: var(--color-surface);
+}
+
+.auth-pattern {
+    display: block;
+    width: 100%;
+    height: 100%;
+}
+
+@media (max-width: 959px) {
+    .auth-page {
+        grid-template-columns: minmax(0, 1fr);
+    }
+    .auth-presentation {
+        display: none;
+    }
+    .auth-brand {
+        justify-self: center;
+        text-align: center;
+    }
+}
+
+@media (max-width: 480px) {
+    .auth-page {
+        padding: var(--spacing-24);
+    }
+    .auth-brand {
+        padding-bottom: 0;
+    }
+}

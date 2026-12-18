@@ -58,7 +58,7 @@ export function gitTools(deps: ToolDeps, run: Run): ToolDefinition[] {
                 if (!deps.gitRemote) return { synced: false, reason: 'unavailable' };
 
                 const policy = deps.runs.policyOf(run);
-                if (policy.level !== 'off' && policy.delivery.mode === 'merge-checkout') {
+                if (policy.delivery.mode === 'merge-checkout') {
                     return { synced: false, reason: 'merge-checkout' };
                 }
 

@@ -1,6 +1,7 @@
 import { screen } from 'electron';
 
 import { IPC_CHANNELS } from '../shared/bridge';
+import { ACTIVITY_POPOVER_NAME } from './activityPopover';
 import { attachContextMenu } from './contextMenu';
 import { APP_ORIGIN, isTrustedUrl } from './security';
 import { zoomBounds } from './zoomBounds';
@@ -111,6 +112,7 @@ export function attachAskOverlay(parent: BrowserWindow): void {
     entries.set(contentsId, entry);
     parent.webContents.on('did-create-window', (child, details) => {
         const name = details?.frameName ?? (entry.opening ? ASK_OVERLAY_NAME : '');
+        if (name === ACTIVITY_POPOVER_NAME) return;
         const id = name.startsWith(SURFACE_PREFIX) ? name.slice(SURFACE_PREFIX.length) : undefined;
         const surface = id === undefined ? undefined : entry.surfaces.get(id);
         if (surface) {

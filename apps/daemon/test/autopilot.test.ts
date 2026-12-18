@@ -1,13 +1,14 @@
 import { afterAll, afterEach, describe, expect, test } from 'bun:test';
-import { defaultAutopilotPolicy, normalizeAutopilotPolicy } from '@clowdy/protocol';
+import { defaultAutopilotPolicy, normalizeAutopilotPolicy, preferencesFromAutopilotPolicy } from '@clowdy/protocol';
 
 import { workerStoreFor } from '../src/backend/client';
 import { getChat } from '../src/db/chats';
 import { listItems } from '../src/db/items';
-import { listStatuses } from '../src/db/projects';
+import { getProject, listStatuses } from '../src/db/projects';
 import { listTasks } from '../src/db/tasks';
 import { insertWorkflowRun, updateWorkflowRun } from '../src/db/workflowRuns';
 import { createChat, setChatAutopilot } from '../src/domain/chats';
+import { rootSnapshot } from '../src/domain/snapshots';
 import { continueText, decideContinue, MAX_CONTINUES } from '../src/runs/autopilot';
 import { systemPrompt } from '../src/runs/prompts';
 import {
@@ -645,18 +646,18 @@ describe('granular Autopilot policies', () => {
         };
         const { chat: updated } = h.ok('chat.setAutopilot', { chatId: made.id, policy: customSafe }) as { chat: Chat };
         expect(updated.autopilotPolicy).toMatchObject({
-            level: 'custom',
-            lastActiveLevel: 'custom',
+            level: 'safe',
+            lastActiveLevel: 'safe',
             review: customSafe.review,
             delivery: { mode: customSafe.delivery.mode, triage: { enabled: false } },
         });
 
-        // Switching to Off keeps customized review/delivery fields while setting legacy mode to default.
+        // Switching to Off via setMode keeps customized review/delivery fields while setting legacy mode to default.
         const { chat: off } = h.ok('chat.setMode', { chatId: made.id, mode: 'default' }) as { chat: Chat };
         expect(off.mode).toBe('default');
         expect(off.autopilotPolicy).toMatchObject({
             level: 'off',
-            lastActiveLevel: 'custom',
+            lastActiveLevel: 'safe',
             review: customSafe.review,
             delivery: { mode: customSafe.delivery.mode, triage: { enabled: false } },
         });
@@ -753,13 +754,45 @@ describe('granular Autopilot policies', () => {
         expect(offPrompt).toContain('Code review disabled');
         expect(offPrompt).toContain('Visual review disabled');
 
-        const offWithReviews = systemPrompt('default', project, '/tmp/demo', undefined, undefined, undefined, {
+        const offWithCustomLocalDelivery = systemPrompt(
+            'default',
+            project,
+            '/tmp/demo',
+            undefined,
+            undefined,
+            undefined,
+            {
+                ...defaultAutopilotPolicy('off'),
+                review: { code: true, visual: true },
+                delivery: {
+                    mode: 'merge-checkout',
+                    triage: defaultAutopilotPolicy('off').delivery.triage,
+                },
+            }
+        );
+        expect(offWithCustomLocalDelivery).toContain('Autopilot is Off');
+        expect(offWithCustomLocalDelivery).toContain('do not open pull requests on your own');
+        expect(offWithCustomLocalDelivery).toContain('Code review enabled');
+        expect(offWithCustomLocalDelivery).toContain('Visual review enabled');
+        expect(offWithCustomLocalDelivery).toContain('Delivery policy — Merge into target branch');
+
+        const offClampedFromPr = systemPrompt('default', project, '/tmp/demo', undefined, undefined, undefined, {
             ...defaultAutopilotPolicy('off'),
-            review: { code: true, visual: true },
+            delivery: {
+                mode: 'pr',
+                triage: {
+                    enabled: true,
+                    conflicts: true,
+                    ci: true,
+                    bots: true,
+                    humans: true,
+                    autoReply: true,
+                    mergeWhenReady: true,
+                },
+            },
         });
-        expect(offWithReviews).toContain('Autopilot is Off');
-        expect(offWithReviews).toContain('Code review enabled');
-        expect(offWithReviews).toContain('Visual review enabled');
+        expect(offClampedFromPr).toContain('Delivery policy — Keep here');
+        expect(offClampedFromPr).not.toContain('Delivery policy — Open PR');
 
         const safePrompt = systemPrompt(
             'autopilot',
@@ -773,7 +806,8 @@ describe('granular Autopilot policies', () => {
         expect(safePrompt).toContain('Autopilot Safe mode');
         expect(safePrompt).toContain('Code review enabled');
         expect(safePrompt).toContain('Visual review disabled');
-        expect(safePrompt).toContain('Keep here');
+        expect(safePrompt).toContain('Open PR');
+        expect(safePrompt).toContain('merge when ready: disabled');
 
         const fullPrompt = systemPrompt(
             'autopilot',
@@ -796,7 +830,10 @@ describe('granular Autopilot policies', () => {
             undefined,
             undefined,
             undefined,
-            defaultAutopilotPolicy('safe'),
+            {
+                ...defaultAutopilotPolicy('safe'),
+                delivery: { ...defaultAutopilotPolicy('safe').delivery, mode: 'keep' },
+            },
             false
         );
         expect(localOnlyPrompt).toContain('do not push');
@@ -823,15 +860,76 @@ describe('granular Autopilot policies', () => {
         });
         expect(offWithoutGrill).toContain('Autopilot is Off');
         expect(offWithoutGrill).not.toContain('Use clowdy MCP ask_user');
+
+        const noCommitPrompt = systemPrompt('default', project, '/tmp/demo', undefined, undefined, undefined, {
+            ...defaultAutopilotPolicy('off'),
+            delivery: { ...defaultAutopilotPolicy('off').delivery, mode: 'none' },
+        });
+        expect(noCommitPrompt).toContain('Delivery policy — Do not commit:');
+        expect(noCommitPrompt).toContain('do not commit');
+        expect(noCommitPrompt).toContain('Testing policy — Run tests enabled:');
+
+        const skipTestsPrompt = systemPrompt('autopilot', project, '/tmp/demo', undefined, undefined, undefined, {
+            ...defaultAutopilotPolicy('safe'),
+            tests: false,
+            review: { code: false, visual: false },
+        });
+        expect(skipTestsPrompt).toContain('Testing policy — Run tests disabled:');
+        expect(skipTestsPrompt).toContain('Review policy — Code review disabled: skip separate review rounds');
+        expect(skipTestsPrompt).not.toContain('verify with tests');
+
+        expect(safePrompt).toContain('push directly to or bypass protection rules on protected remote branches');
+        expect(safePrompt).not.toContain('merge into protected release branches');
+
+        const manualMergePrompt = systemPrompt('default', project, '/tmp/demo', undefined, undefined, undefined, {
+            ...defaultAutopilotPolicy('off'),
+            delivery: { ...defaultAutopilotPolicy('off').delivery, mode: 'merge-checkout' },
+        });
+        expect(manualMergePrompt).toContain('Delivery policy — Merge into target branch:');
+        expect(manualMergePrompt).toContain('keep the commit on your branch');
+
+        const safeMergePrompt = systemPrompt('autopilot', project, '/tmp/demo', undefined, undefined, undefined, {
+            ...defaultAutopilotPolicy('safe'),
+            delivery: { ...defaultAutopilotPolicy('safe').delivery, mode: 'merge-checkout' },
+        });
+        expect(safeMergePrompt).toContain('open a pull request targeting it (do not merge the PR yourself)');
+
+        const fullMergePrompt = systemPrompt('autopilot', project, '/tmp/demo', undefined, undefined, undefined, {
+            ...defaultAutopilotPolicy('full'),
+            delivery: { ...defaultAutopilotPolicy('full').delivery, mode: 'merge-checkout' },
+        });
+        expect(fullMergePrompt).toContain('link it with `chat_pr_link`');
+
+        // Defense-in-depth: default chat mode clamps delivery ceiling even if policy carries a higher level.
+        const defaultModeHighPolicyPrompt = systemPrompt(
+            'default',
+            project,
+            '/tmp/demo',
+            undefined,
+            undefined,
+            undefined,
+            {
+                ...defaultAutopilotPolicy('full'),
+                delivery: { ...defaultAutopilotPolicy('full').delivery, mode: 'merge-checkout' },
+            }
+        );
+        expect(defaultModeHighPolicyPrompt).toContain('keep the commit on your branch');
+        expect(defaultModeHighPolicyPrompt).not.toContain('open a pull request targeting it');
     });
 
     test('Safe runs without askApproval while Full and Off pass expected permission options', async () => {
-        const seen: Array<{ level: string; permissionOverride?: string; hasApprove: boolean }> = [];
+        const seen: Array<{
+            level: string;
+            permissionOverride?: string;
+            permissionPreset?: string;
+            hasApprove: boolean;
+        }> = [];
         const { h, chat, send } = await setup(
             stopsWith([], async function* (turn) {
                 seen.push({
                     level: turn.options.permissionOverride ?? 'off',
                     permissionOverride: turn.options.permissionOverride,
+                    permissionPreset: turn.options.permissionPreset,
                     hasApprove: typeof turn.options.approve === 'function',
                 });
                 yield* [];
@@ -839,21 +937,21 @@ describe('granular Autopilot policies', () => {
         );
 
         const safeChat = chat({ autopilotPolicy: defaultAutopilotPolicy('safe') });
-        const customSafeChat = chat({
+        const customizedSafeChat = chat({
             autopilotPolicy: {
-                ...defaultAutopilotPolicy('custom'),
-                delivery: {
-                    mode: 'merge-checkout',
-                    triage: defaultAutopilotPolicy('safe').delivery.triage,
-                },
-            },
-        });
-        const customFullChat = chat({
-            autopilotPolicy: {
-                ...defaultAutopilotPolicy('custom'),
+                ...defaultAutopilotPolicy('safe'),
                 delivery: {
                     mode: 'pr',
                     triage: { ...defaultAutopilotPolicy('safe').delivery.triage, enabled: true, mergeWhenReady: true },
+                },
+            },
+        });
+        const customizedFullChat = chat({
+            autopilotPolicy: {
+                ...defaultAutopilotPolicy('full'),
+                delivery: {
+                    mode: 'keep',
+                    triage: defaultAutopilotPolicy('safe').delivery.triage,
                 },
             },
         });
@@ -861,31 +959,124 @@ describe('granular Autopilot policies', () => {
         const offChat = chat({ autopilotPolicy: defaultAutopilotPolicy('off') });
 
         const rSafe = send(safeChat.id, 'Go').runId;
-        const rCustomSafe = send(customSafeChat.id, 'Go').runId;
-        const rCustomFull = send(customFullChat.id, 'Go').runId;
+        const rCustomizedSafe = send(customizedSafeChat.id, 'Go').runId;
+        const rCustomizedFull = send(customizedFullChat.id, 'Go').runId;
         const rFull = send(fullChat.id, 'Go').runId;
         const rOff = send(offChat.id, 'Go').runId;
 
         await waitFor(
             () =>
                 h.run(rSafe).status === 'succeeded' &&
-                h.run(rCustomSafe).status === 'succeeded' &&
-                h.run(rCustomFull).status === 'succeeded' &&
+                h.run(rCustomizedSafe).status === 'succeeded' &&
+                h.run(rCustomizedFull).status === 'succeeded' &&
                 h.run(rFull).status === 'succeeded' &&
                 h.run(rOff).status === 'succeeded',
             'all policy turns to finish'
         );
 
         expect(seen).toEqual([
-            { level: 'safe', permissionOverride: 'safe', hasApprove: false },
-            { level: 'safe', permissionOverride: 'safe', hasApprove: false },
-            { level: 'full', permissionOverride: 'full', hasApprove: true },
-            { level: 'full', permissionOverride: 'full', hasApprove: true },
-            { level: 'off', permissionOverride: undefined, hasApprove: true },
+            { level: 'safe', permissionOverride: 'safe', permissionPreset: 'full', hasApprove: false },
+            { level: 'safe', permissionOverride: 'safe', permissionPreset: 'full', hasApprove: false },
+            { level: 'full', permissionOverride: 'full', permissionPreset: 'full', hasApprove: true },
+            { level: 'full', permissionOverride: 'full', permissionPreset: 'full', hasApprove: true },
+            { level: 'off', permissionOverride: undefined, permissionPreset: 'auto', hasApprove: true },
         ]);
     });
 
-    test('setChatAutopilot marks customized policies as Custom while respecting Full tier for unsafe delivery', async () => {
+    test('persists settings.setAutopilotProfiles in daemon snapshot and applies them to task.start runs', async () => {
+        const seen: Array<{ permissionPreset?: string; hasApprove: boolean }> = [];
+        const { h, project } = await setup(
+            stopsWith([], async function* (turn) {
+                seen.push({
+                    permissionPreset: turn.options.permissionPreset,
+                    hasApprove: typeof turn.options.approve === 'function',
+                });
+                yield* [];
+            })
+        );
+
+        const saved = h.ok('settings.setAutopilotProfiles', {
+            profiles: {
+                off: {
+                    ...preferencesFromAutopilotPolicy(defaultAutopilotPolicy('off')),
+                    permissions: 'full',
+                    review: { code: true, visual: false },
+                },
+                safe: {
+                    ...preferencesFromAutopilotPolicy(defaultAutopilotPolicy('safe')),
+                    permissions: 'full',
+                    grill: true,
+                    delivery: {
+                        mode: 'pr',
+                        triage: {
+                            enabled: true,
+                            conflicts: true,
+                            ci: true,
+                            bots: true,
+                            humans: false,
+                            autoReply: true,
+                            mergeWhenReady: true,
+                        },
+                    },
+                },
+            },
+        }) as { profiles: Record<string, unknown> };
+
+        expect(saved.profiles.safe).toMatchObject({
+            permissions: 'full',
+            grill: true,
+            delivery: { mode: 'pr', triage: { autoReply: false, mergeWhenReady: false } },
+        });
+        expect(rootSnapshot(h.daemon.services.store).autopilotProfiles).toMatchObject({
+            off: { permissions: 'full', review: { code: true, visual: false } },
+            safe: { permissions: 'full', grill: true, delivery: { mode: 'pr' } },
+        });
+
+        const { task: t } = h.ok('task.create', { projectId: project.id, title: 'Inherit safe profile' }) as {
+            task: { id: string };
+        };
+        const started = h.ok('task.start', { taskId: t.id }) as { chatId: string; runId: string };
+        await waitFor(() => h.run(started.runId).status === 'succeeded', 'task.start run to succeed');
+
+        const createdChat = getChat(h.daemon.services.store.db, started.chatId);
+        expect(createdChat?.autopilotPolicy).toMatchObject({
+            level: 'safe',
+            permissions: 'full',
+            grill: true,
+            delivery: { mode: 'pr' },
+        });
+        expect(seen.length).toBeGreaterThanOrEqual(1);
+        expect(seen.every(entry => entry.permissionPreset === 'full' && !entry.hasApprove)).toBe(true);
+
+        // Threads spawned under a Manual + Full access root chat inherit Full access permissions under Safe level.
+        const manualFullChat = createChat(h.daemon.services.store, {
+            projectId: project.id,
+            mode: 'default',
+            autopilotPolicy: {
+                ...defaultAutopilotPolicy('off'),
+                permissions: 'full',
+            },
+        });
+        const childThread = createChat(h.daemon.services.store, {
+            projectId: project.id,
+            parentChatId: manualFullChat.id,
+            mode: 'autopilot',
+        });
+        const childRun = h.daemon.services.runs.createRun({
+            project: getProject(h.daemon.services.store.db, project.id)!,
+            role: 'orchestrator',
+            chatId: childThread.id,
+            summary: 'Thread ceiling check',
+            nextPrompt: 'Check ceiling',
+        });
+        expect(h.daemon.services.runs.policyOf(childRun)).toMatchObject({
+            level: 'safe',
+            permissions: 'full',
+            grill: false,
+        });
+    });
+
+    test('setChatAutopilot enforces Safe ceiling on mergeWhenReady and autoReply', async () => {
         const { h, chat } = await setup(stopsWith([]));
         const safePrChat = chat({ autopilotPolicy: defaultAutopilotPolicy('safe') });
 
@@ -898,13 +1089,16 @@ describe('granular Autopilot policies', () => {
                     conflicts: true,
                     ci: true,
                     bots: true,
-                    humans: false,
-                    autoReply: false,
+                    humans: true,
+                    autoReply: true,
                     mergeWhenReady: true,
                 },
             },
         });
-        expect(updated.autopilotPolicy?.level).toBe('custom');
-        expect(updated.autopilotPolicy?.lastActiveLevel).toBe('custom');
+        expect(updated.autopilotPolicy?.level).toBe('safe');
+        expect(updated.autopilotPolicy?.lastActiveLevel).toBe('safe');
+        expect(updated.autopilotPolicy?.delivery.triage.humans).toBe(true);
+        expect(updated.autopilotPolicy?.delivery.triage.autoReply).toBe(false);
+        expect(updated.autopilotPolicy?.delivery.triage.mergeWhenReady).toBe(false);
     });
 });

@@ -62,14 +62,16 @@ const hasQuestionAnswer = ({ answer, answers }: { answer?: string; answers?: unk
 const missingQuestionAnswer = { message: 'Either answer or answers is required' };
 
 const chatMode = z.enum(['autopilot', 'default']);
-export const autopilotLevelSchema = z.enum(['off', 'safe', 'full', 'custom']);
-export const autopilotDeliveryModeSchema = z.enum(['keep', 'merge-checkout', 'pr']);
+export const autopilotLevelSchema = z.enum(['off', 'safe', 'full']);
+export const autopilotDeliveryModeSchema = z.enum(['none', 'keep', 'merge-checkout', 'pr']);
 export const autopilotTriageCommentsSchema = z.enum(['bots', 'all']);
 export const autopilotPolicySchema = z
     .object({
         level: autopilotLevelSchema,
-        lastActiveLevel: z.enum(['safe', 'full', 'custom']).optional(),
+        lastActiveLevel: z.enum(['safe', 'full']).optional(),
+        permissions: z.enum(GLOBAL_PERMISSION_PRESETS).optional(),
         grill: z.boolean().optional(),
+        tests: z.boolean().optional(),
         review: z
             .object({
                 code: z.boolean(),
@@ -94,6 +96,23 @@ export const autopilotPolicySchema = z
             })
             .strict(),
     })
+    .strict();
+export const autopilotPreferencesSchema = z
+    .object({
+        permissions: z.enum(GLOBAL_PERMISSION_PRESETS).optional(),
+        grill: z.boolean(),
+        tests: z.boolean().optional(),
+        review: autopilotPolicySchema.shape.review,
+        delivery: autopilotPolicySchema.shape.delivery,
+    })
+    .strict();
+export const autopilotLevelProfilesSchema = z
+    .object({
+        off: autopilotPreferencesSchema,
+        safe: autopilotPreferencesSchema,
+        full: autopilotPreferencesSchema,
+    })
+    .partial()
     .strict();
 const engine = z.string().min(1).max(64);
 const model = z.string().min(1).max(200);
@@ -1202,6 +1221,7 @@ export const commandSchema = z.discriminatedUnion('type', [
     }),
     z.object({ ...base, type: z.literal('settings.setBranchPrefix'), prefix: z.string().max(500) }),
     z.object({ ...base, type: z.literal('settings.setWorktreeStart'), value: z.enum(['checkout', 'base']) }),
+    z.object({ ...base, type: z.literal('settings.setAutopilotProfiles'), profiles: autopilotLevelProfilesSchema }),
 
     /* Skills */
     /** Switches a user skill on or off for every run. `name` is the entry's name from `GET /v1/skills` (`user:deploy`). */

@@ -625,15 +625,25 @@ describe('ToolCard', () => {
         expect(container.querySelector('pre')?.textContent).toBe('$ bun install\n\ndone');
     });
 
-    it('renders Antigravity run_command with toolSummary title, CommandLine body and clowdy activity', async () => {
+    it('renders Antigravity run_command with toolSummary title, CommandLine body and clowdy/git activity', async () => {
+        await draw({
+            name: 'run_command',
+            input: { CommandLine: 'bun test', WaitMsBeforeAsync: 5000, toolSummary: 'Unit test run' },
+            output: '2 passed',
+        });
+
+        expect(header().textContent).toContain('Unit test run');
+        await act(async () => header().click());
+        expect(container.querySelector('pre')?.textContent).toBe('$ bun test\n\n2 passed');
+        expect(container.textContent).not.toContain('WaitMsBeforeAsync');
+
         await draw({
             name: 'run_command',
             input: { CommandLine: 'git status', WaitMsBeforeAsync: 5000, toolSummary: 'Git status check' },
             output: 'On branch main',
         });
 
-        expect(header().textContent).toContain('Git status check');
-        await act(async () => header().click());
+        expect(header().textContent).toBe('Git status');
         expect(container.querySelector('pre')?.textContent).toBe('$ git status\n\nOn branch main');
         expect(container.textContent).not.toContain('WaitMsBeforeAsync');
 
@@ -867,5 +877,42 @@ describe('ToolCard', () => {
             expect(container.textContent).toContain('Error');
             expect(container.textContent).toContain('is already used by worktree');
         });
+    });
+
+    it('renders git commands with their action icon, tool name, and standard bash body', async () => {
+        await draw({
+            name: 'Bash',
+            input: { command: 'git commit -m "feat: add git cards"', description: 'Create a commit' },
+            output: '[next abc1234] feat: add git cards',
+        });
+        expect(header().textContent).toBe('Git commit');
+        expect(header().querySelector('code')).toBeNull();
+        const commitIcon = header().querySelector('svg')?.outerHTML;
+
+        await draw({
+            name: 'Bash',
+            input: { command: 'git checkout next' },
+            output: "Switched to branch 'next'",
+        });
+        expect(header().textContent).toContain('Git checkout');
+        expect(header().querySelector('code')?.textContent).toBe('next');
+        const branchIcon = header().querySelector('svg')?.outerHTML;
+        expect(branchIcon).not.toBe(commitIcon);
+
+        await draw({
+            name: 'Bash',
+            input: { command: 'rtk git diff' },
+            output: 'diff --git a/a.ts b/a.ts',
+        });
+        expect(header().textContent).toBe('Git diff');
+        await act(async () => header().click());
+        expect(container.querySelector('pre')?.textContent).toBe('$ rtk git diff\n\ndiff --git a/a.ts b/a.ts');
+
+        await draw({
+            name: 'Bash',
+            input: { command: 'git add . && git commit -m "feat: both"' },
+            output: 'committed',
+        });
+        expect(header().querySelector('code')?.textContent).toBe('git add . && git commit -m "feat: both"');
     });
 });

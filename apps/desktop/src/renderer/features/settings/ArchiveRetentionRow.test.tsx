@@ -76,22 +76,22 @@ afterEach(() => {
     container.remove();
 });
 
-describe('Settings > About > Maintenance > Delete archived chats', () => {
-    it('shows the choice the daemon reports, 30 days while nothing was chosen', async () => {
-        await open(30);
+describe('Settings > Chat > Archived chats', () => {
+    it('shows the choice the daemon reports, 7 days while nothing was chosen', async () => {
+        await open(7);
 
         expect(container.textContent).toContain(TITLE);
         expect(container.textContent).toContain(
             'Archived chats and their files are deleted for good, but worktrees and branches stay'
         );
-        expect(shown()).toContain('After 30 days');
+        expect(shown()).toContain('After 7 days');
         expect(select().disabled).toBe(false);
     });
 
     it('shows another choice when the daemon holds one', async () => {
-        await open(7);
+        await open(30);
 
-        expect(shown()).toContain('After 7 days');
+        expect(shown()).toContain('After 30 days');
 
         act(() => root.unmount());
         container.remove();
@@ -114,7 +114,7 @@ describe('Settings > About > Maintenance > Delete archived chats', () => {
         ]);
     });
 
-    it('keeps the select off and says so when the setting cannot be loaded, without showing 30 days', async () => {
+    it('keeps the select off and shows no retention period when the setting cannot be loaded', async () => {
         transport.getArchiveRetention.mockRejectedValue(new TransportError('Not found', 404));
         container = document.createElement('div');
         document.body.append(container);
@@ -125,7 +125,7 @@ describe('Settings > About > Maintenance > Delete archived chats', () => {
         expect(container.textContent).toContain("Couldn't load this setting");
         expect(container.textContent).not.toContain('Archived chats and their files');
         expect(select().disabled).toBe(true);
-        expect(shown()).not.toContain('30');
+        expect(shown()).not.toContain('After');
     });
 
     it('keeps the select off while the setting loads', async () => {

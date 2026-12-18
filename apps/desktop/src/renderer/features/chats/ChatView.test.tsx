@@ -1784,7 +1784,7 @@ describe('Edit in a chat', () => {
             // The queue is drawn once: in the box at the bottom, not in the frame.
             expect(frame()?.textContent).not.toContain('Then the footer');
             expect(container.textContent?.split('Then the footer')).toHaveLength(2);
-            expect(frame()?.textContent).not.toContain('Autopilot');
+            expect(frame()?.querySelector('[aria-label="Agent mode"]')).toBeNull();
             expect(frame()?.querySelector('[aria-label="Attach files"]')).not.toBeNull();
             expect(submitButton()).toBeDefined();
             expect(editField()?.getAttribute('aria-label')).toBe('Edit message');

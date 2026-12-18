@@ -12,30 +12,54 @@ import { Tooltip } from '@clowdy/components/Tooltip';
 import * as m from '@clowdy/i18n/messages';
 import { ChevronDown } from '@clowdy/icons/8';
 import {
+    Archive,
     AttentionTriangle,
     Autopilot,
     Block,
     Book,
+    Broom,
     Cloud,
+    Commit,
+    CommitPull,
+    CommitPush,
     CursorClick,
     Desktop,
+    Diff,
     Edit,
     Eye,
+    FileArrow,
+    FilePlus,
     Folder,
+    GitFolder,
     Globe,
+    Link,
     List,
     Mcp,
+    Merge,
+    MergeBase,
+    MergeCancel,
+    MergeInto,
     Message,
     Move,
     Oclock,
     Page,
+    Refresh,
+    RefreshLeft,
+    Revert,
     RobotMessage,
     Search,
     Sort,
+    Split,
+    Tag,
     Terminal,
     TextCursor,
     Tool,
+    Trash,
+    Undo,
     Version,
+    VersionPlus,
+    Vsc,
+    WorktreeFolder,
 } from '@clowdy/icons/14';
 import { ProgressLoader } from '@clowdy/icons/assets';
 import { cn } from '@clowdy/lib';
@@ -48,6 +72,7 @@ import { useRevokeBlobUrl } from './blobUrlRetention';
 import { browserNavigationUrl, isVisualAction } from './browserTool';
 import { type ClowdyActivity, type ClowdyCommand, clowdyActivity, clowdyCommand } from './clowdyActivity';
 import { parseOutput } from './clowdyActivity/output';
+import { type GitIcon, gitCommand } from './gitActivity';
 import { TaskKeyChip } from './markdown/TaskKeyChip';
 import { requestPreview } from './previewRequests';
 import { StreamLinksContext } from './StreamLinks';
@@ -105,6 +130,43 @@ export function activityIcon(group: string): ComponentType<SVGProps<SVGSVGElemen
         default:
             return Cloud;
     }
+}
+
+const GIT_ICONS: Record<GitIcon, ComponentType<SVGProps<SVGSVGElement>>> = {
+    commit: Commit,
+    push: CommitPush,
+    pull: CommitPull,
+    fetch: Refresh,
+    diff: Diff,
+    status: Vsc,
+    log: List,
+    show: Eye,
+    branch: Version,
+    'branch-add': VersionPlus,
+    'branch-delete': Trash,
+    merge: Merge,
+    'merge-cancel': MergeCancel,
+    rebase: MergeBase,
+    'cherry-pick': MergeInto,
+    stash: Archive,
+    reset: RefreshLeft,
+    revert: Revert,
+    restore: Undo,
+    add: FilePlus,
+    rm: Trash,
+    mv: FileArrow,
+    clean: Broom,
+    tag: Tag,
+    worktree: WorktreeFolder,
+    clone: GitFolder,
+    remote: Link,
+    search: Search,
+    bisect: Split,
+    submodule: Folder,
+};
+
+export function gitActivityIcon(icon: GitIcon): ComponentType<SVGProps<SVGSVGElement>> {
+    return GIT_ICONS[icon];
 }
 
 /** Read the title only as an option, never as another option's value. */
@@ -225,11 +287,22 @@ function Header({ call, hasBody }: { call: ToolBody; hasBody: boolean }) {
     const { cwd } = use(StreamLinksContext);
     const view = describeTool(call.name, call.input, call.output, call);
     const clowdy = clowdyCommand(call.name, call.input);
-    const Icon = clowdy ? activityIcon(clowdy.group) : TOOL_ICONS[view.icon];
-    const rawTarget = clowdy || (view.icon === 'terminal' && view.verb) ? undefined : view.target;
+    const git = clowdy ? undefined : gitCommand(call.name, call.input);
+    const Icon = clowdy ? activityIcon(clowdy.group) : git ? gitActivityIcon(git.icon) : TOOL_ICONS[view.icon];
+    const rawTarget = clowdy
+        ? undefined
+        : git
+          ? git.target
+          : view.icon === 'terminal' && view.verb
+            ? undefined
+            : view.target;
     const target = rawTarget && view.fileOperation ? relativeToolPath(rawTarget, cwd) : rawTarget;
     const expandable = !view.fileOperation && hasBody;
-    const verb = clowdy ? commandTitle(clowdy, call) : view.verb || (view.icon === 'terminal' ? 'Running command' : '');
+    const verb = clowdy
+        ? commandTitle(clowdy, call)
+        : git
+          ? git.title
+          : view.verb || (view.icon === 'terminal' ? 'Running command' : '');
 
     const content = (
         <>

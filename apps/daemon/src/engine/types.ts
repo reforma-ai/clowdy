@@ -3,6 +3,7 @@ import type {
     ApprovalSubject,
     BackgroundItem,
     EngineId,
+    GlobalPermissionPresetId,
     McpServerConfig,
     MessageDescriptor,
     RunUsage,
@@ -51,6 +52,8 @@ export interface EngineForkOptions {
     mcpServers?: McpServerConfig[];
     nativeToolDeny?: NativeToolDeny;
     roleContext?: RoleContextChoice;
+    permissionOverride?: 'safe' | 'full';
+    permissionPreset?: GlobalPermissionPresetId;
     /** Aborted when the fork is no longer wanted; the job ends promptly. */
     signal?: AbortSignal;
 }
@@ -161,6 +164,8 @@ export interface EngineStartOptions {
     approve?: Approver;
     /** Optional per-chat Autopilot permission tier (`safe` prefers `auto` and falls back to `full`, `full` selects `full`). */
     permissionOverride?: 'safe' | 'full';
+    /** Explicit per-mode permission preset chosen in Autopilot configuration. */
+    permissionPreset?: GlobalPermissionPresetId;
     /** Aborted when the run is cancelled or the daemon stops. The session must end promptly. */
     signal: AbortSignal;
 }

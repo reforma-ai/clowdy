@@ -1,0 +1,35 @@
+@reference '@clowdy/styles/rulesets';
+
+.viewportFlush {
+    padding: 0;
+    background: transparent;
+}
+
+.viewportPadded {
+    padding: 20px;
+    background: transparent;
+}
+
+.card {
+    @ruleset typography-text-sm;
+
+    display: flex;
+    flex-direction: column;
+    width: 18rem;
+    border-radius: calc(var(--radius-lg) * var(--squircle-radius-factor));
+    corner-shape: superellipse(var(--squircle-value));
+    background: var(--color-surface-float);
+    color: var(--color-text);
+    border: 1px solid var(--color-surface-border);
+    box-shadow: 0 4px 14px color-mix(in srgb, var(--color-black) 22%, transparent);
+    overflow: hidden;
+}
+
+/* On macOS, Electron draws the native WindowServer shadow cleanly outside the bounds with zero edge clipping. */
+.cardFlush {
+    box-shadow: none;
+}
+
+:global(.dark) .card {
+    border-color: color-mix(in srgb, var(--color-white) 12%, transparent);
+}

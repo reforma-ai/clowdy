@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { Modal } from '@clowdy/components/Modal';
 import { observer } from 'mobx-react-lite';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
@@ -58,7 +59,7 @@ const press = (target: HTMLElement) =>
 const finished = () => named<HTMLInputElement>(container, 'input', 'Show completed threads')!;
 const workingSummary = () => named<HTMLInputElement>(container, 'input', 'Show working summary')!;
 const unusedWorktrees = () => named<HTMLInputElement>(container, 'input', 'Show unused worktrees')!;
-const select = (group: string) => named<HTMLElement>(container, 'button', group)!;
+const select = (group: string) => named<HTMLElement>(document.body, 'button', group)!;
 const choose = async (group: string, label: string) => {
     await press(select(group));
     await press(
@@ -89,6 +90,8 @@ function reset() {
 }
 
 beforeEach(async () => {
+    const create = Modal.create.bind(Modal);
+    vi.spyOn(Modal, 'create').mockImplementation(options => create({ ...options, animate: false }));
     reset();
     store = new RootStore(new FixtureTransport(), { storage: undefined });
     await store.load();
@@ -107,10 +110,12 @@ beforeEach(async () => {
     });
 });
 
-afterEach(() => {
+afterEach(async () => {
+    for (const modal of [...Modal.opened].reverse()) await act(async () => modal.close(false));
     act(() => root.unmount());
     container.remove();
     store.dispose();
+    vi.restoreAllMocks();
     reset();
 });
 
@@ -132,7 +137,7 @@ describe('ChatPage', () => {
 
     it('shows the global archive retention in Chat settings', async () => {
         const archive = () => select('Delete archived chats');
-        await vi.waitFor(() => expect(archive().textContent).toContain('After 30 days'));
+        await vi.waitFor(() => expect(archive().textContent).toContain('After 7 days'));
         expect(archive().closest('section')?.querySelector('h2')?.textContent).toBe('Archived chats');
         await choose('Delete archived chats', 'Never');
         await vi.waitFor(() => expect(archive().textContent).toContain('Never'));
@@ -252,18 +257,26 @@ describe('ChatPage', () => {
     });
 
     it('saves new chat choices and clears them with Last used', async () => {
-        expect([select('Agent').textContent, select('Autopilot').textContent]).toEqual(['Last used', 'Last used']);
+        expect([select('Agent').textContent, select('Agent mode').textContent]).toEqual(['Last used', 'Last used']);
+        await press(select('Agent mode'));
+        expect([...document.body.querySelectorAll('[role="option"]')].map(item => item.textContent)).toEqual([
+            'Last used',
+            'Manual',
+            'Copilot',
+            'Autopilot',
+        ]);
+        await press(select('Agent mode'));
         await choose('Agent', 'Codex');
-        await choose('Autopilot', 'Off');
+        await choose('Agent mode', 'Manual');
         expect([newChatDefaults.engine, newChatDefaults.mode, newChatDefaults.autopilotLevel]).toEqual([
             'codex',
             'default',
             'off',
         ]);
-        await choose('Autopilot', 'Full');
+        await choose('Agent mode', 'Autopilot');
         expect([newChatDefaults.mode, newChatDefaults.autopilotLevel]).toEqual(['autopilot', 'full']);
         await choose('Agent', 'Last used');
-        await choose('Autopilot', 'Last used');
+        await choose('Agent mode', 'Last used');
         expect([newChatDefaults.engine, newChatDefaults.mode, newChatDefaults.autopilotLevel]).toEqual([
             undefined,
             undefined,
@@ -299,66 +312,50 @@ describe('ChatPage', () => {
         expect(newChatDefaults.engine).toBeUndefined();
     });
 
-    it('offers one permission choice for every agent, on Full access to begin with, and says which agents cannot follow it', async () => {
+    it('moves Agent permissions into Autopilot Configure modal and removes the separate Permissions section', async () => {
         await vi.waitFor(() => expect(store.agentsStatus).toBe('ready'));
         await act(async () => undefined);
 
-        expect(select('Agent permissions').textContent).toBe('Full access');
-        // Full access is what every agent has, so there is nothing to say under the row.
-        expect(container.textContent).not.toContain('Not available in');
+        const sections = [...container.querySelectorAll('section')];
+        expect(sections.map(section => section.querySelector('h2')?.textContent)).not.toContain('Permissions');
 
-        const command = vi.spyOn(store, 'command');
+        const newChats = sections.find(section => section.querySelector('h2')?.textContent === 'New chats')!;
+        expect(newChats).toBeDefined();
+        const text = newChats.textContent ?? '';
+        expect(text).not.toContain('Agent permissions');
+        const positions = ['Agent', 'Agent mode', 'Title provider'].map(label => text.indexOf(label));
+        expect(positions.every(pos => pos >= 0)).toBe(true);
+        expect(positions).toEqual([...positions].sort((a, b) => a - b));
 
-        await choosePreset('Agent permissions', 'Smart approval');
+        const configure = [...newChats.querySelectorAll<HTMLButtonElement>('button')].find(
+            button => button.textContent?.trim() === 'Configure'
+        )!;
+        expect(configure).toBeDefined();
+        const modeSelect = select('Agent mode');
+        expect(Boolean(configure.compareDocumentPosition(modeSelect) & Node.DOCUMENT_POSITION_FOLLOWING)).toBe(true);
+        await press(configure);
+        await act(async () => undefined);
 
-        expect(command).toHaveBeenCalledWith({ type: 'agents.setPermission', preset: 'auto' });
-        await vi.waitFor(() => expect(store.agents.every(agent => agent.permissions?.global === 'auto')).toBe(true));
-        expect(select('Agent permissions').textContent).toBe('Smart approval');
-        // Cursor has the client's pair, which has no Smart approval.
-        expect(container.textContent).toContain('Not available in Cursor, which runs on Full access');
+        const dialog = document.body.querySelector('[role="dialog"]')!;
+        expect(dialog).not.toBeNull();
+        expect(dialog.textContent).toContain('Agent permissions');
+        expect(dialog.textContent).toContain('Manual');
+        expect(dialog.textContent).toContain('Copilot');
+        expect(dialog.textContent).toContain('Autopilot');
 
-        await choosePreset('Agent permissions', 'Accept edits');
-        await vi.waitFor(() => expect(select('Agent permissions').textContent).toBe('Accept edits'));
-        expect(container.textContent).toContain('Not available in Cursor, which runs on Full access');
-    });
-
-    it('offers only the three current presets, while preserving a legacy saved Ask selection until it is changed', async () => {
-        await vi.waitFor(() => expect(store.agentsStatus).toBe('ready'));
-        await act(async () => {
-            await store.command({ type: 'agents.setPermission', preset: 'ask' });
-            await store.refreshAgents();
-        });
-        expect(select('Agent permissions').textContent).toBe('Ask for approval');
-
-        await choosePreset('Agent permissions', 'Accept edits');
-        await vi.waitFor(() => expect(select('Agent permissions').textContent).toBe('Accept edits'));
-
-        await press(select('Agent permissions'));
-        const options = [...document.body.querySelectorAll('[role="option"]')];
-        expect(options.map(option => option.querySelector('[slot="label"]')?.textContent)).toEqual([
-            'Accept edits',
-            'Smart approval',
-            'Full access',
-        ]);
-        expect(options.map(option => option.querySelector('[slot="description"]')?.textContent)).toEqual([
-            'Automatically allow supported edits. Other actions may require approval.',
-            'Automatically allow routine actions. Ask for approval on risky ones.',
-            'Automatically allow all actions without asking for your approval',
-        ]);
-        expect(options.every(option => option.querySelector('svg'))).toBe(true);
-    });
-
-    it('reports a previously saved provider override', async () => {
-        await vi.waitFor(() => expect(store.agentsStatus).toBe('ready'));
-        await act(async () => {
-            await store.command({ type: 'agent.update', id: 'cursor', permission: 'ask' });
-            await store.refreshAgents();
-        });
-        await choosePreset('Agent permissions', 'Smart approval');
-        await vi.waitFor(() => expect(select('Agent permissions').textContent).toBe('Smart approval'));
-
-        expect(container.textContent).not.toContain('Not available in');
-        expect(container.textContent).toContain('Saved provider permissions still apply to Cursor');
+        const manualTab = [...dialog.querySelectorAll<HTMLButtonElement>('[role="radio"], button')].find(
+            node => node.textContent?.trim() === 'Manual'
+        )!;
+        await press(manualTab);
+        const permissionButton = dialog.querySelector<HTMLButtonElement>('button[aria-label="Agent permissions"]')!;
+        expect(permissionButton).not.toBeNull();
+        await press(permissionButton);
+        await press(
+            [...document.body.querySelectorAll<HTMLElement>('[role="option"]')].find(item =>
+                item.textContent?.startsWith('Full access')
+            )!
+        );
+        await vi.waitFor(() => expect(store.autopilotProfiles.off?.permissions).toBe('full'));
     });
 
     it('places sleep after all other sections', () => {
@@ -378,10 +375,10 @@ describe('ChatPage', () => {
     it('offers all three options of the Agents list, in the order of the Display menu, with its wording', () => {
         const text = container.textContent!;
         const lines = [
-            'Show completed threads',
-            'Keeps finished delegated work in the chat list',
             'Show working summary',
             'Shows working agent counts under collapsed chats',
+            'Show completed threads',
+            'Keeps finished delegated work in the chat list',
             'Show unused worktrees',
             'Shows worktrees without chats in the list',
         ];

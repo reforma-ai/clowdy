@@ -119,7 +119,6 @@ describe('GitHub access of a repository in the Changes tab', () => {
     it('fails closed for a repository switched to the app: grant, no GitHub CLI fallback, and the way back', async () => {
         await render({ state: 'grant_required', ...app });
         expect(container.textContent).toContain('team/second uses the Clowdy GitHub App');
-        expect(container.textContent).toContain('stop instead of using Git credentials or GitHub CLI');
         expect(container.textContent).not.toContain('GitHub CLI is not installed');
         await act(async () => button('Grant GitHub access')!.click());
         expect(mocks.open).toHaveBeenCalledWith(app.installUrl);
@@ -134,6 +133,7 @@ describe('GitHub access of a repository in the Changes tab', () => {
     it('offers connection in context when the app has no account', async () => {
         await render({ state: 'login_required', ...app });
         expect(container.textContent).toContain('Connect the GitHub App');
+        expect(container.textContent).not.toContain('uses the Clowdy GitHub App');
     });
 
     it('keeps the initial and unchanged granted reads from refreshing git facts', async () => {
@@ -162,7 +162,8 @@ describe('GitHub access of a repository in the Changes tab', () => {
 
     it('retains an actionable recheck when the app grant cannot be checked', async () => {
         await render({ state: 'unavailable', ...app });
-        expect(container.textContent).toContain('GitHub access could not be checked');
+        expect(container.textContent).toContain('Couldn’t check Clowdy GitHub App access for team/second');
+        expect(container.textContent).not.toContain('uses the Clowdy GitHub App');
         expect(button('Try again')).toBeDefined();
         expect(button('Grant GitHub access')).toBeUndefined();
     });

@@ -289,7 +289,7 @@ describe('chat.fork', () => {
         expect(made).toMatchObject({
             projectId: project.id,
             title: '(1) foo',
-            mode: 'autopilot',
+            mode: chat.mode,
             engine: 'fake',
             forkedFrom: { chatId: chat.id, atSeq: 2 },
         });

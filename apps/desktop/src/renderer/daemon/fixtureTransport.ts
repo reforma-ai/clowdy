@@ -10,7 +10,6 @@ import {
     DEFAULT_ARCHIVE_RETENTION,
     DEFAULT_GLOBAL_PERMISSION,
     DEFAULT_SLEEP_MODE,
-    enforceAutopilotLevel,
     folderNames,
     followedPreset,
     isBusyRunStatus,
@@ -20,6 +19,7 @@ import {
     MAX_ATTACHMENTS_BYTES_PER_MESSAGE,
     MAX_BROWSER_COMMENT_IMAGE_BYTES,
     mainFolder,
+    normalizeAutopilotPolicy,
     PROTOCOL_VERSION,
     parsePullRequestUrl,
     resolveAutopilotPolicy,
@@ -467,6 +467,7 @@ export class FixtureTransport implements Transport {
     }
 
     #worktreeStart: import('@clowdy/protocol').WorktreeStart = 'checkout';
+    #autopilotProfiles: Partial<import('@clowdy/protocol').AutopilotLevelProfiles> = {};
 
     async getRootSnapshot(): Promise<RootSnapshot> {
         const byId = new Map(this.#data.chats.map(chat => [chat.id, chat]));
@@ -533,6 +534,7 @@ export class FixtureTransport implements Transport {
             },
             home: '/Users/dev',
             worktreeStart: this.#worktreeStart,
+            autopilotProfiles: this.#autopilotProfiles,
             delegation: this.#delegation,
             threadLimits: this.#threadLimits,
             workflowMaxConcurrentAgents: this.#workflowMaxConcurrentAgents,
@@ -3578,7 +3580,7 @@ export class FixtureTransport implements Transport {
 
                 const now = Date.now();
                 const autopilotPolicy = command.autopilotPolicy
-                    ? enforceAutopilotLevel(command.autopilotPolicy)
+                    ? (normalizeAutopilotPolicy(command.autopilotPolicy) ?? command.autopilotPolicy)
                     : undefined;
                 const chat: Chat = {
                     id,
@@ -3587,7 +3589,7 @@ export class FixtureTransport implements Transport {
                     title: command.title ?? task?.title ?? 'New chat',
                     mode: autopilotPolicy
                         ? chatModeForAutopilotLevel(autopilotPolicy.level)
-                        : (command.mode ?? 'autopilot'),
+                        : (command.mode ?? 'default'),
                     ...(autopilotPolicy && { autopilotPolicy }),
                     ...(command.engine && { engine: command.engine }),
                     ...(command.model && { model: command.model }),
@@ -3676,14 +3678,16 @@ export class FixtureTransport implements Transport {
 
                 if (!chat) return fail('not_found', 'No such chat');
 
-                const enforced = enforceAutopilotLevel(command.policy);
+                const normalizedInput = normalizeAutopilotPolicy(command.policy) ?? command.policy;
                 const previousActive =
                     chat.autopilotPolicy?.level && chat.autopilotPolicy.level !== 'off'
                         ? chat.autopilotPolicy.level
                         : (chat.autopilotPolicy?.lastActiveLevel ?? 'safe');
                 const lastActiveLevel =
-                    enforced.level === 'off' ? (enforced.lastActiveLevel ?? previousActive) : enforced.level;
-                const normalized = { ...enforced, lastActiveLevel };
+                    normalizedInput.level === 'off'
+                        ? (normalizedInput.lastActiveLevel ?? previousActive)
+                        : normalizedInput.level;
+                const normalized = { ...normalizedInput, lastActiveLevel };
                 chat.autopilotPolicy = normalized;
                 chat.mode = chatModeForAutopilotLevel(normalized.level);
                 chat.updatedAt = Date.now();
@@ -4115,6 +4119,15 @@ export class FixtureTransport implements Transport {
                     this.#emit(project.id, { type: 'settings.worktreeStart.changed', value: command.value })
                 );
                 return ok({ value: command.value });
+            case 'settings.setAutopilotProfiles':
+                this.#autopilotProfiles = structuredClone(command.profiles);
+                data.projects.forEach(project =>
+                    this.#emit(project.id, {
+                        type: 'settings.autopilotProfiles.changed',
+                        profiles: structuredClone(this.#autopilotProfiles),
+                    })
+                );
+                return ok({ profiles: structuredClone(this.#autopilotProfiles) });
             case 'settings.setBranchPrefix':
                 return ok({ prefix: branchPrefixOf(command.prefix) });
             case 'agents.setPermission': {

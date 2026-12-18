@@ -18,6 +18,11 @@
         outline: none;
     }
 
+    .root[data-switch-indicator] {
+        pointer-events: none;
+        cursor: inherit;
+    }
+
     .root:focus-visible .track {
         outline: var(--spacing-4) solid var(--color-focus-ring);
         outline-offset: 0;

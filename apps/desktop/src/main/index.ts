@@ -40,6 +40,7 @@ import {
 } from '../shared/linkDestinations';
 import { parseNativeActivitySnapshot } from '../shared/nativeActivity';
 import { REMOTE_CHANNELS } from '../shared/remote';
+import { ActivityPopoverController } from './activityPopover';
 import { createAppIcon } from './appIcon';
 import { startUpdates } from './appUpdates';
 import { allowAskOverlay, askOverlayOwner, attachAskOverlay, registerAskOverlayIpc } from './askOverlay';
@@ -133,14 +134,32 @@ const browserDownloads = new BrowserDownloads({
     },
 });
 let activityWindow: BrowserWindow | undefined;
+function showActivityWindow(options?: { settings?: 'notifications' }): void {
+    const window = activityWindow;
+    if (!window || window.isDestroyed()) return;
+    if (window.isMinimized()) window.restore();
+    window.show();
+    window.focus();
+    if (options?.settings === 'notifications') window.webContents.send(IPC_CHANNELS.nativeActivityOpenSettings);
+}
+const activityPopover = new ActivityPopoverController({
+    onFallbackOpen: () => showActivityWindow(),
+    onOpenApp: showActivityWindow,
+});
 const nativeActivity = new NativeActivity({
     open: target => {
-        const window = activityWindow;
-        if (!window || window.isDestroyed()) return;
-        if (window.isMinimized()) window.restore();
-        window.show();
-        window.focus();
-        if (target) window.webContents.send(IPC_CHANNELS.nativeActivityOpen, target);
+        showActivityWindow();
+        if (target && activityWindow && !activityWindow.isDestroyed()) {
+            activityWindow.webContents.send(IPC_CHANNELS.nativeActivityOpen, target);
+        }
+    },
+    openSettings: () => showActivityWindow({ settings: 'notifications' }),
+    togglePopover: anchor => activityPopover.toggle(anchor),
+    hidePopover: () => activityPopover.hide(),
+    onCapabilitiesChange: capabilities => {
+        if (activityWindow && !activityWindow.isDestroyed()) {
+            activityWindow.webContents.send(IPC_CHANNELS.nativeActivityCapabilitiesChanged, capabilities);
+        }
     },
     quit: () => app.quit(),
 });
@@ -154,9 +173,13 @@ let browserSessionStore: BrowserSessionStore | undefined;
 let browserSessionSaveFailed = false;
 let menuOptions: AppMenuOptions = {};
 
-/** Native View roles must target the owning app window while the Ask child has focus. */
+function windowOwner(window: BrowserWindow): BrowserWindow {
+    return askOverlayOwner(activityPopover.ownerOf(window));
+}
+
+/** Native View roles must target the owning app window while the Ask child or activity popover has focus. */
 function refreshAppMenu(focused = BrowserWindow.getFocusedWindow()): void {
-    const owner = focused && askOverlayOwner(focused);
+    const owner = focused && windowOwner(focused);
     Menu.setApplicationMenu(
         createAppMenu({ ...menuOptions, viewOwner: focused && owner && owner !== focused ? owner : undefined })
     );
@@ -168,7 +191,7 @@ function refreshAppMenu(focused = BrowserWindow.getFocusedWindow()): void {
  */
 function appPageOf(contents: WebContents): WebContents | undefined {
     const window = BrowserWindow.fromWebContents(contents);
-    const page = window && !window.isDestroyed() ? askOverlayOwner(window).webContents : contents;
+    const page = window && !window.isDestroyed() ? windowOwner(window).webContents : contents;
 
     return page.isDestroyed() ? undefined : page;
 }
@@ -238,7 +261,7 @@ function start(): void {
     // opened then would load without a daemon and be followed by a second one.
     let firstWindowOpen = false;
 
-    if (process.platform === 'darwin') {
+    if (process.platform === 'darwin' || process.platform === 'win32') {
         ipcMain.handle(IPC_CHANNELS.nativeActivity, (event, value: unknown) => {
             const window = BrowserWindow.fromWebContents(event.sender);
             if (
@@ -252,11 +275,21 @@ function start(): void {
             const snapshot = parseNativeActivitySnapshot(value);
             if (!snapshot) throw new Error('Invalid activity snapshot');
             activityWindow = window;
+            activityPopover.attachOwner(window);
             nativeActivity.update(snapshot);
             // Turning the setting off must not leave an unreachable hidden window.
             if (!snapshot.enabled && !window.isVisible()) window.close();
         });
-        app.on('will-quit', () => nativeActivity.dispose());
+        ipcMain.handle(IPC_CHANNELS.nativeActivityCapabilities, event => {
+            if (event.senderFrame !== event.sender.mainFrame || !isTrustedUrl(event.senderFrame?.url, trustedOrigin))
+                throw new Error('Untrusted activity capabilities query');
+            return nativeActivity.capabilities();
+        });
+        activityPopover.registerIpc(ipcMain, trustedOrigin);
+        app.on('will-quit', () => {
+            nativeActivity.dispose();
+            activityPopover.dispose();
+        });
     }
     app.on('before-quit', () => {
         quitRequested = true;
@@ -282,13 +315,16 @@ function start(): void {
                     target => void shell.openExternal(target)
                 );
             },
-            (url, frameName) => allowAskOverlay(contents, url, frameName)
+            (url, frameName) =>
+                allowAskOverlay(contents, url, frameName) ?? activityPopover.allowWindowOpen(contents, url, frameName)
         );
     });
 
     // On macOS the app outlives its window, so a second launch may find none.
     app.on('second-instance', () => {
-        const [window] = BrowserWindow.getAllWindows();
+        const window =
+            (activityWindow && !activityWindow.isDestroyed() ? activityWindow : undefined) ??
+            BrowserWindow.getAllWindows().find(candidate => !activityPopover.isChild(candidate));
 
         if (!window) {
             if (firstWindowOpen) openWindow();
@@ -313,7 +349,7 @@ function start(): void {
             if (window.isMinimized()) window.restore();
             window.show();
             window.focus();
-        } else if (BrowserWindow.getAllWindows().length === 0) openWindow();
+        } else if (BrowserWindow.getAllWindows().every(candidate => activityPopover.isChild(candidate))) openWindow();
     });
 
     void app.whenReady().then(async () => {
@@ -645,6 +681,8 @@ function start(): void {
             dataDir,
             own: { version: 0, rendererRoot: ownRendererRoot, dir: null, rendererFiles: null },
             shellVersion: app.getVersion(),
+            // Bundle 308 introduced the per-machine SSH state exposed by the preload.
+            minBundleVersion: 308,
             protocol: PROTOCOL_VERSION,
             publicKey: release.otaPublicKey,
             feed: release.otaFeed,
@@ -1086,7 +1124,7 @@ async function closeAllBrowsers(): Promise<boolean> {
         for (const browser of browsers.values()) saveBrowserState(browser);
         if (
             !(await flushBrowserState(
-                BrowserWindow.getAllWindows()[0],
+                BrowserWindow.getAllWindows().find(candidate => !activityPopover.isChild(candidate)),
                 [...browsers.values()].some(browser => browser.hasPages())
             ))
         )
@@ -1117,7 +1155,8 @@ function openWindow(): BrowserWindow {
     );
 
     // Hidden windows continue the daemon feed and local draft/seen-state reactions.
-    if (process.platform === 'darwin') {
+    if (process.platform === 'darwin' || process.platform === 'win32') {
+        if (!activityWindow || activityWindow.isDestroyed()) activityPopover.attachOwner(window);
         window.webContents.setBackgroundThrottling(false);
         window.webContents.on('did-start-loading', () => {
             if (activityWindow === window) nativeActivity.unavailable();
@@ -1128,6 +1167,7 @@ function openWindow(): BrowserWindow {
         window.once('closed', () => {
             if (activityWindow === window) {
                 nativeActivity.dispose();
+                activityPopover.dispose();
                 activityWindow = undefined;
             }
         });

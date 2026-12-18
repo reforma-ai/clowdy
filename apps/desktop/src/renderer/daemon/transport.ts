@@ -645,7 +645,7 @@ export interface Transport {
     setGitAutoSync: (enabled: boolean, migrate?: boolean) => Promise<{ enabled: boolean }>;
     getPullRequestAttribution: () => Promise<{ enabled: boolean }>;
     setPullRequestAttribution: (enabled: boolean, migrate?: boolean) => Promise<{ enabled: boolean }>;
-    /** When the daemon deletes archived chats for good: the choice in force, 30 days while the person chose nothing. */
+    /** The archive retention in force, including the daemon default when no choice is saved. */
     getArchiveRetention: () => Promise<ArchiveRetentionSettings>;
     /** Stores the choice. Answers the one in force. */
     setArchiveRetention: (value: ArchiveRetention) => Promise<ArchiveRetentionSettings>;

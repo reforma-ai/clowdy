@@ -1,48 +1,44 @@
 import { Button } from '@clowdy/components/Button';
-import { ListBoxItem, Menu, MenuItem, MenuSeparator, MenuTrigger } from '@clowdy/components/List';
-import { OverlayTriggerStateContext, Popover } from '@clowdy/components/Popover';
-import { Select } from '@clowdy/components/Select';
-import { Separator } from '@clowdy/components/Separator';
-import { Switch } from '@clowdy/components/Switch';
+import { OverlayTriggerStateContext } from '@clowdy/components/Popover';
 import { Text } from '@clowdy/components/Text';
+import { Tooltip } from '@clowdy/components/Tooltip';
 import * as m from '@clowdy/i18n/messages';
-import { ChevronDown } from '@clowdy/icons/10';
-import { CheckXsmall } from '@clowdy/icons/12';
 import { Sliders } from '@clowdy/icons/14';
 import {
-    type AutopilotDeliveryMode,
     type AutopilotLevel,
+    type AutopilotLevelProfiles,
     type AutopilotPolicy,
-    type AutopilotTriagePolicy,
-    applyAutopilotPreset,
-    enforceAutopilotLevel,
-    resolveAutopilotTriage,
+    applyAutopilotLevel,
+    preferencesFromAutopilotPolicy,
 } from '@clowdy/protocol';
 import { observer } from 'mobx-react-lite';
-import { use } from 'react';
-import { Dialog, PopoverContext, type Selection } from 'react-aria-components';
+import { use, useState } from 'react';
+import { Dialog } from 'react-aria-components';
 
 import { useGitFacts } from '../changes/useGitFacts';
+import { openAutopilotConfigureDialog } from './AutopilotConfigureDialog';
 import styles from './AutopilotPopover.module.css';
-import { readCustomAutopilotPreset } from './chatModeMemory';
+import {
+    type AutopilotGitContext,
+    autopilotLevelLabel,
+    autopilotModeDescription,
+    autopilotModeTitle,
+    formatAutopilotPolicySummary,
+} from './autopilotPolicyDisplay';
+import { readAutopilotProfiles, writeAutopilotProfile } from './chatModeMemory';
 import { ReasoningSlider } from './ReasoningSlider';
 
 import type { ProjectId } from '@clowdy/protocol';
 import type { Place } from '../sidePanel/currentPlace';
 
-export interface AutopilotGitContext {
-    isRepository: boolean;
-    hasRemote: boolean;
-    isWorktree: boolean;
-    targetBranch?: string;
-    baseBranch?: string;
-}
+export type { AutopilotGitContext };
 
 export interface AutopilotPopoverProps {
     policy: AutopilotPolicy;
-    customPreset?: AutopilotPolicy;
+    profiles?: Partial<AutopilotLevelProfiles>;
     appliesLater?: boolean;
     onChange: (next: AutopilotPolicy) => void;
+    onProfilesChange?: (next: Partial<AutopilotLevelProfiles>) => Promise<boolean> | void;
     gitContext?: AutopilotGitContext;
     projectId?: ProjectId;
     place?: Place;
@@ -50,8 +46,7 @@ export interface AutopilotPopoverProps {
     onConfigureRole?: (roleId: 'review' | 'design') => void;
 }
 
-const LEVELS: readonly AutopilotLevel[] = ['off', 'safe', 'full', 'custom'];
-const TRIAGE_KEYS = ['conflicts', 'ci', 'bots', 'humans', 'autoReply'] as const;
+const LEVELS: readonly AutopilotLevel[] = ['off', 'safe', 'full'];
 
 const DEFAULT_GIT_CONTEXT: AutopilotGitContext = {
     isRepository: true,
@@ -59,368 +54,124 @@ const DEFAULT_GIT_CONTEXT: AutopilotGitContext = {
     isWorktree: false,
 };
 
-function activeBase(policy: AutopilotPolicy): AutopilotPolicy {
-    if (policy.level !== 'off') return policy;
-    return {
-        ...policy,
-        level: policy.lastActiveLevel ?? 'safe',
-        grill: false,
-    };
-}
-
-function levelLabel(level: string): string {
-    if (level === 'full') return m.desktop_autopilot_full();
-    if (level === 'custom') return m.desktop_autopilot_custom();
-    if (level === 'safe') return m.desktop_autopilot_safe();
-    return m.desktop_conversation_off();
-}
-
-function triageTags(triage: ReturnType<typeof resolveAutopilotTriage>): string[] {
-    if (!triage.enabled) return [];
-    const tags: string[] = [];
-    if (triage.conflicts) tags.push(m.desktop_autopilot_triage_conflicts());
-    if (triage.ci) tags.push(m.desktop_autopilot_triage_ci());
-    if (triage.bots) tags.push(m.desktop_autopilot_triage_bots_short());
-    if (triage.humans) tags.push(m.desktop_autopilot_triage_humans_short());
-    if (triage.autoReply) tags.push(m.desktop_autopilot_auto_reply());
-    return tags;
-}
-
-function triageLabel(triage: ReturnType<typeof resolveAutopilotTriage>): string {
-    if (!triage.enabled) return m.desktop_conversation_off();
-    if (triage.conflicts && triage.ci && triage.bots && triage.humans) {
-        return triage.autoReply ? m.desktop_autopilot_triage_all_auto_reply() : m.desktop_autopilot_triage_all();
+function persistProfilesFallback(profiles: Partial<AutopilotLevelProfiles>): void {
+    for (const level of LEVELS) {
+        const entry = profiles[level];
+        if (entry) writeAutopilotProfile(level, entry);
     }
-    return triageTags(triage).join(', ');
-}
-
-function CheckBoxIcon({ checked }: { checked: boolean }) {
-    return (
-        <span className={styles.checkBox} data-checked={checked || undefined} aria-hidden="true">
-            {checked && <CheckXsmall />}
-        </span>
-    );
 }
 
 function AutopilotPopoverBody({
     policy,
-    customPreset,
+    profiles,
     onChange,
+    onProfilesChange,
     gitContext,
     onConfigureRole,
 }: {
     policy: AutopilotPolicy;
-    customPreset?: AutopilotPolicy;
+    profiles?: Partial<AutopilotLevelProfiles>;
     onChange: (next: AutopilotPolicy) => void;
+    onProfilesChange?: (next: Partial<AutopilotLevelProfiles>) => Promise<boolean> | void;
     gitContext: AutopilotGitContext;
     onConfigureRole?: (roleId: 'review' | 'design') => void;
 }) {
     const outerOverlay = use(OverlayTriggerStateContext);
+    const [previewLevel, setPreviewLevel] = useState<AutopilotLevel | undefined>();
 
-    const isOff = policy.level === 'off';
-    const grillSelected = policy.grill ?? isOff;
-    const showDelivery = gitContext.isRepository;
-    const showRemoteOptions = gitContext.hasRemote;
-    const showMergeCheckout = gitContext.isWorktree;
-    const visibleDeliveryMode: AutopilotDeliveryMode =
-        policy.delivery.mode === 'merge-checkout' && !showMergeCheckout
-            ? 'keep'
-            : policy.delivery.mode === 'pr' && !showRemoteOptions
-              ? 'keep'
-              : policy.delivery.mode;
-    const showTriage = showDelivery && showRemoteOptions && visibleDeliveryMode === 'pr';
-    const triage = resolveAutopilotTriage(policy.delivery.triage);
-    const fullTriageSummary =
-        triageTags(triage).length > 0 ? triageTags(triage).join(', ') : m.desktop_conversation_off();
-    const triageSummary = triageLabel(triage);
+    const resolveProfiles = (): Partial<AutopilotLevelProfiles> => ({
+        ...(profiles ?? readAutopilotProfiles()),
+    });
 
-    const deliveryItems = [
-        { id: 'keep', label: m.desktop_autopilot_keep_here() },
-        ...(showMergeCheckout
-            ? [
-                  {
-                      id: 'merge-checkout',
-                      label: m.desktop_autopilot_merge_into({ branch: gitContext.targetBranch || 'main' }),
-                  },
-              ]
-            : []),
-        ...(showRemoteOptions
-            ? [
-                  { id: 'pr', label: m.desktop_autopilot_open_pr({ branch: gitContext.baseBranch || 'main' }) },
-                  { id: 'pr-merge', label: m.desktop_autopilot_open_and_auto_merge_pr() },
-              ]
-            : []),
-    ];
-    const selectedDeliveryKey =
-        visibleDeliveryMode === 'pr' ? (triage.mergeWhenReady ? 'pr-merge' : 'pr') : visibleDeliveryMode;
-
-    const configure = (roleId: 'review' | 'design') => {
-        outerOverlay?.close();
-        onConfigureRole?.(roleId);
+    const saveProfiles = (next: Partial<AutopilotLevelProfiles>) => {
+        if (onProfilesChange) return onProfilesChange(next);
+        persistProfilesFallback(next);
     };
 
     const setLevel = (level: AutopilotLevel) => {
-        onChange(applyAutopilotPreset(policy, level, customPreset ?? readCustomAutopilotPreset()));
+        const nextProfiles = resolveProfiles();
+        if (!nextProfiles[policy.level]) {
+            nextProfiles[policy.level] = preferencesFromAutopilotPolicy(policy);
+            void saveProfiles(nextProfiles);
+        }
+        onChange(applyAutopilotLevel(policy, level, nextProfiles));
     };
 
-    const toggleGrill = (checked: boolean) => {
-        const next = { ...policy, grill: checked };
-        onChange(policy.level === 'off' ? next : enforceAutopilotLevel(next));
+    const openConfigure = () => {
+        const nextProfiles = resolveProfiles();
+        outerOverlay?.close();
+        openAutopilotConfigureDialog({
+            initialLevel: policy.level,
+            activePolicy: policy,
+            profiles: nextProfiles,
+            gitContext,
+            onChangeActivePolicy: onChange,
+            onSaveProfiles: saveProfiles,
+            onConfigureRole,
+        });
     };
 
-    const updateReview = (key: 'code' | 'visual', checked: boolean) => {
-        const next = {
-            ...policy,
-            review: { ...policy.review, [key]: checked },
-        };
-        onChange(policy.level === 'off' ? next : enforceAutopilotLevel(next));
-    };
-
-    const selectDelivery = (mode: AutopilotDeliveryMode, mergeWhenReady?: boolean) => {
-        const base = activeBase(policy);
-        const currentTriage = resolveAutopilotTriage(base.delivery.triage);
-        onChange(
-            enforceAutopilotLevel({
-                ...base,
-                delivery: {
-                    ...base.delivery,
-                    mode,
-                    triage: {
-                        ...currentTriage,
-                        ...(mergeWhenReady !== undefined && { mergeWhenReady }),
-                    },
-                },
-            })
-        );
-    };
-
-    const selectedTriageKeys = new Set(TRIAGE_KEYS.filter(key => triage[key]));
-
-    const updateTriageSelection = (keys: Selection) => {
-        const selected = keys === 'all' ? new Set<string>(TRIAGE_KEYS) : new Set([...keys].map(String));
-        const base = activeBase(policy);
-        const current = resolveAutopilotTriage(base.delivery.triage);
-        const next: AutopilotTriagePolicy = {
-            ...current,
-            conflicts: selected.has('conflicts'),
-            ci: selected.has('ci'),
-            bots: selected.has('bots'),
-            humans: selected.has('humans'),
-            autoReply: selected.has('autoReply'),
-        };
-        onChange(
-            enforceAutopilotLevel({
-                ...base,
-                delivery: {
-                    ...base.delivery,
-                    mode: 'pr',
-                    triage: resolveAutopilotTriage(next),
-                },
-            })
-        );
-    };
+    const shownLevel = previewLevel ?? policy.level;
+    const previewedPolicy =
+        previewLevel && previewLevel !== policy.level
+            ? applyAutopilotLevel(policy, previewLevel, resolveProfiles())
+            : policy;
 
     return (
         <Dialog aria-label={m.desktop_conversation_autopilot()} className={styles.root}>
-            <div className={styles.section}>
-                <div className={styles.toggleRow}>
-                    <Text variant="md" weight="medium">
-                        {m.desktop_autopilot_grill()}
+            <div className={styles.header}>
+                <div className={styles.headerText}>
+                    <Text as="h3" variant="md" weight="semibold" className={styles.title}>
+                        {autopilotModeTitle(shownLevel)}
                     </Text>
-                    <Switch
-                        size="sm"
-                        aria-label={m.desktop_autopilot_grill()}
-                        isSelected={grillSelected}
-                        onChange={toggleGrill}
-                    />
+                    <Text as="p" variant="xs" color="secondary" className={styles.summary}>
+                        {formatAutopilotPolicySummary(previewedPolicy, gitContext)}
+                    </Text>
                 </div>
-
-                <div className={styles.toggleRow}>
-                    <div className={styles.toggleLabelGroup}>
-                        <Text variant="md" weight="medium">
-                            {m.desktop_autopilot_code_review()}
-                        </Text>
-                        {onConfigureRole && (
-                            <Button
-                                size="xs"
-                                iconOnly
-                                variant="filling"
-                                color="secondary"
-                                className={styles.configureBtn}
-                                aria-label={`${m.desktop_autopilot_configure_role()}: ${m.desktop_autopilot_code_review()}`}
-                                tooltip={m.desktop_autopilot_configure_role()}
-                                onPress={() => configure('review')}
-                            >
-                                <Sliders />
-                            </Button>
-                        )}
-                    </div>
-                    <Switch
-                        size="sm"
-                        aria-label={m.desktop_autopilot_code_review()}
-                        isSelected={policy.review.code}
-                        onChange={checked => updateReview('code', checked)}
-                    />
-                </div>
-
-                <div className={styles.toggleRow}>
-                    <div className={styles.toggleLabelGroup}>
-                        <Text variant="md" weight="medium">
-                            {m.desktop_autopilot_visual_review()}
-                        </Text>
-                        {onConfigureRole && (
-                            <Button
-                                size="xs"
-                                iconOnly
-                                variant="filling"
-                                color="secondary"
-                                className={styles.configureBtn}
-                                aria-label={`${m.desktop_autopilot_configure_role()}: ${m.desktop_autopilot_visual_review()}`}
-                                tooltip={m.desktop_autopilot_configure_role()}
-                                onPress={() => configure('design')}
-                            >
-                                <Sliders />
-                            </Button>
-                        )}
-                    </div>
-                    <Switch
-                        size="sm"
-                        aria-label={m.desktop_autopilot_visual_review()}
-                        isSelected={policy.review.visual}
-                        onChange={checked => updateReview('visual', checked)}
-                    />
-                </div>
+                <Button
+                    size="sm"
+                    iconOnly
+                    variant="filling"
+                    color="secondary"
+                    className={styles.configureBtn}
+                    aria-label={m.desktop_autopilot_configure_role()}
+                    tooltip={m.desktop_autopilot_configure_role()}
+                    onPress={openConfigure}
+                >
+                    <Sliders aria-hidden="true" />
+                </Button>
             </div>
 
-            {showDelivery && (
-                <>
-                    <Separator spacing={0} />
-                    <div className={styles.formGrid} data-inactive={isOff || undefined}>
-                        <PopoverContext.Provider value={null}>
-                            <OverlayTriggerStateContext.Provider value={null}>
-                                <Text variant="md" weight="medium" className={styles.fieldLabel}>
-                                    {m.desktop_autopilot_delivery_section()}
-                                </Text>
-                                <Select
-                                    size="sm"
-                                    variant="filled"
-                                    aria-label={m.desktop_autopilot_delivery_section()}
-                                    placement="bottom end"
-                                    popoverClassName={styles.submenuPopover}
-                                    valueDisplay="text"
-                                    items={deliveryItems}
-                                    selectedKey={selectedDeliveryKey}
-                                    onSelectionChange={(key: unknown) => {
-                                        if (key === 'keep') selectDelivery('keep');
-                                        else if (key === 'merge-checkout') selectDelivery('merge-checkout');
-                                        else if (key === 'pr') selectDelivery('pr', false);
-                                        else if (key === 'pr-merge') selectDelivery('pr', true);
-                                    }}
-                                >
-                                    {item => <ListBoxItem id={item.id} text={item.label} />}
-                                </Select>
-
-                                {showTriage && (
-                                    <>
-                                        <Text variant="md" weight="medium" className={styles.fieldLabel}>
-                                            {m.desktop_autopilot_triage_pr()}
-                                        </Text>
-                                        <MenuTrigger>
-                                            <Button
-                                                size="sm"
-                                                variant="filled"
-                                                color="secondary"
-                                                fullWidth
-                                                className={styles.triageTrigger}
-                                                contentClassName={styles.triageTriggerContent}
-                                                aria-label={m.desktop_autopilot_triage_pr()}
-                                            >
-                                                <span className={styles.selectText} title={fullTriageSummary}>
-                                                    {triageSummary}
-                                                </span>
-                                                <ChevronDown aria-hidden="true" className={styles.selectChevron} />
-                                            </Button>
-                                            <Popover
-                                                placement="bottom end"
-                                                offset={4}
-                                                spacing="xs"
-                                                className={styles.submenuPopover}
-                                                data-autopilot-submenu=""
-                                            >
-                                                <Menu
-                                                    size="sm"
-                                                    aria-label={m.desktop_autopilot_triage_pr()}
-                                                    selectionMode="multiple"
-                                                    selectedKeys={selectedTriageKeys}
-                                                    onSelectionChange={updateTriageSelection}
-                                                >
-                                                    <MenuItem
-                                                        id="conflicts"
-                                                        shouldCloseOnSelect={false}
-                                                        startAffix={<CheckBoxIcon checked={triage.conflicts} />}
-                                                        text={m.desktop_autopilot_triage_conflicts_action()}
-                                                    />
-                                                    <MenuItem
-                                                        id="ci"
-                                                        shouldCloseOnSelect={false}
-                                                        startAffix={<CheckBoxIcon checked={triage.ci} />}
-                                                        text={m.desktop_autopilot_triage_ci_action()}
-                                                    />
-                                                    <MenuItem
-                                                        id="bots"
-                                                        shouldCloseOnSelect={false}
-                                                        startAffix={<CheckBoxIcon checked={triage.bots} />}
-                                                        text={m.desktop_autopilot_triage_bots_action()}
-                                                    />
-                                                    <MenuItem
-                                                        id="humans"
-                                                        shouldCloseOnSelect={false}
-                                                        startAffix={<CheckBoxIcon checked={triage.humans} />}
-                                                        text={m.desktop_autopilot_triage_humans_action()}
-                                                    />
-                                                    <MenuSeparator />
-                                                    <MenuItem
-                                                        id="autoReply"
-                                                        shouldCloseOnSelect={false}
-                                                        startAffix={<CheckBoxIcon checked={triage.autoReply} />}
-                                                        text={m.desktop_autopilot_triage_auto_reply_action()}
-                                                    />
-                                                </Menu>
-                                            </Popover>
-                                        </MenuTrigger>
-                                    </>
-                                )}
-                            </OverlayTriggerStateContext.Provider>
-                        </PopoverContext.Provider>
-                    </div>
-                </>
-            )}
-
-            <Separator spacing={0} />
-
             <div className={styles.sliderSection}>
-                <Text variant="sm" color="secondary">
-                    {m.desktop_conversation_autopilot()}
-                </Text>
                 <ReasoningSlider
                     levels={LEVELS}
                     value={policy.level}
                     onChange={level => setLevel(level as AutopilotLevel)}
+                    onPreviewChange={level => setPreviewLevel(level as AutopilotLevel | undefined)}
                     aria-label={m.desktop_conversation_autopilot()}
-                    formatValue={levelLabel}
-                    inactive={isOff}
+                    formatValue={autopilotLevelLabel}
+                    inactive={shownLevel === 'off'}
                 />
                 <div className={styles.stops}>
                     {LEVELS.map(level => (
-                        <button
+                        <Tooltip
                             key={level}
-                            type="button"
-                            className={styles.stopLabel}
-                            data-selected={policy.level === level || undefined}
-                            onClick={() => setLevel(level)}
+                            content={autopilotModeDescription(level)}
+                            placement="top"
+                            delay={250}
+                            warmUp
                         >
-                            {levelLabel(level)}
-                        </button>
+                            <button
+                                key={level}
+                                type="button"
+                                className={styles.stopLabel}
+                                data-stop={level}
+                                data-selected={shownLevel === level || undefined}
+                                onClick={() => setLevel(level)}
+                            >
+                                {autopilotLevelLabel(level)}
+                            </button>
+                        </Tooltip>
                     ))}
                 </div>
             </div>
@@ -430,8 +181,9 @@ function AutopilotPopoverBody({
 
 const AutopilotPopoverWithGit = observer(function AutopilotPopoverWithGit({
     policy,
-    customPreset,
+    profiles,
     onChange,
+    onProfilesChange,
     projectId,
     place,
     isWorktree,
@@ -462,8 +214,9 @@ const AutopilotPopoverWithGit = observer(function AutopilotPopoverWithGit({
     return (
         <AutopilotPopoverBody
             policy={policy}
-            customPreset={customPreset}
+            profiles={profiles}
             onChange={onChange}
+            onProfilesChange={onProfilesChange}
             gitContext={resolved}
             onConfigureRole={onConfigureRole}
         />
@@ -472,8 +225,9 @@ const AutopilotPopoverWithGit = observer(function AutopilotPopoverWithGit({
 
 export function AutopilotPopover({
     policy,
-    customPreset,
+    profiles,
     onChange,
+    onProfilesChange,
     gitContext,
     projectId,
     place,
@@ -484,8 +238,9 @@ export function AutopilotPopover({
         return (
             <AutopilotPopoverWithGit
                 policy={policy}
-                customPreset={customPreset}
+                profiles={profiles}
                 onChange={onChange}
+                onProfilesChange={onProfilesChange}
                 projectId={projectId}
                 place={place}
                 isWorktree={isWorktree}
@@ -497,8 +252,9 @@ export function AutopilotPopover({
     return (
         <AutopilotPopoverBody
             policy={policy}
-            customPreset={customPreset}
+            profiles={profiles}
             onChange={onChange}
+            onProfilesChange={onProfilesChange}
             gitContext={gitContext ?? DEFAULT_GIT_CONTEXT}
             onConfigureRole={onConfigureRole}
         />

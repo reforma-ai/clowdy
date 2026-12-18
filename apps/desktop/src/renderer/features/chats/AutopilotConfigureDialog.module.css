@@ -1,0 +1,115 @@
+.body {
+    display: flex;
+    flex-direction: column;
+    gap: var(--spacing-md);
+}
+
+.tabs {
+    width: 100%;
+}
+
+.tabDescription {
+    line-height: var(--line-height-snug, 1.35);
+}
+
+.card {
+    display: flex;
+    flex-direction: column;
+    border: 1px solid var(--color-border-muted);
+    border-radius: var(--radius-lg);
+    background: var(--color-surface);
+    overflow: hidden;
+}
+
+.row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--spacing-md);
+    padding: var(--spacing-10) var(--spacing-12);
+}
+
+.row + .row {
+    border-top: 1px solid var(--color-border-muted);
+}
+
+.rowHeading {
+    display: flex;
+    flex-direction: column;
+    gap: var(--spacing-2);
+    min-width: 0;
+    flex: 1;
+}
+
+.labelGroup {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--spacing-xs);
+    min-width: 0;
+}
+
+.configureRoleBtn {
+    --clowdy-button-color: var(--color-secondary-muted-text);
+    --clowdy-button-color--hover: var(--color-text);
+    opacity: 0;
+    transition: opacity var(--transition-duration-fast) var(--ease-in-out);
+}
+
+.row:hover .configureRoleBtn,
+.row:focus-within .configureRoleBtn {
+    opacity: 1;
+}
+
+@media (hover: none) {
+    .configureRoleBtn {
+        opacity: 1;
+    }
+}
+
+.controlWrap {
+    flex-shrink: 0;
+    width: 12.5rem;
+}
+
+.selectPopover {
+    min-width: max(var(--trigger-width, 0px), 16.5rem);
+    width: max-content;
+    max-width: min(calc(100vw - var(--spacing-16)), 23rem);
+}
+
+.optionDescription {
+    white-space: normal;
+    overflow-wrap: anywhere;
+}
+
+.triageTrigger {
+    --clowdy-button-padding-inline: var(--spacing-8);
+    text-align: left;
+}
+
+.triageTriggerContent {
+    width: 100%;
+    justify-content: space-between;
+    gap: var(--spacing-6);
+    min-width: 0;
+}
+
+.selectText {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.selectChevron {
+    flex-shrink: 0;
+    opacity: var(--opacity-inactive);
+    fill: currentColor;
+    transition: transform var(--transition-duration-fast) var(--ease-in-out);
+}
+
+.triageTrigger[aria-expanded='true'] .selectChevron,
+.triageTrigger[data-pressed] .selectChevron {
+    transform: rotate(180deg);
+}

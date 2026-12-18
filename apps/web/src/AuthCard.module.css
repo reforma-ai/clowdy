@@ -1,80 +1,12 @@
 @reference '@clowdy/styles/rulesets';
 
 .page {
-    --form-column: max(420px, 0.4 * (100vw - 3 * var(--spacing-40)));
-
-    display: grid;
-    grid-template-columns: var(--form-column) minmax(0, 1fr);
-    gap: var(--spacing-40);
-    min-height: 100dvh;
-    padding: var(--spacing-40);
-    background: var(--color-surface);
+    --auth-logo: url('../../../assets/icon-light.svg');
 }
 
-.card {
-    display: grid;
-    /* The last row stands where Reforma keeps its one-line footer, so the form centres at the same height. */
-    grid-template-rows: auto 1fr var(--spacing-16);
-    gap: var(--spacing-40);
-    min-width: 0;
-}
-
-.brand {
-    display: flex;
-    align-items: center;
-    gap: var(--spacing-sm);
-    padding-bottom: var(--spacing-40);
-}
-
-.brandIcon {
-    flex-shrink: 0;
-    width: var(--spacing-32);
-    height: var(--spacing-32);
-    background: center / contain no-repeat url('../../../assets/icon-light.svg');
-}
-
-:global([data-theme='dark']) .brandIcon {
-    background-image: url('../../../assets/icon-dark.svg');
-}
-
-.body {
-    display: flex;
-    flex-direction: column;
-    justify-content: center;
-    gap: var(--spacing-30);
-    /* As Reforma's form: at least 420px, wider for a longer line up to 500px. */
-    min-width: min(100%, 420px);
-    max-width: min(100%, 500px);
-    margin: 0 auto;
-    overflow-wrap: anywhere;
-    animation: enter 180ms ease-out both;
-}
-
-@keyframes enter {
-    from {
-        opacity: 0;
-        transform: translateX(12px);
-    }
-    to {
-        opacity: 1;
-        transform: none;
-    }
-}
-
-@media (prefers-reduced-motion: reduce) {
-    .body {
-        animation: none;
-    }
-}
-
-.heading {
-    @ruleset typography-heading-1;
-}
-
-.caption {
-    @ruleset typography-text-xl;
-    margin-top: var(--spacing-xl);
-    color: var(--color-secondary-muted-text);
+:global([data-theme='dark']) .page {
+    --auth-logo: url('../../../assets/icon-dark.svg');
+    --auth-figure: var(--color-secondary-800);
 }
 
 .link {
@@ -105,25 +37,6 @@
 .captionLink:hover,
 .forgot:hover {
     color: var(--color-text);
-}
-
-.presentation {
-    --dot-field-figure: var(--color-primary-300);
-    position: fixed;
-    inset: 0 0 0 calc(var(--form-column) + 2 * var(--spacing-40));
-    pointer-events: none;
-    overflow: hidden;
-    background: var(--color-surface);
-}
-
-:global([data-theme='dark']) .presentation {
-    --dot-field-figure: var(--color-secondary-800);
-}
-
-.pattern {
-    display: block;
-    width: 100%;
-    height: 100%;
 }
 
 .form {
@@ -233,26 +146,4 @@
 .facts dd {
     margin: 0;
     overflow-wrap: anywhere;
-}
-
-@media (max-width: 959px) {
-    .page {
-        grid-template-columns: minmax(0, 1fr);
-    }
-    .presentation {
-        display: none;
-    }
-    .brand {
-        justify-self: center;
-        text-align: center;
-    }
-}
-
-@media (max-width: 480px) {
-    .page {
-        padding: var(--spacing-24);
-    }
-    .brand {
-        padding-bottom: 0;
-    }
 }

@@ -184,6 +184,7 @@ export function GitHubRepositoryAccess({
     const { access, error, loading, switching, switchMode, recheck } = controller ?? local;
     const repository = access && 'owner' in access ? access : undefined;
     const app = repository?.mode === 'app';
+    const appAccessUnavailable = app && repository.state === 'unavailable';
     const busy = loading || switching !== undefined;
     const fallback = outlined && children ? <>{children}</> : null;
     if (!error && (!access || access.state === 'not_github')) return fallback;
@@ -252,7 +253,7 @@ export function GitHubRepositoryAccess({
                     {access.detail}
                 </Text>
             )}
-            {outlined && repository && app && (
+            {outlined && repository && app && !appAccessUnavailable && repository.state !== 'login_required' && (
                 <Text variant="xs" weight="medium">
                     {repository.owner}/{repository.name}
                     <Text variant="xs" color="secondary">
@@ -262,13 +263,6 @@ export function GitHubRepositoryAccess({
             )}
             {repository && app && (
                 <>
-                    {outlined && (
-                        <Text variant="xs" color="secondary">
-                            {repository.state === 'granted'
-                                ? 'Clowdy reaches this repository only through the app, never through Git credentials or GitHub CLI'
-                                : 'Clowdy reaches this repository only through the app. Until it has access, fetch, push and PRs stop instead of using Git credentials or GitHub CLI.'}
-                        </Text>
-                    )}
                     {repository.state === 'login_required' && (
                         <GitHubAppConnection transport={transport} onChanged={recheck} compact={outlined} />
                     )}
@@ -283,15 +277,17 @@ export function GitHubRepositoryAccess({
                             {m.desktop_github_grant()}
                         </Button>
                     )}
-                    {repository.state === 'unavailable' && (
+                    {appAccessUnavailable && (
                         <Text variant="xs" color="secondary">
-                            {m.desktop_github_access_read_failed()}
+                            {m.desktop_github_access_read_failed({
+                                repository: `${repository.owner}/${repository.name}`,
+                            })}
                         </Text>
                     )}
                     {outlined && switchButton('native', 'Use Git and GitHub CLI')}
                 </>
             )}
-            {(error || (app && repository?.state === 'unavailable')) && (
+            {(error || appAccessUnavailable) && (
                 <Button
                     size={outlined ? 'xs' : 'sm'}
                     variant="bordered"

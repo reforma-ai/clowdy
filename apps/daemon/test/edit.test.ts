@@ -1234,7 +1234,7 @@ describe('chat.edit with the fake engine the dev daemon runs', () => {
         harnesses.push(h);
 
         const project = h.openRepo();
-        const { chat } = h.ok('chat.create', { projectId: project.id }) as { chat: Chat };
+        const { chat } = h.ok('chat.create', { projectId: project.id, mode: 'autopilot' }) as { chat: Chat };
         const read = async () => (await (await h.fetch(`/v1/chats/${chat.id}/items`)).json()) as StreamItem[];
         const { runId } = h.ok('chat.send', { chatId: chat.id, text: 'Plan the work' }) as { runId: string };
         const users = () =>

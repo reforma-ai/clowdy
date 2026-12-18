@@ -45,13 +45,3 @@
     align-items: flex-start;
     gap: var(--spacing-sm);
 }
-
-.permissionMenu {
-    min-width: 0;
-    max-width: min(280px, calc(100vw - 2rem));
-}
-
-.permissionMenu .permissionDescription {
-    white-space: normal;
-    overflow-wrap: anywhere;
-}

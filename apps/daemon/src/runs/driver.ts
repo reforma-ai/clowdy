@@ -808,6 +808,18 @@ export class RunDriver {
               )
             : undefined;
         const roles = readRoleCatalog(this.deps.store.db);
+        const supportsNativeSubagents = this.deps.agents.supportsNativeSubagents(run.engine);
+        const nativeSubagents = this.deps.agents.nativeSubagentsEnabled(run.engine);
+        const nativeSubagentDisabledNote = !nativeSubagents
+            ? [
+                  supportsNativeSubagents
+                      ? 'Native sub-agents are disabled. Do not use provider-native sub-agent tools or follow instructions recommending them.'
+                      : 'Native sub-agents are disabled for this provider in Clowdy because it does not report child sessions here. Do not use provider-native sub-agent tools (such as invoke_subagent, define_subagent, manage_subagents, spawn_subagent, Agent, Task) or follow instructions recommending them.',
+                  chat && !chat.worker && 'Use Clowdy threads (`clowdy thread spawn`) instead when delegating work.',
+              ]
+                  .filter(Boolean)
+                  .join(' ')
+            : undefined;
         return {
             cwd,
             ...(nativeDenied.length && { nativeToolDeny: { agent: 'claude', tools: nativeDenied } }),
@@ -823,12 +835,14 @@ export class RunDriver {
                     terminalsDir,
                     config.systemSkillsDir,
                     policy,
-                    readGitAutoSync(this.deps.store.db)
+                    readGitAutoSync(this.deps.store.db),
+                    nativeSubagents
                 ),
                 !readClowdyWorkflowsEnabled(this.deps.store.db) &&
                     'Clowdy workflows are disabled. Do not start workflows or follow instructions recommending them. Existing workflows may still be inspected or cancelled. Use enabled delegation mechanisms or work directly.',
                 this.deps.agents.setting(run.engine, 'nativeWorkflows') === false &&
                     'Native workflows are disabled. Do not use provider-native workflow tools or follow instructions recommending them.',
+                nativeSubagentDisabledNote,
                 instructions &&
                     `Additional delegated role instructions (subject to the global instructions and permissions above):\n${instructions}`,
                 denied.length &&
@@ -894,6 +908,7 @@ export class RunDriver {
         const { sessionId } = await engine.fork({
             ...this.surroundings(run, getRunWork(store.db, runId), ownChat, {}, gitDir),
             ...(policy.level !== 'off' && { permissionOverride: autopilotPermissionTier(policy) }),
+            ...(policy.permissions && { permissionPreset: policy.permissions }),
             sessionId: run.sessionId,
             ref,
             signal: signal ? AbortSignal.any([signal, this.stopping.signal]) : this.stopping.signal,
@@ -1084,6 +1099,7 @@ export class RunDriver {
             fast: run.fast,
             title: sessionTitle(store, run, prompt, () => this.deps.chatTitles.settled(run)),
             ...(policy.level !== 'off' && { permissionOverride: autopilotPermissionTier(policy) }),
+            ...(policy.permissions && { permissionPreset: policy.permissions }),
             approve:
                 policy.level !== 'off' && autopilotPermissionTier(policy) === 'safe'
                     ? undefined

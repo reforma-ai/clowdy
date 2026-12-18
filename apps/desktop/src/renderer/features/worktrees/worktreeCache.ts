@@ -11,6 +11,7 @@ interface Entry<T> {
     listeners: Set<Listener>;
     worktrees?: GitWorktree[];
     worktreesVersion?: number;
+    foldersOk?: boolean;
 }
 
 /** Window-lifetime answers, separated by daemon and place. Later requests supersede earlier ones. */
@@ -69,7 +70,8 @@ export interface WorktreesRead {
 export class WorktreeCache {
     readonly repositories = new Cache<RepositoryRead>(() => ({ status: 'loading' }));
     readonly projects = new Cache<WorktreesRead>(() => ({ failed: false, refreshing: false }));
-    private scheduledProjects = new Map<ProjectId, Promise<void>>();
+    private scheduledProjects = new Map<ProjectId, Promise<boolean>>();
+    private activeProjects = new Map<ProjectId, Promise<boolean>>();
     /** How many views of each project use the chats of the listing (`wantSnapshot`). */
     private snapshotUsers = new Map<ProjectId, number>();
     private sequence = 0;
@@ -116,7 +118,7 @@ export class WorktreeCache {
         };
     }
 
-    project(projectId: ProjectId): Promise<void> {
+    project(projectId: ProjectId): Promise<boolean> {
         const scheduled = this.scheduledProjects.get(projectId);
         if (scheduled) return scheduled;
         const entry = this.projects.entry(projectId);
@@ -125,21 +127,31 @@ export class WorktreeCache {
         this.projects.set(entry, { ...entry.value, refreshing: true });
         // Several views react to the same mount, focus or change event. Start one read for that event;
         // a later event still starts a newer read, even while this one is in flight.
-        const result = Promise.resolve().then(() => {
+        const result = Promise.resolve().then(async () => {
             this.scheduledProjects.delete(projectId);
-            return this.readProject(projectId, entry, version, sequence);
+            const settled = await this.readProject(projectId, entry, version, sequence);
+            if (this.activeProjects.get(projectId) === result) this.activeProjects.delete(projectId);
+            if (settled !== undefined) return settled;
+            const active = this.activeProjects.get(projectId);
+            return active ? active : (entry.foldersOk ?? false);
         });
         this.scheduledProjects.set(projectId, result);
+        this.activeProjects.set(projectId, result);
         return result;
     }
 
-    private async readProject(projectId: ProjectId, entry: Entry<WorktreesRead>, version: number, sequence: number) {
+    private async readProject(
+        projectId: ProjectId,
+        entry: Entry<WorktreesRead>,
+        version: number,
+        sequence: number
+    ): Promise<boolean | undefined> {
         const withSnapshot = this.snapshotUsers.has(projectId);
         const [folders, snapshot] = await Promise.allSettled([
             this.transport.getProjectWorktrees(projectId),
             withSnapshot ? this.transport.getProjectSnapshot(projectId) : Promise.resolve(undefined),
         ]);
-        if (!this.projects.current(projectId, entry, version)) return;
+        if (!this.projects.current(projectId, entry, version)) return undefined;
         if (folders.status === 'fulfilled') {
             for (const folder of folders.value) {
                 if (!folder.isRepository) continue;
@@ -166,16 +178,19 @@ export class WorktreeCache {
         }
         // The daemon answers with the same listing in new objects: what did not change stays the object it was, so a view of the folders is not drawn again for a read that found nothing.
         const known = entry.value;
+        const ok = folders.status === 'fulfilled';
+        entry.foldersOk = ok;
         this.projects.set(entry, {
-            folders: folders.status === 'fulfilled' ? keepEqual(known.folders, folders.value) : known.folders,
+            folders: ok ? keepEqual(known.folders, folders.value) : known.folders,
             // A read without the snapshot drops the one kept: a view that starts to use it waits for one read with it, never acts on an old one.
             snapshot:
                 snapshot.status === 'fulfilled'
                     ? snapshot.value && keepEqual(known.snapshot, snapshot.value)
                     : known.snapshot,
-            failed: folders.status === 'rejected' || snapshot.status === 'rejected',
+            failed: !ok || snapshot.status === 'rejected',
             refreshing: false,
         });
+        return ok;
     }
 }
 

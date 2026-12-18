@@ -226,6 +226,195 @@ export function classify({ toolCall, options }: PermissionParams): ApprovalReque
     };
 }
 
+const UNQUOTED_SHELL_OPERATORS = new Set([';', '&', '|', '<', '>', '`', '(', ')']);
+const WIN32_SHELL_OPERATORS = new Set([';', '&', '|', '<', '>', '`', '(', ')', '$', '^']);
+const POSIX_CLI_VARS = new Set(['$CLOWDY_CLI', '${CLOWDY_CLI}']);
+
+function isAllowedClowdyExecutable(
+    token: string,
+    shimCommand: string | undefined,
+    platform: NodeJS.Platform,
+    singleQuoted = false
+): boolean {
+    if (!token) return false;
+    if (platform === 'win32') {
+        const lower = token.toLowerCase();
+        if (lower === 'clowdy' || lower === 'clowdy.cmd' || lower === '%clowdy_cli%') return true;
+        return shimCommand !== undefined && lower === shimCommand.toLowerCase();
+    }
+    if (token === 'clowdy') return true;
+    if (!singleQuoted && POSIX_CLI_VARS.has(token)) return true;
+    return shimCommand !== undefined && token === shimCommand;
+}
+
+function isBoundary(text: string, index: number): boolean {
+    return index >= text.length || text[index] === ' ' || text[index] === '\t';
+}
+
+function isSafeWin32ClowdyCommand(trimmed: string, shimCommand: string | undefined): boolean {
+    let inQuotes = false;
+    let inToken0 = true;
+    let token0 = '';
+
+    for (let i = 0; i < trimmed.length; i++) {
+        const ch = trimmed[i]!;
+        if (ch === '"') {
+            inQuotes = !inQuotes;
+            continue;
+        }
+        if (!inQuotes) {
+            if (ch === ' ' || ch === '\t') {
+                if (inToken0) {
+                    inToken0 = false;
+                    if (!isAllowedClowdyExecutable(token0, shimCommand, 'win32')) return false;
+                }
+                continue;
+            }
+            if (WIN32_SHELL_OPERATORS.has(ch)) return false;
+            if (ch === '%') {
+                if (
+                    inToken0 &&
+                    token0 === '' &&
+                    trimmed.slice(i, i + 12).toUpperCase() === '%CLOWDY_CLI%' &&
+                    isBoundary(trimmed, i + 12)
+                ) {
+                    token0 = '%CLOWDY_CLI%';
+                    i += 11;
+                    continue;
+                }
+                return false;
+            }
+            if (inToken0) token0 += ch;
+            continue;
+        }
+
+        if (ch === '`' || ch === '$') return false;
+        if (ch === '%') {
+            if (inToken0 && token0 === '' && trimmed.slice(i, i + 13).toUpperCase() === '%CLOWDY_CLI%"') {
+                token0 = '%CLOWDY_CLI%';
+                i += 11;
+                continue;
+            }
+            return false;
+        }
+        if (inToken0) token0 += ch;
+    }
+
+    if (inQuotes) return false;
+    if (inToken0) return isAllowedClowdyExecutable(token0, shimCommand, 'win32');
+    return true;
+}
+
+/**
+ * Reports whether `command` is a single, unchained invocation of Clowdy's own CLI (`clowdy`, `$CLOWDY_CLI`, or `shimCommand`),
+ * rejecting shell chaining, redirections, command substitutions, and newlines so permission prompts can safely skip it.
+ */
+export function isSafeClowdyCommand(
+    command: string,
+    shimCommand?: string,
+    platform: NodeJS.Platform = process.platform
+): boolean {
+    const trimmed = command.trim();
+    if (!trimmed || /[\0\r\n]/.test(trimmed)) return false;
+    if (platform === 'win32') return isSafeWin32ClowdyCommand(trimmed, shimCommand);
+
+    let quote: "'" | '"' | null = null;
+    let inToken0 = true;
+    let token0 = '';
+    let token0SingleQuoted = false;
+
+    for (let i = 0; i < trimmed.length; i++) {
+        const ch = trimmed[i]!;
+
+        if (quote === "'") {
+            if (ch === "'") {
+                quote = null;
+            } else if (inToken0) {
+                token0 += ch;
+            }
+            continue;
+        }
+
+        if (quote === '"') {
+            if (ch === '"') {
+                quote = null;
+                continue;
+            }
+            if (ch === '\\') {
+                if (i + 1 >= trimmed.length) return false;
+                i++;
+                if (inToken0) token0 += trimmed[i]!;
+                continue;
+            }
+            if (ch === '`') return false;
+            if (ch === '$') {
+                if (inToken0 && token0 === '') {
+                    const envVar = trimmed.startsWith('$CLOWDY_CLI"', i)
+                        ? '$CLOWDY_CLI'
+                        : trimmed.startsWith('${CLOWDY_CLI}"', i)
+                          ? '${CLOWDY_CLI}'
+                          : undefined;
+                    if (envVar) {
+                        token0 = envVar;
+                        i += envVar.length - 1;
+                        continue;
+                    }
+                }
+                return false;
+            }
+            if (inToken0) token0 += ch;
+            continue;
+        }
+
+        if (ch === ' ' || ch === '\t') {
+            if (inToken0) {
+                inToken0 = false;
+                if (!isAllowedClowdyExecutable(token0, shimCommand, platform, token0SingleQuoted)) return false;
+            }
+            continue;
+        }
+        if (ch === "'") {
+            quote = "'";
+            if (inToken0) token0SingleQuoted = true;
+            continue;
+        }
+        if (ch === '"') {
+            quote = '"';
+            continue;
+        }
+        if (ch === '\\') {
+            if (i + 1 >= trimmed.length) return false;
+            const next = trimmed[i + 1]!;
+            if (!inToken0 && (UNQUOTED_SHELL_OPERATORS.has(next) || next === '$')) return false;
+            i++;
+            if (inToken0) token0 += next;
+            continue;
+        }
+        if (UNQUOTED_SHELL_OPERATORS.has(ch)) return false;
+        if (ch === '$') {
+            if (inToken0 && token0 === '') {
+                const envVar =
+                    trimmed.startsWith('$CLOWDY_CLI', i) && isBoundary(trimmed, i + '$CLOWDY_CLI'.length)
+                        ? '$CLOWDY_CLI'
+                        : trimmed.startsWith('${CLOWDY_CLI}', i) && isBoundary(trimmed, i + '${CLOWDY_CLI}'.length)
+                          ? '${CLOWDY_CLI}'
+                          : undefined;
+                if (envVar) {
+                    token0 = envVar;
+                    i += envVar.length - 1;
+                    continue;
+                }
+            }
+            return false;
+        }
+        if (inToken0) token0 += ch;
+    }
+
+    if (quote !== null) return false;
+    if (inToken0) return isAllowedClowdyExecutable(token0, shimCommand, platform, token0SingleQuoted);
+    return true;
+}
+
 /** The kinds of option that answer a decision, best first: a missing one-time option is made up for by the lasting one and the other way round, a refusal by either refusal. */
 const KINDS: Record<ApprovalDecision, string[]> = {
     allow_once: ['allow_once', 'allow_always'],

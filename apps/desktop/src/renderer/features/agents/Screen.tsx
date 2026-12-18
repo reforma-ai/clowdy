@@ -149,9 +149,15 @@ export function Screen() {
             ? m.desktop_conversation_remote_requires_git_folder()
             : undefined;
     const worktreesByDaemon = new Map<string, readonly FolderWorktrees[]>(enrolledData.worktreesByDaemon);
+    const unsettledByDaemon = new Map<string, ReadonlySet<string>>(enrolledData.unsettledByDaemon);
     const infoByDaemon = new Map<string, ProjectInfo>(enrolledData.infoByDaemon);
     const missingByDaemon = new Map<string, ReadonlySet<FolderId>>();
-    if (hasLocal && localSidebarWorktrees) worktreesByDaemon.set(root.daemons.primaryId, localSidebarWorktrees);
+    if (hasLocal && localSidebarWorktrees.worktrees) {
+        worktreesByDaemon.set(root.daemons.primaryId, localSidebarWorktrees.worktrees);
+    }
+    if (hasLocal && localSidebarWorktrees.unsettledWorkspaces.size > 0) {
+        unsettledByDaemon.set(root.daemons.primaryId, localSidebarWorktrees.unsettledWorkspaces);
+    }
     if (hasLocal && localProjectInfo) infoByDaemon.set(root.daemons.primaryId, localProjectInfo);
     for (const binding of bindings) {
         const bInfo = binding.isLocal ? localProjectInfo : enrolledData.infoByDaemon.get(binding.daemonId);
@@ -164,7 +170,7 @@ export function Screen() {
     const activeMissing = (activeBinding && missingByDaemon.get(activeBinding.daemonId)) ?? new Set<FolderId>();
     const activeSidebarWorktrees = activeBinding
         ? worktreesByDaemon.get(activeBinding.daemonId)
-        : localSidebarWorktrees;
+        : localSidebarWorktrees.worktrees;
 
     // The sidebar names the folder when its chats are grouped by folder.
     const where =
@@ -336,9 +342,11 @@ export function Screen() {
                         missing={localMissing}
                         isCovered={expanded}
                         projectInfo={localProjectInfo}
-                        sidebarWorktrees={localSidebarWorktrees}
+                        sidebarWorktrees={localSidebarWorktrees.worktrees}
+                        unsettledWorkspaces={localSidebarWorktrees.unsettledWorkspaces}
                         bindings={bindings.length > 0 ? bindings : undefined}
                         worktreesByDaemon={worktreesByDaemon}
+                        unsettledByDaemon={unsettledByDaemon}
                         infoByDaemon={infoByDaemon}
                         missingByDaemon={missingByDaemon}
                         activeBinding={activeBinding}

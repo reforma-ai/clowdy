@@ -73,6 +73,31 @@ describe('shared agent settings', () => {
         const stored = JSON.parse(readFileSync(join(dataDir, 'agents.json'), 'utf8'));
         expect(stored.overrides.codex.settings.subagents).toBe(true);
     });
+    test('reports native sub-agent support and enablement per provider', () => {
+        const dataDir = join(root, 'native-subagents');
+        const reg = new AgentRegistry({ discovery: discovery(), dataDir });
+
+        expect(reg.supportsNativeSubagents('fake')).toBe(true);
+        expect(reg.supportsNativeSubagents('claude')).toBe(true);
+        expect(reg.supportsNativeSubagents('codex')).toBe(true);
+        expect(reg.supportsNativeSubagents('cursor')).toBe(true);
+        expect(reg.supportsNativeSubagents('antigravity')).toBe(false);
+        expect(reg.supportsNativeSubagents('opencode')).toBe(false);
+        expect(reg.supportsNativeSubagents('custom-missing')).toBe(false);
+
+        expect(reg.nativeSubagentsEnabled('fake')).toBe(true);
+        expect(reg.nativeSubagentsEnabled('claude')).toBe(true);
+        expect(reg.nativeSubagentsEnabled('codex')).toBe(true);
+        expect(reg.nativeSubagentsEnabled('cursor')).toBe(true);
+        expect(reg.nativeSubagentsEnabled('antigravity')).toBe(false);
+
+        reg.setSharedSetting('subagents', false);
+        expect(reg.nativeSubagentsEnabled('fake')).toBe(false);
+        expect(reg.nativeSubagentsEnabled('claude')).toBe(false);
+        expect(reg.nativeSubagentsEnabled('codex')).toBe(false);
+        expect(reg.nativeSubagentsEnabled('cursor')).toBe(false);
+        expect(reg.nativeSubagentsEnabled('antigravity')).toBe(false);
+    });
     test('persists a registered Git text provider and rejects unsupported agents without changing the choice', () => {
         const dataDir = join(root, 'additional-provider');
         const additional = {

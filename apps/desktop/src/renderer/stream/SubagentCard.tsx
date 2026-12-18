@@ -23,7 +23,7 @@ import type { StreamItemBody } from '@clowdy/protocol';
 type ToolBody = Extract<StreamItemBody, { kind: 'tool' }>;
 
 export interface SubagentCardProps {
-    /** An agent's own sub-agent call: `Agent`, `Task`, `spawnAgent`, `spawn_subagent`. */
+    /** An agent's own sub-agent call: `Agent`, `Task`, `spawnAgent`, `spawn_subagent`, `invoke_subagent`. */
     call: ToolBody;
     /** The stream's run is going: a call that is still running may be live, not left unfinished. */
     active: boolean;

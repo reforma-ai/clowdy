@@ -12,6 +12,7 @@ import { BackendTaskSource, isTaskCommand } from '../features/backends/taskSourc
 import { keepEqual } from '../features/changes/keepEqual';
 import { currentPullRequestAttribution, syncGitAutoSync } from '../features/changes/sourceControlPreferences';
 import { branchPrefix } from '../features/chats/branchPrefix';
+import { readAutopilotProfiles } from '../features/chats/chatModeMemory';
 import { thisComputerName } from '../features/remote/remoteView';
 import { isSideChat, sideChatsOf } from '../features/sideChats/sideChatsStore';
 import { panelPlace, placeKey } from '../features/sidePanel/currentPlace';
@@ -32,6 +33,7 @@ import { type InitialProjectUi, type ProjectUi, UiStore } from './UiStore';
 
 import type {
     AgentInfo,
+    AutopilotLevelProfiles,
     BackendSpaceEnsureResult,
     Chat,
     ChatId,
@@ -209,6 +211,8 @@ export class RootStore {
     projects: Project[] = [];
     worktreeStart: WorktreeStart = 'checkout';
     worktreeStartRevision = 0;
+    autopilotProfiles: Partial<AutopilotLevelProfiles> = {};
+    autopilotProfilesRevision = 0;
     sharedSpaces: SharedSpace[] = [];
     #sharedRead = 0;
     #sharedReading: Promise<void> | undefined;
@@ -248,6 +252,25 @@ export class RootStore {
         if (expectedRevision !== undefined && expectedRevision !== this.worktreeStartRevision) return;
         this.worktreeStart = value;
         this.worktreeStartRevision++;
+    }
+
+    setAutopilotProfiles(value: Partial<AutopilotLevelProfiles>, expectedRevision?: number): void {
+        if (expectedRevision !== undefined && expectedRevision !== this.autopilotProfilesRevision) return;
+        this.autopilotProfiles = value;
+        this.autopilotProfilesRevision++;
+    }
+
+    async saveAutopilotProfiles(profiles: Partial<AutopilotLevelProfiles>): Promise<boolean> {
+        const previous = this.autopilotProfiles;
+        this.setAutopilotProfiles(profiles);
+        const result = await this.transport.command({ type: 'settings.setAutopilotProfiles', profiles });
+        if (result.ok) {
+            const saved = (result.data as { profiles?: Partial<AutopilotLevelProfiles> } | undefined)?.profiles;
+            if (saved) this.setAutopilotProfiles(saved);
+            return true;
+        }
+        this.setAutopilotProfiles(previous);
+        return false;
     }
 
     sharedProject(choice: SharedSpace): Project {
@@ -1235,6 +1258,7 @@ export class RootStore {
 
         try {
             const prefixRevision = branchPrefix.revision;
+            const profilesRevision = this.autopilotProfilesRevision;
             const snapshot = await this.transport.getRootSnapshot();
             // An old opt-out is imported before this window starts a chat; a failed import is retried by the PR controls.
             await currentPullRequestAttribution(this.transport).catch(() => undefined);
@@ -1245,10 +1269,17 @@ export class RootStore {
             runInAction(() => {
                 this.projects = sortProjects(snapshot.projects);
                 this.setWorktreeStart(snapshot.worktreeStart ?? 'base');
+                this.setAutopilotProfiles(snapshot.autopilotProfiles ?? {}, profilesRevision);
                 this.activity.applySnapshot(snapshot.activity, this.projects, snapshot.cursor);
                 this.phase = 'ready';
                 this.loadError = '';
             });
+            if (Object.keys(snapshot.autopilotProfiles ?? {}).length === 0) {
+                const legacyProfiles = readAutopilotProfiles(this.#storage);
+                if (Object.keys(legacyProfiles).length > 0) {
+                    void this.saveAutopilotProfiles(legacyProfiles);
+                }
+            }
             this.#connectBranchPrefix(snapshot.branchPrefix, prefixRevision);
             this.#follow(snapshot.cursor);
             void this.refreshAgents();
@@ -2576,6 +2607,8 @@ export class RootStore {
             this.mcpRevision++;
         } else if (data.type === 'settings.worktreeStart.changed') {
             this.setWorktreeStart(data.value);
+        } else if (data.type === 'settings.autopilotProfiles.changed') {
+            this.setAutopilotProfiles(data.profiles);
         } else if (data.type === 'agents.changed') {
             // The daemon announces it once per project: one fetch answers them all.
             this.#scheduleAgents();
@@ -2675,6 +2708,7 @@ export class RootStore {
         try {
             const prefixRevision = branchPrefix.revision;
             const worktreeRevision = this.worktreeStartRevision;
+            const profilesRevision = this.autopilotProfilesRevision;
             const snapshot = await this.transport.getRootSnapshot();
 
             this.#connectBranchPrefix(snapshot.branchPrefix, prefixRevision);
@@ -2698,6 +2732,7 @@ export class RootStore {
             runInAction(() => {
                 this.projects = sortProjects(snapshot.projects);
                 this.setWorktreeStart(snapshot.worktreeStart ?? 'base', worktreeRevision);
+                this.setAutopilotProfiles(snapshot.autopilotProfiles ?? {}, profilesRevision);
                 this.activity.applySnapshot(snapshot.activity, this.projects, snapshot.cursor);
                 this.activity.resyncing = false;
             });

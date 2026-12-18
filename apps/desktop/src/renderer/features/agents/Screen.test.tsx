@@ -3867,6 +3867,80 @@ describe('worktree cards', () => {
         expect(menuItem('Remove worktree…').getAttribute('aria-disabled')).not.toBe('true');
     });
 
+    it('does not flash a newly ready workspace as missing while the worktree read refreshes', async () => {
+        await restart();
+        const workspace = {
+            ...project().chats.get(FIXTURE_WORKSPACE_CHAT_ID)!.workspace!,
+            id: 'wks_new_ready',
+            path: '/new-ready-worktree',
+            branch: 'clowdy/new-ready',
+            ready: false,
+        };
+        const created = {
+            ...project().chats.get(FIXTURE_WORKSPACE_CHAT_ID)!,
+            id: 'c-new-ready',
+            title: 'New ready chat',
+            workspace,
+        };
+        await draw(() => {
+            project().chats.set(created.id, created);
+            ui().setGroupByWorktree(true);
+        });
+        await draw();
+
+        const key = worktreeKey('fld_car_rental', workspace.path);
+        expect(rowOf(key).hasAttribute('data-pending')).toBe(true);
+        expect(rowOf(key).hasAttribute('data-missing')).toBe(false);
+
+        let resolveRead!: (value: Awaited<ReturnType<typeof store.transport.getProjectWorktrees>>) => void;
+        const originalRead = store.transport.getProjectWorktrees.bind(store.transport);
+        const readSpy = vi.spyOn(store.transport, 'getProjectWorktrees').mockImplementation(
+            () =>
+                new Promise(resolve => {
+                    resolveRead = resolve;
+                })
+        );
+        try {
+            await draw(() => {
+                project().chats.set(created.id, { ...created, workspace: { ...workspace, ready: true } });
+            });
+            expect(rowOf(key).hasAttribute('data-pending')).toBe(false);
+            expect(rowOf(key).hasAttribute('data-missing')).toBe(false);
+
+            const baseline = await originalRead(FIXTURE_PROJECT_ID);
+            await act(async () => {
+                resolveRead(
+                    baseline.map(folder =>
+                        folder.folderId === 'fld_car_rental'
+                            ? {
+                                  ...folder,
+                                  worktrees: [
+                                      ...folder.worktrees,
+                                      {
+                                          path: workspace.path,
+                                          branch: workspace.branch,
+                                          head: 'abcdefg',
+                                          main: false,
+                                          missing: false,
+                                          changes: 0,
+                                          submodules: false,
+                                          managed: true,
+                                          workspaceId: workspace.id,
+                                          chats: [],
+                                      },
+                                  ],
+                              }
+                            : folder
+                    )
+                );
+            });
+            await draw();
+            expect(rowOf(key).hasAttribute('data-missing')).toBe(false);
+        } finally {
+            readSpy.mockRestore();
+        }
+    });
+
     it('folds and unfolds a worktree with its icon control', async () => {
         await restart();
         await draw(() => ui().setGroupByWorktree(true));

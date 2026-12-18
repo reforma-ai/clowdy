@@ -1,18 +1,29 @@
 import { reaction } from 'mobx';
 
-import { notificationPreferences } from '../notifications/notificationPreferences';
+import { isNativePlacement, notificationPreferences } from '../notifications/notificationPreferences';
 
-import type { NativeActivitySnapshot, NativeActivityTarget } from '../../../shared/nativeActivity';
+import type {
+    NativeActivityPlacement,
+    NativeActivitySnapshot,
+    NativeActivityTarget,
+} from '../../../shared/nativeActivity';
 import type { RootStore } from '../../stores/RootStore';
 
 /** Counts and rows come from the same activity model as the header, including local seen marks and drafts. */
-export function nativeActivitySnapshot(root: RootStore, enabled: boolean): NativeActivitySnapshot {
+export function nativeActivitySnapshot(
+    root: RootStore,
+    enabled: boolean,
+    placement: NativeActivityPlacement = 'menu-bar',
+    hideWhenIdle = false
+): NativeActivitySnapshot {
     const activity = root.activity;
     const ready = activity.status === 'ready';
     const spaces = activity.spaces;
     return {
         version: 1,
         enabled,
+        placement,
+        hideWhenIdle,
         status: activity.status,
         counts: {
             working: ready ? activity.total : 0,
@@ -75,16 +86,33 @@ export function openNativeActivity(root: RootStore, target: NativeActivityTarget
 export function watchNativeActivity(root: RootStore): () => void {
     const bridge = window.desktop?.nativeActivity;
     if (!bridge) return () => {};
+    let disposed = false;
+    void bridge.capabilities?.().then(caps => {
+        if (!disposed && caps) notificationPreferences.setCapabilities(caps);
+    });
+    const stopCapabilities =
+        bridge.onCapabilitiesChange?.(caps => notificationPreferences.setCapabilities(caps)) ?? (() => {});
     const stopOpen = bridge.onOpen(target => openNativeActivity(root, target));
+    const stopOpenSettings = bridge.onOpenSettings?.(() => root.ui.openSettings('notifications')) ?? (() => {});
     const stop = reaction(
-        () => nativeActivitySnapshot(root, notificationPreferences.effectiveIndicator() === 'menu-bar'),
+        () => {
+            const desired = notificationPreferences.indicator;
+            const effective = notificationPreferences.effectiveIndicator();
+            const enabled = isNativePlacement(effective);
+            // Preserve the requested native placement (e.g. 'notch' while clamshelled) so main keeps the screen observer alive.
+            const placement: NativeActivityPlacement = isNativePlacement(desired) ? desired : 'menu-bar';
+            return nativeActivitySnapshot(root, enabled, placement, notificationPreferences.hideIdleActivity);
+        },
         snapshot => {
             void bridge.update(snapshot).catch(error => console.warn('Could not update native activity:', error));
         },
         { fireImmediately: true, delay: 50 }
     );
     return () => {
+        disposed = true;
         stop();
+        stopCapabilities();
         stopOpen();
+        stopOpenSettings();
     };
 }

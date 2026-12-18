@@ -1,6 +1,8 @@
 import {
     ACTIVE_RUN_STATUSES,
+    applyAutopilotLevel,
     autopilotPermissionTier,
+    clampAutopilotPolicyForLevel,
     defaultAutopilotPolicy,
     isTerminalRunStatus,
     resolveAutopilotPolicy,
@@ -10,7 +12,7 @@ import {
 
 import { type ChatOwner, getChatOwner, getRunOwner, LOCAL_OWNER_ACTOR, memberActor } from '../actor';
 import { toAttachment } from '../attachments/service';
-import { readBrowserSiteAccess } from '../db/appSettings';
+import { readAutopilotProfiles, readBrowserSiteAccess } from '../db/appSettings';
 import { getChat } from '../db/chats';
 import {
     canReusePendingSession,
@@ -329,14 +331,22 @@ export class RunService {
     }
 
     /**
-     * Effective Autopilot policy of `run`: root chats resolve their saved `autopilotPolicy` (`Off / Safe / Full / Custom`); threads always run autonomously
+     * Effective Autopilot policy of `run`: root chats resolve their saved `autopilotPolicy` (`Off / Safe / Full`); threads always run autonomously
      * (falling back to `safe` when the root chat is `off`) and inherit the root chat's `review` and safety boundaries.
      */
     policyOf(run: Run): AutopilotPolicy {
         const chatId = run.chatId ?? getRun(this.store.db, run.rootRunId)?.chatId;
         const chat = chatId ? getChat(this.store.db, chatId) : undefined;
         if (!chat) return defaultAutopilotPolicy('safe');
-        if (!chat.parentChatId) return resolveAutopilotPolicy(chat.autopilotPolicy, chat.mode);
+        const resolveRootPolicy = (target: Chat): AutopilotPolicy => {
+            if (target.autopilotPolicy) return resolveAutopilotPolicy(target.autopilotPolicy, target.mode);
+            const profiles = readAutopilotProfiles(this.store.db);
+            const level = target.mode === 'default' ? 'off' : 'safe';
+            return profiles[level]
+                ? applyAutopilotLevel(defaultAutopilotPolicy(level), level, profiles)
+                : resolveAutopilotPolicy(undefined, target.mode);
+        };
+        if (!chat.parentChatId) return resolveRootPolicy(chat);
 
         let root: Chat = chat;
         const seen = new Set<string>([root.id]);
@@ -346,9 +356,9 @@ export class RunService {
             seen.add(parent.id);
             root = parent;
         }
-        const rootPolicy = resolveAutopilotPolicy(root.autopilotPolicy, root.mode);
+        const rootPolicy = resolveRootPolicy(root);
         if (rootPolicy.level === 'off') {
-            return { ...defaultAutopilotPolicy('safe'), review: rootPolicy.review };
+            return clampAutopilotPolicyForLevel({ ...rootPolicy, level: 'safe', grill: false });
         }
         return rootPolicy;
     }

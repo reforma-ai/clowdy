@@ -60,29 +60,43 @@ function mask(name: Sprite, scale: Scale): { width: number; alpha: Uint8Array } 
 const digitsOf = (count: number): Sprite[] =>
     [...(count > 99 ? '99+' : String(count))].map(char => (char === '+' ? 'plus' : (char as Sprite)));
 
+export type ActivityIndicatorKind = 'drafts' | 'unread' | 'attention' | 'working';
+export interface ActivityIndicatorItem {
+    kind: ActivityIndicatorKind;
+    count: number;
+}
+/** Ordered from least to most important left-to-right so `working` (green) stays rightmost. */
+export const ACTIVITY_INDICATOR_ORDER: readonly ActivityIndicatorKind[] = ['drafts', 'unread', 'attention', 'working'];
+
+/** Picks at most `limit` highest-priority non-zero counters, preserving `drafts / unread / attention / working` order. */
+export function topActivityIndicators(counts: Counts, limit = 2): ActivityIndicatorItem[] {
+    if (!Number.isFinite(limit)) return [];
+    const cap = Math.floor(limit);
+    if (cap <= 0) return [];
+    const active: ActivityIndicatorItem[] = [];
+    for (const kind of ACTIVITY_INDICATOR_ORDER) {
+        const count = counts[kind];
+        if (count > 0) active.push({ kind, count });
+    }
+    return active.slice(-cap);
+}
+
 type Tone = keyof typeof BADGE_TONES;
 type Part = { kind: 'mark' } | { kind: 'dot'; tone: Tone } | { kind: 'pen' } | { kind: 'digits'; digits: Sprite[] };
 
-/** Nonzero counters in the menu's order; an empty list means the plain template logo is shown instead. */
+/** Up to two highest-priority nonzero counters in `drafts / unread / attention / working` order; empty means plain logo. */
 export function badgeParts(counts: Counts): Part[] {
-    const counters: Part[][] = [];
-    if (counts.working)
-        counters.push([
-            { kind: 'dot', tone: 'working' },
-            { kind: 'digits', digits: digitsOf(counts.working) },
-        ]);
-    if (counts.unread)
-        counters.push([
-            { kind: 'dot', tone: 'unread' },
-            { kind: 'digits', digits: digitsOf(counts.unread) },
-        ]);
-    if (counts.attention)
-        counters.push([
-            { kind: 'dot', tone: 'attention' },
-            { kind: 'digits', digits: digitsOf(counts.attention) },
-        ]);
-    if (counts.drafts) counters.push([{ kind: 'pen' }, { kind: 'digits', digits: digitsOf(counts.drafts) }]);
-    return counters.length ? [{ kind: 'mark' }, ...counters.flat()] : [];
+    const items = topActivityIndicators(counts, 2);
+    if (!items.length) return [];
+    const counters = items.map<Part[]>(item =>
+        item.kind === 'drafts'
+            ? [{ kind: 'pen' }, { kind: 'digits', digits: digitsOf(item.count) }]
+            : [
+                  { kind: 'dot', tone: item.kind },
+                  { kind: 'digits', digits: digitsOf(item.count) },
+              ]
+    );
+    return [{ kind: 'mark' }, ...counters.flat()];
 }
 
 /** Width in points of each part and the gap after it. */

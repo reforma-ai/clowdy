@@ -10,9 +10,9 @@ import { resolveSelection, visibleChats } from './agentTree';
 import { ProjectDots } from './ProjectDots';
 import styles from './ProjectSidebar.module.css';
 import { spaceSwitcher } from './spaceSwitcherPreference';
-import { useSidebarWorktrees } from './useSidebarWorktrees';
+import { type SidebarWorktrees, useSidebarWorktrees } from './useSidebarWorktrees';
 
-import type { FolderWorktrees, ProjectInfo } from '@clowdy/protocol';
+import type { ProjectInfo } from '@clowdy/protocol';
 import type { ReactNode } from 'react';
 import type { ProjectState, RootStore } from '../../stores';
 
@@ -29,7 +29,7 @@ function neighborsOf(root: RootStore, id: string | null | undefined) {
     };
 }
 
-function PrepareWorktrees({ onRead }: { onRead: (id: string, data: FolderWorktrees[] | undefined) => void }) {
+function PrepareWorktrees({ onRead }: { onRead: (id: string, data: SidebarWorktrees | undefined) => void }) {
     const project = useProjectState();
     const ui = useProjectUi();
     const data = useSidebarWorktrees(ui.groupByWorktree);
@@ -49,7 +49,7 @@ function Preview({
     project: ProjectState;
     info?: ProjectInfo;
     covered: boolean;
-    worktrees?: FolderWorktrees[];
+    worktrees?: SidebarWorktrees;
 }) {
     const ui = useProjectUi();
     const chats = visibleChats([...project.chats.values()], ui.chatOrder);
@@ -63,7 +63,8 @@ function Preview({
             missing={missing}
             isCovered={covered}
             projectInfo={info}
-            sidebarWorktrees={worktrees}
+            sidebarWorktrees={worktrees?.worktrees}
+            unsettledWorkspaces={worktrees?.unsettledWorkspaces}
             preview
         />
     );
@@ -89,7 +90,9 @@ export function ProjectSidebar({
     const [offset, setOffset] = useState(0);
     const [settling, setSettling] = useState(false);
     const [previewSide, setPreviewSide] = useState(0);
-    const worktrees = useRef(new Map<string, FolderWorktrees[]>());
+    const worktrees = useRef(new Map<string, SidebarWorktrees>());
+    const previewId = useRef<string | undefined>(undefined);
+    previewId.current = previewSide === -1 ? previous : previewSide === 1 ? next : undefined;
     const shown = useRef<string | undefined>(undefined);
     const viewport = useRef<HTMLDivElement>(null);
     const track = useRef<HTMLDivElement>(null);
@@ -103,9 +106,11 @@ export function ProjectSidebar({
     const commitTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
     const currentId = current.id;
     const orderKey = root.projects.map(project => `${project.id}:${project.personal ? 1 : 0}`).join('\u0000');
-    const rememberWorktrees = useCallback((id: string, data: FolderWorktrees[] | undefined) => {
+    const rememberWorktrees = useCallback((id: string, data: SidebarWorktrees | undefined) => {
+        if (worktrees.current.get(id) === data) return;
         if (data) worktrees.current.set(id, data);
         else worktrees.current.delete(id);
+        if (previewId.current === id) refresh(value => value + 1);
     }, []);
 
     useEffect(() => {

@@ -874,7 +874,7 @@ describe('runs of tool calls', () => {
         expect(container.querySelectorAll('button[aria-expanded]').length).toBeGreaterThanOrEqual(3);
         expect(container.textContent).not.toContain('bun run build');
         expect(container.textContent).not.toContain('git status');
-        expect(status()?.textContent).toContain('git diff');
+        expect(status()?.textContent).toContain('Git diff');
     });
 
     it('hides the tool preview when the group opens and restores it when the group closes', async () => {
@@ -1452,6 +1452,47 @@ describe('StreamView', () => {
                     [{ role: 'user', text: 'Fix the form', itemId: 'i-0' }],
                     [{ role: 'assistant', text: 'The table is done.', itemId: 'i-5' }],
                 ]);
+            });
+
+            it('draws a Reply and allows swiping on a kept intermediate answer without offering Fork', async () => {
+                const onReply = vi.fn();
+                const onFork = vi.fn();
+                const intermediate = {
+                    ...item(1, { kind: 'assistant', text: 'First full answer.', done: true }),
+                    canFork: true,
+                };
+                const items = [
+                    item(0, { kind: 'user', text: 'Compare options' }),
+                    intermediate,
+                    item(2, { kind: 'reasoning', text: 'Checking review', done: true, durationMs: 3000 }),
+                    { ...item(3, { kind: 'assistant', text: 'Review finished.', done: true }), canFork: true },
+                ];
+
+                await drawWith(items, {
+                    active: false,
+                    messageActions: { onReply, onFork, swipeToReply: true },
+                });
+
+                expect(container.textContent).toContain('First full answer.');
+                expect(worked()?.textContent).toBe('Worked for 40s');
+                expect(replyButtons()).toHaveLength(3);
+                expect(container.querySelectorAll('button[aria-label="Fork"]')).toHaveLength(1);
+
+                const messages = [...container.querySelectorAll<HTMLElement>('[data-message]')];
+                const firstReply = messages.find(node => node.textContent?.includes('First full answer.'))!;
+
+                for (let step = 0; step < 30; step++) {
+                    firstReply.dispatchEvent(
+                        new WheelEvent('wheel', { deltaX: 10, deltaY: 0, bubbles: true, cancelable: true })
+                    );
+                }
+                await new Promise(resolve => setTimeout(resolve, SWIPE.idleMs + 50));
+
+                expect(onReply).toHaveBeenCalledExactlyOnceWith({
+                    role: 'assistant',
+                    text: 'First full answer.',
+                    itemId: 'i-1',
+                });
             });
 
             it('has no swipe where there is no Reply, even when the stream says swipes are on', async () => {

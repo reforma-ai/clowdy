@@ -22,7 +22,7 @@ afterEach(async () => {
     await Promise.all(harnesses.splice(0).map(h => h.stop().catch(() => undefined)));
 });
 
-async function setup(overrides: Parameters<typeof startHarness>[0] = {}, mode?: 'default') {
+async function setup(overrides: Parameters<typeof startHarness>[0] = {}, mode: 'default' | 'autopilot' = 'autopilot') {
     const h = await startHarness(overrides);
 
     harnesses.push(h);

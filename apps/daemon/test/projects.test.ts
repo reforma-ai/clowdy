@@ -426,7 +426,7 @@ describe('project.delete', () => {
     /** A project with everything that hangs from one: a chat run by the fake engine (orchestrator and its sub-agents, tasks, links, streams), a task chain, an artifact and files. */
     async function fill(h: Harness, name: string) {
         const project = h.openRepo(name);
-        const { chat } = h.ok('chat.create', { projectId: project.id });
+        const { chat } = h.ok('chat.create', { projectId: project.id, mode: 'autopilot' });
         const unsent = (await (
             await h.fetch(`/v1/projects/${project.id}/attachments?name=unsent.txt`, {
                 method: 'POST',
@@ -1136,7 +1136,7 @@ describe('project.update', () => {
         expect(reopened.existing).toBeUndefined();
         expect(reopened.project.id).not.toBe(project.id);
 
-        const { chat } = h.ok('chat.create', { projectId: project.id });
+        const { chat } = h.ok('chat.create', { projectId: project.id, mode: 'autopilot' });
         const { runId } = h.ok('chat.send', { chatId: chat.id, text: 'Say hello' });
 
         await waitFor(() => h.run(runId).status === 'succeeded', 'the orchestrator to succeed', 8000);

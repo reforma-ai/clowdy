@@ -1,8 +1,10 @@
 import {
+    applyAutopilotLevel,
     chatModeForAutopilotLevel,
-    enforceAutopilotLevel,
+    defaultAutopilotPolicy,
     isTerminalRunStatus,
     mainFolder,
+    normalizeAutopilotPolicy,
     resolveAutopilotPolicy,
 } from '@clowdy/protocol';
 
@@ -14,6 +16,7 @@ import {
     getWorkflowRunOwner,
     isOwnerVisible,
 } from '../actor';
+import { readAutopilotProfiles } from '../db/appSettings';
 import {
     deleteChatAndRuns,
     detachChat,
@@ -248,8 +251,19 @@ export function createChat(store: Store, input: NewChat, workspaces?: Pick<Confi
 
         const folderId = workspace?.folderId ?? input.folderId;
         const now = Date.now();
-        const autopilotPolicy = input.autopilotPolicy ? enforceAutopilotLevel(input.autopilotPolicy) : undefined;
-        const mode = autopilotPolicy ? chatModeForAutopilotLevel(autopilotPolicy.level) : (input.mode ?? 'autopilot');
+        const profiles =
+            !input.autopilotPolicy && !input.parentChatId && input.workflowRunId === undefined
+                ? readAutopilotProfiles(store.db)
+                : undefined;
+        const fallbackMode: ChatMode =
+            input.parentChatId || input.workflowRunId !== undefined ? 'autopilot' : 'default';
+        const defaultLevel = (input.mode ?? fallbackMode) === 'default' ? 'off' : 'safe';
+        const autopilotPolicy = input.autopilotPolicy
+            ? (normalizeAutopilotPolicy(input.autopilotPolicy) ?? input.autopilotPolicy)
+            : profiles?.[defaultLevel]
+              ? applyAutopilotLevel(defaultAutopilotPolicy(defaultLevel), defaultLevel, profiles)
+              : undefined;
+        const mode = autopilotPolicy ? chatModeForAutopilotLevel(autopilotPolicy.level) : (input.mode ?? fallbackMode);
 
         return saveChat(
             store,
@@ -484,21 +498,23 @@ export function setChatMode(store: Store, chatId: string, mode: ChatMode): Chat 
 }
 
 /**
- * Updates the chat's granular Autopilot policy and keeps legacy `mode` synchronized (`off -> default`, `safe|full|custom -> autopilot`).
+ * Updates the chat's granular Autopilot policy and keeps legacy `mode` synchronized (`off -> default`, `safe|full -> autopilot`).
  * Like `setChatMode`, the session reads the policy on the next turn.
  */
 export function setChatAutopilot(store: Store, chatId: string, policy: AutopilotPolicy): Chat {
     return store.tx(() => {
         const chat = requireChat(store, chatId);
-        const enforced = enforceAutopilotLevel(policy);
-        const mode = chatModeForAutopilotLevel(enforced.level);
+        const normalizedInput = normalizeAutopilotPolicy(policy) ?? policy;
+        const mode = chatModeForAutopilotLevel(normalizedInput.level);
         const previousActive =
             chat.autopilotPolicy?.level && chat.autopilotPolicy.level !== 'off'
                 ? chat.autopilotPolicy.level
                 : (chat.autopilotPolicy?.lastActiveLevel ?? 'safe');
         const lastActiveLevel =
-            enforced.level === 'off' ? (enforced.lastActiveLevel ?? previousActive) : enforced.level;
-        const normalized: AutopilotPolicy = { ...enforced, lastActiveLevel };
+            normalizedInput.level === 'off'
+                ? (normalizedInput.lastActiveLevel ?? previousActive)
+                : normalizedInput.level;
+        const normalized: AutopilotPolicy = { ...normalizedInput, lastActiveLevel };
 
         if (chat.mode === mode && JSON.stringify(chat.autopilotPolicy) === JSON.stringify(normalized)) {
             return chat;

@@ -765,7 +765,7 @@ describe('Machines page', () => {
         await settle();
         expect(text(sshRow)).toContain('Online');
         expect(text(sshRow)).toContain('A new server version is available');
-        expect(buttonNamed(sshRow, 'Updating').hasAttribute('data-pending')).toBe(true);
+        expect(buttonNamed(sshRow, 'Updating')?.hasAttribute('data-pending')).toBe(true);
 
         finishUpdate();
         ssh.send({

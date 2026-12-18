@@ -1,6 +1,7 @@
 import * as m from '@clowdy/i18n/messages';
 import { ProgressLoader } from '@clowdy/icons/assets';
 
+import { gitCommand } from './gitActivity';
 import styles from './ToolCard.module.css';
 import { describeTool } from './toolView';
 
@@ -14,23 +15,20 @@ export function WorkingLine({
     text?: string;
     tool?: Extract<StreamItemBody, { kind: 'tool' }>;
 }) {
-    const view = tool && describeTool(tool.name, tool.input);
-    const label = view ? view.verb || m.desktop_conversation_running_command() : text;
+    const git = tool ? gitCommand(tool.name, tool.input) : undefined;
+    const view = tool && !git ? describeTool(tool.name, tool.input) : undefined;
+    const label = git ? git.title : view ? view.verb || m.desktop_conversation_running_command() : text;
+    const target = git ? git.target : view?.target;
 
     return (
-        <div
-            className={styles.root}
-            role="status"
-            aria-label={view?.target ? `${label} ${view.target}` : label}
-            data-unconnected
-        >
+        <div className={styles.root} role="status" aria-label={target ? `${label} ${target}` : label} data-unconnected>
             <div className={styles.header} style={{ cursor: 'default' }}>
                 <span className={styles.icon}>
                     <ProgressLoader size={14} aria-hidden />
                 </span>
                 <span className={styles.headerText}>
                     <span className={styles.label}>{label}</span>
-                    {view?.target && <code className={styles.chip}>{view.target}</code>}
+                    {target && <code className={styles.chip}>{target}</code>}
                 </span>
             </div>
         </div>

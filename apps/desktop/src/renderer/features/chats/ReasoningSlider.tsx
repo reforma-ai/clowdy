@@ -1,6 +1,14 @@
 import { For } from '@clowdy/components/For';
 import * as m from '@clowdy/i18n/messages';
-import { type CSSProperties, type KeyboardEvent, type PointerEvent, useRef, useState } from 'react';
+import {
+    type CSSProperties,
+    type HTMLAttributes,
+    type KeyboardEvent,
+    type PointerEvent,
+    type Ref,
+    useRef,
+    useState,
+} from 'react';
 
 import { levelLabel } from './modelSelection';
 import styles from './ReasoningSlider.module.css';
@@ -26,7 +34,9 @@ export function stopAt(progress: number, count: number): number {
     return count > 1 ? Math.round(progress * (count - 1)) : 0;
 }
 
-export interface ReasoningSliderProps {
+export interface ReasoningSliderProps
+    extends Omit<HTMLAttributes<HTMLDivElement>, 'onChange' | 'role' | 'tabIndex' | 'aria-label'> {
+    ref?: Ref<HTMLDivElement>;
     /** The levels the model offers, in order, in the agent's own spelling: one stop each. */
     levels: readonly string[];
     /** The level it is on. One the model does not offer is read as the first. */
@@ -37,6 +47,8 @@ export interface ReasoningSliderProps {
     'aria-label'?: string;
     /** Formats a level for `aria-valuetext`. Defaults to reasoning effort formatting. */
     formatValue?: (level: string) => string;
+    /** Reports the stop currently under the pointer while dragging (`undefined` when drag ends). */
+    onPreviewChange?: (level: string | undefined) => void;
     /** Neutral appearance for an inactive state (such as Autopilot Off). */
     inactive?: boolean;
 }
@@ -47,13 +59,23 @@ export interface ReasoningSliderProps {
  * keys step, Home and End jump to the ends. Made for two levels or more; with fewer it holds still and offers nothing to change.
  */
 export function ReasoningSlider({
+    ref,
     levels,
     value,
     onChange,
+    onPreviewChange,
     disabled = false,
     'aria-label': ariaLabel,
     formatValue = levelLabel,
     inactive = false,
+    style: styleProp,
+    onPointerDown: propPointerDown,
+    onPointerMove: propPointerMove,
+    onPointerUp: propPointerUp,
+    onPointerCancel: propPointerCancel,
+    onLostPointerCapture: propLostPointerCapture,
+    onKeyDown: propKeyDown,
+    ...rest
 }: ReasoningSliderProps) {
     const count = levels.length;
     const last = Math.max(0, count - 1);
@@ -78,6 +100,11 @@ export function ReasoningSlider({
         onChange(level);
     };
 
+    const stopDragging = () => {
+        setDragProgress(null);
+        onPreviewChange?.(undefined);
+    };
+
     const follow = (event: PointerEvent<HTMLDivElement>) => {
         const progress = progressFromTrackX(
             event.clientX,
@@ -86,7 +113,9 @@ export function ReasoningSlider({
         );
 
         setDragProgress(progress);
-        select(stopAt(progress, count));
+        const nextStop = stopAt(progress, count);
+        onPreviewChange?.(levels[nextStop]);
+        select(nextStop);
     };
 
     const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
@@ -107,9 +136,12 @@ export function ReasoningSlider({
 
     return (
         <div
+            {...rest}
+            ref={ref}
             className={styles.track}
             style={
                 {
+                    ...styleProp,
                     '--level-anchor-p': anchorProgress * (1 - REASONING_DRAG_PULL),
                     '--level-pointer-p': pointerProgress * REASONING_DRAG_PULL,
                 } as CSSProperties
@@ -127,6 +159,7 @@ export function ReasoningSlider({
                 disabled ? 'Unavailable' : levels[index] === undefined ? undefined : formatValue(levels[index])
             }
             onPointerDown={event => {
+                propPointerDown?.(event);
                 if (disabled || event.button !== 0) return;
 
                 reported.current = index;
@@ -134,19 +167,30 @@ export function ReasoningSlider({
                 follow(event);
             }}
             onPointerMove={event => {
+                propPointerMove?.(event);
                 if (!disabled && event.currentTarget.hasPointerCapture(event.pointerId)) follow(event);
             }}
             onPointerUp={event => {
+                propPointerUp?.(event);
                 if (event.currentTarget.hasPointerCapture(event.pointerId)) {
                     if (!disabled) follow(event);
                     event.currentTarget.releasePointerCapture(event.pointerId);
                 }
 
-                setDragProgress(null);
+                stopDragging();
             }}
-            onPointerCancel={() => setDragProgress(null)}
-            onLostPointerCapture={() => setDragProgress(null)}
-            onKeyDown={onKeyDown}
+            onPointerCancel={event => {
+                propPointerCancel?.(event);
+                stopDragging();
+            }}
+            onLostPointerCapture={event => {
+                propLostPointerCapture?.(event);
+                stopDragging();
+            }}
+            onKeyDown={event => {
+                onKeyDown(event);
+                propKeyDown?.(event);
+            }}
         >
             <span className={styles.fill} />
             <For each={levels}>
