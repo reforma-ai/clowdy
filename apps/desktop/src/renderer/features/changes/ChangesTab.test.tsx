@@ -823,7 +823,7 @@ describe('the scope', () => {
 
         await selectScope('Price a booking by the day');
 
-        expect(scopeTrigger().textContent).toBe('a155555');
+        expect(scopeTrigger().textContent).toBe('Commit a155555');
         expect(cardPaths()).toEqual(['assets/logo.png', 'src/booking/price.test.ts', 'src/booking/price.ts']);
 
         await selectScope('All changes');
@@ -2339,7 +2339,7 @@ describe('commit history pagination, search, and commit header', () => {
         await press(options().find(option => option.textContent?.startsWith('Charge a weekend surcharge'))!);
         await settle();
 
-        expect(scopeTrigger().textContent).toBe('b744444');
+        expect(scopeTrigger().textContent).toBe('Commit b744444');
         const commitHeader = container.querySelector('section[aria-label="Charge a weekend surcharge"]')!;
         expect(commitHeader.textContent).toContain('Apply weekend multiplier on Friday through Sunday bookings.');
         expect(commitHeader.textContent).toContain('Dana Reyes, Clowdy');
@@ -2358,7 +2358,7 @@ describe('commit history pagination, search, and commit header', () => {
 
         await press(button('Next commit'));
         await settle();
-        expect(scopeTrigger().textContent).toBe('a155555');
+        expect(scopeTrigger().textContent).toBe('Commit a155555');
         expect(container.querySelector('section[aria-label="Price a booking by the day"]')).toBeTruthy();
         expect(button('Previous commit').disabled).toBe(false);
     });

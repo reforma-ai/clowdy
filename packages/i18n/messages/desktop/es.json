@@ -3967,5 +3967,6 @@
     "desktop_workspace_base_label": "Base",
     "desktop_workspace_tab_current_branch": "Rama actual",
     "desktop_workspace_tab_base_branch": "Rama base",
-    "desktop_workspace_branch_and_base": "Rama y base"
+    "desktop_workspace_branch_and_base": "Rama y base",
+    "desktop_workspace_scope_commit": "Commit {sha}"
 }

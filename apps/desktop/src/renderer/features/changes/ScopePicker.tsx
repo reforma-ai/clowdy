@@ -48,9 +48,11 @@ function currentScopeLabel(model: PlaceChanges, options: ReturnType<typeof scope
     const matched = options.find(option => option.scope === model.effectiveScope);
     if (matched && !matched.commit) return matched.label;
     const selected = model.selectedCommit;
-    if (selected) return selected.shortSha;
+    if (selected) return m.desktop_workspace_scope_commit({ sha: selected.shortSha });
     if (model.effectiveScope.startsWith('commit:')) {
-        return model.effectiveScope.slice('commit:'.length, 'commit:'.length + 7);
+        return m.desktop_workspace_scope_commit({
+            sha: model.effectiveScope.slice('commit:'.length, 'commit:'.length + 7),
+        });
     }
     return model.effectiveScope;
 }

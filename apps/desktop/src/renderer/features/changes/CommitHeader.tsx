@@ -37,7 +37,7 @@ export const CommitHeader = observer(function CommitHeader({
     const authors = formatCommitAuthors(commit);
     const when = commitTime(commit.committedAt, now);
     const { newer } = model.commitNeighbors;
-    const remoteCommit = commitWebUrl(repository, commit.sha, Boolean(model.facts.repo));
+    const remoteCommit = commitWebUrl(repository, commit.sha);
 
     return (
         <section className={styles.header} aria-label={subject}>

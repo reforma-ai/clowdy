@@ -48,12 +48,8 @@ describe('the words of a pull request site', () => {
             provider: 'GitLab',
         });
 
-        const ghe = resolveRemoteRepository({ remoteUrl: 'https://git.corp.example/acme/app.git' }, undefined);
-        expect(ghe).toEqual({ url: 'https://git.corp.example/acme/app', provider: undefined });
-        expect(commitWebUrl(ghe, 'abc1234', false)).toBeUndefined();
-        expect(commitWebUrl(ghe, 'abc1234', true)).toEqual({
-            url: 'https://git.corp.example/acme/app/commit/abc1234',
-            provider: 'GitHub',
-        });
+        const unknown = resolveRemoteRepository({ remoteUrl: 'https://git.corp.example/acme/app.git' }, undefined);
+        expect(unknown).toEqual({ url: 'https://git.corp.example/acme/app', provider: undefined });
+        expect(commitWebUrl(unknown, 'abc1234')).toBeUndefined();
     });
 });

@@ -69,12 +69,10 @@ export function resolveRemoteRepository(
 /** Builds a commit URL for known GitHub / GitLab hosts when a repository remote URL exists. */
 export function commitWebUrl(
     repository: RemoteRepository | undefined,
-    sha: string,
-    hasGitHubRepo = false
+    sha: string
 ): { url: string; provider: 'GitHub' | 'GitLab' } | undefined {
-    if (!repository) return undefined;
-    const provider = repository.provider ?? (hasGitHubRepo ? 'GitHub' : undefined);
-    if (!provider) return undefined;
+    const provider = repository?.provider;
+    if (!repository || !provider) return undefined;
     return {
         url: provider === 'GitLab' ? `${repository.url}/-/commit/${sha}` : `${repository.url}/commit/${sha}`,
         provider,
