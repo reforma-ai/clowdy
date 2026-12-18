@@ -3,7 +3,15 @@ import { makeAutoObservable } from 'mobx';
 import { type PlaceRef, type Transport } from '../../daemon/transport';
 import { Fact } from '../changes/gitFacts';
 
-import type { FolderId, ProjectId, ServerFileProblem, ServerInfo, ServerList, WorkspaceId } from '@clowdy/protocol';
+import type {
+    FolderId,
+    ProjectId,
+    ServerFileProblem,
+    ServerInfo,
+    ServerInputSubmission,
+    ServerList,
+    WorkspaceId,
+} from '@clowdy/protocol';
 
 /** How long after a read of a place's servers ended the next one starts, while a surface that shows them is drawn and the window is visible. */
 export const SERVERS_POLL_MS = 2_000;
@@ -209,9 +217,9 @@ export class ServersStore {
      * Starts the server called `name` and reads the place again at once. Resolves with the daemon's row of it (`starting`, or as it is when it runs already) and rejects with the
      * `TransportError` of a refusal (a port that something else holds, the terminals' limit, an entry that cannot run). The server is `pending` until that read has ended.
      */
-    start(key: ServerPlaceKey, name: string): Promise<ServerInfo> {
+    start(key: ServerPlaceKey, name: string, input?: ServerInputSubmission): Promise<ServerInfo> {
         return this.#ask('start', key, name, () =>
-            this.transport.startServer(key.projectId, serverPlaceRef(key), name)
+            this.transport.startServer(key.projectId, serverPlaceRef(key), name, ...(input ? [input] : []))
         );
     }
 

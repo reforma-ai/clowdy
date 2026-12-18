@@ -5,6 +5,7 @@ import { commandSchema } from './commands';
 import { MAX_FS_QUERY_LENGTH } from './fs';
 import { MAX_GIT_COMMIT_PATHS, MAX_GIT_DISCARD_PATHS, MAX_GIT_MESSAGE_CHARS, parseGitScope } from './git';
 import { GITHUB_TOOL_IDS } from './github';
+import { serverInputSubmissionSchema } from './servers';
 import { isTerminalSize } from './terminals';
 
 import type { Chat, ChatWorkspace, ProjectFolder } from './domain';
@@ -830,6 +831,7 @@ const BODIES = {
         projectId: z.string().refine(id),
         ...at$,
         name: z.string().min(1).max(100),
+        input: serverInputSubmissionSchema.optional(),
     }),
     'server-stop': z.strictObject({
         projectId: z.string().refine(id),

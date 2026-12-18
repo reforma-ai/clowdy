@@ -48,6 +48,7 @@ describe('the line typed for a login in a terminal', () => {
             "& 'C:\\Users\\Ann Lee\\AppData\\pi.cmd' auth 'it''s'; exit"
         );
         expect(typedCommand(pwsh, 'C:\\Tools\\pi.cmd')).toBe('& C:\\Tools\\pi.cmd; exit');
+        expect(typedCommand(pwsh, 'C:\\Tools\\pi.cmd', ['@preview'])).toBe("& C:\\Tools\\pi.cmd '@preview'; exit");
         expect(typedCommand(cmd, 'C:\\Users\\Ann Lee\\pi.cmd', ['auth'])).toBe(
             '"C:\\Users\\Ann Lee\\pi.cmd" auth & exit'
         );

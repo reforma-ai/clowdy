@@ -106,7 +106,7 @@ export function BrowserServersCard({
                 if (!mounted.current) return;
 
                 if (!result.ok) {
-                    setRefusal({ name: row.server.name, message: result.message });
+                    if (!result.cancelled) setRefusal({ name: row.server.name, message: result.message });
 
                     return;
                 }

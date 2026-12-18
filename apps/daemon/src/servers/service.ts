@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { createConnection } from 'node:net';
 import { join } from 'node:path';
 import { SERVER_TERMINAL_COLS, SERVER_TERMINAL_ROWS } from '@clowdy/protocol';
@@ -11,8 +12,9 @@ import { CommandError, conflict, invalid } from '../errors';
 import { killTree, processGroupAlive } from '../process/kill';
 import { shellFamily, typedCommand } from '../terminals/commandLine';
 import { readServerEntries } from './config';
+import { applyServerInputs, readLaunchBranch } from './inputs';
 
-import type { Project, ServerFileProblem, ServerInfo, ServerList } from '@clowdy/protocol';
+import type { Project, ServerFileProblem, ServerInfo, ServerInputSubmission, ServerList } from '@clowdy/protocol';
 import type { Place } from '../domain/places';
 import type { Store } from '../store';
 import type { TerminalService } from '../terminals/service';
@@ -124,9 +126,12 @@ export class ServerService {
         place: Place,
         name: string,
         admit?: ServerAdmission,
-        actor: ActorContext = LOCAL_OWNER_ACTOR
+        actor: ActorContext = LOCAL_OWNER_ACTOR,
+        input?: ServerInputSubmission
     ): Promise<ServerInfo> {
-        return this.#serialize(project, place, name, actor, () => this.#start(project, place, name, admit, actor));
+        return this.#serialize(project, place, name, actor, () =>
+            this.#start(project, place, name, admit, actor, input)
+        );
     }
 
     #serialize(
@@ -209,7 +214,8 @@ export class ServerService {
         place: Place,
         name: string,
         admit: ServerAdmission | undefined,
-        actor: ActorContext
+        actor: ActorContext,
+        input?: ServerInputSubmission
     ): Promise<ServerInfo> {
         const owner = actorKey(actor);
         let run = this.#runsOf(project.id, place, owner)?.get(name);
@@ -243,11 +249,13 @@ export class ServerService {
         }
 
         const { port, command } = entry;
+        const args = applyServerInputs(command.args, entry.inputs, inputPrompt(entry)?.revision, input);
 
         if (port !== null && (await this.#answers(port, 0))) {
             throw conflict(`Port ${port} is already in use`, { reason: 'external', port });
         }
 
+        const branch = await readLaunchBranch(place.path);
         const validate = await admit?.();
         if (admit) {
             const fresh = (await readServerEntries(launchPlace(place))).entries.find(
@@ -260,8 +268,6 @@ export class ServerService {
         assertWorkspaceAvailable(this.#store, place.path);
         assertWorkspaceAvailable(this.#store, join(place.path, entry.cwd));
         validate?.();
-        // Cleanup is itself a side effect: a denied admission leaves even an ended terminal intact.
-        if (run) this.#release(run);
         const terminal = this.#terminals.create(
             project,
             {
@@ -274,14 +280,19 @@ export class ServerService {
             },
             place,
             shell => {
-                const line = typedCommand(shell, command.program, command.args);
+                const line = typedCommand(shell, command.program, args);
 
                 // A shell that is asked to `exec` a program it cannot find stays at its prompt (bash and sh do), and the server would look alive for good.
                 return `${shellFamily(shell) === 'posix' ? `${line} || exit 127` : line}\r`;
             },
-            { server: name, env: { ...(port !== null && { PORT: String(port) }), ...entry.env } },
+            {
+                server: name,
+                env: { ...(port !== null && { PORT: String(port) }), ...entry.env, CLOWDY_BRANCH: branch ?? '' },
+            },
             actor
         );
+        // Preserve the previous output when the replacement cannot be created.
+        if (run) this.#release(run);
 
         if (port !== null) {
             this.#probes.delete(port);
@@ -559,7 +570,26 @@ function launchPlace(place: Place): LaunchPlace {
 
 /** What the file said about an entry that matters to a running server: when it differs from what it said at the start, the server is out of date. */
 function fingerprint(entry: ServerEntry): string {
-    return JSON.stringify([entry.kind, entry.command, entry.cwd, entry.port, entry.url, entry.env, entry.problem]);
+    return JSON.stringify([
+        entry.kind,
+        entry.file,
+        entry.command,
+        entry.cwd,
+        entry.port,
+        entry.url,
+        entry.env,
+        entry.problem,
+        entry.inputs,
+    ]);
+}
+
+function inputPrompt(entry: ServerEntry) {
+    if (!entry.inputs) return undefined;
+
+    return {
+        fields: entry.inputs,
+        revision: createHash('sha256').update(fingerprint(entry)).digest('hex'),
+    };
 }
 
 function snapshot(
@@ -580,6 +610,7 @@ function snapshot(
         terminalId,
         kind: entry.kind,
         changed: false,
+        ...(entry.inputs && { inputPrompt: inputPrompt(entry) }),
     };
 }
 

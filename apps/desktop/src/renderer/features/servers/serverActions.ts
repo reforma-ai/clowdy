@@ -8,6 +8,7 @@ import { displayError } from '../../shared/i18nDaemon';
 import { browserPreference } from '../browser/browserPreference';
 import { isPlaceReady, type Place } from '../sidePanel/currentPlace';
 import { terminalsStoreOf } from '../terminal/useTerminalsStore';
+import { askServerInputs } from './ServerInputDialog';
 import { type ServerPlaceKey, serversOf } from './serversStore';
 
 import type { ProjectId, ServerInfo } from '@clowdy/protocol';
@@ -23,7 +24,7 @@ export interface ServerContext {
 }
 
 /** How an action ended: `message` is one phrase with no period, for a place on the surface that has none of its own (a title, a tooltip). A refusal that was already told in a toast is told again here. */
-export type ServerResult = { ok: true } | { ok: false; message: string };
+export type ServerResult = { ok: true } | { ok: false; message: string; cancelled?: true };
 
 const done: ServerResult = { ok: true };
 const refused = (message: string): ServerResult => ({ ok: false, message });
@@ -73,7 +74,7 @@ export function serverFailure(error: unknown, action: 'start' | 'stop'): string 
 }
 
 /**
- * Starts a server at once, with no question asked: a toast with a bar shows the wait until the server answers on its port (or, with no port, as soon as it lives), and ends in a note that it
+ * Collects declared inputs before starting. A toast with a bar shows the wait until the server answers on its port (or, with no port, as soon as it lives), and ends in a note that it
  * runs or in the reason it did not. An entry with no address at all is a command: its terminal is shown, and nothing is waited for. While the toast is up the place is read as if a surface drew it, so the wait sees the server come up even when the surface that pressed Play has gone.
  * Nothing is asked of the daemon on a remote host. Resolves when the toast has ended; a server that is still starting after `START_WAIT_MS` leaves the toast, and its row goes on saying so.
  */
@@ -90,6 +91,9 @@ export async function startServer(
     if (!isPlaceReady(context.place)) return refused('The worktree is not made yet');
 
     const { name } = server;
+    const input = server.inputPrompt && (await askServerInputs(name, server.inputPrompt));
+    if (server.inputPrompt && !input) return { ok: false, cancelled: true, message: m.common_cancel() };
+
     const store = serversOf(transport);
     const key = serverKeyOf(context);
     const servers = store.of(key);
@@ -101,7 +105,7 @@ export async function startServer(
         let started: ServerInfo;
 
         try {
-            started = await store.start(key, name);
+            started = await store.start(key, name, input);
         } catch (error) {
             const message = serverFailure(error, 'start');
 

@@ -240,6 +240,24 @@ describe('reading the launch files of a place', () => {
 });
 
 describe('judging an entry', () => {
+    test('refuses an input reference outside a complete command argument', async () => {
+        const command = { runtimeExecutable: 'printf', runtimeArgs: ['--target=${input:target}'] };
+        const inputs = [{ id: 'target', label: 'Target' }];
+        const root = folderWith({
+            [CLOWDY]: launch(
+                { name: 'declared', ...command, inputs },
+                { name: 'undeclared', ...command },
+                { name: 'program', program: '${input:target}', inputs }
+            ),
+        });
+
+        const { entries } = await readServerEntries({ path: root });
+        expect(entries.map(entry => entry.problem)).toEqual([
+            'Use an input as one complete command argument',
+            'Declare the command inputs before referencing them',
+            'Use input references in command arguments',
+        ]);
+    });
     test('accepts a folder inside the place however it is written, a script run by node, a url of this machine and variables of any type', async () => {
         const root = folderWith(
             {

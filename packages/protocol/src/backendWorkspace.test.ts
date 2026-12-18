@@ -625,4 +625,8 @@ test('managed servers validate native projectId/folderId/name bodies strictly', 
         for (const extra of [{ command: 'sh' }, { port: 3000 }, { url: 'http://localhost' }, { host: 'localhost' }])
             expect(parseBackendWorkspaceBody(op, JSON.stringify({ ...body, ...extra }))).toBeNull();
     }
+    const input = { revision: 'a'.repeat(64), values: { branch: 'feature/search' } };
+    const start = { ...body, input };
+    expect(parseBackendWorkspaceBody('server-start', JSON.stringify(start))).not.toBeNull();
+    expect(parseBackendWorkspaceBody('server-stop', JSON.stringify(start))).toBeNull();
 });

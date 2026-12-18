@@ -50,17 +50,18 @@ describe('the servers routes of the HTTP transport', () => {
         ]);
     });
 
-    it('starts and stops a server of a folder by name, with no worktree in the body', async () => {
+    it('sends command inputs only with the start request for the selected place and entry', async () => {
         const { calls, transport } = recorded(() => Response.json({ name: 'buzz-api' }));
+        const input = { revision: 'a'.repeat(64), values: { target: 'preview' } };
 
-        await transport.startServer('p-car', FOLDER, 'buzz-api');
+        await transport.startServer('p-car', FOLDER, 'buzz-api', input);
         await transport.stopServer('p-car', FOLDER, 'buzz-api');
 
         expect(calls.map(({ url, method, body }) => ({ url, method, body }))).toEqual([
             {
                 url: 'http://127.0.0.1:4310/v1/servers/start',
                 method: 'POST',
-                body: { projectId: 'p-car', folderId: 'fld_car_rental', name: 'buzz-api' },
+                body: { projectId: 'p-car', folderId: 'fld_car_rental', name: 'buzz-api', input },
             },
             {
                 url: 'http://127.0.0.1:4310/v1/servers/stop',

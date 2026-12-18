@@ -1,3 +1,4 @@
+import { serverInputSubmissionSchema } from '@clowdy/protocol';
 import { z } from 'zod';
 
 import { assertProjectAccess, requestActor } from '../actor';
@@ -15,6 +16,7 @@ const serverBody = z.object({
     workspaceId: z.string().optional(),
     name: z.string(),
 });
+const serverStartBody = serverBody.extend({ input: serverInputSubmissionSchema.optional() });
 
 /** The routes under `/v1/servers`, described in `packages/protocol/src/servers.ts`. */
 export function serverRoutes(context: RouteContext): Route[] {
@@ -48,10 +50,19 @@ export function serverRoutes(context: RouteContext): Route[] {
             method: 'POST',
             pattern: /^\/v1\/servers\/start$/,
             handle: async request => {
-                const body = await readJson(request, serverBody);
+                const body = await readJson(request, serverStartBody);
                 const { project, place } = placeOf(request, body.projectId, body.folderId, body.workspaceId);
 
-                return json(await servers.start(project, place, body.name, undefined, requestActor(context, request)));
+                return json(
+                    await servers.start(
+                        project,
+                        place,
+                        body.name,
+                        undefined,
+                        requestActor(context, request),
+                        body.input
+                    )
+                );
             },
         },
         {

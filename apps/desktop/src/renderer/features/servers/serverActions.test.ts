@@ -1,5 +1,8 @@
 // @vitest-environment happy-dom
+import { Modal } from '@clowdy/components/Modal';
 import { toast } from '@clowdy/components/Toast';
+import * as m from '@clowdy/i18n/messages';
+import { act } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
@@ -95,13 +98,60 @@ beforeEach(async () => {
     await setup();
 });
 
-afterEach(() => {
+afterEach(async () => {
+    for (const modal of Modal.opened) await act(async () => modal.close(false));
     serversOf(transport).dispose();
     root.dispose();
     window.desktop = undefined;
     vi.useRealTimers();
     vi.restoreAllMocks();
     localStorage.clear();
+});
+
+describe('command inputs', () => {
+    const revision = 'a'.repeat(64);
+
+    async function openCommandInputs() {
+        await setup({ commands: true });
+        const start = vi.spyOn(transport, 'startServer');
+        const server = await serverOf('bun-install');
+        const result = startServer(context(worktree), {
+            ...server,
+            inputPrompt: { revision, fields: [{ id: 'target', label: 'Target', default: 'preview' }] },
+        });
+        const dialog = await vi.waitFor(() => {
+            const found = document.querySelector('[role="dialog"][aria-label="bun-install"]');
+            expect(found).not.toBeNull();
+
+            return found!;
+        });
+
+        return { dialog, start, result };
+    }
+
+    it('prefills the configured value and submits it only when Run is pressed', async () => {
+        const { dialog, start, result } = await openCommandInputs();
+        expect(dialog.querySelector('input')?.value).toBe('preview');
+        expect(start).not.toHaveBeenCalled();
+
+        await act(async () => dialog.querySelector<HTMLButtonElement>('button[type="submit"]')!.click());
+
+        expect(await result).toEqual({ ok: true });
+        expect(start).toHaveBeenCalledExactlyOnceWith(FIXTURE_PROJECT_ID, place, 'bun-install', {
+            revision,
+            values: { target: 'preview' },
+        });
+    });
+
+    it('cancels the dialog without submitting a start request', async () => {
+        const { dialog, start, result } = await openCommandInputs();
+        const cancel = [...dialog.querySelectorAll('button')].find(button => button.textContent === m.common_cancel());
+
+        await act(async () => cancel!.click());
+
+        expect(await result).toMatchObject({ ok: false, cancelled: true });
+        expect(start).not.toHaveBeenCalled();
+    });
 });
 
 describe('starting a server', () => {

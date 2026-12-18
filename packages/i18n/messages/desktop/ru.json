@@ -767,6 +767,7 @@
     "desktop_workspace_terminals": "Терминалы",
     "desktop_workspace_new_terminal": "Новый терминал",
     "desktop_workspace_commands": "Команды",
+    "desktop_workspace_run_command": "Запустить",
     "desktop_workspace_play": "Запустить",
     "desktop_workspace_stop": "Остановить",
     "desktop_workspace_open": "Открыть",

@@ -118,6 +118,7 @@ import type {
     RunId,
     RunPromptSuggestion,
     ServerInfo,
+    ServerInputSubmission,
     ServerList,
     ServerStartRequest,
     SkillCatalog,
@@ -1548,8 +1549,13 @@ export class HttpTransport implements Transport {
         return this.#read(`${ROUTES.servers}?${placeQuery(place, { projectId })}`);
     }
 
-    startServer(projectId: ProjectId, place: PlaceRef, name: string): Promise<ServerInfo> {
-        return this.#write(ROUTES.serversStart, serverRequest(projectId, place, name));
+    startServer(
+        projectId: ProjectId,
+        place: PlaceRef,
+        name: string,
+        input?: ServerInputSubmission
+    ): Promise<ServerInfo> {
+        return this.#write(ROUTES.serversStart, { ...serverRequest(projectId, place, name), ...(input && { input }) });
     }
 
     stopServer(projectId: ProjectId, place: PlaceRef, name: string): Promise<ServerInfo> {

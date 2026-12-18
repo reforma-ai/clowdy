@@ -4,6 +4,7 @@ Major product additions by date, newest first. Dates describe implementation mil
 
 ## 2026-12-18
 
+- Commands and development servers can ask for arguments before starting. Set defaults in the launch file, including the current Git branch (awaiting integration).
 - Info always shows Commands and links. Add scripts from the repository's `package.json` to its launch configuration with one click (awaiting integration).
 - Added paginated, searchable commit history with author/co-author avatars in the Changes scope selector, a commit detail header with adjacent-commit navigation, a collapsible file filter toggle, and stacked branch/comparison base controls in the Source control sidebar (awaiting integration).
 - Drag an idle chat between chats in a different folder or worktree, or onto the destination heading, in the same space and on the same machine. Its next turn uses the destination and carries over its chat history (awaiting integration).

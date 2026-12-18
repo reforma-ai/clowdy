@@ -78,6 +78,7 @@ import type {
     RunId,
     RunPromptSuggestion,
     ServerInfo,
+    ServerInputSubmission,
     ServerList,
     SkillCatalog,
     SleepMode,
@@ -706,7 +707,12 @@ export interface Transport {
      * Starts the server called `name` at once and answers its row (`starting`, or as it is when it already runs). Rejects with a `TransportError` that carries the status and the daemon's
      * `details`: 409 with `reason: 'external'` and the `port` when something else holds the port, 409 with `reason: 'limit'` past the terminals' limit, 400 for an entry that cannot run, 404 for a name no file lists.
      */
-    startServer: (projectId: ProjectId, place: PlaceRef, name: string) => Promise<ServerInfo>;
+    startServer: (
+        projectId: ProjectId,
+        place: PlaceRef,
+        name: string,
+        input?: ServerInputSubmission
+    ) => Promise<ServerInfo>;
     /** Ends the server called `name` and its process tree, and answers its row. Rejects as `startServer` does; a server that is not the daemon's (`external`) is 409. */
     stopServer: (projectId: ProjectId, place: PlaceRef, name: string) => Promise<ServerInfo>;
 }

@@ -762,6 +762,7 @@
     "desktop_workspace_terminals": "Terminales",
     "desktop_workspace_new_terminal": "Nueva terminal",
     "desktop_workspace_commands": "Comandos",
+    "desktop_workspace_run_command": "Ejecutar",
     "desktop_workspace_play": "Iniciar",
     "desktop_workspace_stop": "Detener",
     "desktop_workspace_open": "Abrir",
