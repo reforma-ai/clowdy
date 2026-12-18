@@ -59,6 +59,53 @@ describe('Space switcher', () => {
         expect(card()).toBeNull();
     });
 
+    it('shows the space card below hovered and focused tabs and keeps it across gaps', async () => {
+        await act(async () =>
+            view.render(
+                <RootStoreProvider value={store}>
+                    <Switcher />
+                </RootStoreProvider>
+            )
+        );
+        const nav = container.querySelector('nav')!;
+        const items = nav.firstElementChild as HTMLElement;
+        const space = [...nav.querySelectorAll('button')].find(button =>
+            button.getAttribute('aria-label')?.startsWith('Car Rental')
+        )!;
+        const card = () => document.body.querySelector<HTMLElement>('[data-project-card]');
+
+        expect(card()).toBeNull();
+        act(() =>
+            space.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, pointerType: 'mouse', clientX: 20 }))
+        );
+        const shown = card()!;
+        expect(shown.dataset.placement).toBe('bottom');
+        expect(shown.textContent).toContain('Car Rental');
+        expect(shown.querySelector('ul')?.textContent).toContain('car-rental');
+
+        act(() =>
+            items.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, pointerType: 'mouse', clientX: 28 }))
+        );
+        expect(card()).toBe(shown);
+
+        act(() =>
+            nav.dispatchEvent(
+                new PointerEvent('pointerout', {
+                    bubbles: true,
+                    pointerType: 'mouse',
+                    relatedTarget: document.body,
+                })
+            )
+        );
+        expect(card()).toBeNull();
+
+        act(() => space.focus());
+        expect(card()?.dataset.placement).toBe('bottom');
+        expect(card()?.textContent).toContain('Car Rental');
+        act(() => space.blur());
+        expect(card()).toBeNull();
+    });
+
     it('shows space labels only in normal mode and updates when the mode changes', async () => {
         railLabels.setShown(true);
         await act(async () =>

@@ -19,6 +19,7 @@ export function SpaceSwitcher({ vertical = false }: { vertical?: boolean }) {
     const root = useRootStore();
     const list = useRef<HTMLDivElement>(null);
     const rail = useRef<HTMLElement>(null);
+    const position = useRef({ x: Number.NaN, y: Number.NaN });
     const [cardRow, setCardRow] = useState<HTMLElement | null>(null);
     const projects = [
         ...root.navigationProjects.filter(project => project.personal),
@@ -56,11 +57,20 @@ export function SpaceSwitcher({ vertical = false }: { vertical?: boolean }) {
             className={vertical ? styles.rail : styles.tabs}
             aria-label={m.desktop_conversation_switch_space()}
             onPointerMove={event => {
-                if (vertical) setCardRow((event.target as Element).closest<HTMLElement>('[data-space-card-row]'));
+                if (event.pointerType === 'touch') return;
+                if (event.clientX === position.current.x && event.clientY === position.current.y) return;
+                position.current = { x: event.clientX, y: event.clientY };
+                const target = event.target as Element;
+                const next = target.closest<HTMLElement>('[data-space-card-row]');
+                if (next) setCardRow(next);
+                else if (target.closest('button') || !target.closest(`.${styles.items}`)) setCardRow(null);
             }}
-            onPointerLeave={() => setCardRow(null)}
+            onPointerLeave={() => {
+                position.current = { x: Number.NaN, y: Number.NaN };
+                setCardRow(null);
+            }}
             onFocusCapture={event => {
-                if (vertical) setCardRow((event.target as Element).closest<HTMLElement>('[data-space-card-row]'));
+                setCardRow((event.target as Element).closest<HTMLElement>('[data-space-card-row]'));
             }}
             onBlurCapture={event => {
                 if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setCardRow(null);
@@ -113,13 +123,14 @@ export function SpaceSwitcher({ vertical = false }: { vertical?: boolean }) {
                         <Button
                             key={project.id}
                             className={styles.item}
+                            data-space-card-row={project.id}
                             variant="filling"
                             size="sm"
                             iconOnly
                             isPressed={project.id === root.selectedProjectId}
                             aria-label={label}
                             aria-current={project.id === root.selectedProjectId ? 'page' : undefined}
-                            tooltip={name}
+                            tooltip={shared ? name : undefined}
                             tooltipPlacement="bottom"
                             onPress={() => root.selectProject(project.id)}
                         >
@@ -160,8 +171,7 @@ export function SpaceSwitcher({ vertical = false }: { vertical?: boolean }) {
                     />
                 )}
             </div>
-            {vertical &&
-                cardRow &&
+            {cardRow &&
                 rail.current &&
                 (() => {
                     const project = projects.find(candidate => candidate.id === cardRow.dataset.spaceCardRow);
@@ -171,6 +181,7 @@ export function SpaceSwitcher({ vertical = false }: { vertical?: boolean }) {
                             slot={slotOfProject(root.projects, project)}
                             row={cardRow}
                             anchor={rail.current}
+                            placement={vertical ? 'right' : 'bottom'}
                         />
                     ) : null;
                 })()}
