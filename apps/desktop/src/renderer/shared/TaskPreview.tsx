@@ -152,6 +152,7 @@ export function TaskPreview({
                         ref={card}
                         id={id}
                         className={styles.card}
+                        data-modal-clickout-ignore=""
                         onPointerEnter={() => {
                             hovered.current = true;
                             cancel();

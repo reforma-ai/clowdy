@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { Modal } from '@clowdy/components/Modal';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, expect, it, vi } from 'vitest';
@@ -155,4 +156,35 @@ it('tabs from the description to Start and closes after opening the draft', asyn
     expect(start).toHaveBeenCalledTimes(1);
     expect(document.querySelector('[data-start]')).toBeNull();
     await act(async () => root.unmount());
+});
+
+it('keeps the dialog open when its portaled task preview is clicked', async () => {
+    const modal = Modal.create({
+        type: 'overlay',
+        clickOut: true,
+        animate: false,
+        component: (
+            <TaskPreview title="Task title" description="Task description">
+                {id => (
+                    <button id="task-preview-trigger" type="button" aria-describedby={id}>
+                        CLO-4
+                    </button>
+                )}
+            </TaskPreview>
+        ),
+    });
+    try {
+        await act(async () => new Promise(resolve => setTimeout(resolve, 60)));
+        await act(async () => modal.overlay.querySelector<HTMLButtonElement>('#task-preview-trigger')!.focus());
+        const description = document.querySelector<HTMLElement>('[data-description]')!;
+        await act(async () => {
+            description.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
+            description.dispatchEvent(new PointerEvent('pointerup', { bubbles: true }));
+            await new Promise(resolve => setTimeout(resolve, 150));
+        });
+
+        expect(modal.overlay.isConnected).toBe(true);
+    } finally {
+        await act(async () => modal.close(false));
+    }
 });
