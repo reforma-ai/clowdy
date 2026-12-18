@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { Button } from '../Button';
 import { RowControls } from '../List';
+import { Switch } from '../Switch';
 import { Badge } from '../Tag';
 import { Chip } from './Chip';
 
@@ -96,6 +97,31 @@ describe('Button disabledReason', () => {
 
     it('renders the button alone while it is enabled', () => {
         render(<Button disabledReason="Commit the changes first">Merge</Button>);
+
+        expect(container.querySelector('[aria-disabled]')).toBeNull();
+    });
+});
+
+describe('Switch disabledReason', () => {
+    it('puts a disabled switch in a focusable stand-in named by its label', () => {
+        render(
+            <Switch isDisabled isSelected disabledReason="Cannot turn sync off">
+                Sync
+            </Switch>
+        );
+
+        const standIn = container.querySelector('[role="switch"][aria-disabled="true"]') as HTMLElement;
+
+        expect([
+            standIn.tabIndex,
+            standIn.getAttribute('aria-checked'),
+            standIn.getAttribute('aria-label'),
+            standIn.querySelector('input')?.disabled,
+        ]).toEqual([0, 'true', 'Sync', true]);
+    });
+
+    it('renders the switch alone while it is enabled', () => {
+        render(<Switch disabledReason="Cannot turn sync off">Sync</Switch>);
 
         expect(container.querySelector('[aria-disabled]')).toBeNull();
     });

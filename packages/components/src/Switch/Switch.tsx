@@ -4,6 +4,7 @@ import { Switch as RACSwitch, type SwitchProps as RACSwitchProps } from 'react-a
 import { Show } from '../Show';
 import { useSlotContextProps } from '../Slot';
 import { Spinner } from '../Spinner';
+import { Tooltip } from '../Tooltip';
 import styles from './Switch.module.css';
 
 import type { ReactNode } from 'react';
@@ -15,6 +16,9 @@ export interface SwitchProps extends Omit<RACSwitchProps, 'children'> {
     className?: string;
     children?: ReactNode;
     isPending?: boolean;
+    /** Why the switch is off. Shown as a tooltip while `isDisabled`: a disabled switch takes no pointer or focus, so it sits in a focusable stand-in that does. */
+    disabledReason?: ReactNode;
+    tooltipPlacement?: 'top' | 'bottom' | 'left' | 'right';
 }
 
 export interface SwitchIndicatorProps {
@@ -43,9 +47,18 @@ export function SwitchIndicator({ isSelected, size = 'sm', className }: SwitchIn
 SwitchIndicator.displayName = 'SwitchIndicator';
 
 export function Switch(props: SwitchProps) {
-    const { size = 'md', className, children, isPending, isReadOnly, ...switchProps } = useSlotContextProps(props);
+    const {
+        size = 'md',
+        className,
+        children,
+        isPending,
+        isReadOnly,
+        disabledReason,
+        tooltipPlacement,
+        ...switchProps
+    } = useSlotContextProps(props);
 
-    return (
+    const racSwitch = (
         <RACSwitch
             {...switchProps}
             className={cn(styles.root, className)}
@@ -65,6 +78,25 @@ export function Switch(props: SwitchProps) {
             {children}
         </RACSwitch>
     );
+
+    if (switchProps.isDisabled && disabledReason != null) {
+        return (
+            <Tooltip content={disabledReason} placement={tooltipPlacement}>
+                <span
+                    className={styles.unavailable}
+                    role="switch"
+                    aria-checked={Boolean(switchProps.isSelected ?? switchProps.defaultSelected)}
+                    aria-disabled="true"
+                    aria-label={switchProps['aria-label'] ?? (typeof children === 'string' ? children : undefined)}
+                    tabIndex={switchProps.excludeFromTabOrder ? -1 : 0}
+                >
+                    <span aria-hidden="true">{racSwitch}</span>
+                </span>
+            </Tooltip>
+        );
+    }
+
+    return racSwitch;
 }
 
 Switch.displayName = 'Switch';

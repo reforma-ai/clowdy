@@ -140,13 +140,21 @@ describe('Space backend section', () => {
         expect(syncSwitch()?.disabled).toBe(true);
     });
 
-    it('shows checked disabled switch for an already-synced Space', async () => {
+    it('shows checked disabled switch with a tooltip reason for an already-synced Space', async () => {
         await draw([LOCAL, TEAM_BACKEND], [{ projectId: 'p1', backendId: 'backend_team', spaceId: 's1' }]);
 
         expect(text()).toContain('Sync with Design team');
         expect(text()).toContain('Synced as Marketing site on Design team');
         expect(syncSwitch()?.checked).toBe(true);
         expect(syncSwitch()?.disabled).toBe(true);
+
+        const standIn = container.querySelector<HTMLElement>('[role="switch"][aria-disabled="true"]');
+        expect(standIn).not.toBeNull();
+        act(() => standIn?.focus());
+        await settle();
+        expect(document.body.querySelector('[role="tooltip"]')?.textContent).toBe(
+            'Synced Spaces stay on Design team and cannot be moved back to This computer yet'
+        );
     });
 
     it('ignores the link of another Space', async () => {
@@ -281,6 +289,11 @@ describe('Space backend section', () => {
         expect(text()).not.toContain('Synced as');
         expect(syncSwitch()?.checked).toBe(true);
         expect(syncSwitch()?.disabled).toBe(true);
+
+        const retryButton = [...container.querySelectorAll('button')].find(b => b.textContent?.trim() === 'Retry');
+        expect(retryButton).toBeDefined();
+        await press(retryButton);
+        expect(bridge.retry).toHaveBeenCalledWith(CLOUD_IN.id);
 
         const rootStore = new RootStore(daemon.transport, {
             storage: { getItem: () => null, setItem: () => undefined },

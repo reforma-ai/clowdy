@@ -3921,5 +3921,6 @@
     "desktop_autopilot_merge_protected_full": "Main worktree is on {branch}; if it is protected, opens and merges a Pull Request instead",
     "desktop_connections_sign_in_to_access_synced_space": "Sign in to {v0} to access this synced Space",
     "desktop_connections_synced_to_another_account": "Synced with another backend or account",
-    "desktop_connections_sign_in_to_load_tasks": "Sign in to {v0} to view and manage tasks"
+    "desktop_connections_sign_in_to_load_tasks": "Sign in to {v0} to view and manage tasks",
+    "desktop_connections_synced_cannot_unsync": "Synced Spaces stay on {v0} and cannot be moved back to This computer yet"
 }

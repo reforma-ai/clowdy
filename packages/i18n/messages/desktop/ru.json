@@ -4039,5 +4039,6 @@
     "desktop_autopilot_merge_protected_full": "Основной worktree на {branch}; если ветка защищена, откроет и вольёт Pull Request",
     "desktop_connections_sign_in_to_access_synced_space": "Войдите в {v0}, чтобы открыть синхронизированный Space",
     "desktop_connections_synced_to_another_account": "Синхронизирован с другим сервером или аккаунтом",
-    "desktop_connections_sign_in_to_load_tasks": "Войдите в {v0}, чтобы открывать и менять задачи"
+    "desktop_connections_sign_in_to_load_tasks": "Войдите в {v0}, чтобы открывать и менять задачи",
+    "desktop_connections_synced_cannot_unsync": "Синхронизированный Space остаётся на {v0} и пока не переносится обратно на этот компьютер"
 }

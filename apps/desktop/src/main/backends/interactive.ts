@@ -18,8 +18,10 @@ const failure = (outcome: 'unknown' | 'not_started' | 'completed', message: stri
 class Connection {
     readonly socket: WebSocket;
     readonly ready: Promise<boolean>;
-    readonly pending = new Map<string, (response: BackendResponse) => void>();
+    readonly pending = new Map<string, (response: BackendResponse, meta?: { tooLarge?: boolean }) => void>();
     closed = false;
+    wasReady = false;
+    private heartbeat: ReturnType<typeof setInterval> | undefined;
     private admitted = 0;
     private openingFailure: BackendResponse | undefined;
 
@@ -83,6 +85,18 @@ class Connection {
                         this.close();
                         return;
                     }
+                    if (this.closed || this.wasReady) return;
+                    this.wasReady = true;
+                    this.heartbeat = setInterval(() => {
+                        if (!this.closed && this.socket.readyState === WebSocket.OPEN) {
+                            try {
+                                this.socket.ping();
+                            } catch {
+                                // Socket errors propagate through the 'error'/'close' handlers.
+                            }
+                        }
+                    }, 25_000);
+                    this.heartbeat.unref();
                     finish(true);
                 } else if (frame.type === 'response') {
                     const body = frame.body as Record<string, unknown> | null;
@@ -100,7 +114,8 @@ class Connection {
                     this.pending.get(frame.id)?.(
                         frame.code === 'revoked'
                             ? { ok: false, status: 401, error: 'unauthorized' }
-                            : failure(frame.outcome, frame.message)
+                            : failure(frame.outcome, frame.message),
+                        { tooLarge: frame.code === 'response_too_large' }
                     );
                 }
             });
@@ -128,18 +143,33 @@ class Connection {
         });
     }
 
-    async call(target: BackendTarget, call: BackendCall): Promise<BackendResponse> {
-        if (this.admitted >= 64) return { ok: false, status: 0, error: 'busy' };
+    async call(
+        target: BackendTarget,
+        call: BackendCall
+    ): Promise<{ response: BackendResponse; tooLarge?: boolean; stale?: boolean }> {
+        if (this.admitted >= 64) return { response: { ok: false, status: 0, error: 'busy' } };
         this.admitted++;
+        const reused = this.wasReady;
         try {
-            return await this.exchange(target, call);
+            const { response, tooLarge } = await this.exchange(target, call);
+            const stale =
+                reused &&
+                this.closed &&
+                !target.signal?.aborted &&
+                response.ok === false &&
+                response.status === 0 &&
+                response.error === 'unknown_outcome';
+            return { response, tooLarge, stale };
         } finally {
             this.admitted--;
         }
     }
 
-    private async exchange(target: BackendTarget, call: BackendCall): Promise<BackendResponse> {
-        if (this.pending.size >= 64) return { ok: false, status: 0, error: 'busy' };
+    private async exchange(
+        target: BackendTarget,
+        call: BackendCall
+    ): Promise<{ response: BackendResponse; tooLarge?: boolean }> {
+        if (this.pending.size >= 64) return { response: { ok: false, status: 0, error: 'busy' } };
         const id = randomUUID();
         const text = JSON.stringify({
             v: 1,
@@ -157,7 +187,7 @@ class Connection {
             timeoutMs: Math.min(call.timeoutMs ?? 15_000, 300_000),
         });
         if (Buffer.byteLength(text) > 1024 * 1024)
-            return failure('not_started', 'The backend request exceeds the interactive capacity');
+            return { response: failure('not_started', 'The backend request exceeds the interactive capacity') };
         const signal = target.signal
             ? AbortSignal.any([target.signal, AbortSignal.timeout(call.timeoutMs ?? 15_000)])
             : AbortSignal.timeout(call.timeoutMs ?? 15_000);
@@ -174,13 +204,14 @@ class Connection {
         ]);
         if (onAbort) signal.removeEventListener('abort', onAbort);
         if (!opened || this.closed || signal.aborted)
-            return this.openingFailure ?? failure('not_started', 'The backend connection is unavailable');
-        if (this.socket.bufferedAmount > 1024 * 1024) return failure('not_started', 'The backend connection is busy');
+            return { response: this.openingFailure ?? failure('not_started', 'The backend connection is unavailable') };
+        if (this.socket.bufferedAmount > 1024 * 1024)
+            return { response: failure('not_started', 'The backend connection is busy') };
         return new Promise(resolve => {
-            const finish = (response: BackendResponse) => {
+            const finish = (response: BackendResponse, meta?: { tooLarge?: boolean }) => {
                 this.pending.delete(id);
                 signal.removeEventListener('abort', abort);
-                resolve(response);
+                resolve({ response, tooLarge: meta?.tooLarge });
             };
             const abort = () => {
                 if (!this.closed) this.socket.send(JSON.stringify({ v: 1, type: 'cancel', id }));
@@ -197,6 +228,10 @@ class Connection {
     close(): void {
         if (this.closed) return;
         this.closed = true;
+        if (this.heartbeat) {
+            clearInterval(this.heartbeat);
+            this.heartbeat = undefined;
+        }
         for (const finish of [...this.pending.values()])
             finish(failure('unknown', 'The connection closed before the outcome was confirmed'));
         this.socket.terminate();
@@ -293,7 +328,19 @@ export class InteractiveBackendPool extends BackendPool {
                 return failure('not_started', 'The backend request ended before admission');
         } else admission.foreground++;
         try {
-            return await (background ? current.background : current.foreground).call({ ...target, signal }, call);
+            const slot = background ? 'background' : 'foreground';
+            let outcome = await current[slot].call({ ...target, signal }, call);
+            if (call.method === 'GET' && !this.stopped && !signal.aborted) {
+                const active = this.connections.get(scope);
+                if (outcome.stale && active === current && active.key === key) {
+                    if (active[slot].closed) active[slot] = new Connection(target);
+                    outcome = await active[slot].call({ ...target, signal }, call);
+                }
+                if (outcome.tooLarge && !this.stopped && !signal.aborted) {
+                    return await callBackend({ ...target, signal }, call);
+                }
+            }
+            return outcome.response;
         } finally {
             if (background) admission.background--;
             else admission.foreground--;

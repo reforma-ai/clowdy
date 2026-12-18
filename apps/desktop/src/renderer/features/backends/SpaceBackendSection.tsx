@@ -94,6 +94,7 @@ export const SpaceSyncRow = observer(function SpaceSyncRow({
     projectName: string;
 }) {
     const [syncing, setSyncing] = useState(false);
+    const [retrying, setRetrying] = useState(false);
     const {
         link,
         connection,
@@ -161,6 +162,36 @@ export const SpaceSyncRow = observer(function SpaceSyncRow({
               ? m.desktop_connections_synced_to_another_account()
               : m.desktop_connections_backend_unavailable();
 
+    const canRetryOffline = Boolean(
+        isRemoteOffline &&
+            !needsSignInForSynced &&
+            !isAccountMismatch &&
+            connection &&
+            !connection.ssh &&
+            connection.status === 'unreachable'
+    );
+
+    const retryOffline = async () => {
+        if (!connection || retrying) return;
+        setRetrying(true);
+        try {
+            await backends.bridge?.retry(connection.id);
+            await backends.refresh();
+        } finally {
+            setRetrying(false);
+        }
+    };
+
+    const switchDisabledReason = isSyncedRemote
+        ? m.desktop_connections_synced_cannot_unsync({ v0: syncedName })
+        : needsSignInForSynced
+          ? m.desktop_connections_sign_in_to_access_synced_space({ v0: signInTargetName })
+          : isAccountMismatch
+            ? m.desktop_connections_synced_to_another_account()
+            : !isLocal
+              ? m.desktop_connections_backend_unavailable()
+              : undefined;
+
     return (
         <SettingsLayout.Row title={title} description={description}>
             {needsSignInForSynced && (
@@ -179,10 +210,16 @@ export const SpaceSyncRow = observer(function SpaceSyncRow({
                     {m.desktop_connections_sign_in()}
                 </Button>
             )}
+            {canRetryOffline && (
+                <Button variant="bordered" size="sm" isPending={retrying} onPress={() => void retryOffline()}>
+                    {m.common_retry()}
+                </Button>
+            )}
             <Switch
                 size="sm"
                 isSelected={isSyncedRemote || isRemoteOffline}
                 isDisabled={!isLocal || isSyncedRemote || isRemoteOffline}
+                disabledReason={switchDisabledReason}
                 isPending={syncing}
                 aria-label={title}
                 onChange={next => {

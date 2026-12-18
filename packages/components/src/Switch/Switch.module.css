@@ -141,6 +141,11 @@
         cursor: not-allowed;
     }
 
+    .unavailable {
+        display: inline-flex;
+        cursor: not-allowed;
+    }
+
     /* ============================================
    READONLY
    ============================================ */

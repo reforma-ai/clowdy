@@ -3924,5 +3924,6 @@
     "desktop_autopilot_merge_protected_full": "El worktree principal está en {branch}; si la rama está protegida, abrirá y fusionará un Pull Request",
     "desktop_connections_sign_in_to_access_synced_space": "Inicia sesión en {v0} para acceder a este Space sincronizado",
     "desktop_connections_synced_to_another_account": "Sincronizado con otro backend o cuenta",
-    "desktop_connections_sign_in_to_load_tasks": "Inicia sesión en {v0} para ver y gestionar tareas"
+    "desktop_connections_sign_in_to_load_tasks": "Inicia sesión en {v0} para ver y gestionar tareas",
+    "desktop_connections_synced_cannot_unsync": "Este Space sincronizado permanece en {v0} y aún no se puede devolver a este equipo"
 }
