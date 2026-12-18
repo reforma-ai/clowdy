@@ -196,7 +196,7 @@ Clowdy contains design-system code, icon packs, a file manager, an animation and
 
 ## npm packages
 
-515 packages from the production dependencies of the desktop app, the daemon and the backend's web pages, with the license each declares in its `package.json`. The copyright column is the notice from the package's own license file, line by line.
+516 packages from the production dependencies of the desktop app, the daemon and the backend's web pages, with the license each declares in its `package.json`. The copyright column is the notice from the package's own license file, line by line.
 
 | Package | Version | License | Copyright | Source |
 | --- | --- | --- | --- | --- |
@@ -215,6 +215,7 @@ Clowdy contains design-system code, icon packs, a file manager, an animation and
 | `@codemirror/lang-html` | 6.4.12 | MIT | Copyright (C) 2018-2021 by Marijn Haverbeke \<marijn@haverbeke.berlin\> and others | https://code.haverbeke.berlin/codemirror/lang-html |
 | `@codemirror/lang-javascript` | 6.2.5 | MIT | Copyright (C) 2018-2021 by Marijn Haverbeke \<marijn@haverbeke.berlin\> and others | https://github.com/codemirror/lang-javascript |
 | `@codemirror/lang-json` | 6.0.2 | MIT | Copyright (C) 2018-2021 by Marijn Haverbeke \<marijn@haverbeke.berlin\> and others | https://github.com/codemirror/lang-json |
+| `@codemirror/lang-less` | 6.0.2 | MIT | Copyright (C) 2018-2021 by Marijn Haverbeke \<marijn@haverbeke.berlin\> and others | https://github.com/codemirror/lang-less |
 | `@codemirror/lang-markdown` | 6.5.2 | MIT | Copyright (C) 2018-2021 by Marijn Haverbeke \<marijn@haverbeke.berlin\> and others | https://code.haverbeke.berlin/codemirror/lang-markdown |
 | `@codemirror/language` | 6.13.1 | MIT | Copyright (C) 2018-2021 by Marijn Haverbeke \<marijn@haverbeke.berlin\> and others | https://code.haverbeke.berlin/codemirror/language |
 | `@codemirror/lint` | 6.9.8 | MIT | Copyright (C) 2018-2021 by Marijn Haverbeke \<marijn@haverbeke.berlin\> and others | https://code.haverbeke.berlin/codemirror/lint |

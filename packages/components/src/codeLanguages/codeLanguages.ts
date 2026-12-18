@@ -4,7 +4,7 @@ import styles from './codeLanguages.module.css';
 
 import type { LanguageSupport } from '@codemirror/language';
 
-type LanguageId = 'javascript' | 'jsx' | 'typescript' | 'tsx' | 'css' | 'html' | 'json' | 'markdown';
+type LanguageId = 'javascript' | 'jsx' | 'typescript' | 'tsx' | 'css' | 'less' | 'html' | 'json' | 'markdown';
 
 /** File extensions and code fence names, lowercase. A map, so names like `constructor` find nothing. */
 const languageByName = new Map<string, LanguageId>([
@@ -19,6 +19,7 @@ const languageByName = new Map<string, LanguageId>([
     ['cts', 'typescript'],
     ['tsx', 'tsx'],
     ['css', 'css'],
+    ['less', 'less'],
     ['html', 'html'],
     ['htm', 'html'],
     ['svg', 'html'],
@@ -36,6 +37,7 @@ const loaders: Record<LanguageId, () => Promise<LanguageSupport>> = {
     typescript: async () => (await import('@codemirror/lang-javascript')).javascript({ typescript: true }),
     tsx: async () => (await import('@codemirror/lang-javascript')).javascript({ jsx: true, typescript: true }),
     css: async () => (await import('@codemirror/lang-css')).css(),
+    less: async () => (await import('@codemirror/lang-less')).less(),
     html: async () => (await import('@codemirror/lang-html')).html(),
     json: async () => (await import('@codemirror/lang-json')).json(),
     markdown: async () => (await import('@codemirror/lang-markdown')).markdown(),
@@ -100,7 +102,13 @@ export const codeHighlighter = tagHighlighter([
     { tag: [tags.number, tags.bool, tags.null, tags.atom, tags.unit], class: styles.number },
     { tag: [tags.comment, tags.meta], class: styles.comment },
     {
-        tag: [tags.function(tags.variableName), tags.function(tags.propertyName), tags.propertyName, tags.macroName],
+        tag: [
+            tags.function(tags.variableName),
+            tags.function(tags.propertyName),
+            tags.propertyName,
+            tags.macroName,
+            tags.special(tags.variableName),
+        ],
         class: styles.function,
     },
     { tag: [tags.typeName, tags.className, tags.namespace, tags.self, tags.attributeName], class: styles.type },
