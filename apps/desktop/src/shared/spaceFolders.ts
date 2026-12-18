@@ -18,7 +18,9 @@ export type SpaceFolderRemoval = ({ type: 'edit' } & SpaceFolderEdit) | ({ type:
 
 export interface SpaceFolderRemovalDialog {
     title: string;
-    message: string;
+    message?: string;
+    folderPath?: string;
+    home?: string;
     deleting: boolean;
     paths: string[];
     kept: string[];

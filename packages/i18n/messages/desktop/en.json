@@ -997,7 +997,7 @@
     "desktop_settings_project_missing_personal": "This folder no longer exists. Clowdy makes it again the next time it starts.",
     "desktop_settings_project_missing_main": "This folder no longer exists, so the agents of this space cannot work. If it moved, locate its new place.",
     "desktop_settings_project_missing_folder": "This folder no longer exists, so the agents leave it out",
-    "desktop_settings_project_main_removed": "After removing {name}, {next} will become the main folder",
+    "desktop_settings_project_main_removed": "{next} will become the main folder",
     "desktop_settings_project_main_changed": "{projectName} will work in {next} from now on. Nothing is moved or copied. An agent that worked in the old main folder starts a new conversation, so what it remembered may not carry over.",
     "desktop_settings_archive_removed_folder_chats": [
         {
@@ -1799,7 +1799,7 @@
     "desktop_settings_trash_space_kept": "Folders excluded from Trash",
     "desktop_settings_trash_deleted_space_failed": "The space was removed. Couldn’t move to Trash: {paths}.",
     "desktop_settings_trash_failed": "Removed from the space. Couldn’t move to Trash: {paths}.",
-    "desktop_settings_remove_folder_from_space": "Remove {name} from this space",
+    "desktop_settings_folder_trash_unavailable": "Clowdy can’t move this folder to Trash",
     "desktop_settings_folder_clone": "Clone repository…",
     "desktop_settings_folder_add_folders": "Add folders…",
     "desktop_settings_folder_add": "Add folder",

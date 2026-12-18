@@ -2,15 +2,16 @@ import * as m from '@clowdy/i18n/messages';
 
 import type { FolderRemovalPreview } from '@clowdy/protocol';
 
-export function folderRemovalMessage(name: string, preview: FolderRemovalPreview, nextMain?: string): string {
-    const count = preview.chatCount;
-    const removal = nextMain
-        ? m.desktop_settings_project_main_removed({ name, next: nextMain })
-        : m.desktop_settings_remove_folder_from_space({ name });
-    if (!count) return removal;
+/** Show only the effects that the title and the Trash checkbox do not already describe. */
+export function folderRemovalMessage(preview: FolderRemovalPreview, nextMain?: string): string | undefined {
+    const mainChange = nextMain ? m.desktop_settings_project_main_removed({ next: nextMain }) : undefined;
+    if (!preview.chatCount) return mainChange;
 
-    const archive = m.desktop_settings_archive_removed_folder_chats({ count });
-    return preview.archiveRetention === 'never'
-        ? `${removal}. ${archive}`
-        : `${removal}. ${archive} ${m.desktop_settings_folder_archive_retention({ days: preview.archiveRetention })}.`;
+    return [
+        ...(mainChange ? [`${mainChange}.`] : []),
+        m.desktop_settings_archive_removed_folder_chats({ count: preview.chatCount }),
+        ...(preview.archiveRetention === 'never'
+            ? []
+            : [`${m.desktop_settings_folder_archive_retention({ days: preview.archiveRetention })}.`]),
+    ].join(' ');
 }

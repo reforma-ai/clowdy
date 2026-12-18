@@ -3,14 +3,18 @@ import { toast } from '@clowdy/components/Toast';
 import * as m from '@clowdy/i18n/messages';
 import { folderNames, mainFolder, NO_PROJECT_ICON } from '@clowdy/protocol';
 import { runInAction } from 'mobx';
+import { createElement } from 'react';
 
 import { folderRemovalMessage } from '../../../../shared/folderRemovalMessage';
+import { PlaceTransportProvider } from '../../../daemon/usePlaceTransport';
 import { displayError } from '../../../shared/i18nDaemon';
+import { PathText } from '../../../shared/PathText';
 import { perform } from '../../chats/commands';
 import { isRemoteDaemon, nativeFolderDialog } from '../../remote/useRemoteMode';
 import { newMainMessage, removalMessage } from './projectView';
 import { MAX_ICON_SOURCE_BYTES, squareIcon } from './squareIcon';
 
+import type { OpenConfirmModalOptions } from '@clowdy/components/modals';
 import type { Project, ProjectFolder, ProjectInfo, ProjectSettings } from '@clowdy/protocol';
 import type { AppliedSpaceFolderEdit, SpaceFolderEdit } from '../../../../shared/spaceFolders';
 import type { CommandInput } from '../../../daemon/transport';
@@ -116,7 +120,7 @@ export async function addFolders(root: RootStore, project: Project, picked: read
 }
 
 function confirmFolderChange(
-    dialog: { title: string; message: string; confirmLabel: string },
+    dialog: Pick<OpenConfirmModalOptions, 'title' | 'description' | 'message' | 'confirmLabel'>,
     apply: () => Promise<Project | false>
 ): Promise<boolean> {
     return new Promise(resolve => {
@@ -202,7 +206,8 @@ export async function removeFolder(
 
     const paths = remaining.map(other => other.path);
     const confirmLocal = window.desktop?.confirmSpaceFolderRemoval;
-    if (offerTrash && confirmLocal && !isRemoteDaemon(root.transportFor({ projectId: project.id }))) {
+    const transport = root.transportFor({ projectId: project.id });
+    if (offerTrash && confirmLocal && !isRemoteDaemon(transport)) {
         const response = await confirmLocal({ type: 'edit', ...spaceFolderEdit(project, paths) });
         if ('canceled' in response) return false;
         await saveSpaceFolders(root, project, paths, response);
@@ -212,13 +217,16 @@ export async function removeFolder(
     const name = names[project.folders.findIndex(other => other.id === folder.id)] ?? folder.path;
     const nextMain = folder.id === mainFolder(project).id ? mainFolder({ folders: remaining }).path : undefined;
     try {
-        const preview = await root
-            .transportFor({ projectId: project.id })
-            .getFolderRemovalPreview(project.id, folder.id);
+        const preview = await transport.getFolderRemovalPreview(project.id, folder.id);
         return confirmFolderChange(
             {
                 title: m.desktop_remove_name({ name }),
-                message: folderRemovalMessage(name, preview, nextMain),
+                description: createElement(
+                    PlaceTransportProvider,
+                    { value: transport },
+                    createElement(PathText, { path: folder.path, variant: 'md', color: 'secondary' })
+                ),
+                message: folderRemovalMessage(preview, nextMain),
                 confirmLabel: m.desktop_remove_folder(),
             },
             () => saveSpaceFolders(root, project, paths, undefined, preview.archiveToken)

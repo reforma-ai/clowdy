@@ -992,7 +992,7 @@
     "desktop_settings_project_missing_personal": "Esta carpeta ya no existe. Clowdy la volverá a crear la próxima vez que se inicie.",
     "desktop_settings_project_missing_main": "Esta carpeta ya no existe y los agentes de este Space no pueden trabajar. Si la moviste, indica dónde está.",
     "desktop_settings_project_missing_folder": "Esta carpeta ya no existe y los agentes la omitirán",
-    "desktop_settings_project_main_removed": "Tras quitar {name}, {next} será la carpeta principal",
+    "desktop_settings_project_main_removed": "{next} será la carpeta principal",
     "desktop_settings_project_main_changed": "{projectName} trabajará en {next} a partir de ahora. No se moverá ni copiará nada. Los agentes que trabajaban en la carpeta principal anterior iniciarán una conversación nueva y podrían perder el contexto.",
     "desktop_settings_archive_removed_folder_chats": [
         {
@@ -1794,7 +1794,7 @@
     "desktop_settings_trash_space_kept": "Carpetas excluidas de la papelera",
     "desktop_settings_trash_deleted_space_failed": "El espacio se eliminó. No se pudieron mover a la papelera: {paths}.",
     "desktop_settings_trash_failed": "Las carpetas se retiraron del espacio. No se pudieron mover a la papelera: {paths}.",
-    "desktop_settings_remove_folder_from_space": "Quitar {name} de este espacio",
+    "desktop_settings_folder_trash_unavailable": "Clowdy no puede mover esta carpeta a la papelera",
     "desktop_settings_folder_clone": "Clonar…",
     "desktop_settings_folder_add_folders": "Añadir carpetas…",
     "desktop_settings_folder_add": "Añadir carpeta",

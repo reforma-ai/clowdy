@@ -1005,7 +1005,7 @@
     "desktop_settings_project_missing_personal": "Этой папки больше нет. Clowdy создаст её при следующем запуске.",
     "desktop_settings_project_missing_main": "Этой папки больше нет, поэтому агенты в этом Space не могут работать. Если вы её переместили, укажите новое расположение.",
     "desktop_settings_project_missing_folder": "Этой папки больше нет, поэтому агенты её пропустят",
-    "desktop_settings_project_main_removed": "После удаления {name} основной папкой станет {next}",
+    "desktop_settings_project_main_removed": "{next} станет основной папкой",
     "desktop_settings_project_main_changed": "Теперь {projectName} будет работать в {next}. Файлы останутся на месте. Агенты, работавшие в прежней главной папке, начнут новый разговор и могут потерять контекст.",
     "desktop_settings_archive_removed_folder_chats": [
         {
@@ -1828,7 +1828,7 @@
     "desktop_settings_trash_space_kept": "Папки, исключённые из перемещения в корзину",
     "desktop_settings_trash_deleted_space_failed": "Спейс удалён. Не удалось переместить в корзину: {paths}.",
     "desktop_settings_trash_failed": "Папки убраны из спейса. Не удалось переместить в корзину: {paths}.",
-    "desktop_settings_remove_folder_from_space": "Убрать {name} из этого спейса",
+    "desktop_settings_folder_trash_unavailable": "Clowdy не может переместить эту папку в корзину",
     "desktop_settings_folder_clone": "Клонировать…",
     "desktop_settings_folder_add_folders": "Добавить папки…",
     "desktop_settings_folder_add": "Добавить папку",

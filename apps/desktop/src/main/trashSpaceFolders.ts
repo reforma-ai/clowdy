@@ -114,7 +114,7 @@ export async function prepareSpaceFolderRemoval(
         return (await response.json()) as T;
     };
 
-    const { projects } = await read<RootSnapshot>(ROUTES.snapshot);
+    const { projects, home } = await read<RootSnapshot>(ROUTES.snapshot);
     const project = projects.find(project => project.id === command.projectId);
     if (
         !project ||
@@ -211,11 +211,13 @@ export async function prepareSpaceFolderRemoval(
     const names = folderNames(project.folders);
     const name = deleteSpace ? project.name : (names[project.folders.indexOf(removed[0]!)] ?? removed[0]!.path);
     const message = archivePreview
-        ? folderRemovalMessage(name, archivePreview, removed[0] === project.folders[0] ? kept[0]!.path : undefined)
+        ? folderRemovalMessage(archivePreview, removed[0] === project.folders[0] ? kept[0]!.path : undefined)
         : m.desktop_settings_project_remove({ name });
     return {
         title: m.desktop_remove_name({ name }),
         message,
+        folderPath: deleteSpace ? undefined : removed[0]?.path,
+        home,
         deleting: deleteSpace,
         paths: targets.flatMap(({ folder, children }) => [folder.path, ...children.map(({ path }) => path)]),
         kept: removed.filter(folder => !eligibleIds.has(folder.id)).map(folder => folder.path),

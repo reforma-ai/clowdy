@@ -4,13 +4,16 @@ import { Alert, AlertDescription } from '@clowdy/components/Alert';
 import { Box } from '@clowdy/components/Box';
 import { Button } from '@clowdy/components/Button';
 import { Checkbox } from '@clowdy/components/Checkbox';
+import { DialogLayout } from '@clowdy/components/modals';
 import { Text } from '@clowdy/components/Text';
 import { setLocale } from '@clowdy/i18n';
 import * as m from '@clowdy/i18n/messages';
 import { useLayoutEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 
+import { homeFolder } from './shared/homeFolder';
 import { displayError } from './shared/i18nDaemon';
+import { PathText } from './shared/PathText';
 import { initTheme } from './theme';
 
 import type { CommandResult } from '@clowdy/protocol';
@@ -44,7 +47,7 @@ function RemovalPaths({ title, paths }: { title: string; paths: string[] }) {
     );
 }
 
-function Confirmation({ title, message, deleting, paths, kept }: SpaceFolderRemovalDialog) {
+function Confirmation({ title, message, folderPath, deleting, paths, kept }: SpaceFolderRemovalDialog) {
     const body = useRef<HTMLDivElement>(null);
     const [trash, setTrash] = useState(false);
     const [working, setWorking] = useState(false);
@@ -70,68 +73,76 @@ function Confirmation({ title, message, deleting, paths, kept }: SpaceFolderRemo
         }
     };
 
+    const actions = (
+        <Box direction="row" gap="md" fullWidth equalWidth>
+            <Button variant="bordered" autoFocus isDisabled={working} onPress={() => void bridge.close()}>
+                {m.common_cancel()}
+            </Button>
+            <Button
+                color={deleting ? 'danger' : 'contrast'}
+                isPending={working}
+                isDisabled={working}
+                onPress={() => void apply()}
+            >
+                {deleting ? m.desktop_settings_copy_remove_space() : m.desktop_remove_folder()}
+            </Button>
+        </Box>
+    );
+
     return (
         <Box
             ref={body}
             role="alertdialog"
             aria-modal="true"
-            aria-labelledby="removal-title"
-            gap="xl"
-            padding="xxl"
+            aria-label={title}
             onKeyDown={event => {
                 if (event.key === 'Escape' && !working) void bridge.close();
             }}
         >
-            <Box gap="md">
-                <Text as="h2" variant="heading-3" id="removal-title" className="m-0" wrap="anywhere">
-                    {title}
-                </Text>
-                <Text variant="md" color="secondary">
-                    {message}
-                </Text>
-                {deleting ? (
-                    <Box gap="sm" className="max-h-40 overflow-y-auto">
-                        <RemovalPaths title={m.desktop_settings_trash_space_available()} paths={paths} />
-                        <RemovalPaths title={m.desktop_settings_trash_space_kept()} paths={kept} />
-                    </Box>
-                ) : (
-                    <Text variant="sm" color="secondary" wrap="anywhere">
-                        {kept.length ? m.desktop_settings_project_keeps_folder({ path: kept[0]! }) : paths[0]}
-                    </Text>
-                )}
-                {!deleting && paths.length > 1 && (
-                    <Box className="max-h-40 overflow-y-auto">
-                        <RemovalPaths title={m.desktop_settings_trash_linked_worktrees()} paths={paths.slice(1)} />
-                    </Box>
-                )}
-                {paths.length > 0 && (
-                    <Checkbox isSelected={trash} onChange={setTrash} isDisabled={working}>
-                        {deleting
-                            ? m.desktop_settings_trash_space_folders()
-                            : paths.length > 1
-                              ? m.desktop_settings_trash_folder_and_worktrees()
-                              : m.desktop_settings_trash_removed_folder()}
-                    </Checkbox>
-                )}
-                {error && (
-                    <Alert color="danger">
-                        <AlertDescription>{error}</AlertDescription>
-                    </Alert>
-                )}
-            </Box>
-            <Box direction="row" gap="md" fullWidth equalWidth>
-                <Button variant="bordered" autoFocus isDisabled={working} onPress={() => void bridge.close()}>
-                    {m.common_cancel()}
-                </Button>
-                <Button
-                    color={deleting ? 'danger' : 'contrast'}
-                    isPending={working}
-                    isDisabled={working}
-                    onPress={() => void apply()}
-                >
-                    {deleting ? m.desktop_settings_copy_remove_space() : m.desktop_remove_folder()}
-                </Button>
-            </Box>
+            <DialogLayout
+                title={title}
+                description={folderPath && <PathText path={folderPath} variant="md" color="secondary" />}
+                actions={actions}
+            >
+                <Box gap="md">
+                    {message && (
+                        <Text variant="md" color="secondary">
+                            {message}
+                        </Text>
+                    )}
+                    {deleting ? (
+                        <Box gap="sm" className="max-h-40 overflow-y-auto">
+                            <RemovalPaths title={m.desktop_settings_trash_space_available()} paths={paths} />
+                            <RemovalPaths title={m.desktop_settings_trash_space_kept()} paths={kept} />
+                        </Box>
+                    ) : (
+                        kept.length > 0 && (
+                            <Text variant="sm" color="secondary">
+                                {m.desktop_settings_folder_trash_unavailable()}
+                            </Text>
+                        )
+                    )}
+                    {!deleting && paths.length > 1 && (
+                        <Box className="max-h-40 overflow-y-auto">
+                            <RemovalPaths title={m.desktop_settings_trash_linked_worktrees()} paths={paths.slice(1)} />
+                        </Box>
+                    )}
+                    {paths.length > 0 && (
+                        <Checkbox isSelected={trash} onChange={setTrash} isDisabled={working}>
+                            {deleting
+                                ? m.desktop_settings_trash_space_folders()
+                                : paths.length > 1
+                                  ? m.desktop_settings_trash_folder_and_worktrees()
+                                  : m.desktop_settings_trash_removed_folder()}
+                        </Checkbox>
+                    )}
+                    {error && (
+                        <Alert color="danger">
+                            <AlertDescription>{error}</AlertDescription>
+                        </Alert>
+                    )}
+                </Box>
+            </DialogLayout>
         </Box>
     );
 }
@@ -142,6 +153,7 @@ if (bridge) {
         .load()
         .then(model => {
             setLocale(model.locale);
+            homeFolder.set(model.home);
             document.documentElement.lang = model.locale;
             createRoot(document.getElementById('root')!).render(<Confirmation {...model} />);
         })

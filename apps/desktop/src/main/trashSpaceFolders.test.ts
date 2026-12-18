@@ -105,9 +105,12 @@ async function setup({
 }
 
 test('moves the removed folder to Trash after saving the new folder list', async () => {
-    const { apply, message, request, trash, folder } = await setup();
+    const { apply, folderPath, message, request, trash, folder } = await setup();
 
-    expect(message).toContain('1 chat will be archived');
+    expect(folderPath).toBe(folder.path);
+    expect(message).toBe(
+        '1 chat will be archived. Restoring it opens it in the main folder. Archived chats are deleted after 7 days.'
+    );
     expect(await apply(true)).toMatchObject({ result: { ok: true }, notTrashed: [] });
     const post = request.mock.calls.find(([, options]) => options?.method === 'POST');
     expect(JSON.parse(String(post?.[1]?.body))).toMatchObject({ folderArchiveToken: 'confirmed-archive' });
