@@ -466,8 +466,8 @@ describe('the prompts of a run', () => {
         expect(prompt).toContain('If deferred, load it via tool search');
         expect(prompt).toContain('Use chat only if discovery or the call fails or the user requests text');
         expect(prompt).toContain('Never use native CLI question tools');
-        // The budget includes the CLI guidance, execution rule, Off policy and rtk hint every run carries.
-        expect(prompt.length).toBeLessThan(1950);
+        // The budget includes the CLI guidance, execution rule, recap rule, Off policy and rtk hint every run carries.
+        expect(prompt.length).toBeLessThan(2200);
         // Autopilot has no one to ask: it is told to report its assumptions instead.
         expect(systemPrompt('autopilot', project)).not.toContain('ask_user');
         expect(systemPrompt('autopilot', project)).toContain('assumption');
@@ -519,7 +519,7 @@ describe('the prompts of a run', () => {
         expect(prompt).toContain('AGENTS.md');
         expect(prompt).toContain('CLAUDE.md');
         expect(prompt).not.toContain('repository');
-        expect(prompt.length).toBeLessThan(2150);
+        expect(prompt.length).toBeLessThan(2400);
         // A run whose `cwd` is another folder of the project works there, and one in a copy outside the project works in none of them.
         expect(systemPrompt('default', several, '/notes/fleet')).toContain(
             '- /work/cars (main)\n- /work/cars-api\n- /notes/fleet (you work here)\n'
@@ -597,8 +597,9 @@ describe('the prompts of a run', () => {
         expect(chat).toContain('`EPERM`');
         expect(chat).toContain('`clowdy chat read <id>`');
         expect(chat).toContain('`chat:<id>`');
+        expect(chat).toContain(':::recap');
         expect(chat).not.toContain('clowdy thread tell');
-        expect(chat.length).toBeLessThan(2900);
+        expect(chat.length).toBeLessThan(3150);
 
         // A thread's run is told whose it is and whom to ask, before the project facts, and has the paragraph on threads as well.
         expect(thread).toContain('"Plan the release"');
@@ -606,6 +607,7 @@ describe('the prompts of a run', () => {
         expect(thread).toContain('`clowdy thread tell cht_parent "<question>"`');
         expect(thread).toContain('clowdy:thread');
         expect(thread).toContain('`clowdy thread --help`');
+        expect(thread).not.toContain(':::recap');
         expect(thread.indexOf('cht_parent')).toBeLessThan(thread.indexOf('Car Rental'));
         expect(thread.length).toBeLessThan(3400);
 

@@ -339,6 +339,9 @@ export function systemPrompt(
             'Start authorized work in the same turn instead of saying it is possible or promising to act later (Grill first if enabled), unless blocked. Respect discussion- or planning-only requests.',
         !chat?.worker &&
             'Follow any project or user workflow skill/guide (e.g. Briefback, OpenSpec) within this chat’s settings.',
+        !chat?.parent &&
+            !chat?.worker &&
+            'Recaps: end detailed replies (over a short paragraph), user blockers, and multi-stage updates with `:::recap` and `:::` on their own lines (1–2 sentence TL;DR, or fixed-order `[x]`/`[~]`/`[ ]` checklist); omit for short replies.',
         chat?.parent && threadIntro(chat.parent, skillAvailable(skillsDir, THREAD_SKILL)),
         // A thread is told nothing of asking: it has no tool for it, so it decides within its brief and reports to its parent. A worker is told in `workerIntro`.
         ...(!chat?.parent && !chat?.worker ? autopilotPolicyLines(policy, mode, autoSync, nativeSubagents) : []),
