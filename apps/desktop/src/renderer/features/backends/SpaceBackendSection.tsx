@@ -8,6 +8,7 @@ import { observer } from 'mobx-react-lite';
 import { useEffect, useState } from 'react';
 
 import { CLOUD_BACKEND_NAME } from '../../../shared/backends';
+import { reasonOf } from '../remote/remoteActions';
 import { migrateSpaceToBackend } from './backendActions';
 import { type Backends, backends } from './backendsStore';
 import { connectionName, isConnected } from './backendsView';
@@ -177,6 +178,8 @@ export const SpaceSyncRow = observer(function SpaceSyncRow({
         try {
             await backends.bridge?.retry(connection.id);
             await backends.refresh();
+        } catch (error) {
+            toast.error({ message: reasonOf(error) });
         } finally {
             setRetrying(false);
         }

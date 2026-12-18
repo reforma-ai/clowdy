@@ -146,20 +146,20 @@ class Connection {
     async call(
         target: BackendTarget,
         call: BackendCall
-    ): Promise<{ response: BackendResponse; tooLarge?: boolean; stale?: boolean }> {
+    ): Promise<{ response: BackendResponse; tooLarge?: boolean; droppedOnReused?: boolean }> {
         if (this.admitted >= 64) return { response: { ok: false, status: 0, error: 'busy' } };
         this.admitted++;
         const reused = this.wasReady;
         try {
             const { response, tooLarge } = await this.exchange(target, call);
-            const stale =
+            const droppedOnReused =
                 reused &&
                 this.closed &&
                 !target.signal?.aborted &&
                 response.ok === false &&
                 response.status === 0 &&
                 response.error === 'unknown_outcome';
-            return { response, tooLarge, stale };
+            return { response, tooLarge, droppedOnReused };
         } finally {
             this.admitted--;
         }
@@ -332,7 +332,7 @@ export class InteractiveBackendPool extends BackendPool {
             let outcome = await current[slot].call({ ...target, signal }, call);
             if (call.method === 'GET' && !this.stopped && !signal.aborted) {
                 const active = this.connections.get(scope);
-                if (outcome.stale && active === current && active.key === key) {
+                if (outcome.droppedOnReused && active === current && active.key === key) {
                     if (active[slot].closed) active[slot] = new Connection(target);
                     outcome = await active[slot].call({ ...target, signal }, call);
                 }
