@@ -1,4 +1,5 @@
 import { EventEmitter } from 'node:events';
+import { systemPreferences } from 'electron';
 import { describe, expect, it, vi } from 'vitest';
 
 import { IPC_CHANNELS } from '../shared/bridge';
@@ -6,6 +7,13 @@ import { attachAskOverlay } from './askOverlay';
 
 vi.mock('electron', () => ({
     screen: { getDisplayMatching: () => ({ workArea: { x: 0, y: 32, width: 1728, height: 1085 } }) },
+    systemPreferences: {
+        getAnimationSettings: vi.fn(() => ({
+            prefersReducedMotion: true,
+            scrollAnimationsEnabledBySystem: true,
+            shouldRenderRichAnimation: true,
+        })),
+    },
 }));
 vi.mock('./contextMenu', () => ({ attachContextMenu: () => {} }));
 
@@ -45,6 +53,8 @@ function fakeWindow(id = 10) {
     });
     win.setAlwaysOnTop = vi.fn();
     win.setVisibleOnAllWorkspaces = vi.fn();
+    win.setOpacity = vi.fn();
+    win.invalidateShadow = vi.fn();
     win.setBounds = vi.fn((next: typeof bounds) => {
         bounds = next;
     });
@@ -54,6 +64,7 @@ function fakeWindow(id = 10) {
             getBounds: () => typeof bounds;
             destroy: ReturnType<typeof vi.fn>;
             show: ReturnType<typeof vi.fn>;
+            setOpacity: ReturnType<typeof vi.fn>;
         };
 }
 
@@ -138,6 +149,56 @@ describe('activity popover', () => {
         controller.toggle(trayAnchor);
         expect(controller.isOpen).toBe(true);
         controller.dispose();
+    });
+
+    it.runIf(process.platform === 'darwin')('reveals the window from the notch and stops on dismiss', () => {
+        vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
+        const animationSettings = vi.mocked(systemPreferences.getAnimationSettings);
+        animationSettings.mockReturnValueOnce({ ...animationSettings(), prefersReducedMotion: false });
+        const workArea = { x: 0, y: 32, width: 1728, height: 1085 };
+        const controller = new ActivityPopoverController(
+            { onFallbackOpen: () => {}, onOpenApp: () => {} },
+            () => workArea
+        );
+        const owner = fakeWindow(1);
+        const child = fakeWindow(2);
+        const anchor = { x: 956, y: 0, width: 62, height: 32, source: 'notch' as const };
+        try {
+            controller.attachOwner(owner as never);
+            const popup = controller.allowWindowOpen(
+                owner.webContents as never,
+                ACTIVITY_POPOVER_URL,
+                ACTIVITY_POPOVER_NAME
+            );
+            expect(popup).toMatchObject({ overrideBrowserWindowOptions: { vibrancy: 'popover', hasShadow: true } });
+            (owner.webContents as EventEmitter).emit('did-create-window', child, { frameName: ACTIVITY_POPOVER_NAME });
+
+            controller.show(anchor);
+            const opening = child.getBounds();
+            expect(opening.width).toBeLessThan(288);
+            expect(opening.height).toBeLessThan(180);
+            expect(Math.abs(opening.x + opening.width / 2 - 987)).toBeLessThanOrEqual(1);
+            expect(opening.y).toBe(38);
+            expect(child.setOpacity).toHaveBeenLastCalledWith(0);
+
+            vi.advanceTimersByTime(64);
+            const partial = child.getBounds();
+            expect(partial.height).toBeGreaterThan(opening.height);
+            expect(partial.y).toBe(38);
+            controller.hide();
+            vi.advanceTimersByTime(200);
+            expect(child.getBounds()).toEqual(partial);
+
+            // A second open with Reduce Motion uses its full bounds from the first frame.
+            controller.show(anchor);
+            expect(child.getBounds()).toEqual({ x: 843, y: 38, width: 288, height: 180 });
+            expect(child.setOpacity).toHaveBeenLastCalledWith(0);
+            vi.advanceTimersByTime(112);
+            expect(child.setOpacity).toHaveBeenLastCalledWith(1);
+        } finally {
+            controller.dispose();
+            vi.useRealTimers();
+        }
     });
 
     it('coexists with attachAskOverlay without destroying the popover window and resets on navigation', () => {
