@@ -613,8 +613,12 @@ export class HttpTransport implements Transport {
         return this.#shared(`${ROUTES.projectGit(projectId)}?folderId=${encodeURIComponent(folderId)}`);
     }
 
-    getGitHead(projectId: ProjectId, place: PlaceRef): Promise<{ branch?: string; detached?: boolean }> {
-        return this.#shared(`${ROUTES.projectGitHead(projectId)}?${placeQuery(place)}`);
+    getGitHead(
+        projectId: ProjectId,
+        place: PlaceRef,
+        signal?: AbortSignal
+    ): Promise<{ branch?: string; detached?: boolean }> {
+        return this.#read(`${ROUTES.projectGitHead(projectId)}?${placeQuery(place)}`, signal);
     }
 
     getGitStatus(projectId: ProjectId, place: PlaceRef): Promise<GitStatus> {

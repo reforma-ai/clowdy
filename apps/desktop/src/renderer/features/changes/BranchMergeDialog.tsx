@@ -55,7 +55,7 @@ interface MergeOptions {
     current: string;
     direction: MergeDirection;
     hasOrigin: boolean;
-    /** Opens the outgoing merge directly on the folder's checkout, using this name until its current branch is read. */
+    /** The verified branch to preselect for the main worktree shortcut. */
     checkoutBranch?: string;
     mainBranch?: string;
     comparisonBase?: string;
@@ -197,6 +197,71 @@ export function openBranchMergeDialog(options: MergeOptions): void {
     });
 }
 
+async function readMergePreview(
+    transport: Transport,
+    placeKey: GitPlaceKey,
+    selection: GitBranchMergeSelection
+): Promise<GitBranchMergePreview> {
+    const response = await transport.branchMergeGit(placeKey.projectId, placeRef(placeKey), {
+        action: 'preview',
+        ...selection,
+    });
+    if (response.state !== 'preview') throw new Error(m.desktop_git_compare_branches_failed());
+
+    return response;
+}
+
+export async function openMainWorktreeMerge(
+    options: Omit<MergeOptions, 'direction'>,
+    signal: AbortSignal
+): Promise<void> {
+    const { transport, placeKey, current } = options;
+    const readCheckoutBranch = async () => {
+        const { branch, detached } = await transport.getGitHead(
+            placeKey.projectId,
+            { folderId: placeKey.folderId },
+            signal
+        );
+        if (detached || !branch || branch === current) throw new Error(m.desktop_git_main_checkout_branch_changed());
+
+        return branch;
+    };
+
+    try {
+        let checkoutBranch = await readCheckoutBranch();
+        // If the checkout switches while Git compares the branches, retry once on the new branch.
+        for (let attempt = 0; attempt < 2; attempt++) {
+            if (signal.aborted) return;
+            const compared = await readMergePreview(transport, placeKey, {
+                direction: 'into',
+                current,
+                branch: checkoutBranch,
+            }).then(
+                initialPreview => ({ initialPreview }),
+                error => ({ initialFailure: failureOf(error) })
+            );
+            if (signal.aborted) return;
+            const latest = await readCheckoutBranch();
+            if (signal.aborted) return;
+            if (latest !== checkoutBranch) {
+                checkoutBranch = latest;
+                continue;
+            }
+
+            if ('initialPreview' in compared && compared.initialPreview.mode === 'up-to-date') {
+                toast.info({ message: m.desktop_git_main_worktree_already_merged() });
+            } else {
+                openBranchMergeDialog({ ...options, direction: 'into', checkoutBranch, ...compared });
+            }
+            return;
+        }
+
+        throw new Error(m.desktop_workspace_the_branch_changed_try_again_text());
+    } catch (error) {
+        if (!signal.aborted) showGitFailure(m.desktop_workspace_merge_failed(), failureOf(error));
+    }
+}
+
 function BranchMergeDialog({
     transport,
     remote,
@@ -216,7 +281,7 @@ function BranchMergeDialog({
     const [listing, setListing] = useState<GitBranches | undefined>(() => cachedBranchListing(transport, placeKey));
     const [fetchFailed, setFetchFailed] = useState<Failure>();
     const [loading, setLoading] = useState(true);
-    const [selected, setSelected] = useState<string>();
+    const [selected, setSelected] = useState(() => (checkoutBranch ? localChoice(checkoutBranch).id : undefined));
     const [strategy, setStrategy] = useState<DialogStrategy>(initialStrategy ?? 'merge');
     const [preview, setPreview] = useState<GitBranchMergePreview | undefined>(initialPreview);
     const [pending, setPending] = useState<MergeAction['action']>();
@@ -233,10 +298,13 @@ function BranchMergeDialog({
     const smartMode = sourceControlPreferences.smartMode;
     const includeOrigin = direction === 'from' && hasOrigin;
     const fetchOrigin = includeOrigin && smartMode;
-    const choices = useMemo(
-        () => choicesOf(listing, current, includeOrigin && !fetchFailed),
-        [listing, current, includeOrigin, fetchFailed]
-    );
+    const choices = useMemo(() => {
+        const candidates = choicesOf(listing, current, includeOrigin && !fetchFailed);
+        if (checkoutBranch && !candidates.some(choice => !choice.remote && choice.branch === checkoutBranch))
+            candidates.push(localChoice(checkoutBranch));
+
+        return candidates;
+    }, [listing, current, includeOrigin, fetchFailed, checkoutBranch]);
     const { projectId } = placeKey;
     const choice = choices.find(candidate => candidate.id === selected);
     const selection = choice && {
@@ -256,8 +324,7 @@ function BranchMergeDialog({
             setFailure(undefined);
 
             try {
-                const response = await transport.branchMergeGit(projectId, placeRef(placeKey), {
-                    action: 'preview',
+                const response = await readMergePreview(transport, placeKey, {
                     direction,
                     current,
                     branch: picked.branch,
@@ -265,7 +332,6 @@ function BranchMergeDialog({
                     ...(method !== 'merge' && { strategy: method }),
                 });
 
-                if (response.state !== 'preview') throw new Error(m.desktop_git_compare_branches_failed());
                 if (
                     (method === 'squash' || method === 'rebase') &&
                     response.mode !== method &&
@@ -277,26 +343,26 @@ function BranchMergeDialog({
                 if (round === previewRound.current) setFailure(failureOf(error));
             }
         },
-        [transport, projectId, placeKey, direction, current]
+        [transport, placeKey, direction, current]
     );
 
     useEffect(() => {
         if (initialResult) return;
         let active = true;
 
-        const apply = (branches: GitBranches, preferredCheckout: string | undefined, originAvailable: boolean) => {
+        const apply = (branches: GitBranches, originAvailable: boolean) => {
             if (!active) return;
             setListing(branches);
             setLoading(false);
-            if (selectionMade.current) return;
+            if (checkoutBranch || selectionMade.current) return;
             const candidates = choicesOf(branches, current, originAvailable);
-            const preferred = preferredCheckout && preferredCheckout !== current ? preferredCheckout : comparisonBase;
+            const preferred = mainBranch && mainBranch !== current ? mainBranch : comparisonBase;
             const findChoice = (name: string | undefined) =>
                 candidates.find(candidate => candidate.label === name) ??
                 (name?.startsWith('origin/')
                     ? candidates.find(candidate => !candidate.remote && candidate.label === name.slice(7))
                     : undefined);
-            const picked = findChoice(preferred) ?? (checkoutBranch ? undefined : findChoice(comparisonBase));
+            const picked = findChoice(preferred) ?? findChoice(comparisonBase);
             if (picked) {
                 selectionMade.current = true;
                 setSelected(picked.id);
@@ -305,21 +371,8 @@ function BranchMergeDialog({
         };
         const load = async () => {
             try {
-                let preferredCheckout = mainBranch;
-                if (checkoutBranch) {
-                    const projects = await transport.getProjectsInfo(projectId);
-                    if (!active) return;
-                    const folder = projects
-                        .find(project => project.projectId === projectId)
-                        ?.folders.find(folder => folder.folderId === placeKey.folderId);
-                    if (!folder?.exists || folder.detached || !folder.branch || folder.branch === current)
-                        throw new Error(m.desktop_git_main_checkout_branch_changed());
-
-                    preferredCheckout = folder.branch;
-                }
-
                 const cached = cachedBranchListing(transport, placeKey);
-                if (cached) apply(cached, preferredCheckout, includeOrigin);
+                if (cached) apply(cached, includeOrigin);
                 let originAvailable = includeOrigin;
                 if (fetchOrigin) {
                     const fetching = remote.run('fetch', { report: false });
@@ -327,7 +380,7 @@ function BranchMergeDialog({
                     // Local choices stay available while origin is being fetched, even on the first opening.
                     const local = await readBranchListing(transport, placeKey).catch(() => undefined);
                     if (!active) return;
-                    if (!cached && local?.isRepository) apply({ ...local, remote: [] }, preferredCheckout, false);
+                    if (!cached && local?.isRepository) apply({ ...local, remote: [] }, false);
 
                     const fetch = await fetching;
 
@@ -342,18 +395,9 @@ function BranchMergeDialog({
                     }
                 }
 
-                let branches = await readBranchListing(transport, placeKey);
-                if (
-                    checkoutBranch &&
-                    preferredCheckout &&
-                    branches.isRepository &&
-                    !branches.local.some(branch => branch.name === preferredCheckout)
-                ) {
-                    branches = { ...branches, local: [...branches.local, { name: preferredCheckout }] };
-                }
-
+                const branches = await readBranchListing(transport, placeKey);
                 const compared = lastComparison.current;
-                apply(branches, preferredCheckout, originAvailable);
+                apply(branches, originAvailable);
                 if (
                     originAvailable &&
                     compared?.picked.remote &&
@@ -377,7 +421,6 @@ function BranchMergeDialog({
         includeOrigin,
         fetchOrigin,
         placeKey,
-        projectId,
         remote,
         transport,
         checkoutBranch,
@@ -761,7 +804,7 @@ function BranchMergeDialog({
                 </span>
             }
         >
-            {!result && (loading || listing) && (
+            {!result && (loading || listing || checkoutBranch) && (
                 <FormField layout="vertical">
                     <FormField.Label>
                         <Text variant="xs" weight="medium">

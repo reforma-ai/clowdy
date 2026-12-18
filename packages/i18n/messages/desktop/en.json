@@ -2637,6 +2637,7 @@
     "desktop_git_remote_delete": "Delete on origin",
     "desktop_git_change_base": "Change base",
     "desktop_git_merge_main_worktree": "Merge into main worktree…",
+    "desktop_git_main_worktree_already_merged": "Already merged into the main worktree",
     "desktop_git_branches_empty": "No branches to show",
     "desktop_git_show_unavailable_branches": "Show unavailable branches",
     "desktop_git_new_branch": "New branch…",

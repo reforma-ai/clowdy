@@ -18,7 +18,7 @@ import { useEffect, useId, useRef, useState } from 'react';
 import { usePlaceTransport } from '../../daemon/usePlaceTransport';
 import { useNow } from '../../shared/useNow';
 import { useRootStore } from '../../stores';
-import { openBranchMergeDialog } from './BranchMergeDialog';
+import { openBranchMergeDialog, openMainWorktreeMerge } from './BranchMergeDialog';
 import { baseDisplayName } from './baseName';
 import { CommitCountBadge } from './CommitCountBadge';
 import { ComparisonBasePicker } from './ComparisonBasePicker';
@@ -145,10 +145,13 @@ export function RemoteMenu({
     const repository = useCreateRepository(facts);
     const now = useNow();
     const anchor = useRef<HTMLDivElement>(null);
+    const mergeRequest = useRef<AbortController | undefined>(undefined);
     const [baseOpen, setBaseOpen] = useState(false);
     const detailId = useId();
     const status = facts.status.value;
     const current = status?.isRepository && status.head.kind === 'branch' ? status.head.name : undefined;
+    const switching = facts.switching;
+    useEffect(() => () => mergeRequest.current?.abort(), [facts, current, switching, transport]);
     const destination = facts.key.workspaceId && checkoutBranch !== current ? checkoutBranch : undefined;
     const normalView =
         createRepositoryButton(status, facts.key.workspaceId, repository.creating) ??
@@ -231,17 +234,21 @@ export function RemoteMenu({
         } else if (key === 'merge-from' || key === 'merge-into' || key === 'merge-into-checkout') {
             if (key === 'merge-into-checkout' && !destination) return;
             if (current !== undefined && !facts.switching && !facts.creatingPullRequest) {
-                openBranchMergeDialog({
+                mergeRequest.current?.abort();
+                const options = {
                     transport,
                     remote,
                     placeKey: facts.key,
                     current,
-                    direction: key === 'merge-from' ? 'from' : 'into',
                     hasOrigin,
                     mainBranch: checkoutBranch,
                     comparisonBase: base?.state === 'ready' ? base.name : undefined,
-                    ...(key === 'merge-into-checkout' && { checkoutBranch: destination }),
-                });
+                };
+                if (key === 'merge-into-checkout') {
+                    const request = new AbortController();
+                    mergeRequest.current = request;
+                    void openMainWorktreeMerge(options, request.signal);
+                } else openBranchMergeDialog({ ...options, direction: key === 'merge-from' ? 'from' : 'into' });
             }
         } else if (key === 'push') {
             if (

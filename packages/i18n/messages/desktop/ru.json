@@ -2712,6 +2712,7 @@
     "desktop_git_remote_delete": "Удалить в origin",
     "desktop_git_change_base": "Базовая ветка",
     "desktop_git_merge_main_worktree": "Влить в основной Worktree…",
+    "desktop_git_main_worktree_already_merged": "Уже всё влито",
     "desktop_git_branches_empty": "Нет веток для показа",
     "desktop_git_show_unavailable_branches": "Показать недоступные ветки",
     "desktop_git_new_branch": "Новая ветка…",

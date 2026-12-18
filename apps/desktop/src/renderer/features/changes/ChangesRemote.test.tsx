@@ -3,6 +3,7 @@ import { Modal } from '@clowdy/components/Modal';
 import { plainTextToDoc } from '@clowdy/components/RichInput';
 import { toast } from '@clowdy/components/Toast';
 import { getLocale, setLocale } from '@clowdy/i18n';
+import * as m from '@clowdy/i18n/messages';
 import { runInAction } from 'mobx';
 import { observer } from 'mobx-react-lite';
 import { act } from 'react';
@@ -1175,22 +1176,28 @@ describe('merging branches from the sync menu', () => {
         expect(heading()).not.toContain('origin/feature/search');
     });
 
-    it('disables the mode menu when the main checkout is already up to date', async () => {
+    it('shows a toast without opening a dialog when the main checkout already contains the branch', async () => {
         await start({ gitWrites: { clean: true, remote: 'level' } });
-        const readPreview = transport.branchMergeGit.bind(transport);
-        vi.spyOn(transport, 'branchMergeGit').mockImplementationOnce(async (...args) => {
-            const preview = await readPreview(...args);
-            if (preview.state !== 'preview') throw new Error('Expected a merge preview');
-            return { ...preview, mode: 'up-to-date', commits: 0 };
+        const preview = await transport.branchMergeGit(FIXTURE_PROJECT_ID, WORKTREE, {
+            action: 'preview',
+            direction: 'into',
+            current: 'clowdy/ab12cd34',
+            branch: 'main',
         });
+        if (preview.state !== 'preview') throw new Error('Expected a merge preview');
+        const reply = Promise.withResolvers<GitBranchMergeResult>();
+        const merge = vi.spyOn(transport, 'branchMergeGit').mockReturnValueOnce(reply.promise);
+        const info = vi.spyOn(toast, 'info').mockReturnValue('');
 
         await open('Merge into main worktree…');
 
-        expect(button('Already up to date').disabled).toBe(true);
-        expect(modeTrigger().disabled).toBe(true);
-        expect(modeTrigger().getAttribute('data-color')).toBe('contrast');
-        expect(closeButton().disabled).toBe(false);
-        expect(button('Cancel')).toBeUndefined();
+        expect(dialog()).toBeNull();
+        expect(info).not.toHaveBeenCalled();
+        await act(async () => reply.resolve({ ...preview, mode: 'up-to-date', commits: 0 }));
+
+        expect(dialog()).toBeNull();
+        expect(info).toHaveBeenCalledWith({ message: m.desktop_git_main_worktree_already_merged() });
+        expect(merge.mock.calls.map(call => call[2].action)).toEqual(['preview']);
     });
 
     it('filters the destination branches after they load', async () => {
@@ -1436,6 +1443,27 @@ describe('merging branches from the sync menu', () => {
         expect(heading()).toBe('Merge clowdy/ab12cd34 into dev');
         expect(merge.mock.calls[0]?.[2]).toMatchObject({ action: 'preview', branch: 'dev' });
         expect(merge).toHaveBeenCalledTimes(1);
+    });
+
+    it('compares against the new checkout branch when it changes during the shortcut preview', async () => {
+        await start({ gitWrites: { clean: true, remote: 'level' } });
+        const finish = Promise.withResolvers<void>();
+        const compare = transport.branchMergeGit.bind(transport);
+        vi.spyOn(transport, 'branchMergeGit').mockImplementationOnce(async (...args) => {
+            const preview = await compare(...args);
+            if (preview.state !== 'preview') throw new Error('Expected a merge preview');
+            await finish.promise;
+            return { ...preview, mode: 'up-to-date', commits: 0 };
+        });
+        const info = vi.spyOn(toast, 'info').mockReturnValue('');
+
+        await open('Merge into main worktree…');
+        await transport.switchGitBranch(FIXTURE_PROJECT_ID, { folderId: CHECKOUT.folderId }, 'dev');
+        await act(async () => finish.resolve());
+        await settle();
+
+        expect(info).not.toHaveBeenCalled();
+        expect(heading()).toBe('Merge clowdy/ab12cd34 into dev');
     });
 
     it.each(['Squash and merge', 'Rebase'])('runs %s in the background and syncs', async strategy => {
