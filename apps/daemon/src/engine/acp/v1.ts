@@ -612,7 +612,8 @@ export class V1Layer implements ProtocolLayer {
                 selections = [...returned, ...selections.filter(option => !returned.some(row => row.id === option.id))];
             }
 
-            await applyChoices({
+            let legacyModel = legacyModels?.current;
+            const model = await applyChoices({
                 agent: agent.name,
                 options: selections,
                 model: options.model,
@@ -653,6 +654,7 @@ export class V1Layer implements ProtocolLayer {
                             connection.agent.request('session/set_model', { sessionId: id, modelId: match.value })
                         );
                     }
+                    legacyModel = match.value;
                     return true;
                 },
             });
@@ -673,6 +675,7 @@ export class V1Layer implements ProtocolLayer {
             });
 
             const mapper = new UpdateMapper({
+                model: model ?? (selections.some(option => option.category === 'model') ? undefined : legacyModel),
                 toolNames: options.tools.map(tool => tool.name),
                 costBefore: deps.costs.get(id),
                 fork: agent.fork,

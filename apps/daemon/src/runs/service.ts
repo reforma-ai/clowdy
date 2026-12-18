@@ -7,10 +7,12 @@ import {
     resolveAutopilotPolicy,
     STOPPED_TOOL,
     STOPPED_TOOL_MESSAGE,
+    shownRunStatus,
 } from '@clowdy/protocol';
 
 import { type ChatOwner, getChatOwner, getRunOwner, LOCAL_OWNER_ACTOR, memberActor } from '../actor';
 import { toAttachment } from '../attachments/service';
+import { recordActivity } from '../db/activity';
 import { readAutopilotProfiles, readBrowserSiteAccess } from '../db/appSettings';
 import { getChat } from '../db/chats';
 import {
@@ -43,6 +45,7 @@ import {
     upsertRun,
 } from '../db/runs';
 import { appendItem, publishItemFlags, updateItem } from '../domain/items';
+import { registeredPlaceForPath } from '../domain/places';
 import { linkRunTask } from '../domain/tasks';
 import { assertChatAvailable, assertWorkspaceAvailable } from '../domain/workspaces';
 import { conflict, errorMessage, invalid, notFound, unavailable } from '../errors';
@@ -76,7 +79,7 @@ import type { Config } from '../config';
 import type { AttachmentRecord } from '../db/attachments';
 import type { RunProcess } from '../db/runs';
 import type { AgentRegistry } from '../engine/acp/registry';
-import type { ApprovalRequest, EngineRegistry } from '../engine/types';
+import type { ApprovalRequest, EngineRegistry, EngineUsage } from '../engine/types';
 import type { Store } from '../store';
 import type { AskQuestionPayload } from './tool-kit';
 import type { WorkerResults } from './worker-tools';
@@ -128,6 +131,9 @@ export interface StatusOptions {
 }
 
 const isActive = (status: RunStatus) => ACTIVE_RUN_STATUSES.includes(status);
+
+const measured = (value: number | undefined) =>
+    value !== undefined && Number.isFinite(value) && value >= 0 ? value : undefined;
 
 /** The part of a question item that shows the files of its answer: nothing for an answer of words alone. */
 const attached = (files: readonly AttachmentRecord[]) =>
@@ -272,6 +278,7 @@ export class RunService {
                 nextPrompt: input.nextPrompt,
                 nextAttachments: input.nextAttachments,
             });
+            this.recordCreation(run);
             this.store.emit(project.id, { type: 'run.upserted', run });
 
             for (const task of assigned) {
@@ -316,10 +323,40 @@ export class RunService {
             };
 
             upsertRun(this.store.db, run);
+            this.recordCreation(run);
             this.store.emit(run.projectId, { type: 'run.upserted', run });
 
             return run;
         });
+    }
+
+    private recordCreation(run: Run): void {
+        const chat = run.chatId ? getChat(this.store.db, run.chatId) : undefined;
+        let runKind: 'orchestrator' | 'thread' | 'workflow' | 'native' = 'orchestrator';
+        if (run.origin === 'native') runKind = 'native';
+        else if (chat?.workflowRunId) runKind = 'workflow';
+        else if (chat?.parentChatId) runKind = 'thread';
+        recordActivity(this.store.db, {
+            kind: 'run.created',
+            at: run.createdAt,
+            projectId: run.projectId,
+            chatId: run.chatId,
+            runId: run.id,
+            executionPlace: this.activityPlace(run),
+            status: run.status,
+            engine: run.engine,
+            model: run.model,
+            runKind,
+        });
+    }
+
+    private activityPlace(run: Run) {
+        // Native sub-agents run inside their root's provider session.
+        const id = run.origin === 'native' ? run.rootRunId : run.id;
+        const cwd = this.store.db
+            .query<{ cwd: string | null }, [string]>('SELECT cwd FROM runs WHERE id = ?')
+            .get(id)?.cwd;
+        return cwd ? (registeredPlaceForPath(this.store, run.projectId, cwd) ?? null) : undefined;
     }
 
     /** The mode of the chat a run belongs to, which decides whether its orchestrator may ask the user. A thread never asks, whatever its chat says: it reports to its parent. */
@@ -496,6 +533,7 @@ export class RunService {
 
             refreshRunMessages(next);
             upsertRun(this.store.db, next);
+            this.recordTransition(run, next, now);
             if (status === 'running' && run.activeSince === undefined) {
                 // After the first slot, the prompt may reach the provider: only a normal rewind remains safe.
                 setRunWork(this.store.db, runId, { pendingEditItemId: null });
@@ -520,6 +558,34 @@ export class RunService {
             }
 
             return next;
+        });
+    }
+
+    private recordTransition(previous: Run, next: Run, at: number): void {
+        const awaitingUser = shownRunStatus(next) === 'waiting_user';
+        const usageLimited = next.usageLimitUntil !== undefined;
+        if (
+            previous.status === next.status &&
+            (shownRunStatus(previous) === 'waiting_user') === awaitingUser &&
+            (previous.usageLimitUntil !== undefined) === usageLimited
+        ) {
+            return;
+        }
+
+        recordActivity(this.store.db, {
+            kind: 'run.transition',
+            at,
+            projectId: next.projectId,
+            chatId: next.chatId,
+            runId: next.id,
+            executionPlace: this.activityPlace(next),
+            from: previous.status,
+            to: next.status,
+            engine: next.engine,
+            model: next.model,
+            failureCode: next.failureCode,
+            awaitingUser,
+            usageLimited,
         });
     }
 
@@ -1120,14 +1186,16 @@ export class RunService {
     private setAwaitingUser(runId: string, awaiting: boolean): void {
         try {
             const run = getRun(this.store.db, runId);
-
             if (!run || (run.awaitingUser === true) === awaiting || (awaiting && isTerminalRunStatus(run.status))) {
                 return;
             }
 
-            this.update(runId, ({ awaitingUser: _awaiting, ...rest }) =>
-                awaiting ? { ...rest, awaitingUser: true } : rest
-            );
+            this.update(runId, current => {
+                const { awaitingUser: _awaiting, ...rest } = current;
+                const next = awaiting ? { ...rest, awaitingUser: true } : rest;
+                this.recordTransition(current, next, Date.now());
+                return next;
+            });
         } catch (error) {
             console.warn(
                 `[clowdy] run ${runId} could not be marked ${awaiting ? 'as waiting for' : 'as no longer waiting for'} the person: ${errorMessage(error)}`
@@ -1518,27 +1586,58 @@ export class RunService {
         setRunWork(this.store.db, runId, { process: engineProcess });
     }
 
-    addUsage(runId: string, usage: RunUsage): void {
+    addUsage(runId: string, usage: Omit<EngineUsage, 'type'>): void {
+        const inputTokens = measured(usage.inputTokens);
+        const outputTokens = measured(usage.outputTokens);
+        const cacheInputTokens = measured(usage.cache?.inputTokens);
+        const cacheReadTokens = measured(usage.cache?.readTokens);
+        const cacheWriteTokens = measured(usage.cache?.writeTokens);
+        const costUsd = measured(usage.costUsd);
+        if (
+            [inputTokens, outputTokens, cacheInputTokens, cacheReadTokens, cacheWriteTokens, costUsd].every(
+                value => value === undefined
+            )
+        ) {
+            return;
+        }
+
         this.update(runId, run => {
+            recordActivity(this.store.db, {
+                kind: 'run.usage',
+                at: Date.now(),
+                projectId: run.projectId,
+                chatId: run.chatId,
+                runId,
+                executionPlace: this.activityPlace(run),
+                engine: run.engine,
+                model: usage.model,
+                inputTokens,
+                outputTokens,
+                cacheInputTokens,
+                cacheReadTokens,
+                cacheWriteTokens,
+                costUsd,
+            });
+            const previous = run.usage;
             const total: RunUsage = {
-                inputTokens: (run.usage?.inputTokens ?? 0) + usage.inputTokens,
-                outputTokens: (run.usage?.outputTokens ?? 0) + usage.outputTokens,
+                inputTokens: (previous?.inputTokens ?? 0) + (inputTokens ?? 0),
+                outputTokens: (previous?.outputTokens ?? 0) + (outputTokens ?? 0),
             };
-            const previousCache = run.usage?.cache;
-            const cache = usage.cache;
-            if (previousCache || cache) {
+            if (
+                previous?.cache ||
+                cacheInputTokens !== undefined ||
+                cacheReadTokens !== undefined ||
+                cacheWriteTokens !== undefined
+            ) {
                 total.cache = {
-                    inputTokens: (previousCache?.inputTokens ?? 0) + (cache?.inputTokens ?? 0),
-                    readTokens: (previousCache?.readTokens ?? 0) + (cache?.readTokens ?? 0),
-                    writeTokens: (previousCache?.writeTokens ?? 0) + (cache?.writeTokens ?? 0),
+                    inputTokens: (previous?.cache?.inputTokens ?? 0) + (cacheInputTokens ?? 0),
+                    readTokens: (previous?.cache?.readTokens ?? 0) + (cacheReadTokens ?? 0),
+                    writeTokens: (previous?.cache?.writeTokens ?? 0) + (cacheWriteTokens ?? 0),
                 };
             }
-            const cost = (run.usage?.costUsd ?? 0) + (usage.costUsd ?? 0);
-
-            if (run.usage?.costUsd !== undefined || usage.costUsd !== undefined) {
-                total.costUsd = cost;
+            if (previous?.costUsd !== undefined || costUsd !== undefined) {
+                total.costUsd = (previous?.costUsd ?? 0) + (costUsd ?? 0);
             }
-
             return { ...run, usage: total };
         });
     }

@@ -173,7 +173,12 @@ class FakeSession implements EngineSession {
                 used: Math.min(CONTEXT_SIZE, CONTEXT_BASE + CONTEXT_PER_TURN * this.turn),
                 size: CONTEXT_SIZE,
             };
-            yield { type: 'usage', inputTokens: this.options.prompt.length, outputTokens: this.words };
+            yield {
+                type: 'usage',
+                inputTokens: this.options.prompt.length,
+                outputTokens: this.words,
+                model: this.options.model,
+            };
             yield { type: 'done', result };
         } catch (error) {
             if (!this.signal.aborted) {

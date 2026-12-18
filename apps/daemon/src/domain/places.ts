@@ -165,17 +165,22 @@ export function chatsWorkingIn(store: Store, project: Project, path: string): nu
     return working.size;
 }
 
-/** Resolves the project folder ID owning `path`, checking worktrees first and then project folder roots/subpaths. */
-export function folderIdForPath(store: Store, projectId: string, path: string): string | undefined {
+/** Resolves the registered place owning `path`, checking worktrees first and then project folder roots/subpaths. */
+export function registeredPlaceForPath(store: Store, projectId: string, path: string) {
     if (!path) return undefined;
     const match = (root: string) => samePlace(root, path) || isBelow(root, path, { allowSelf: true });
     const workspaces = listWorkspacesOfProject(store.db, projectId)
         .filter(workspace => match(workspace.path))
         .sort((a, b) => b.path.length - a.path.length);
-    if (workspaces[0]) return workspaces[0].folderId;
+    const workspace = workspaces[0];
+    if (workspace) return { folderId: workspace.folderId, workspaceId: workspace.id, workspaceReady: workspace.ready };
 
     const folders = (getProject(store.db, projectId)?.folders ?? [])
         .filter(folder => match(folder.path))
         .sort((a, b) => b.path.length - a.path.length);
-    return folders[0]?.id;
+    return folders[0] && { folderId: folders[0].id };
+}
+
+export function folderIdForPath(store: Store, projectId: string, path: string): string | undefined {
+    return registeredPlaceForPath(store, projectId, path)?.folderId;
 }

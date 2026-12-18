@@ -8,7 +8,6 @@ import {
     QuotaBannerFilter,
     Thought,
     ToolLedger,
-    usageEvent,
 } from './mapper-core';
 import { compactionFailureMessage, compactionMarkerOf } from './opencode-compaction';
 
@@ -85,6 +84,8 @@ function identityOf(input: unknown): { name: string; description?: string; promp
 
 /** How the engine's numbers move: cumulative cost the agent reported, and the baseline this prompt started from. */
 export interface MapperOptions {
+    /** The model confirmed by the session configuration, where the agent exposes it. */
+    model?: string;
     /** The tool names the runtime handed this agent, to recognize calls to them under whatever name the agent shows. */
     toolNames: readonly string[];
     /** Child sessions retain provider rows because their daemon-owned row belongs to the parent run. */
@@ -121,7 +122,7 @@ export class UpdateMapper {
     constructor(private options: MapperOptions) {
         this.message = new Message(Boolean(options.fork));
         this.tools = new ToolLedger(options.toolNames, options.suppressBrowserRows === false ? [] : ['browser']);
-        this.gauges = new Gauges(options.log, options.compactWindow);
+        this.gauges = new Gauges(options.log, options.compactWindow, options.model);
     }
 
     /** The session's cumulative cost in USD, as of the latest `usage_update`. */
@@ -165,6 +166,9 @@ export class UpdateMapper {
                 return this.tool(update);
             case 'usage_update':
                 return this.gauges.update(update);
+            case 'config_option_update':
+                this.gauges.setConfigOptions(update.configOptions);
+                return [];
             case 'session_info_update':
                 return this.compaction(update._meta);
             case 'compaction_update':
@@ -227,7 +231,7 @@ export class UpdateMapper {
         return [
             ...this.quota.flush(this.message, this.thought),
             ...this.close(),
-            ...usageEvent(response.usage, this.gauges.cost, this.options.costBefore),
+            ...this.gauges.usage(response.usage, this.options.costBefore),
         ];
     }
 

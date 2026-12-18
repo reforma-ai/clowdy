@@ -340,6 +340,13 @@ describe('chat.fork', () => {
         expect(copied.map(item => item.at)).toEqual(original.map(item => item.at));
         expect(copied.some(item => original.some(other => other.id === item.id))).toBe(false);
         expect(itemRef(h.store.db, run.id, 2)).toBe('m1');
+        expect(
+            h.store.db
+                .query(
+                    "SELECT kind, json_extract(data, '$.chatKind') AS chat_kind FROM activity_events WHERE chat_id = ? AND kind GLOB 'chat.*'"
+                )
+                .all(made.id)
+        ).toEqual([{ kind: 'chat.created', chat_kind: 'root' }]);
 
         // A client reads it as an inherited conversation: the answer can be forked again, and the first message edited.
         expect((await read(made.id)).map(item => [item.body.kind, item.canFork, item.canEdit])).toEqual([

@@ -94,7 +94,7 @@ export function sendMessage(
     deps: MessageDeps,
     chatId: string,
     input: MessageInput
-): { chatId: string; runId: string; delivery: Delivery } {
+): { chatId: string; runId: string; projectId: string; delivery: Delivery } {
     const { store, runs, driver, attachments, agents, queue, autopilot, prTriage } = deps;
     const text = input.text.trim();
     const attachmentIds = input.attachmentIds ?? [];
@@ -244,7 +244,7 @@ export function sendMessage(
         if (!input.from) store.afterCommit(() => runs.limits.retry(run.engine, run.id));
         driver.launch(run.id);
 
-        return { chatId, runId: run.id, delivery: 'started' };
+        return { chatId, runId: run.id, projectId: chat.projectId, delivery: 'started' };
     }
 
     const run = runs.require(chat.orchestratorRunId);
@@ -263,7 +263,7 @@ export function sendMessage(
             from: input.from,
         });
 
-        return { chatId, runId: run.id, delivery: 'queued' };
+        return { chatId, runId: run.id, projectId: chat.projectId, delivery: 'queued' };
     }
 
     // Sending a message as the person from a stopped chat resumes the conversation, so any held queue continues after this turn; failed queues stay held until resumed explicitly.
@@ -296,5 +296,5 @@ export function sendMessage(
     if (!input.from) store.afterCommit(() => runs.limits.retry(run.engine, run.id));
     driver.launch(run.id);
 
-    return { chatId, runId: run.id, delivery: 'started' };
+    return { chatId, runId: run.id, projectId: chat.projectId, delivery: 'started' };
 }

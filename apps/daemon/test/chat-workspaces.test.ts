@@ -881,6 +881,13 @@ describe('workspace.open', () => {
             ).workspace
         ).toEqual(workspace);
         expect(listWorkspacesOfProject(h.store.db, project.id)).toHaveLength(1);
+        expect(
+            h.store.db
+                .query(
+                    "SELECT folder_id, workspace_ready FROM activity_events WHERE kind = 'workspace.ready' AND workspace_id = ?"
+                )
+                .all(workspace!.id)
+        ).toEqual([{ folder_id: folder.id, workspace_ready: 1 }]);
 
         // The file system reads the worktree through the row before any chat works there.
         const listed = (await (
@@ -951,9 +958,11 @@ describe('workspace.open', () => {
         const { h, project, repo, root } = await setup();
         const stray = join(root, 'stray');
         const gone = addTree(repo, root, 'gone-tree');
+        const initializing = addTree(repo, root, 'initializing-tree');
 
         mkdirSync(stray);
         rmSync(gone, { recursive: true });
+        git(repo, 'worktree', 'lock', '--reason', 'initializing', initializing);
 
         expect(open(h, project.id, stray)).toMatchObject({
             ok: false,
@@ -971,12 +980,18 @@ describe('workspace.open', () => {
             ok: false,
             error: { code: 'invalid', message: `The worktree ${gone} is gone from the disk` },
         });
+        expect(open(h, project.id, initializing)).toMatchObject({ ok: false, error: { code: 'conflict' } });
         expect(open(h, project.id, stray, { folderId: 'fld_unknown' })).toMatchObject({
             ok: false,
             error: { code: 'invalid' },
         });
         expect(open(h, 'prj_unknown', stray)).toMatchObject({ ok: false, error: { code: 'not_found' } });
         expect(h.store.db.query('SELECT COUNT(*) AS n FROM workspaces').get()).toEqual({ n: 0 });
+        expect(
+            h.store.db.query("SELECT COUNT(*) AS n FROM activity_events WHERE kind = 'workspace.ready'").get()
+        ).toEqual({
+            n: 0,
+        });
     });
 
     test('refuses a folder of another project and a folder that is no repository', async () => {

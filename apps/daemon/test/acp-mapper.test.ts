@@ -992,9 +992,36 @@ describe('numbers', () => {
                 inputTokens: 16,
                 outputTokens: 4,
                 costUsd: 0.5,
-                cache: { inputTokens: 16, readTokens: 6, writeTokens: 0 },
+                cache: { inputTokens: 16, readTokens: 6 },
             },
         ]);
+    });
+
+    test('usage follows an updated model select and loses the fallback when the select is removed', () => {
+        const selection: SessionUpdate = {
+            sessionUpdate: 'config_option_update',
+            configOptions: [
+                {
+                    id: 'model',
+                    name: 'Model',
+                    category: 'model',
+                    type: 'select',
+                    currentValue: 'provider-selected',
+                    options: [{ value: 'provider-selected', name: 'Provider selected' }],
+                },
+            ],
+        };
+        const options = { model: 'original-model' };
+        const response: PromptResponse = {
+            stopReason: 'end_turn',
+            usage: { inputTokens: 10, outputTokens: 2, totalTokens: 12 },
+        };
+        expect(run([selection], options, response).events).toEqual([
+            { type: 'usage', model: 'provider-selected', inputTokens: 10, outputTokens: 2 },
+        ]);
+        expect(
+            run([selection, { sessionUpdate: 'config_option_update', configOptions: [] }], options, response).events
+        ).toEqual([{ type: 'usage', inputTokens: 10, outputTokens: 2 }]);
     });
 
     test('a resumed session this daemon never measured reports tokens without a cost', () => {
@@ -2220,6 +2247,83 @@ describe('updates of ACP v2', () => {
                     cache: { inputTokens: 130, readTokens: 25, writeTokens: 5 },
                 },
             ]);
+        });
+
+        const modelSelection = (currentValue: string): SessionUpdateV2 => ({
+            sessionUpdate: 'config_option_update',
+            configOptions: [
+                {
+                    configId: 'model',
+                    name: 'Model',
+                    category: 'model',
+                    type: 'select',
+                    currentValue,
+                    options: [{ value: 'provider-selected', name: 'Provider selected' }],
+                },
+            ],
+        });
+
+        test('usage reflects an updated model select and clears the fallback for an unlisted value', () => {
+            const mapper = new UpdateMapperV2({ toolNames: [], model: 'original-model' });
+            mapper.update(modelSelection('provider-selected'));
+            expect(mapper.stop({ inputTokens: 10 })).toEqual([
+                { type: 'usage', inputTokens: 10, model: 'provider-selected' },
+            ]);
+
+            mapper.update(modelSelection('unlisted'));
+            expect(mapper.stop({ inputTokens: 10 })).toEqual([{ type: 'usage', inputTokens: 10 }]);
+        });
+
+        test('combined usage from turns on different models has no model attribution', () => {
+            const mapper = new UpdateMapperV2({ toolNames: [], model: 'original-model' });
+            mapper.noteTurnUsage({ inputTokens: 4 });
+            mapper.update(modelSelection('provider-selected'));
+            mapper.noteTurnUsage({ inputTokens: 6 });
+
+            expect(mapper.stop({ inputTokens: 10 })).toEqual([{ type: 'usage', inputTokens: 10 }]);
+            expect(mapper.stop({ inputTokens: 6 })).toEqual([
+                { type: 'usage', inputTokens: 6, model: 'provider-selected' },
+            ]);
+        });
+
+        test.each([
+            ['the first turn only', undefined, { type: 'usage', inputTokens: 10 }],
+            ['both turns', 'model-a', { type: 'usage', inputTokens: 10, model: 'model-a' }],
+        ] as const)('combined usage uses model evidence reported by %s', (_title, secondModel, expected) => {
+            const mapper = new UpdateMapperV2({ toolNames: [], model: 'model-a' });
+            mapper.update({
+                sessionUpdate: 'usage_update',
+                used: 4,
+                size: 1000,
+                _meta: { '_claude/model': 'model-a' },
+            });
+            mapper.noteTurnUsage({ inputTokens: 4 });
+
+            mapper.update(modelSelection('provider-selected'));
+            mapper.update({
+                sessionUpdate: 'usage_update',
+                used: 10,
+                size: 1000,
+                ...(secondModel && { _meta: { '_claude/model': secondModel } }),
+            });
+            mapper.noteTurnUsage({ inputTokens: 6 });
+
+            expect(mapper.stop({ inputTokens: 10 })).toEqual([expected]);
+        });
+
+        test('cost-only reports retain the provider model and require a fresh reading', () => {
+            const mapper = new UpdateMapperV2({ toolNames: [], costBefore: 1, model: 'original-model' });
+            mapper.update(modelSelection('provider-selected'));
+            mapper.update({
+                sessionUpdate: 'usage_update',
+                used: 10,
+                size: 1000,
+                cost: { amount: 1.5, currency: 'USD' },
+                _meta: { '_claude/model': 'provider-model' },
+            });
+
+            expect(mapper.stop(undefined)).toEqual([{ type: 'usage', model: 'provider-model', costUsd: 0.5 }]);
+            expect(mapper.stop(undefined)).toEqual([]);
         });
 
         test('nothing is reported when the agent reports nothing, and a session this daemon never measured reports tokens without a cost', () => {

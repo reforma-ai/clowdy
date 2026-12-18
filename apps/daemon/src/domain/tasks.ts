@@ -1,5 +1,6 @@
 import { isClosedCategory, localTaskAssignees, MAX_TASK_DEPTH } from '@clowdy/protocol';
 
+import { recordActivity } from '../db/activity';
 import { chatIdsOfTask, insertChatTaskLink } from '../db/chats';
 import { listStatuses, takeTaskNumber } from '../db/projects';
 import { insertRunTaskLink, linksOfTask } from '../db/runs';
@@ -287,6 +288,15 @@ export function createTask(store: Store, input: NewTask): Task {
         if (input.assigneeUserId != null) task.assigneeUserId = localAssignee(project, input.assigneeUserId);
 
         upsertTask(store.db, task);
+        recordActivity(store.db, {
+            kind: 'task.created',
+            at: now,
+            projectId: project.id,
+            taskId: task.id,
+            chatId: chat?.id,
+            runId: input.createdBy.kind === 'run' ? input.createdBy.runId : undefined,
+            status: status.category,
+        });
         store.emit(project.id, { type: 'task.upserted', task });
 
         if (chat) {
@@ -381,22 +391,36 @@ export function updateTask(store: Store, taskId: string, patch: TaskPatch): Task
             return task;
         }
 
+        const to = categoryOf(store, next);
+        const from = task.statusId === next.statusId ? to : categoryOf(store, task);
+        const closed = isClosedCategory(to);
+
         // An archived task is closed, and stays so until it is restored: reopening it would leave work hidden from the board.
-        if (task.archivedAt !== undefined && !isClosedCategory(categoryOf(store, next))) {
+        if (task.archivedAt !== undefined && !closed) {
             throw invalid(`Task ${task.key} is archived: restore it before reopening it`);
         }
 
         const now = Date.now();
 
         // The closing time is when the task entered a closed status; a move between two closed ones (Done to Canceled) keeps it.
-        if (!isClosedCategory(categoryOf(store, next))) {
+        if (!closed) {
             delete next.closedAt;
-        } else if (!isClosedCategory(categoryOf(store, task))) {
+        } else if (!isClosedCategory(from)) {
             next.closedAt = now;
         }
 
         next.updatedAt = now;
         upsertTask(store.db, next);
+        if (from !== to) {
+            recordActivity(store.db, {
+                kind: 'task.transition',
+                at: now,
+                projectId: task.projectId,
+                taskId: task.id,
+                from,
+                to,
+            });
+        }
         store.emit(task.projectId, { type: 'task.upserted', task: next });
 
         return next;

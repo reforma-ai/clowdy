@@ -169,30 +169,30 @@ interface Course {
     lapsed: Set<string>;
 }
 
+const sumTokens = (first?: number | null, next?: number | null): number | undefined =>
+    first == null && next == null ? undefined : (first ?? 0) + (next ?? 0);
+
 /** Adds the tokens a turn used to those of the turns before it in the same activity. */
 function summed(total: Tokens | undefined, more: Tokens | null | undefined): Tokens | undefined {
     if (!more) {
         return total;
     }
 
-    const add = (key: Exclude<keyof Tokens, 'cache'>) => (total?.[key] ?? 0) + (more[key] ?? 0);
-
     const previousCache = cacheOf(total);
     const nextCache = cacheOf(more);
-    const cache =
-        previousCache || nextCache
-            ? {
-                  inputTokens: (previousCache?.inputTokens ?? 0) + (nextCache?.inputTokens ?? 0),
-                  readTokens: (previousCache?.readTokens ?? 0) + (nextCache?.readTokens ?? 0),
-                  writeTokens: (previousCache?.writeTokens ?? 0) + (nextCache?.writeTokens ?? 0),
-              }
-            : undefined;
     return {
-        cache: cache ?? null,
-        inputTokens: add('inputTokens'),
-        outputTokens: add('outputTokens'),
-        cachedReadTokens: add('cachedReadTokens'),
-        cachedWriteTokens: add('cachedWriteTokens'),
+        cache:
+            previousCache || nextCache
+                ? {
+                      inputTokens: sumTokens(previousCache?.inputTokens, nextCache?.inputTokens),
+                      readTokens: sumTokens(previousCache?.readTokens, nextCache?.readTokens),
+                      writeTokens: sumTokens(previousCache?.writeTokens, nextCache?.writeTokens),
+                  }
+                : null,
+        inputTokens: sumTokens(total?.inputTokens, more.inputTokens),
+        outputTokens: sumTokens(total?.outputTokens, more.outputTokens),
+        cachedReadTokens: sumTokens(total?.cachedReadTokens, more.cachedReadTokens),
+        cachedWriteTokens: sumTokens(total?.cachedWriteTokens, more.cachedWriteTokens),
     };
 }
 
@@ -921,7 +921,7 @@ export class V2Layer implements ProtocolLayer {
             this.sessionId = id;
             yield { type: 'session', sessionId: id };
 
-            await applyChoices({
+            const model = await applyChoices({
                 agent: agent.name,
                 options: selectsOf(configOptions),
                 model: options.model,
@@ -959,6 +959,7 @@ export class V2Layer implements ProtocolLayer {
                 record,
             });
             const mapper = new UpdateMapperV2({
+                model,
                 toolNames: options.tools.map(tool => tool.name),
                 costBefore: deps.costs.get(id),
                 log: deps.log,
@@ -1278,6 +1279,7 @@ export class V2Layer implements ProtocolLayer {
 
         course.working = false;
         this.endTurn();
+        mapper.noteTurnUsage(update.usage);
         course.tokens = summed(course.tokens, update.usage);
 
         const failure = IdleStateUpdate.isError(update)
