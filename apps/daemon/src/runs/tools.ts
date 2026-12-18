@@ -5,6 +5,8 @@ import { getChatOwner, getRunOwner } from '../actor';
 import { BackendTaskClient, backendLinkOf, workerStoreFor } from '../backend/client';
 import { getDelegationSnapshot, readAutopilotProfiles, readBrowserEnabled } from '../db/appSettings';
 import { getChat } from '../db/chats';
+import { tryLinkChatPullRequest } from '../domain/chatPullRequests';
+import { folderIdForPath } from '../domain/places';
 import { backendTaskTools } from './backend-task-tools';
 import { browserTools, computerCleanupTool } from './browser-tools';
 import { chatContactTools, chatPullRequestTools, chatReadTool } from './chat-tools';
@@ -60,14 +62,26 @@ function linkedTaskTools(deps: ToolDeps, run: Run, link: BackendTaskLink): ToolD
         runId: run.id,
         ...(ownerUserId && { ownerUserId }),
     });
+    const onLocationPr = (prUrl: string, path: string) => {
+        if (!run.chatId) return;
+        const folderId = folderIdForPath(deps.store, run.projectId, path);
+        tryLinkChatPullRequest(deps.store, { chatId: run.chatId, url: prUrl, ...(folderId && { folderId }) });
+    };
     const own = run.chatId ? getChat(deps.store.db, run.chatId) : undefined;
     const membership = workers.linkOf(run.projectId)?.membership;
-    if (!own || own.projectId !== run.projectId || !membership) return backendTaskTools(client, run);
+    if (!own || own.projectId !== run.projectId || !membership) {
+        return backendTaskTools(client, run, undefined, onLocationPr);
+    }
     const chatId = own.id;
-    return backendTaskTools(client, run, {
-        record: taskId => workers.recordLocalTask(membership.backendId, link.spaceId, chatId, taskId),
-        taskIds: () => workers.localTasks(membership.backendId, chatId),
-    });
+    return backendTaskTools(
+        client,
+        run,
+        {
+            record: taskId => workers.recordLocalTask(membership.backendId, link.spaceId, chatId, taskId),
+            taskIds: () => workers.localTasks(membership.backendId, chatId),
+        },
+        onLocationPr
+    );
 }
 
 function allTools(deps: ToolDeps, run: Run, mode: ChatMode, taskChannel: TaskChannel): ToolDefinition[] {

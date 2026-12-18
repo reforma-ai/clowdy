@@ -227,7 +227,7 @@ function deliveryPolicyLines(policy: AutopilotPolicy, autoSync: boolean): string
                 policy.level === 'off'
                     ? 'If that target branch is protected on the remote (or is the repository’s protected base branch), do not merge into it locally — keep the commit on your branch and note that the target branch is protected.'
                     : policy.level === 'safe'
-                      ? 'If that target branch is protected on the remote (or is the repository’s protected base branch), do not merge into it locally — instead push your branch and open a pull request targeting it (do not merge the PR yourself).'
+                      ? 'If that target branch is protected on the remote (or is the repository’s protected base branch), do not merge into it locally — instead push your branch and open a pull request targeting it (do not merge the PR yourself), and link it with `chat_pr_link`.'
                       : 'If that target branch is protected on the remote (or is the repository’s protected base branch), do not merge into it locally — instead push your branch, open a pull request targeting it, and link it with `chat_pr_link` (auto-merge when ready if repository rules allow).';
             return [
                 `Delivery policy — Merge into target branch: ${checkPhrase}, deliver to the main checkout’s active working branch. ${protectedFallback} Otherwise, merge your worktree branch into it locally (never alter uncommitted changes there, and stop if conflicts or dirty files prevent a clean merge) and do not open a pull request unless asked.`,
@@ -236,7 +236,7 @@ function deliveryPolicyLines(policy: AutopilotPolicy, autoSync: boolean): string
         case 'pr': {
             const triage = resolveAutopilotTriage(policy.delivery.triage);
             const lines = [
-                'Delivery policy — Open PR: commit verified work, push the feature branch, and open or update a pull request with a full summary.',
+                'Delivery policy — Open PR: commit verified work, push the feature branch, open or update a pull request with a full summary, and link it with `chat_pr_link`.',
             ];
             if (triage.enabled) {
                 const watch = [

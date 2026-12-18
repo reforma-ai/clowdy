@@ -56,7 +56,12 @@ const spell = (item: BackendTaskReference) => `${item.folderId}:${item.path}`;
  * (`local`) records its work on a task and claims tasks natively in the Space's lightweight chat registry (`machine_chats`):
  * teammates see who is working on a task and run status, while titles, prompts, and transcripts stay on its machine.
  */
-export function backendTaskTools(client: BackendTaskClient, run: Run, local?: LocalTaskChat): ToolDefinition[] {
+export function backendTaskTools(
+    client: BackendTaskClient,
+    run: Run,
+    local?: LocalTaskChat,
+    onLocationPr?: (prUrl: string, path: string) => void
+): ToolDefinition[] {
     const board = () => client.request<BackendTaskBoard>('GET', '/tasks');
     const detail = (taskId: string) => client.request<BackendTaskDetail>('GET', `/tasks/${encodeURIComponent(taskId)}`);
     const assignees = () => client.request<TaskAssignee[]>('GET', '/assignees');
@@ -523,13 +528,16 @@ export function backendTaskTools(client: BackendTaskClient, run: Run, local?: Lo
             'task_location_add',
             'Declares where this task’s work lives on this machine: an absolute checkout path, optionally an HTTPS pull request URL. The backend records the machine, chat and run.',
             z.strictObject({ taskId: taskRef, path: z.string(), prUrl: z.string().optional() }),
-            async input => ({
-                location: await client.request<BackendTaskLocation>(
+            async input => {
+                const location = await client.request<BackendTaskLocation>(
                     'POST',
                     `/tasks/${encodeURIComponent(input.taskId)}/locations`,
                     { path: input.path, prUrl: input.prUrl }
-                ),
-            }),
+                );
+                const prUrl = location.prUrl ?? input.prUrl;
+                if (prUrl) onLocationPr?.(prUrl, location.path ?? input.path);
+                return { location };
+            },
             { cli: { positional: ['taskId'] } }
         ),
         defineTool(
@@ -611,13 +619,13 @@ export function backendTaskTools(client: BackendTaskClient, run: Run, local?: Lo
             }),
             async input => {
                 if (input.clearPr && input.prUrl !== undefined) throw invalid('Use prUrl or clearPr, not both');
-                return {
-                    location: await client.request<BackendTaskLocation>(
-                        'PATCH',
-                        `/tasks/${encodeURIComponent(input.taskId)}/locations/${encodeURIComponent(input.locationId)}`,
-                        { path: input.path, prUrl: input.clearPr ? null : input.prUrl }
-                    ),
-                };
+                const location = await client.request<BackendTaskLocation>(
+                    'PATCH',
+                    `/tasks/${encodeURIComponent(input.taskId)}/locations/${encodeURIComponent(input.locationId)}`,
+                    { path: input.path, prUrl: input.clearPr ? null : input.prUrl }
+                );
+                if (input.prUrl) onLocationPr?.(location.prUrl ?? input.prUrl, location.path ?? input.path ?? '');
+                return { location };
             },
             { cli: { positional: ['taskId', 'locationId'] } }
         ),

@@ -113,6 +113,8 @@ Never switch the branch of the checkout or worktree you work in (`git switch`, `
 
 Follow the chat's Delivery policy (`Do not commit`, `Keep here`, `Merge into target branch`, or `Open PR`) for what happens after local verification; when Delivery is `Do not commit`, leave verified changes uncommitted in the working tree without committing, merging, or opening a PR unless explicitly asked; when Delivery is `Off` or `Keep here`, commit verified work on the current branch/worktree (commits automatically push when Source Control Sync after commit is enabled) without merging or opening a PR unless explicitly asked. See [git](references/git.md).
 
+Whenever this chat or one of its threads creates or owns a pull request or merge request — including on a one-time user request or across multiple repositories — link it to the chat with `clowdy chat pr-link <https-url> --branch <branch>` (omit `--branch` if unknown). Do not link unrelated PRs or MRs that the user only shared for inspection or reference.
+
 ## Clowdy's own repository
 
 If the folder has `apps/daemon`, `apps/desktop` and `packages/system-skills`, the app you run in may be built from it: never replace files of the running build, never restart the app. Work in a copy, build and verify a candidate there, tell the user how to switch. See [self-hosting](references/self-hosting.md).
