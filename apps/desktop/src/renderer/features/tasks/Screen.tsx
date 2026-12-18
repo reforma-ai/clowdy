@@ -476,7 +476,20 @@ export function Screen() {
 
                 <div className={styles.canvas}>
                     {(waiting || unavailable !== undefined) && (
-                        <TasksUnavailable reason={unavailable ?? m.desktop_workspace_loading_tasks_action()} />
+                        <TasksUnavailable
+                            reason={unavailable ?? m.desktop_workspace_loading_tasks_action()}
+                            action={
+                                !waiting && source?.authIssue
+                                    ? {
+                                          label:
+                                              source.authIssue === 'signed_out'
+                                                  ? m.desktop_connections_sign_in()
+                                                  : m.desktop_machines(),
+                                          onPress: () => root.ui.openSettings('machines'),
+                                      }
+                                    : undefined
+                            }
+                        />
                     )}
 
                     {/* Keyed by the project: the screen stays mounted when the person switches between two projects that both show their archive, and the list of one must not stand under the other. */}

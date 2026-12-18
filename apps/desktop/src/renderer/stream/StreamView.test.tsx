@@ -2174,3 +2174,44 @@ describe('StreamView', () => {
         });
     });
 });
+
+it('marks only top-level assistant body tables for stream breakout', async () => {
+    const table = (name: string) => `| ${name} |\n| --- |\n| value |`;
+    await act(async () =>
+        root.render(
+            <StreamView
+                items={[
+                    item(0, { kind: 'user', text: table('UserCol') }),
+                    item(1, { kind: 'assistant', text: table('FoldedCol'), done: false }),
+                    item(2, {
+                        kind: 'tool',
+                        toolCallId: 't1',
+                        name: 'Read',
+                        input: { file_path: 'a.ts' },
+                        state: 'done',
+                    }),
+                    item(3, {
+                        kind: 'assistant',
+                        text: `${table('AnswerCol')}\n\n:::recap\n${table('RecapCol')}\n:::`,
+                        done: true,
+                    }),
+                ]}
+            />
+        )
+    );
+
+    await act(async () => worked()?.click());
+
+    const containers = [...container.querySelectorAll<HTMLElement>('[data-streamdown="table-container"]')];
+    expect(
+        containers.map(node => ({
+            header: node.querySelector('th')?.textContent,
+            breakout: node.dataset.breakout,
+        }))
+    ).toEqual([
+        { header: 'UserCol', breakout: undefined },
+        { header: 'FoldedCol', breakout: undefined },
+        { header: 'AnswerCol', breakout: 'true' },
+        { header: 'RecapCol', breakout: undefined },
+    ]);
+});

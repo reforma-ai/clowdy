@@ -1058,7 +1058,7 @@
     ],
     "desktop_settings_project_no_items": "Пока нет чатов и задач",
     "desktop_settings_project_holdings": "{chats}, {tasks}",
-    "desktop_settings_project_personal_note": "Ваш личный Space предназначен для чатов без репозитория. Он находится в папке Clowdy, и его нельзя переименовать, переместить или удалить.",
+    "desktop_settings_project_personal_note": "Ваш личный Space предназначен для чатов без репозитория. Его нельзя переименовать или удалить.",
     "desktop_settings_project_remove_counts": "Из Clowdy навсегда исчезнут Space «{name}», {chats}, {tasks} и результаты работы агентов.",
     "desktop_settings_project_remove": "Из Clowdy навсегда исчезнут Space «{name}», его чаты, задачи и результаты работы агентов.",
     "desktop_settings_project_keeps_folder": "Папка {path} и всё её содержимое останутся на компьютере.",
@@ -3929,7 +3929,7 @@
     "desktop_connections_sign_in_to_v0": "Войдите в {v0}",
     "desktop_settings_target_device": "Устройство",
     "desktop_connections_sync_with_v0": "Синхронизировать с {v0}",
-    "desktop_connections_synced": "Синхронизирован",
+    "desktop_connections_synced": "В облаке",
     "desktop_connections_synced_with_v0_desc": "Задачи, настройки и папки синхронизируются с {v0}; чаты открываются с подключённых устройств, пока компьютер онлайн",
     "desktop_connections_synced_as_v0_on_v1": "Синхронизируется как «{v0}» в {v1}",
     "desktop_connections_sync_space_local_desc": "Храните задачи и настройки в {v0}, чтобы подключённые устройства могли работать в этом Space и открывать онлайн-чаты",
@@ -4036,5 +4036,8 @@
     "desktop_autopilot_summary_no_tests": "не запускает тесты",
     "desktop_autopilot_merge_protected_off": "Основной worktree на {branch}; если ветка защищена, коммит останется на текущей",
     "desktop_autopilot_merge_protected_safe": "Основной worktree на {branch}; если ветка защищена, откроется Pull Request",
-    "desktop_autopilot_merge_protected_full": "Основной worktree на {branch}; если ветка защищена, откроет и вольёт Pull Request"
+    "desktop_autopilot_merge_protected_full": "Основной worktree на {branch}; если ветка защищена, откроет и вольёт Pull Request",
+    "desktop_connections_sign_in_to_access_synced_space": "Войдите в {v0}, чтобы открыть синхронизированный Space",
+    "desktop_connections_synced_to_another_account": "Синхронизирован с другим сервером или аккаунтом",
+    "desktop_connections_sign_in_to_load_tasks": "Войдите в {v0}, чтобы открывать и менять задачи"
 }

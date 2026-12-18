@@ -8,10 +8,9 @@ import { SettingsLayout, useSettingsLayout } from '@clowdy/components/SettingsLa
 import { Text } from '@clowdy/components/Text';
 import { getLocale } from '@clowdy/i18n';
 import * as m from '@clowdy/i18n/messages';
-import { Close, Devices, Settings, UserSettings } from '@clowdy/icons/16';
+import { Close, Devices, Settings } from '@clowdy/icons/16';
 import { useEffect, useRef, useState } from 'react';
 
-import { Policy } from '../administration/Policy';
 import { UserAvatar } from '../administration/UserAvatar';
 import { getLocaleChoice, isLocaleChoice, setLocaleChoice } from '../locale';
 import { AccountSecurity, SignOut } from './AccountSecurity';
@@ -34,7 +33,7 @@ export interface ProfileSettingsProps {
     onSignedOut: () => void;
     onProfileChange?: (profile: Profile) => void;
     onRefreshAccess: () => void;
-    initialSection?: 'profile' | 'security' | 'preferences';
+    initialSection?: 'profile' | 'security';
     feedback?: ReactNode;
 }
 export function ProfileSettingsModal(
@@ -84,7 +83,6 @@ export function ProfileSettings(props: ProfileSettingsProps & { close: () => voi
             items={[
                 { id: 'profile', label: m.web_profile(), icon: <Settings /> },
                 { id: 'security', label: m.web_account_and_security(), icon: <Devices /> },
-                { id: 'preferences', label: m.web_personal_preferences(), icon: <UserSettings /> },
             ]}
         >
             <Body {...props} />
@@ -127,9 +125,6 @@ function Body(props: ProfileSettingsProps & { close: () => void }) {
                         {props.feedback}
                         <AccountSecurity {...props} />
                     </>
-                )}
-                {selectedId === 'preferences' && (
-                    <Policy personal admin session={props.session} unavailable={props.onRefreshAccess} />
                 )}
             </SettingsLayout.Content>
         </>

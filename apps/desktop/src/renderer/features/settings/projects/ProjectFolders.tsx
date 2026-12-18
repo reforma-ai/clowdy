@@ -50,8 +50,6 @@ export function ProjectFolders({ project, info, infoFailed }: ProjectFoldersProp
     const working = (info?.activeRuns ?? 0) > 0;
     const mainId = project.folders[0]?.id;
 
-    if (project.personal) return <PersonalFolder project={project} views={views} />;
-
     const reorder = (next: FolderView[]) => {
         const order = next.map(view => view.folder);
 
@@ -91,7 +89,7 @@ export function ProjectFolders({ project, info, infoFailed }: ProjectFoldersProp
                     <>
                         <LocateButton project={project} view={view} isDisabled={view.isMain && working} />
                         {view.remote && <RemoteButton remote={view.remote} />}
-                        <RenameFolderButton project={project} view={view} />
+                        {!project.personal && <RenameFolderButton project={project} view={view} />}
                     </>
                 )}
                 // A project has at least one folder.
@@ -109,23 +107,6 @@ export function ProjectFolders({ project, info, infoFailed }: ProjectFoldersProp
                     {m.desktop_settings_project_folders_check_failed()}
                 </Text>
             )}
-        </SettingsLayout.Section>
-    );
-}
-
-/** The personal space's folder, where Clowdy keeps it: shown, never changed. */
-function PersonalFolder({ project, views }: { project: Project; views: FolderView[] }) {
-    return (
-        <SettingsLayout.Section title={m.desktop_settings_copy_folder()}>
-            <FolderList
-                separateCards
-                items={views}
-                getKey={view => view.folder.id}
-                getPath={view => view.folder.path}
-                getName={view => view.name}
-                renderDetails={view => <FolderState project={project} view={view} />}
-                renderActions={view => view.remote && <RemoteButton remote={view.remote} />}
-            />
         </SettingsLayout.Section>
     );
 }
