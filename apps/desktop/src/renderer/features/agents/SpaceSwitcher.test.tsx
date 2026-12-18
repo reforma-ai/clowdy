@@ -217,12 +217,23 @@ describe('Space switcher', () => {
 
             const settings = menuItems().find(item => item.textContent?.includes('Space settings'))!;
             await act(async () => settings.click());
+            expect(menu()).toBeNull();
             expect([
                 store.selectedProjectId,
                 store.ui.settingsOpen,
                 store.ui.settingsPage,
                 store.ui.settingsProjectId,
             ]).toEqual([FIXTURE_PROJECT_ID, true, 'projects', FIXTURE_EMPTY_PROJECT_ID]);
+
+            act(() => clowdy.focus());
+            act(() =>
+                clowdy.dispatchEvent(
+                    new PointerEvent('pointermove', { bubbles: true, pointerType: 'mouse', clientX: 16 })
+                )
+            );
+            expect(card()).toBeNull();
+
+            act(() => store.ui.closeSettings());
 
             const personal = buttonNamed('Personal');
             await rightClick(personal);
