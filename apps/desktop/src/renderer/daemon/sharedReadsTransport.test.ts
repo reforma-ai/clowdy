@@ -76,6 +76,20 @@ describe('reads several views ask for at once', () => {
         expect(b).not.toBe(a);
     });
 
+    it('reads the current checkout HEAD independently of a pending shared read when given a signal', async () => {
+        const { calls, fetchImpl } = heldFetch();
+        const transport = new TestHttpTransport({ url: 'http://daemon', token: 't', fetch: fetchImpl });
+        const place = { folderId: 'folder' };
+        const pending = transport.getGitHead('prj_a', place);
+        const fresh = transport.getGitHead('prj_a', place, new AbortController().signal);
+        await settle();
+
+        expect(calls).toHaveLength(2);
+        calls[0]?.answer(json({ branch: 'main' }));
+        calls[1]?.answer(json({ branch: 'dev' }));
+        await expect(Promise.all([pending, fresh])).resolves.toEqual([{ branch: 'main' }, { branch: 'dev' }]);
+    });
+
     it('never share a fresh read, which a removal acts on', async () => {
         const { calls, fetchImpl } = heldFetch();
         const transport = new TestHttpTransport({ url: 'http://daemon', token: 't', fetch: fetchImpl });

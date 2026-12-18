@@ -2641,6 +2641,7 @@
     "desktop_git_remote_delete": "Eliminar en origin",
     "desktop_git_change_base": "Rama base",
     "desktop_git_merge_main_worktree": "Fusionar en el worktree principal…",
+    "desktop_git_main_worktree_already_merged": "Los cambios ya están fusionados en el worktree principal",
     "desktop_git_branches_empty": "No hay ramas para mostrar",
     "desktop_git_show_unavailable_branches": "Mostrar ramas no disponibles",
     "desktop_git_new_branch": "Nueva rama…",
