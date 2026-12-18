@@ -2,11 +2,11 @@ import type {
     ApprovalDecision,
     ApprovalSubject,
     BackgroundItem,
+    CacheUsage,
     EngineId,
     GlobalPermissionPresetId,
     McpServerConfig,
     MessageDescriptor,
-    RunUsage,
     ToolImageData,
     ToolState,
 } from '@clowdy/protocol';
@@ -299,7 +299,7 @@ export type EngineEvent =
     | { type: 'process'; pid: number; pgid?: number; startedAt?: number }
     /** How full the session's context window is: tokens in it and the window's size. Only agents that report it send one. */
     | { type: 'context'; used: number; size: number }
-    | ({ type: 'usage' } & RunUsage)
+    | EngineUsage
     /**
      * What the agent has open in the background (a command, a sub-agent, a workflow, a timer of its own that the layer holds the session for: a `Monitor`, a
      * wakeup): the complete list, not a change, sent again whenever it changes, so an item that is missing
@@ -313,6 +313,16 @@ export type EngineEvent =
     | { type: 'done'; result?: string; promptSuggestion?: string; latePromptSuggestion?: LatePromptSuggestion }
     /** A failure that ends the turn. `code` is a stable identifier of the cause (`not_logged_in`, `usage_limit`, ...). */
     | { type: 'error'; message: string; retryable?: boolean; code?: string; resetsAt?: number };
+
+/** One usage delta. Missing readings are unknown, and the model is omitted if the delta spans multiple models. */
+export interface EngineUsage {
+    type: 'usage';
+    inputTokens?: number;
+    outputTokens?: number;
+    cache?: Partial<CacheUsage>;
+    costUsd?: number;
+    model?: string;
+}
 
 export type SubagentState = 'running' | 'done' | 'error' | 'cancelled';
 

@@ -3,6 +3,7 @@ import { isTerminalRunStatus } from '@clowdy/protocol';
 
 import { actorChatOwner, LOCAL_OWNER_ACTOR } from '../actor';
 import { spaceBranchPrefix } from '../backend/worker/settings';
+import { recordActivity } from '../db/activity';
 import { getChat, listChatDescendants, listChats, runsOfChat } from '../db/chats';
 import { getRun, listActiveRuns, setRunWork } from '../db/runs';
 import { listWorkflowRuns } from '../db/workflowRuns';
@@ -303,7 +304,7 @@ export const chatHandlers: Pick<Handlers, ChatCommand> = {
 
     /** The person's message: see `sendMessage`. */
     'chat.send': (services, command) => {
-        const { chatId, runId } = sendMessage(services, command.chatId, {
+        const { chatId, runId, projectId } = sendMessage(services, command.chatId, {
             text: command.text,
             attachmentIds: command.attachmentIds,
             mode: command.mode,
@@ -315,6 +316,8 @@ export const chatHandlers: Pick<Handlers, ChatCommand> = {
             handoffs: command.handoffs,
             handoffDoc: command.handoffDoc,
         });
+
+        recordActivity(services.store.db, { kind: 'chat.message', at: Date.now(), projectId, chatId, runId });
 
         return { chatId, runId };
     },

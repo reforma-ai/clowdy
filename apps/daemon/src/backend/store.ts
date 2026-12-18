@@ -3,6 +3,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { chmodSync, mkdirSync, rmSync } from 'node:fs';
 import { basename, join } from 'node:path';
 
+import { ACTIVITY_JOURNAL_SCHEMA } from '../db/activity';
 import { BackendAccess, spaceAccessSql } from './access';
 import {
     ACCOUNT_EMAIL_SCHEMA,
@@ -176,6 +177,7 @@ export class BackendStore {
     readonly db: Database;
     readonly backendId: string;
     readonly access: BackendAccess;
+    readonly journalActivity: boolean;
     /** The backup of the original database layout, if an upgrade ran at this start. */
     readonly upgradeBackup?: string;
     /** Does not repair membership: a revoked membership must stay revoked. Safe inside signup transactions. */
@@ -198,8 +200,9 @@ export class BackendStore {
             .immediate();
     }
 
-    constructor(directory: string) {
+    constructor(directory: string, { journalActivity = false }: { journalActivity?: boolean } = {}) {
         this.directory = directory;
+        this.journalActivity = journalActivity;
         mkdirSync(directory, { recursive: true, mode: 0o700 });
         chmodSync(directory, 0o700);
         this.db = new Database(join(directory, 'backend.sqlite'), { create: true });
@@ -698,6 +701,7 @@ export class BackendStore {
                 return backendId;
             })
             .immediate();
+        if (journalActivity) this.db.exec(ACTIVITY_JOURNAL_SCHEMA);
     }
     preferredLocale(userId: string): MailLocale | undefined {
         const row = this.db.query('SELECT preferred_locale FROM users WHERE id=?').get(userId) as {

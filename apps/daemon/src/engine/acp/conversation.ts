@@ -114,6 +114,14 @@ function effortChoice(options: SelectOption[], effort: string): ConfigChange | u
     return undefined;
 }
 
+function configuredModelOf(options: SelectOption[]): string | undefined {
+    const models = selectsOf(options, 'model').filter(option => !option.boolean);
+    const [model] = models;
+    return models.length === 1 && model?.choices.some(choice => choice.value === model.currentValue)
+        ? model.currentValue
+        : undefined;
+}
+
 export interface Choices {
     agent: string;
     /** The options the agent opened the session with. */
@@ -147,11 +155,20 @@ export async function applyChoices({
     fast,
     mode,
     strictMode,
-    set,
+    set: sendChange,
     setLegacyModel,
     setLegacyMode,
-}: Choices): Promise<void> {
+}: Choices): Promise<string | undefined> {
     let current = options;
+    let confirmedModel = configuredModelOf(current);
+    const set = async (change: ConfigChange) => {
+        const updated = await sendChange(change);
+        if (updated) confirmedModel = configuredModelOf(updated);
+        else if (current.some(option => option.id === change.configId && option.category === 'model')) {
+            confirmedModel = undefined;
+        }
+        return updated;
+    };
 
     if (model) {
         const choice = modelChoice(current, model);
@@ -208,6 +225,7 @@ export async function applyChoices({
             }
         }
     }
+    return confirmedModel;
 }
 
 /**
