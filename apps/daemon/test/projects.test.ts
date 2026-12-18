@@ -993,6 +993,12 @@ describe('project.update', () => {
             expect(JSON.parse(new TextDecoder().decode(value).trim())).toMatchObject({ ok: true });
             expect(pathsOf(projectOf(h, project.id))).toEqual([project.path]);
             expect(failure(h.send('project.add', { folders: [removed] })).code).toBe('conflict');
+            const clone = await h.fetch('/v1/git/clone', {
+                method: 'POST',
+                body: JSON.stringify({ url: project.path, path: join(removed, 'nested') }),
+            });
+            expect(await clone.text()).toContain('The worktree is being removed');
+
             const concurrent = await h.fetch(ROUTES.folderTrash(other.id), {
                 method: 'POST',
                 body: JSON.stringify(

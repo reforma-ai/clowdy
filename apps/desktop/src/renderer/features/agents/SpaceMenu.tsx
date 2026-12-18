@@ -5,7 +5,6 @@ import { AddFolder, Archive, Settings, WorktreeFolder } from '@clowdy/icons/14';
 import { useRef } from 'react';
 
 import { ProjectProvider, useRootStore } from '../../stores';
-import { saveSpaceFolders } from '../settings/projects/projectActions';
 import { openSpaceFoldersDialog } from '../settings/projects/SpaceFoldersDialog';
 import { ArchiveList } from './ArchiveButton';
 
@@ -32,11 +31,7 @@ export function SpaceMenuItems({
 }) {
     const root = useRootStore();
     const editFolders = () => {
-        openSpaceFoldersDialog({
-            project,
-            transport: root.transportFor({ projectId: project.id }),
-            onSave: (paths, trash) => saveSpaceFolders(root, project, paths, trash),
-        });
+        openSpaceFoldersDialog({ root, project });
     };
 
     return (

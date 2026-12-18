@@ -3,7 +3,7 @@ import { lstat, realpath } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { isAbsolute, relative, resolve, sep } from 'node:path';
 import * as m from '@clowdy/i18n/messages';
-import { commandSchema, ROUTES } from '@clowdy/protocol';
+import { commandSchema, folderNames, ROUTES } from '@clowdy/protocol';
 
 import type { CommandResult, FolderGit, Project, ProjectFolder, RootSnapshot } from '@clowdy/protocol';
 import type { AppliedSpaceFolderEdit, SpaceFolderTrashResult } from '../shared/spaceFolders';
@@ -39,7 +39,7 @@ async function identity(path: string) {
 export type FolderRemovalChoice = 'cancel' | 'detach' | 'trash';
 
 export type FolderRemovalPreview =
-    | { type: 'edit'; paths: string[]; nextMain: string; currentMain: string }
+    | { type: 'edit'; paths: string[]; nextMain: string; currentMain: string; name?: string }
     | { type: 'delete'; name: string; paths: string[]; kept: string[] };
 
 /** Keeps the response open while the native operation holds the daemon's folder reservations. */
@@ -184,6 +184,7 @@ export async function trashSpaceFolders(
             paths: removed.map(folder => folder.path),
             nextMain,
             currentMain: project.folders[0]!.path,
+            name: removed.length === 1 ? folderNames(project.folders)[project.folders.indexOf(removed[0]!)] : undefined,
         };
     }
 

@@ -47,3 +47,10 @@
 .row .actions :is(button, a) {
     cursor: pointer;
 }
+
+@media (hover: hover) {
+    .row[data-reveal-folder-actions]:not(:hover, :has(:focus-visible)) :is([data-folder-rename], [data-folder-remove]) {
+        opacity: 0;
+        pointer-events: none;
+    }
+}

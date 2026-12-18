@@ -32,7 +32,7 @@ function overlaps(a: string, b: string): boolean {
 }
 
 /** Shares the preview and write-time checks, including worktrees from other spaces. */
-function trashBlocker({ store, config }: Services, removed: readonly ProjectFolder[]) {
+function trashBlocker({ store, config, gitClone }: Services, removed: readonly ProjectFolder[]) {
     const removedIds = new Set(removed.map(folder => folder.id));
     const projects = listProjects(store.db);
     const workspaces = projects.flatMap(project => listWorkspacesOfProject(store.db, project.id));
@@ -41,6 +41,7 @@ function trashBlocker({ store, config }: Services, removed: readonly ProjectFold
             project.folders.filter(folder => !removedIds.has(folder.id)).map(folder => folder.path)
         ),
         ...workspaces.map(workspace => workspace.path),
+        ...gitClone.activePaths,
         ...listActiveRuns(store.db).flatMap(run => getRunWork(store.db, run.id).cwd ?? []),
         ...[config.dataDir, config.configDir, config.workspacesDir].filter(path => path !== undefined),
     ].map(placeOf);

@@ -1658,13 +1658,6 @@ describe('the heading', () => {
             await press(inDialog('Add folders…'));
             await act(async () => void (await new Promise(resolve => setTimeout(resolve, 0))));
             expect(store.ui.settingsOpen).toBe(false);
-            // The picked folder waits in the dialog until the button sends it.
-            expect(
-                store.projects.find(project => project.id === FIXTURE_PROJECT_ID)?.folders.map(folder => folder.path)
-            ).not.toContain('/Users/dev/notes');
-            await press(inDialog('Save'));
-            await act(async () => void (await new Promise(resolve => setTimeout(resolve, 0))));
-
             expect(choose).toHaveBeenCalledOnce();
             expect(store.ui.settingsOpen).toBe(false);
             expect(
@@ -1695,7 +1688,7 @@ describe('the heading', () => {
             await vi.waitFor(() =>
                 expect(document.body.querySelector('input[aria-label="Repository address"]')).not.toBeNull()
             );
-            expect(inDialog('Save')).toBeDefined();
+            expect(inDialog('Add folders…') ?? inDialog('Add folder')).toBeDefined();
         } finally {
             for (const modal of [...Modal.opened].reverse()) await act(async () => modal.close(false));
             vi.restoreAllMocks();

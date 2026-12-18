@@ -81,87 +81,52 @@ export async function reorderProjects(root: RootStore, projects: readonly Projec
     if (!result.ok) toast.error({ message: displayError(result.error) });
 }
 
-/** A folder list as `project.update` takes it: the project's own folders by id, in this order, then new ones by path. */
-function folderEntries(folders: readonly ProjectFolder[], added: readonly string[] = []) {
-    return [...folders.map(folder => ({ id: folder.id })), ...added.map(path => ({ path }))];
-}
+const expectedFoldersOf = (project: Project) => project.folders.map(({ id, path }) => ({ id, path }));
 
-/** Pushes folder additions/removals to the Space's linked backend (removing deleted folder names there as well). */
-function syncFoldersChange(
-    root: RootStore,
-    previous: Project,
-    nextFolders: readonly ProjectFolder[],
-    removedFolderNames?: readonly string[]
-): void {
-    const updated = root.projectById?.(previous.id) ??
-        root.projects.find(candidate => candidate.id === previous.id) ?? {
-            ...previous,
-            folders: [...nextFolders],
-        };
-    void root.syncProjectFolders?.(updated, removedFolderNames?.length ? { removedFolderNames } : undefined);
-}
-
-/**
- * Adds the folders the person picked after the project's own, with no dialog: the main folder stays, so the agents go on where they are.
- * A folder the project has already is skipped. The daemon checks the rest, and a refusal is a toast.
- */
+/** Rebase an append-only edit once if another editor added a folder before the command arrived. */
 export async function addFolders(root: RootStore, project: Project, picked: readonly string[]): Promise<void> {
-    // The picker stays open as long as the person likes: the list may have changed meanwhile, in this window or another one.
-    const current = root.projectById?.(project.id) ?? root.projects.find(candidate => candidate.id === project.id);
+    try {
+        const transport = root.transportFor({ projectId: project.id });
+        for (let attempt = 0; attempt < 2; attempt++) {
+            const { projects } = await transport.getRootSnapshot();
+            const current = projects.find(candidate => candidate.id === project.id) ?? root.projectById(project.id);
+            if (!current) return;
 
-    if (!current) return;
+            const known = new Set(current.folders.map(folder => folder.path));
+            const added = [...new Set(picked)].filter(path => !known.has(path));
+            if (!added.length) return;
 
-    const known = new Set(current.folders.map(folder => folder.path));
-    const added = [...new Set(picked)].filter(path => !known.has(path));
-
-    if (added.length === 0) return;
-
-    const result = await perform(root, {
-        type: 'project.update',
-        projectId: current.id,
-        folders: folderEntries(current.folders, added),
-    });
-
-    if (result.ok) syncFoldersChange(root, current, current.folders);
+            const result = await root.command({
+                type: 'project.update',
+                projectId: current.id,
+                expectedFolders: expectedFoldersOf(current),
+                folders: [...current.folders.map(({ id }) => ({ id })), ...added.map(path => ({ path }))],
+            });
+            if (result.ok) {
+                void root.syncProjectFolders((result.data as { project: Project }).project);
+                return;
+            }
+            if (result.error.code !== 'conflict' || attempt === 1) throw new Error(displayError(result.error));
+        }
+    } catch (error) {
+        toast.error({ message: displayError(error) });
+    }
 }
 
-/**
- * Asks before the project gets a new main folder, then sends what `change` makes of the project's folders as they are when the person
- * confirms: another window may change them while the dialog is open, and `project.update` replaces the whole list, so a list read when
- * the dialog opened would drop a folder added meanwhile. The daemon refuses while agents of the project are working, and its reason shows
- * while the dialog stays open. Resolves to whether the folders were saved once the dialog is gone.
- */
-function confirmNewMain(
-    root: RootStore,
-    project: Project,
-    change: (folders: readonly ProjectFolder[]) => ProjectFolder[],
+function confirmFolderChange(
     dialog: { title: string; message: string; confirmLabel: string },
-    removedFolderNames?: readonly string[]
+    apply: () => Promise<Project | false>
 ): Promise<boolean> {
     return new Promise(resolve => {
         let saved = false;
-
         openConfirmModal(
             {
                 ...dialog,
                 confirmColor: 'contrast',
+                initialFocus: 'cancel',
+                errorIn: 'dialog',
                 onConfirm: async () => {
-                    const { folders } =
-                        root.projectById?.(project.id) ??
-                        root.projects.find(candidate => candidate.id === project.id) ??
-                        project;
-                    const nextFolders = change(folders);
-                    const result = await root.command({
-                        type: 'project.update',
-                        projectId: project.id,
-                        folders: folderEntries(nextFolders),
-                    });
-
-                    // The dialog shows a thrown message as an error and stays open.
-                    if (!result.ok) throw new Error(displayError(result.error));
-
-                    saved = true;
-                    syncFoldersChange(root, project, nextFolders, removedFolderNames);
+                    saved = Boolean(await apply());
                 },
             },
             { onClose: () => resolve(saved) }
@@ -174,26 +139,28 @@ export async function saveSpaceFolders(
     root: RootStore,
     project: Project,
     paths: readonly string[],
-    confirmRemoval: boolean
-): Promise<boolean> {
-    const current = root.projectById(project.id);
+    confirmRemoval = false
+): Promise<Project | false> {
     const initial = project.folders;
-    if (
-        !current ||
-        current.folders.length !== initial.length ||
-        initial.some((folder, index) => {
-            const latest = current.folders[index];
-            return folder.id !== latest?.id || folder.path !== latest.path;
-        })
-    ) {
-        throw new Error(m.desktop_settings_space_folders_reopen());
+    const matches = (candidate: Project | undefined) =>
+        candidate?.folders.length === initial.length &&
+        initial.every((folder, index) => {
+            const latest = candidate.folders[index];
+            return folder.id === latest?.id && folder.path === latest.path;
+        });
+    const observed = root.projectById?.(project.id) ?? root.projects.find(candidate => candidate.id === project.id);
+    if (!matches(observed)) {
+        const { projects } = await root.transportFor({ projectId: project.id }).getRootSnapshot();
+        if (!matches(projects.find(candidate => candidate.id === project.id))) {
+            throw new Error(m.desktop_settings_space_folders_reopen());
+        }
     }
 
     const folders = paths.map(path => {
         const existing = initial.find(folder => folder.path === path);
         return existing ? { id: existing.id } : { path };
     });
-    const edit = { projectId: project.id, folders, expectedFolders: initial.map(({ id, path }) => ({ id, path })) };
+    const edit = { projectId: project.id, folders, expectedFolders: expectedFoldersOf(project) };
     const moveToTrash = window.desktop?.trashSpaceFolders;
     if (confirmRemoval && (!moveToTrash || isRemoteDaemon(root.transportFor({ projectId: project.id })))) {
         throw new Error(m.desktop_settings_trash_local_only());
@@ -212,45 +179,68 @@ export async function saveSpaceFolders(
     const names = folderNames(initial);
     const removedNames = names.filter((_, index) => !paths.includes(initial[index]!.path));
     const updated = (result.data as { project: Project }).project;
-    void root.syncProjectFolders(updated, { removedFolderNames: removedNames });
-    return true;
+    void root.syncProjectFolders?.(updated, { removedFolderNames: removedNames });
+    return updated;
 }
 
-/**
- * Confirms taking a missing folder out of the space, even if no chat uses it. An affected chat goes back to the main folder.
- */
+/** Confirms the removal before changing the space or moving the folder to Trash. */
 export async function removeFolder(
     root: RootStore,
     project: Project,
     folder: ProjectFolder,
-    chats = 0
+    chats?: number,
+    offerTrash = false
 ): Promise<boolean> {
-    const folders = project.folders.filter(other => other.id !== folder.id);
+    const remaining = project.folders.filter(other => other.id !== folder.id);
+    if (!remaining.length || remaining.length === project.folders.length) return false;
 
-    // A project has at least one folder: its last one is not offered for removal.
-    if (folders.length === 0) return false;
+    const paths = remaining.map(other => other.path);
+    if (
+        offerTrash &&
+        window.desktop?.trashSpaceFolders &&
+        !isRemoteDaemon(root.transportFor({ projectId: project.id }))
+    ) {
+        return Boolean(await saveSpaceFolders(root, project, paths, true));
+    }
 
     const names = folderNames(project.folders);
     const name = names[project.folders.findIndex(other => other.id === folder.id)] ?? folder.path;
-    const change = (current: readonly ProjectFolder[]) => current.filter(other => other.id !== folder.id);
     const isMain = folder.id === mainFolder(project).id;
 
-    const message = isMain
-        ? newMainMessage(project.name, mainFolder({ folders }).path, folder.path)
-        : chats > 0
-          ? removedFolderMessage(chats, name, names[0] ?? mainFolder(project).path)
-          : m.desktop_settings_remove_folder_from_space({ name });
-
-    return confirmNewMain(
-        root,
-        project,
-        change,
+    return confirmFolderChange(
         {
             title: m.desktop_remove_name({ name }),
-            message,
+            message: isMain
+                ? newMainMessage(project.name, mainFolder({ folders: remaining }).path, folder.path)
+                : chats === undefined
+                  ? m.desktop_settings_confirm_removed_folders({ main: names[0] ?? mainFolder(project).path })
+                  : chats > 0
+                    ? removedFolderMessage(chats, name, names[0] ?? mainFolder(project).path)
+                    : m.desktop_settings_remove_folder_from_space({ name }),
             confirmLabel: m.desktop_remove_folder(),
         },
-        [name]
+        () => saveSpaceFolders(root, project, paths)
+    );
+}
+
+/** An ordinary reorder applies immediately. Changing the main folder asks first. */
+export async function reorderSpaceFolders(
+    root: RootStore,
+    project: Project,
+    folders: readonly ProjectFolder[]
+): Promise<boolean> {
+    const [first] = folders;
+    if (!first || folders.every((folder, index) => folder.id === project.folders[index]?.id)) return false;
+    const paths = folders.map(folder => folder.path);
+    const apply = () => saveSpaceFolders(root, project, paths);
+    if (first.id === mainFolder(project).id) return Boolean(await apply());
+    return confirmFolderChange(
+        {
+            title: m.desktop_make_name_the_main_folder({ name: folderNames(folders)[0] ?? first.path }),
+            message: newMainMessage(project.name, first.path),
+            confirmLabel: m.common_confirm(),
+        },
+        apply
     );
 }
 
@@ -279,12 +269,26 @@ export async function locateFolder(
     folder: ProjectFolder,
     path: string
 ): Promise<boolean> {
-    // The list as it is now, since `project.update` replaces the whole of it and another window may have changed it.
-    const current =
-        root.projectById?.(project.id) ?? root.projects.find(candidate => candidate.id === project.id) ?? project;
-    const folders = current.folders.map(other => (other.id === folder.id ? { id: other.id, path } : { id: other.id }));
-
-    return (await perform(root, { type: 'project.update', projectId: project.id, folders })).ok;
+    try {
+        const { projects } = await root.transportFor({ projectId: project.id }).getRootSnapshot();
+        const current = projects.find(candidate => candidate.id === project.id);
+        if (!current?.folders.some(other => other.id === folder.id && other.path === folder.path)) {
+            throw new Error(m.desktop_settings_space_folders_reopen());
+        }
+        const folders = current.folders.map(other =>
+            other.id === folder.id ? { id: other.id, path } : { id: other.id }
+        );
+        const result = await perform(root, {
+            type: 'project.update',
+            projectId: project.id,
+            folders,
+            expectedFolders: expectedFoldersOf(current),
+        });
+        return result.ok;
+    } catch (error) {
+        toast.error({ message: displayError(error) });
+        return false;
+    }
 }
 
 /**

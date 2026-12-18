@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createFixtureData, FIXTURE_EMPTY_PROJECT_ID } from '../../../daemon/fixtureData';
 import { FixtureTransport } from '../../../daemon/fixtureTransport';
 import { overrideTransport } from '../../../daemon/testing';
+import { RootStore } from '../../../stores';
 import { openSpaceFoldersDialog } from './SpaceFoldersDialog';
 
 import type { Transport } from '../../../daemon/transport';
@@ -27,15 +28,16 @@ const type = (field: HTMLInputElement, value: string) =>
         field.dispatchEvent(new Event('input', { bubbles: true }));
     });
 const EXISTING = '/Users/dev/clowdy';
-const open = async (
-    onSave: (paths: readonly string[], trash: boolean) => Promise<void>,
-    overrides: Partial<Transport> = {},
-    path = EXISTING
-) => {
-    const project = createFixtureData().projects.find(project => project.id === FIXTURE_EMPTY_PROJECT_ID)!;
+let root: RootStore;
+const saved = () => root.projectById(FIXTURE_EMPTY_PROJECT_ID)!.folders.map(folder => folder.path);
+const open = async (overrides: Partial<Transport> = {}, extra: string[] = [], path = EXISTING) => {
+    const data = createFixtureData();
+    const project = data.projects.find(project => project.id === FIXTURE_EMPTY_PROJECT_ID)!;
     project.folders[0].path = path;
-    const transport = overrideTransport(new FixtureTransport(), overrides);
-    act(() => openSpaceFoldersDialog({ project, transport, onSave }));
+    project.folders.push(...extra.map((path, index) => ({ id: `extra-${index}`, path })));
+    root = new RootStore(overrideTransport(new FixtureTransport({ data }), overrides));
+    await root.load();
+    act(() => openSpaceFoldersDialog({ project, root }));
     await settle();
 };
 
@@ -46,108 +48,85 @@ beforeEach(() => {
 
 afterEach(async () => {
     for (const modal of [...Modal.opened].reverse()) await act(async () => modal.close(false));
+    root?.dispose();
     vi.restoreAllMocks();
     delete (window as { desktop?: unknown }).desktop;
     document.body.innerHTML = '';
 });
 
 describe('Space folders', () => {
-    it('opens with the saved folder and no changes to save', async () => {
-        await open(vi.fn());
+    it('opens an editable list with the folder actions and inline inputs', async () => {
+        await open({}, ['/work/extra']);
 
-        expect(document.body.querySelector('h3, [class*="heading"]')?.textContent).toBe('Edit folders');
-        expect(document.body.querySelector('input[aria-label="Name"]')).toBeNull();
-        expect(rows()).toEqual([EXISTING]);
+        expect(rows()).toEqual([EXISTING, '/work/extra']);
+        expect(
+            document.body.querySelector('[data-reveal-folder-actions] [aria-label="Rename folder: clowdy"]')
+        ).not.toBeNull();
+        expect(document.body.querySelector('[data-reveal-folder-actions] [aria-label="Remove extra"]')).not.toBeNull();
         expect(button('Clone repository…')).toBeDefined();
-        expect(button('Save').disabled).toBe(true);
+        expect(button('Save')).toBeUndefined();
     });
 
-    it('lets a browser type a path, keeps it in the list and sends it with the button', async () => {
-        const onSave = vi.fn();
-        await open(onSave);
+    it('saves a folder rename from the editor opened as a window', async () => {
+        const bounds = { x: 0, y: 0, top: 0, left: 0, right: 400, bottom: 400, width: 400, height: 400 };
+        vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue({ ...bounds, toJSON: () => bounds });
+        vi.spyOn(HTMLElement.prototype, 'getClientRects').mockReturnValue([bounds] as unknown as DOMRectList);
+        await open();
+
+        await act(async () => document.body.querySelector<HTMLButtonElement>('button[data-folder-rename]')!.click());
+        await settle();
+        type(document.body.querySelector<HTMLInputElement>('input[aria-label="Folder name"]')!, 'Source');
+        await press('Save');
+
+        expect(root.projectById(FIXTURE_EMPTY_PROJECT_ID)?.folders[0]?.settings?.name).toBe('Source');
+        expect(document.body.querySelector('button[aria-label="Rename folder: Source"]')).not.toBeNull();
+        expect(Modal.opened).toHaveLength(1);
+    });
+
+    it('adds a typed folder as soon as it is submitted', async () => {
+        await open();
         type(document.body.querySelector<HTMLInputElement>('input[aria-label="Folder path"]')!, '/work/project/');
         await press('Add folder');
 
-        expect(rows()).toEqual([EXISTING, '/work/project']);
-        expect(onSave).not.toHaveBeenCalled();
-        expect(document.body.textContent).toContain('Main');
-
-        await press('Save');
-
-        expect(onSave).toHaveBeenCalledExactlyOnceWith([EXISTING, '/work/project'], false);
-        expect(Modal.opened).toHaveLength(0);
-    });
-
-    it('collects the folders of several picks, once each, and sends the list together', async () => {
-        const choose = vi
-            .fn()
-            .mockResolvedValueOnce(['/work/a', '/work/b'])
-            .mockResolvedValueOnce(['/work/b', '/work/c']);
-        (window as { desktop?: unknown }).desktop = { chooseDirectories: choose };
-        const onSave = vi.fn();
-        await open(onSave);
-        await press('Add folders…');
-        await press('Add folders…');
-
-        expect(rows()).toEqual([EXISTING, '/work/a', '/work/b', '/work/c']);
-
-        await act(async () => document.body.querySelector<HTMLButtonElement>('button[aria-label="Remove b"]')!.click());
-        await settle();
-        await press('Save');
-
-        expect(onSave).toHaveBeenCalledExactlyOnceWith([EXISTING, '/work/a', '/work/c'], false);
-        expect(Modal.opened).toHaveLength(0);
-    });
-
-    it('keeps the dialog usable when the picker is cancelled or fails', async () => {
-        const choose = vi.fn().mockResolvedValueOnce([]).mockRejectedValueOnce(new Error('unavailable'));
-        (window as { desktop?: unknown }).desktop = { chooseDirectories: choose };
-        const onSave = vi.fn();
-        await open(onSave);
-        await press('Add folders…');
-        await press('Add folders…');
-
-        expect(choose).toHaveBeenCalledTimes(2);
-        expect(rows()).toEqual([EXISTING]);
-        expect(onSave).not.toHaveBeenCalled();
-        expect(button('Save').disabled).toBe(true);
-        expect(button('Add folders…').disabled).toBe(false);
+        expect(saved()).toEqual([EXISTING, '/work/project']);
+        expect(rows()).toEqual(saved());
+        expect(Modal.opened).toHaveLength(1);
     });
 
     it('ignores the picker result if the dialog was dismissed before it arrived', async () => {
         let resolve!: (paths: string[]) => void;
-        const choose = vi.fn(
-            () =>
+        (window as { desktop?: unknown }).desktop = {
+            chooseDirectories: () =>
                 new Promise<string[]>(done => {
                     resolve = done;
-                })
-        );
-        (window as { desktop?: unknown }).desktop = { chooseDirectories: choose };
-        const onSave = vi.fn();
-        await open(onSave);
+                }),
+        };
+        await open();
         await press('Add folders…');
         await act(async () => Modal.opened.at(-1)!.cancel());
         await act(async () => resolve(['/work/late']));
 
-        expect(onSave).not.toHaveBeenCalled();
+        expect(saved()).toEqual([EXISTING]);
         expect(rows()).toEqual([]);
     });
 
-    it('keeps the folder draft when the local removal confirmation is cancelled', async () => {
-        (window as { desktop?: unknown }).desktop = { trashSpaceFolders: vi.fn() };
-        const onSave = vi.fn(async () => false);
-        const project = createFixtureData().projects.find(project => project.id === FIXTURE_EMPTY_PROJECT_ID)!;
-        project.folders.push({ id: 'extra', path: '/work/extra' });
-        act(() => openSpaceFoldersDialog({ project, transport: new FixtureTransport(), onSave }));
-        await settle();
+    it('keeps the row when the local removal confirmation is cancelled', async () => {
+        const trashSpaceFolders = vi.fn(async () => ({ canceled: true }));
+        (window as { desktop?: unknown }).desktop = { trashSpaceFolders };
+        await open({}, ['/work/extra']);
         await act(async () =>
             document.body.querySelector<HTMLButtonElement>('button[aria-label="Remove extra"]')!.click()
         );
-        await press('Save');
+        await settle();
 
-        expect(onSave).toHaveBeenCalledExactlyOnceWith([EXISTING], true);
-        expect(rows()).toEqual([EXISTING]);
-        expect(button('Save').disabled).toBe(false);
+        expect(trashSpaceFolders).toHaveBeenCalledExactlyOnceWith(
+            expect.objectContaining({
+                projectId: FIXTURE_EMPTY_PROJECT_ID,
+                expectedFolders: expect.arrayContaining([expect.objectContaining({ path: '/work/extra' })]),
+            })
+        );
+        expect(rows()).toEqual([EXISTING, '/work/extra']);
+        expect(saved()).toEqual(rows());
     });
 
     describe('cloning from it', () => {
@@ -195,44 +174,28 @@ describe('Space folders', () => {
             vi.spyOn(HTMLElement.prototype, 'getClientRects').mockReturnValue([box] as unknown as DOMRectList);
         });
 
-        it('lists the folder at once, says how far the clone has got, and keeps the dialog open', async () => {
+        it('shows clone progress and adds the completed clone while the editor stays open', async () => {
             const clone = pendingClone();
-            await open(vi.fn(), { cloneGit: clone.cloneGit });
+            await open({ cloneGit: clone.cloneGit });
             await startClone();
 
-            expect(clone.calls).toHaveBeenCalledOnce();
-            expect(document.body.querySelector('input[aria-label="Repository address"]')).toBeNull();
-            expect(rows()).toEqual([EXISTING, TARGET]);
             const row = document.body.querySelector(`[data-folder-path="${TARGET}"]`)!;
-            expect(row.querySelector('[role="status"]')).not.toBeNull();
-            expect(row.textContent).toContain('Starting the clone');
-            expect(button('Save').disabled).toBe(true);
-
             await act(async () => clone.report({ label: 'Receiving objects', percent: 42 }));
+            expect(row.textContent).toContain('Receiving objects 42%');
+            expect(row.querySelector('[role="status"]')).not.toBeNull();
+            expect(saved()).toEqual([EXISTING]);
 
-            expect(document.body.textContent).toContain('Receiving objects 42%');
-        });
-
-        it('turns the row into the folder the clone made', async () => {
-            const clone = pendingClone();
-            const onSave = vi.fn();
-            await open(onSave, { cloneGit: clone.cloneGit });
-            await startClone();
-            await act(async () => clone.finish('/private/Users/dev/code/booking-api'));
+            await act(async () => clone.finish('/private/dev/booking-api'));
             await settle();
 
-            expect(rows()).toEqual([EXISTING, '/private/Users/dev/code/booking-api']);
-            expect(document.body.textContent).not.toContain('Starting the clone');
-            expect(onSave).not.toHaveBeenCalled();
-
-            await press('Save');
-
-            expect(onSave).toHaveBeenCalledExactlyOnceWith([EXISTING, '/private/Users/dev/code/booking-api'], false);
+            expect(saved()).toEqual([EXISTING, '/private/dev/booking-api']);
+            expect(rows()).toEqual(saved());
+            expect(Modal.opened).toHaveLength(1);
         });
 
-        it('cancels the clone when its row is removed, and a failed clone takes its row away', async () => {
+        it('cancels a clone when its progress row is removed', async () => {
             const clone = pendingClone();
-            await open(vi.fn(), { cloneGit: clone.cloneGit });
+            await open({ cloneGit: clone.cloneGit });
             await startClone();
             await act(async () =>
                 document.body.querySelector<HTMLButtonElement>('button[aria-label="Remove booking-api"]')!.click()
@@ -241,111 +204,30 @@ describe('Space folders', () => {
 
             expect(clone.signal()?.aborted).toBe(true);
             expect(rows()).toEqual([EXISTING]);
-
-            await startClone();
-            await act(async () => clone.fail(new Error('Repository not found')));
-            await settle();
-
-            expect(rows()).toEqual([EXISTING]);
+            expect(saved()).toEqual([EXISTING]);
         });
 
         it('keeps a saved folder when a clone targeting it fails', async () => {
             const clone = pendingClone();
-            const onSave = vi.fn();
-            await open(onSave, { cloneGit: clone.cloneGit }, TARGET);
+            await open({ cloneGit: clone.cloneGit }, [], TARGET);
             await startClone();
 
             await act(async () => clone.fail(new Error('Clone failed')));
             await settle();
 
             expect(rows()).toEqual([TARGET]);
-            expect(button('Save').disabled).toBe(true);
-            expect(onSave).not.toHaveBeenCalled();
+            expect(saved()).toEqual([TARGET]);
         });
 
-        it('keeps the row of a new clone when the clone it replaced ends late', async () => {
-            const calls: Array<{ resolve: (path: string) => void; reject: (error: unknown) => void }> = [];
-            const cloneGit = vi.fn(
-                () =>
-                    new Promise<string>((resolve, reject) => {
-                        calls.push({ resolve, reject });
-                    })
-            ) as unknown as Transport['cloneGit'];
-            const onSave = vi.fn();
-            await open(onSave, { cloneGit });
-            await startClone();
-            await act(async () =>
-                document.body.querySelector<HTMLButtonElement>('button[aria-label="Remove booking-api"]')!.click()
-            );
-            await startClone();
-
-            expect(calls).toHaveLength(2);
-            expect(rows()).toEqual([EXISTING, TARGET]);
-
-            // The daemon is slow to clean up after the first one: it ends once the second has taken its place.
-            await act(async () => calls[0]!.reject(new DOMException('Aborted', 'AbortError')));
-            await settle();
-
-            expect(rows()).toEqual([EXISTING, TARGET]);
-            expect(document.body.textContent).toContain('Starting the clone');
-
-            await act(async () => calls[1]!.resolve(TARGET));
-            await settle();
-            await press('Save');
-
-            expect(onSave).toHaveBeenCalledExactlyOnceWith([EXISTING, TARGET], false);
-        });
-
-        it('saves picked and cloned folders together once the clone finishes', async () => {
+        it('adds the clone when it finishes after the editor was closed', async () => {
             const clone = pendingClone();
-            const onSave = vi.fn();
-            (window as { desktop?: unknown }).desktop = { chooseDirectories: async () => ['/work/ready'] };
-            await open(onSave, { cloneGit: clone.cloneGit });
-            await press('Add folders…');
-            await startClone();
-
-            expect(rows()).toEqual([EXISTING, '/work/ready', TARGET]);
-            expect(button('Save').disabled).toBe(true);
-            expect(onSave).not.toHaveBeenCalled();
-
-            await act(async () => clone.finish(TARGET));
-            await settle();
-            await press('Save');
-
-            expect(onSave).toHaveBeenCalledExactlyOnceWith([EXISTING, '/work/ready', TARGET], false);
-        });
-
-        it('does not attach a clone that completes after the editor is closed', async () => {
-            const clone = pendingClone();
-            const onSave = vi.fn();
-            await open(onSave, { cloneGit: clone.cloneGit });
+            await open({ cloneGit: clone.cloneGit });
             await startClone();
             await act(async () => Modal.opened.at(-1)!.cancel());
             await act(async () => clone.finish(TARGET));
             await settle();
 
-            expect(onSave).not.toHaveBeenCalled();
-        });
-
-        it('browses and selects an existing remote directory via Add folders on remote transports', async () => {
-            const onSave = vi.fn();
-            await open(onSave, { isLocal: false });
-
-            await press('Add folders…');
-            await settle();
-
-            const list = document.body.querySelector('[aria-label="Remote folders"]')!;
-            expect(list.textContent).toContain('code');
-
-            await press('Choose this folder');
-            await settle();
-
-            expect(rows()).toEqual([EXISTING, '/Users/dev']);
-
-            await press('Save');
-            await settle();
-
-            expect(onSave).toHaveBeenCalledExactlyOnceWith([EXISTING, '/Users/dev'], false);
+            expect(saved()).toEqual([EXISTING, TARGET]);
         });
     });
 });

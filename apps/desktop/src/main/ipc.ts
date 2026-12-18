@@ -524,7 +524,7 @@ export function registerIpc(
             async preview => {
                 const { paths } = preview;
                 const deleting = preview.type === 'delete';
-                const title = deleting
+                const title = preview.name
                     ? m.desktop_remove_name({ name: preview.name })
                     : m.desktop_settings_confirm_folder_changes();
                 const detail = deleting
@@ -552,7 +552,10 @@ export function registerIpc(
                     title,
                     message: title,
                     detail,
-                    buttons: [m.common_cancel(), deleting ? m.desktop_settings_copy_remove_space() : m.common_save()],
+                    buttons: [
+                        m.common_cancel(),
+                        deleting ? m.desktop_settings_copy_remove_space() : m.desktop_remove_folder(),
+                    ],
                     defaultId: 0,
                     cancelId: 0,
                     ...(paths.length && { checkboxLabel, checkboxChecked: false }),

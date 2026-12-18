@@ -4,7 +4,6 @@ import { Text } from '@clowdy/components/Text';
 import * as m from '@clowdy/i18n/messages';
 import { Close, Folder } from '@clowdy/icons/14';
 
-import { CardRow } from '../shared/CardRow';
 import { PathText } from '../shared/PathText';
 import styles from './FolderRow.module.css';
 
@@ -22,9 +21,8 @@ export interface FolderRowProps {
     actions?: ReactNode;
     /** Absent: the folder cannot be removed here, and the row has no Remove button. */
     onRemove?: () => void;
-    isRemoveDisabled?: boolean;
-    /** Use the same individual card surface as the Spaces list. */
-    separateCard?: boolean;
+    revealActionsOnHover?: boolean;
+    removeBusy?: boolean;
 }
 
 /**
@@ -39,8 +37,8 @@ export function FolderRow({
     children,
     actions,
     onRemove,
-    isRemoveDisabled = false,
-    separateCard = false,
+    revealActionsOnHover = false,
+    removeBusy = false,
 }: FolderRowProps) {
     const title = (
         <Text variant="md" weight="medium" truncate>
@@ -63,7 +61,7 @@ export function FolderRow({
                     color="secondary"
                     aria-label={m.common_remove_label({ label: name })}
                     data-folder-remove
-                    isDisabled={isRemoveDisabled}
+                    aria-disabled={removeBusy || undefined}
                     onPress={onRemove}
                 >
                     <Close />
@@ -78,16 +76,12 @@ export function FolderRow({
         </>
     );
 
-    if (separateCard) {
-        return (
-            <CardRow data-folder-path={path} icon={<Folder />} title={title} marks={mark} actions={controls}>
-                {details}
-            </CardRow>
-        );
-    }
-
     return (
-        <div className={styles.row} data-folder-path={path}>
+        <div
+            className={styles.row}
+            data-folder-path={path}
+            data-reveal-folder-actions={revealActionsOnHover || undefined}
+        >
             <span className={styles.icon}>
                 <Folder />
             </span>

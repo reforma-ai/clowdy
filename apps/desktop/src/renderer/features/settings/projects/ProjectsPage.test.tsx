@@ -492,7 +492,7 @@ describe('ProjectsPage project', () => {
         expect(row(FIXTURE_EMPTY_PROJECT_ID)).toBeNull();
     });
 
-    it('adds the folders picked in one dialog after the others, at once, leaving out one the project has', async () => {
+    it('adds folders directly from Settings, skipping folders already listed', async () => {
         (window as { desktop?: unknown }).desktop = {
             chooseDirectories: async () => [
                 '/Users/dev/car-rental-api',
@@ -506,12 +506,7 @@ describe('ProjectsPage project', () => {
         // One folder: nothing to remove, it is the project's only one.
         expect(container.querySelector('button[aria-label^="Remove "]')).toBeNull();
 
-        expect(named('Edit folders…').getAttribute('data-variant')).toBe('filled');
-        expect(named('Edit folders…').getAttribute('data-color')).toBe('contrast');
-        await click(named('Edit folders…'));
-        expect(inDialog('Add folders…').getAttribute('data-variant')).toBeNull();
-        await click(inDialog('Add folders…'));
-        await click(inDialog('Save'));
+        await click(named('Add folders…'));
         await flush();
 
         expect(confirm).not.toHaveBeenCalled();
@@ -526,7 +521,7 @@ describe('ProjectsPage project', () => {
         expect(rows()[1]!.querySelector('a[href="https://github.com/acme/car-rental-api"]')).not.toBeNull();
     });
 
-    it('clones a repository from the dialog and adds the folder it made with the others', async () => {
+    it('clones a repository from Settings and adds it when cloning completes', async () => {
         // The one answer of the folder dialog is for Choose folder… in the clone dialog, which has the folder `code` with files in it.
         (window as { desktop?: unknown }).desktop = { chooseDirectories: async () => ['/Users/dev/code'] };
         // A window opened over another is anchored to it and closes when its anchor is not on the page: happy-dom lays nothing out, so every element would be gone.
@@ -538,8 +533,7 @@ describe('ProjectsPage project', () => {
         const cloneGit = vi.fn(async (request: { path: string }) => request.path);
 
         await open(FIXTURE_EMPTY_PROJECT_ID, { cloneGit: cloneGit as Transport['cloneGit'] });
-        await click(named('Edit folders…'));
-        await click(inDialog('Clone repository…'));
+        await click(named('Clone repository…'));
         await flush();
         type(
             document.body.querySelector<HTMLInputElement>('input[aria-label="Repository address"]')!,
@@ -555,10 +549,6 @@ describe('ProjectsPage project', () => {
             url: 'https://github.com/acme/booking-api.git',
             path: '/Users/dev/code/booking-api',
         });
-        // The folder waits in the dialog's list, which the button sends: the project has it after its main one, with no further question.
-        expect(folderPaths(FIXTURE_EMPTY_PROJECT_ID)).toEqual(['/Users/dev/clowdy']);
-
-        await click(inDialog('Save'));
         await flush();
 
         expect(folderPaths(FIXTURE_EMPTY_PROJECT_ID)).toEqual(['/Users/dev/clowdy', '/Users/dev/code/booking-api']);
@@ -572,64 +562,46 @@ describe('ProjectsPage project', () => {
 
         (window as { desktop?: unknown }).desktop = { chooseDirectories: async () => [] };
         await open(FIXTURE_EMPTY_PROJECT_ID, { command });
-        await click(named('Edit folders…'));
-        await click(inDialog('Add folders…'));
+        await click(named('Add folders…'));
         await flush();
 
-        expect(inDialog('Save').disabled).toBe(true);
         expect(command).not.toHaveBeenCalled();
     });
 
-    it('saves additions, removals and the new order together after confirmation', async () => {
-        (window as { desktop?: unknown }).desktop = { chooseDirectories: async () => ['/Users/dev/web'] };
+    it('asks before removing a folder from the inline editor and applies the removal after confirmation', async () => {
         await open(
             FIXTURE_EMPTY_PROJECT_ID,
             {},
             withFolders(FIXTURE_EMPTY_PROJECT_ID, '/Users/dev/car-rental-api', '/Users/dev/notes')
         );
-        await click(named('Edit folders…'));
-        await move(2, 0);
-        await click(document.body.querySelector<HTMLButtonElement>('button[aria-label="Remove car-rental-api"]')!);
-        await click(inDialog('Add folders…'));
-        expect(folderPaths(FIXTURE_EMPTY_PROJECT_ID)).toEqual([
-            '/Users/dev/clowdy',
-            '/Users/dev/car-rental-api',
-            '/Users/dev/notes',
-        ]);
+        await click(container.querySelector<HTMLButtonElement>('button[aria-label="Remove car-rental-api"]')!);
+        await flush();
 
-        await click(inDialog('Save'));
-        expect(lastConfirm().message).toContain('Chats using removed folders will move to the main folder');
+        expect(rowPaths()).toEqual(['/Users/dev/clowdy', '/Users/dev/car-rental-api', '/Users/dev/notes']);
+        expect(lastConfirm().confirmLabel).toBe('Remove folder');
         await act(async () => lastConfirm().onConfirm());
         await closeConfirm();
         await flush();
 
-        expect(folderPaths(FIXTURE_EMPTY_PROJECT_ID)).toEqual([
-            '/Users/dev/notes',
-            '/Users/dev/clowdy',
-            '/Users/dev/web',
-        ]);
-        expect(marked()).toEqual(['/Users/dev/notes']);
+        expect(folderPaths(FIXTURE_EMPTY_PROJECT_ID)).toEqual(['/Users/dev/clowdy', '/Users/dev/notes']);
+        expect(rowPaths()).toEqual(folderPaths(FIXTURE_EMPTY_PROJECT_ID));
     });
 
-    it('keeps the draft when confirmation of a new main folder is cancelled', async () => {
+    it('restores the order when confirmation of a new main folder is cancelled', async () => {
         await open(FIXTURE_EMPTY_PROJECT_ID, {}, withFolders(FIXTURE_EMPTY_PROJECT_ID, '/Users/dev/car-rental-api'));
-        await click(named('Edit folders…'));
         await move(1, 0);
-        await click(inDialog('Save'));
 
         expect(lastConfirm().message).toContain('Clowdy will work in /Users/dev/car-rental-api from now on');
         await closeConfirm();
         await flush();
 
-        expect(folderPaths(FIXTURE_EMPTY_PROJECT_ID)).toEqual(['/Users/dev/clowdy', '/Users/dev/car-rental-api']);
-        expect(inDialog('Save').disabled).toBe(false);
+        expect(rowPaths()).toEqual(['/Users/dev/clowdy', '/Users/dev/car-rental-api']);
+        expect(folderPaths(FIXTURE_EMPTY_PROJECT_ID)).toEqual(rowPaths());
     });
 
     it('keeps a folder added while the editor was open', async () => {
         await open(FIXTURE_EMPTY_PROJECT_ID, {}, withFolders(FIXTURE_EMPTY_PROJECT_ID, '/Users/dev/car-rental-api'));
-        await click(named('Edit folders…'));
         await move(1, 0);
-        await click(inDialog('Save'));
         await act(async () => {
             await store.command({
                 type: 'project.update',
@@ -650,9 +622,7 @@ describe('ProjectsPage project', () => {
 
     it('keeps the saved order if the daemon refuses to switch the main folder', async () => {
         await open(FIXTURE_PROJECT_ID, {}, withFolders(FIXTURE_PROJECT_ID, '/Users/dev/car-rental-api'));
-        await click(named('Edit folders…'));
         await move(1, 0);
-        await click(inDialog('Save'));
 
         await expect(lastConfirm().onConfirm()).rejects.toThrow('Stop them first');
         await closeConfirm();
@@ -680,7 +650,7 @@ describe('ProjectsPage project', () => {
         expect(rowPaths()).toEqual(['/Users/dev/Clowdy/Personal']);
         expect(marked()).toEqual(['/Users/dev/Clowdy/Personal']);
         expect(container.querySelector('button[aria-label^="Remove "]')).toBeNull();
-        expect(container.textContent).toContain('Edit folders…');
+        expect(container.textContent).toContain('Clone repository…');
         expect(container.textContent).not.toContain('Remove space');
         expect(container.textContent).not.toContain('Delete chats');
         expect(container.textContent).not.toContain('Danger zone');
@@ -1153,9 +1123,7 @@ describe('Worktrees settings and folder names', () => {
 
     it('keeps the settings of a folder when the folders are dragged into another order', async () => {
         await open(FIXTURE_PROJECT_ID, {}, folders(SETTINGS));
-        await click(named('Edit folders…'));
         await move(2, 1);
-        await click(inDialog('Save'));
         await flush();
 
         expect(rowPaths()).toEqual(['/Users/dev/car-rental', '/Users/dev/notes', '/Users/dev/car-rental-api']);
