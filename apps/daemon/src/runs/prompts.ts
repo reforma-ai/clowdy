@@ -341,7 +341,7 @@ export function systemPrompt(
             'Follow any project or user workflow skill/guide (e.g. Briefback, OpenSpec) within this chat’s settings.',
         !chat?.parent &&
             !chat?.worker &&
-            'Recaps: end detailed replies (over a short paragraph), user blockers, and multi-stage updates with `:::recap` and `:::` on their own lines (1–2 sentence TL;DR, or fixed-order `[x]`/`[~]`/`[ ]` checklist); omit for short replies.',
+            'Recaps: use `:::recap` and `:::` on their own lines at the end for multi-stage status (fixed-order `[x]`/`[~]`/`[ ]`), user blockers, or complex answers that need a takeaway. Skip focused answers and proposals even across paragraphs. Preserve scope and certainty.',
         chat?.parent && threadIntro(chat.parent, skillAvailable(skillsDir, THREAD_SKILL)),
         // A thread is told nothing of asking: it has no tool for it, so it decides within its brief and reports to its parent. A worker is told in `workerIntro`.
         ...(!chat?.parent && !chat?.worker ? autopilotPolicyLines(policy, mode, autoSync, nativeSubagents) : []),

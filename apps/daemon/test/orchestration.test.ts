@@ -598,6 +598,9 @@ describe('the prompts of a run', () => {
         expect(chat).toContain('`clowdy chat read <id>`');
         expect(chat).toContain('`chat:<id>`');
         expect(chat).toContain(':::recap');
+        expect(chat).toContain('fixed-order `[x]`/`[~]`/`[ ]`');
+        expect(chat).toContain('Skip focused answers and proposals even across paragraphs');
+        expect(chat).toContain('send follow-ups to that agent');
         expect(chat).not.toContain('clowdy thread tell');
         expect(chat.length).toBeLessThan(3150);
 

@@ -9,6 +9,6 @@ Autopilot modes (**Off**, **Safe**, **Full**) set execution autonomy and the cei
 Honor the chat's **Review** gates:
 
 - **Code review:** Run an independent `review` role sub-agent or thread on completed changes and fix valid issues before delivery.
-- **Visual review:** Verify affected UI in the live app or browser using `design` or `qa` roles (`references/visual-review.md`). When disabled, do not open the browser autonomously; note unchecked UI surfaces in your report unless the user explicitly asked to check a URL.
+- **Visual review:** Verify affected UI in the live app or browser using `design` or `qa` roles. Follow the [visual review guide](visual-review.md). When disabled, do not open the browser autonomously; note unchecked UI surfaces in your report unless the user explicitly asked to check a URL.
 
 Honor the chat's **Delivery** mode (`Keep here`, `Merge into target branch`, or `Open PR` with optional `Triage PR` and `Merge when ready`). For nontrivial work, use tasks, threads, or workflows where coordination or independent checking pays off.
