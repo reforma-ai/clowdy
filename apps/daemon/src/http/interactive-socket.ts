@@ -48,6 +48,7 @@ export const INTERACTIVE_ROUTES: readonly Admitted[] = [
     read('/v1/snapshot'),
     read('/v1/projects/info'),
     read(`/v1/projects/${ID}/snapshot`),
+    read(`/v1/projects/${ID}/folder-removal`),
     read(`/v1/runs/${ID}/prompt-suggestion`),
     read(`/v1/runs/${ID}/items`),
     read(`/v1/chats/${ID}/items`),
