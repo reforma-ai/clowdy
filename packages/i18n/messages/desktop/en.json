@@ -1,5 +1,9 @@
 {
     "desktop_conversation_moved_to_place": "Chat moved to {place}",
+    "desktop_conversation_move_to_another_worktree": "Move to another worktree",
+    "desktop_conversation_create_worktree_and_move": "Create worktree and move chat",
+    "desktop_conversation_new_worktree_from_current_checkout": "The new branch starts at the current checkout’s commit",
+    "desktop_conversation_worktree_created_move_failed": "Created {branch}. The chat stayed where it was: {reason}",
     "desktop_language": "Language",
     "desktop_language_description": "Choose the language used on this computer",
     "desktop_language_system": "System",

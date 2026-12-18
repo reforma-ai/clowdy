@@ -1,5 +1,9 @@
 {
     "desktop_conversation_moved_to_place": "Chat trasladado a {place}",
+    "desktop_conversation_move_to_another_worktree": "Mover a otro árbol de trabajo",
+    "desktop_conversation_create_worktree_and_move": "Crear árbol de trabajo y mover el chat",
+    "desktop_conversation_new_worktree_from_current_checkout": "La nueva rama parte del commit actual del árbol de trabajo",
+    "desktop_conversation_worktree_created_move_failed": "Se creó {branch}. El chat sigue en su ubicación anterior: {reason}",
     "desktop_language": "Idioma",
     "desktop_language_description": "Elige el idioma de Clowdy",
     "desktop_language_system": "Idioma del sistema",

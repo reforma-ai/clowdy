@@ -1,4 +1,6 @@
 // @vitest-environment happy-dom
+import { Modal } from '@clowdy/components/Modal';
+import * as m from '@clowdy/i18n/messages';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -96,6 +98,7 @@ async function draw({
     folder = FOLDER,
     workspace,
     showFolder = true,
+    chatId,
 }: {
     bridge?: Partial<NonNullable<Window['desktop']>>;
     missing?: boolean;
@@ -103,6 +106,7 @@ async function draw({
     folder?: typeof FOLDER;
     workspace?: ChatWorkspace;
     showFolder?: boolean;
+    chatId?: string;
 }) {
     window.desktop = bridge as never;
     store.selectProject(project);
@@ -114,6 +118,7 @@ async function draw({
                     folder={folder}
                     missing={missing}
                     workspace={workspace}
+                    chat={chatId ? store.selectedProject?.chats.get(chatId) : undefined}
                     showFolder={showFolder}
                 />
             </RootStoreProvider>
@@ -666,6 +671,61 @@ describe('the folder of a chat that works in a worktree', () => {
         expect(ui.draft).toBe(true);
         expect(ui.draftFolderId).toBeNull();
         expect(ui.draftWorkspace).toEqual({ mode: 'existing', path: workspace.path });
+    });
+
+    async function moveDestinations(chatId = FIXTURE_WORKSPACE_CHAT_ID) {
+        await draw({ workspace: chatId === FIXTURE_WORKSPACE_CHAT_ID ? workspace : undefined, bridge: APP, chatId });
+        await press(pill()!);
+        await press(item(m.desktop_conversation_move_to_another_worktree()));
+        await settle();
+        return [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].filter(
+            row =>
+                row.closest('[role="menu"]')?.getAttribute('aria-label') ===
+                m.desktop_conversation_move_to_another_worktree()
+        );
+    }
+
+    it('moves the selected chat to the main checkout from the worktree menu', async () => {
+        const destinations = await moveDestinations();
+        await press(destinations.find(row => row.textContent?.startsWith('main'))!);
+        await vi.waitFor(() =>
+            expect(store.selectedProject?.chats.get(FIXTURE_WORKSPACE_CHAT_ID)?.workspace).toBeUndefined()
+        );
+    });
+
+    it('moves a chat from the main checkout to a listed worktree', async () => {
+        const destinations = await moveDestinations('c-2');
+        await press(destinations.find(row => row.textContent === workspace.branch)!);
+        await vi.waitFor(() => expect(store.selectedProject?.chats.get('c-2')?.workspace).toEqual(workspace));
+    });
+
+    it('creates a named worktree and moves the chat from the worktree menu', async () => {
+        const create = Modal.create.bind(Modal);
+        const modal = vi.spyOn(Modal, 'create').mockImplementation(options => create({ ...options, animate: false }));
+        try {
+            const destinations = await moveDestinations();
+            await press(destinations.find(row => row.textContent?.startsWith(m.desktop_workspace_new_worktree()))!);
+            const input = document.querySelector<HTMLInputElement>(
+                `input[aria-label="${m.desktop_workspace_worktree_name()}"]`
+            )!;
+            await act(async () => {
+                Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, 'follow-up');
+                input.dispatchEvent(new Event('input', { bubbles: true }));
+            });
+            const submit = [...document.querySelectorAll<HTMLButtonElement>('button[type="submit"]')].find(
+                button => button.textContent === m.desktop_conversation_create_worktree_and_move()
+            )!;
+            await press(submit);
+            await vi.waitFor(() =>
+                expect(store.selectedProject?.chats.get(FIXTURE_WORKSPACE_CHAT_ID)?.workspace).toMatchObject({
+                    branch: expect.stringMatching(/\/follow-up$/),
+                    ready: true,
+                })
+            );
+        } finally {
+            for (const opened of [...Modal.opened].reverse()) await act(async () => opened.close(false));
+            modal.mockRestore();
+        }
     });
 
     it('offers Files and the Terminal for the worktree while the chat that works in it is open, since the tabs show it', async () => {

@@ -16,25 +16,26 @@ import { branchPrefix } from '../chats/branchPrefix';
 import { refreshFolderGit } from '../openWith';
 import styles from './ManageWorktrees.module.css';
 
-import type { CreatedWorktree, FolderId, ProjectId } from '@clowdy/protocol';
+import type { CommandResult, CreatedWorktree, FolderId, ProjectId } from '@clowdy/protocol';
 import type { RootStore } from '../../stores';
 
 interface CreateWorktreeOptions {
     root: RootStore;
     projectId: ProjectId;
     folderId: FolderId;
-    reload: () => Promise<void>;
+    reload?: () => Promise<void>;
+    moveChat?: (branchName: string, branchPrefix: string) => Promise<CommandResult>;
 }
 
 export function openCreateWorktree(props: CreateWorktreeOptions): void {
     openFormDialog({ width: 420, component: <CreateWorktreeForm {...props} /> });
 }
 
-function CreateWorktreeForm({ root, projectId, folderId, reload }: CreateWorktreeOptions) {
+function CreateWorktreeForm({ root, projectId, folderId, reload, moveChat }: CreateWorktreeOptions) {
     const { modal } = useModalContext();
     const [name, setName] = useState('');
     const [pending, setPending] = useState(false);
-    const [failure, setFailure] = useState<{ message: string }>();
+    const [failure, setFailure] = useState<string>();
     const branchName = name.trim();
     const problem = branchName === '' ? undefined : branchNameProblem(branchName);
     const prefix = branchPrefix.value;
@@ -45,47 +46,50 @@ function CreateWorktreeForm({ root, projectId, folderId, reload }: CreateWorktre
 
         setFailure(undefined);
         setPending(true);
+        if (moveChat) modal.setDismissable(false);
 
-        const result = await root.command({
-            type: 'workspace.create',
-            projectId,
-            folderId,
-            branchName,
-            branchPrefix: branchPrefix.value,
-        });
+        const result = await (moveChat
+            ? moveChat(branchName, prefix)
+            : root.command({ type: 'workspace.create', projectId, folderId, branchName, branchPrefix: prefix }));
+        const created = !result.ok
+            ? (result.error.details as { createdWorktree?: CreatedWorktree } | undefined)?.createdWorktree
+            : undefined;
 
-        if (result.ok) refreshFolderGit(projectId, folderId);
+        if (result.ok || created) refreshFolderGit(projectId, folderId);
 
-        await reload();
+        await reload?.();
         setPending(false);
+        if (moveChat) modal.setDismissable(true);
 
         if (!result.ok) {
-            setFailure(result.error);
-
+            const reason = displayError(result.error);
+            setFailure(
+                created
+                    ? m.desktop_conversation_worktree_created_move_failed({ branch: created.branch, reason })
+                    : reason
+            );
             return;
         }
 
-        const { warning } = result.data as CreatedWorktree;
+        const { warning, branch: createdBranch } = result.data as CreatedWorktree;
+        const title = moveChat
+            ? m.desktop_conversation_moved_to_place({ place: createdBranch })
+            : warning
+              ? m.desktop_workspace_worktree_created()
+              : m.desktop_workspace_worktree_ready();
 
-        if (warning)
-            toast.warning({
-                get title() {
-                    return m.desktop_workspace_worktree_created();
-                },
-                message: warning,
-            });
-        else
-            toast.success({
-                get title() {
-                    return m.desktop_workspace_worktree_ready();
-                },
-            });
+        if (warning) toast.warning({ title, message: warning });
+        else toast.success({ title });
 
         modal.cancel();
     };
 
     return (
-        <DialogLayout title={m.desktop_workspace_new_worktree()} onSubmit={() => void submit()}>
+        <DialogLayout
+            title={m.desktop_workspace_new_worktree()}
+            description={moveChat ? m.desktop_conversation_new_worktree_from_current_checkout() : undefined}
+            onSubmit={() => void submit()}
+        >
             <FormField layout="vertical">
                 <FormField.Label>{m.desktop_workspace_worktree_name()}</FormField.Label>
                 <FormField.Description>
@@ -117,7 +121,7 @@ function CreateWorktreeForm({ root, projectId, folderId, reload }: CreateWorktre
                     <AlertIcon>
                         <AttentionCircle />
                     </AlertIcon>
-                    <AlertDescription className="select-text">{displayError(failure)}</AlertDescription>
+                    <AlertDescription className="select-text">{failure}</AlertDescription>
                 </Alert>
             )}
             {/* No Cancel: the window's close button, Escape and a click outside already close it. */}
@@ -129,7 +133,11 @@ function CreateWorktreeForm({ root, projectId, folderId, reload }: CreateWorktre
                 isPending={pending}
                 spinnerPlacement="start"
             >
-                {pending ? m.desktop_workspace_preparing_worktree_text() : m.desktop_workspace_create_worktree_text()}
+                {pending
+                    ? m.desktop_workspace_preparing_worktree_text()
+                    : moveChat
+                      ? m.desktop_conversation_create_worktree_and_move()
+                      : m.desktop_workspace_create_worktree_text()}
             </Button>
         </DialogLayout>
     );

@@ -7,7 +7,7 @@ Major product additions by date, newest first. Dates describe implementation mil
 - Commands and development servers can ask for arguments before starting. Set defaults in the launch file, including the current Git branch (awaiting integration).
 - Info always shows Commands and links. Add scripts from the repository's `package.json` to its launch configuration with one click (awaiting integration).
 - Added paginated, searchable commit history with author/co-author avatars in the Changes scope selector, a commit detail header with adjacent-commit navigation, a collapsible file filter toggle, and stacked branch/comparison base controls in the Source control sidebar (awaiting integration).
-- Drag an idle chat onto a folder or worktree heading in the same space and on the same machine. Its next turn uses the destination and carries over its chat history (awaiting integration).
+- Drag an idle chat onto a folder or worktree heading in the same space and on the same machine. In the chat’s worktree menu, choose an existing worktree or create one from the current checkout’s commit. Its next turn uses the destination and carries over its chat history (awaiting integration).
 - Added a shared folder editor in a space’s settings and its Space menu. Folder changes apply as they happen, with confirmation for removals and changes to the main folder. When removing folders or an entire space on a local desktop, the confirmation can move eligible folders to the system Trash (awaiting integration).
 
 ## 2026-12-14

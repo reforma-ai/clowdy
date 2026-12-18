@@ -390,6 +390,7 @@ export function Screen() {
                                         folder={where.folder}
                                         missing={activeMissing.has(where.folder.id)}
                                         workspace={chat.workspace}
+                                        chat={chat}
                                         showFolder={!ui.groupByFolder}
                                     />
                                 )

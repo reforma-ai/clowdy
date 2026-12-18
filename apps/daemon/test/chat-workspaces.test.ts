@@ -2331,6 +2331,77 @@ const holding = (gate: ReturnType<typeof latch>): Script =>
     };
 
 describe('moving a chat', () => {
+    test('creates a new worktree from the chat checkout and continues the same conversation there', async () => {
+        const { h, engine, repo, root, make, send } = await setup({ origin: true });
+        const source = join(root, 'source');
+        git(repo, 'worktree', 'add', '-q', '-b', 'feature', source);
+        git(source, 'commit', '--allow-empty', '-m', 'Feature commit');
+        const chat = await make({ mode: 'existing', path: source });
+        await send(chat, 'Inspect the feature');
+        writeFileSync(join(source, 'notes.txt'), 'Local notes');
+
+        const moved = await h.okAsync('chat.moveToNewWorktree', {
+            chatId: chat.id,
+            branchName: 'follow-up',
+            branchPrefix: 'dev',
+            expected: { folderId: chat.folderId, workspaceId: chat.workspace!.id },
+        });
+
+        await send(chat, 'Continue');
+        expect({
+            id: moved.chat.id,
+            workspace: moved.chat.workspace,
+            head: git(moved.path, 'rev-parse', 'HEAD'),
+            sourceBranch: git(source, 'branch', '--show-current'),
+            sourceNotes: readFileSync(join(source, 'notes.txt'), 'utf8'),
+            movedNotes: existsSync(join(moved.path, 'notes.txt')),
+            nextTurn: engine.turns[1],
+        }).toMatchObject({
+            id: chat.id,
+            workspace: { path: moved.path, branch: 'dev/follow-up', ready: true },
+            head: git(source, 'rev-parse', 'HEAD'),
+            sourceBranch: 'feature',
+            sourceNotes: 'Local notes',
+            movedNotes: false,
+            nextTurn: { cwd: realpathSync(moved.path), reconstruct: true },
+        });
+    });
+
+    test('starts from the checkout containing a promoted thread’s own working directory', async () => {
+        const gate = latch();
+        const { h, repo, root, make, runOf, chatOf } = await setup({ script: holding(gate) });
+        const other = join(root, 'other');
+        git(repo, 'worktree', 'add', '-q', '-b', 'feature', other);
+        git(other, 'commit', '--allow-empty', '-m', 'Feature commit');
+        const cwd = join(other, 'subdir');
+        mkdirSync(cwd);
+        const chat = await make();
+        h.ok('chat.send', { chatId: chat.id, text: 'Hold the line' });
+        await waitFor(() => runOf(chat.id).status === 'running', 'the parent turn to start');
+        try {
+            const spawn = toolsFor(toolDeps(h.daemon.services), runOf(chat.id), 'autopilot').find(
+                tool => tool.name === 'thread_spawn'
+            )!;
+            const { threadId } = (await spawn.execute(
+                { prompt: 'Look around', cwd },
+                new AbortController().signal
+            )) as {
+                threadId: string;
+            };
+            await waitFor(() => runOf(threadId).status === 'succeeded', 'the thread to finish');
+            h.ok('chat.promote', { chatId: threadId });
+
+            const moved = await h.okAsync('chat.moveToNewWorktree', {
+                chatId: threadId,
+                branchName: 'from-subdirectory',
+                expected: { folderId: chatOf(threadId).folderId },
+            });
+            expect(git(moved.path, 'rev-parse', 'HEAD')).toBe(git(other, 'rev-parse', 'HEAD'));
+        } finally {
+            gate.release();
+        }
+    });
+
     test('closes the idle session and carries the conversation to an existing worktree', async () => {
         const script: Script = async function* (turn) {
             yield* finishing(turn);

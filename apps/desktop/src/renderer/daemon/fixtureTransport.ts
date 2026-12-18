@@ -3742,7 +3742,8 @@ export class FixtureTransport implements Transport {
                 // Like the daemon: `{ chat }`.
                 return ok({ chat: structuredClone(chat) });
             }
-            case 'chat.move': {
+            case 'chat.move':
+            case 'chat.moveToNewWorktree': {
                 const chat = data.chats.find(candidate => candidate.id === command.chatId);
                 if (!chat) return fail('not_found', 'No such chat');
                 if (chat.parentChatId || chat.sideChat || chat.workflowRunId || chat.archivedAt !== undefined)
@@ -3756,12 +3757,27 @@ export class FixtureTransport implements Transport {
                 )
                     return fail('conflict', 'Stop the chat and its threads first');
                 const project = data.projects.find(candidate => candidate.id === chat.projectId);
-                const folder = project?.folders.find(folder => folder.id === command.folderId);
-                if (!project || !folder) return fail('not_found', 'No such folder');
-                if (command.worktreePath) {
+                if (!project) return fail('not_found', 'No such space');
+                const folderId =
+                    command.type === 'chat.move' ? command.folderId : (chat.folderId ?? mainFolder(project).id);
+                const folder = project.folders.find(folder => folder.id === folderId);
+                if (!folder) return fail('not_found', 'No such folder');
+                let created: { path: string; branch: string } | undefined;
+                if (command.type === 'chat.moveToNewWorktree') {
+                    const result = this.#createWorktree({
+                        ...command,
+                        type: 'workspace.create',
+                        projectId: project.id,
+                        folderId,
+                    });
+                    if (!result.ok) return result;
+                    created = result.data as { path: string; branch: string };
+                }
+                const path = command.type === 'chat.move' ? command.worktreePath : created?.path;
+                if (path) {
                     const tree = fixtureProjectWorktrees(project, data)
                         .find(group => group.folderId === folder.id)
-                        ?.worktrees.find(tree => tree.path === command.worktreePath && !tree.main && !tree.missing);
+                        ?.worktrees.find(tree => tree.path === path && !tree.main && !tree.missing);
                     if (!tree) return fail('not_found', 'No such worktree');
                     const shared =
                         data.chats.find(
@@ -3787,7 +3803,7 @@ export class FixtureTransport implements Transport {
                 chat.folderId = folder.id;
                 delete chat.lastRun;
                 this.#emit(chat.projectId, { type: 'chat.upserted', chat: structuredClone(chat) });
-                return ok({ chat: structuredClone(chat) });
+                return ok({ ...created, chat: structuredClone(chat) });
             }
             case 'chat.promote': {
                 const chat = data.chats.find(candidate => candidate.id === command.chatId);

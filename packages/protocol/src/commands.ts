@@ -846,6 +846,15 @@ export const commandSchema = z.discriminatedUnion('type', [
         worktreePath: z.string().min(1).optional(),
         expected: z.object({ folderId: z.string().optional(), workspaceId: z.string().optional() }).strict(),
     }),
+    /** Create a worktree from the chat's current checkout, then move the stopped chat there. */
+    z.object({
+        ...base,
+        type: z.literal('chat.moveToNewWorktree'),
+        chatId: z.string().min(1),
+        branchName: z.string(),
+        branchPrefix: z.string().optional(),
+        expected: z.object({ folderId: z.string().optional(), workspaceId: z.string().optional() }).strict(),
+    }),
     z.object({ ...base, type: z.literal('chat.rename'), chatId: z.string(), title: z.string().min(1) }),
     z.object({ ...base, type: z.literal('chat.setMode'), chatId: z.string(), mode: chatMode }),
     z.object({ ...base, type: z.literal('chat.setAutopilot'), chatId: z.string(), policy: autopilotPolicySchema }),

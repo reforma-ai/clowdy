@@ -533,12 +533,27 @@ export interface WorkspaceRequest {
     owner?: ChatOwner;
 }
 
+async function startAtCheckout(store: Store, root: string, cwd: string) {
+    const source = await gitLine(cwd, ['rev-parse', '--show-toplevel']);
+    if (
+        !source ||
+        (!samePlace(source, root) &&
+            !(await listWorktrees(root)).some(entry => !entry.bare && !entry.prunable && samePlace(entry.path, source)))
+    )
+        throw invalid('The chat is not in a checkout of this repository');
+
+    assertWorkspaceAvailable(store, source);
+    const head = await readHead(source);
+    if (!head) throw invalid('The current checkout has no commit');
+    return { base: head.detached ? head.commit : head.branch, commit: head.commit };
+}
+
 /** Checks out and applies the folder's setup before returning a new standalone worktree. */
 export async function createStandaloneWorktree(
     store: Store,
     config: Pick<Config, 'workspacesDir' | 'timings'>,
     project: Project,
-    request: { folderId: string; branchName: string; branchPrefix?: string },
+    request: { folderId: string; branchName: string; branchPrefix?: string; sourcePath?: string },
     owner?: ChatOwner
 ): Promise<CreatedWorktree> {
     const problem = branchPrefixProblem(request.branchPrefix) ?? branchNameProblem(request.branchName);
@@ -562,8 +577,10 @@ export async function createStandaloneWorktree(
 
     return exclusive(store, pathKey(path), undefined, async () => {
         const gitWarning = await exclusive(store, `repository:${pathKey(root)}`, undefined, async () => {
-            const base = defaultWorktreeBase(store, await readRepository(folder));
-            const start = base && (await resolveBase(root, base));
+            const checkout =
+                request.sourcePath === undefined ? undefined : await startAtCheckout(store, root, request.sourcePath);
+            const base = checkout?.base ?? defaultWorktreeBase(store, await readRepository(folder));
+            const start = checkout ?? (base && (await resolveBase(root, base)));
 
             if (!base || !start) throw invalid('The repository has no commit to start a worktree from');
             if (await isThere(path)) throw conflict(`${path} already exists`);
@@ -1561,7 +1578,11 @@ export async function exclusive<T>(
 ): Promise<T> {
     const queue = preparing.get(store) ?? new Map<string, Promise<unknown>>();
     const before = (queue.get(key) ?? Promise.resolve()).catch(() => undefined);
-    const run = until(before, signal).then(work);
+    let started = false;
+    const run = until(before, signal).then(() => {
+        started = true;
+        return work();
+    });
     const tail = Promise.all([before, run.catch(() => undefined)]).then(() => undefined);
 
     preparing.set(store, queue);
@@ -1570,11 +1591,14 @@ export async function exclusive<T>(
     try {
         return await run;
     } finally {
-        void tail.then(() => {
+        const release = () => {
             if (queue.get(key) === tail) {
                 queue.delete(key);
             }
-        });
+        };
+        // If work ran, its predecessor and its own work have both settled by now.
+        if (started) release();
+        else void tail.then(release);
     }
 }
 

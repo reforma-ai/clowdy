@@ -42,6 +42,7 @@ export interface OpenWithMenuProps {
     git: FolderGit | undefined;
     /** Offers a new chat in the target's checkout. */
     onNewChat?: () => void;
+    moveChatItem?: ReactNode;
     onOpenPlace?: (tab: 'files' | 'terminal') => void;
     /** The caller's own items, in a section of their own after `Open in…`. */
     extra?: readonly OpenMenuExtra[];
@@ -184,6 +185,7 @@ export function OpenWithMenu({
     repair,
     git,
     onNewChat,
+    moveChatItem,
     onOpenPlace,
     extra = [],
     onArchive,
@@ -275,6 +277,7 @@ export function OpenWithMenu({
                             {m.desktop_conversation_new_chat()}
                         </MenuItem>
                     )}
+                    {moveChatItem}
                     {onArchive ? (
                         <MenuItem
                             id="archive"

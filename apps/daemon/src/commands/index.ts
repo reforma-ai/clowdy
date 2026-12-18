@@ -25,7 +25,7 @@ import { requireChat } from '../domain/chats';
 import { CommandError, errorMessage, notFound } from '../errors';
 import { agentsHandlers } from './agents';
 import { chatAsyncHandlers, chatHandlers } from './chat';
-import { prepareChatMove } from './chatMove';
+import { prepareChatMove, prepareChatMoveToNewWorktree } from './chatMove';
 import { mcpHandlers } from './mcp';
 import { projectHandlers } from './project';
 import { runHandlers } from './run';
@@ -67,7 +67,12 @@ const handlers: Handlers = {
     ...agentsHandlers,
     ...workspaceHandlers,
 };
-const asyncHandlers: AsyncHandlers = { ...chatAsyncHandlers, ...workspaceAsyncHandlers, 'chat.move': prepareChatMove };
+const asyncHandlers: AsyncHandlers = {
+    ...chatAsyncHandlers,
+    ...workspaceAsyncHandlers,
+    'chat.move': prepareChatMove,
+    'chat.moveToNewWorktree': prepareChatMoveToNewWorktree,
+};
 
 /**
  * When a command that has both kinds of handler takes the async one: a delete that removes the chat's worktree waits for git, a plain delete does not; so does a chat made with a

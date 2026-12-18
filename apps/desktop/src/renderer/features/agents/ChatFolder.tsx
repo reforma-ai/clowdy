@@ -10,10 +10,11 @@ import { canOpenPaths, type OpenTarget, OpenWithMenu, useFolderGit, useFolderRep
 import { worktreeMenuExtras } from '../worktrees/worktreeMenuExtras';
 import styles from './ChatFolder.module.css';
 import { ChipTrigger } from './ChipTrigger';
+import { MoveChatWorktreeItem } from './MoveChatWorktreeItem';
 import { openNewChatIn } from './openNewChat';
 import { PlaceTooltip } from './PlaceTooltip';
 
-import type { ChatWorkspace, ProjectFolder } from '@clowdy/protocol';
+import type { Chat, ChatWorkspace, ProjectFolder } from '@clowdy/protocol';
 
 export interface ChatFolderProps {
     name: string;
@@ -22,12 +23,13 @@ export interface ChatFolderProps {
     missing: boolean;
     /** The worktree the chat works in, if it does. */
     workspace?: ChatWorkspace;
+    chat?: Chat;
     /** Whether to show the folder alongside the workspace. */
     showFolder?: boolean;
 }
 
 /** The current place of an existing chat, with path actions and guarded worktree management. */
-export function ChatFolder({ name, folder, missing, workspace, showFolder = true }: ChatFolderProps) {
+export function ChatFolder({ name, folder, missing, workspace, chat, showFolder = true }: ChatFolderProps) {
     const root = useRootStore();
     const project = useProjectState();
     const ui = useProjectUi();
@@ -91,6 +93,11 @@ export function ChatFolder({ name, folder, missing, workspace, showFolder = true
                     missing={gone}
                     repair={repair}
                     git={git}
+                    moveChatItem={
+                        chat && !gone && (workspace?.ready || branch) ? (
+                            <MoveChatWorktreeItem chat={chat} folder={folder} />
+                        ) : undefined
+                    }
                     onNewChat={() => {
                         const daemonId = root.resolveDaemonId({ projectId: project.id });
                         openNewChatIn(

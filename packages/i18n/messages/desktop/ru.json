@@ -1,5 +1,9 @@
 {
     "desktop_conversation_moved_to_place": "Чат перенесён в {place}",
+    "desktop_conversation_move_to_another_worktree": "Перенести в другой ворктри",
+    "desktop_conversation_create_worktree_and_move": "Создать ворктри и перенести чат",
+    "desktop_conversation_new_worktree_from_current_checkout": "Новая ветка начнётся с текущего коммита ворктри",
+    "desktop_conversation_worktree_created_move_failed": "Ветка {branch} создана. Чат остался на прежнем месте: {reason}",
     "desktop_language": "Язык",
     "desktop_language_description": "Выберите язык интерфейса на этом компьютере",
     "desktop_language_system": "Как в системе",
