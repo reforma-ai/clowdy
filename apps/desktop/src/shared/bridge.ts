@@ -8,7 +8,7 @@ import type { BrowsingDataChoice } from './browsingData';
 import type { LinkDestinations } from './linkDestinations';
 import type { LocaleChoice, LocaleSnapshot } from './locale';
 import type { RemoteBridge } from './remote';
-import type { SpaceDeletion, SpaceFolderEdit, SpaceFolderTrashResult } from './spaceFolders';
+import type { SpaceFolderRemoval, SpaceFolderRemovalResult } from './spaceFolders';
 import type { SpeechBridge } from './speech';
 
 /** Passed to the preload when the window draws a system material behind transparent pixels. */
@@ -86,8 +86,7 @@ export const IPC_CHANNELS = {
     openApps: 'desktop:open-apps',
     /** Renderer to main: open a folder or a file in one of them. */
     openPath: 'desktop:open-path',
-    trashSpaceFolders: 'desktop:trash-space-folders',
-    removeSpaceWithTrash: 'desktop:remove-space-with-trash',
+    confirmSpaceFolderRemoval: 'desktop:confirm-space-folder-removal',
     /** Renderer to main: the files and folders on the system clipboard. */
     clipboardFiles: 'desktop:clipboard-files',
     /** Renderer to main: put files and folders on the system clipboard. */
@@ -439,9 +438,7 @@ export interface DesktopBridge {
     getOpenApps: () => Promise<OpenApps>;
     /** Opens a folder or a file in one of them: a file is opened by an editor and shown by a file manager, and a terminal takes folders only. Rejects when the path is gone or the program cannot be started. */
     openPath: (path: string, app: OpenPathApp) => Promise<void>;
-    /** Applies a local space edit and moves its removed folders to the system Trash. */
-    trashSpaceFolders?: (edit: SpaceFolderEdit) => Promise<SpaceFolderTrashResult>;
-    removeSpaceWithTrash?: (deletion: SpaceDeletion) => Promise<SpaceFolderTrashResult>;
+    confirmSpaceFolderRemoval?: (edit: SpaceFolderRemoval) => Promise<SpaceFolderRemovalResult>;
     /** The files and folders the system clipboard holds that are still on the disk, in the order they were copied. */
     readClipboardFiles: () => Promise<ClipboardFile[]>;
     /** Replaces the clipboard with these files and folders (absolute paths): they paste as files into the system's file manager and other programs, and as their paths into a text field. */

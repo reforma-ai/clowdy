@@ -108,7 +108,7 @@ export function TerminalCommandsButton({ place }: { place: Place }) {
             >
                 <Server aria-hidden="true" />
             </Button>
-            <Popover placement="bottom end" spacing="xs" width={340} aria-label={m.desktop_workspace_commands()}>
+            <Popover placement="bottom" spacing="xs" aria-label={m.desktop_workspace_commands()}>
                 <TerminalCommandsContent place={place} close={() => setIsOpen(false)} />
             </Popover>
         </PopoverTrigger>

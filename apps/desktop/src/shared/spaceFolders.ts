@@ -14,4 +14,23 @@ export interface AppliedSpaceFolderEdit {
     notTrashed: string[];
 }
 
-export type SpaceFolderTrashResult = AppliedSpaceFolderEdit | { canceled: true };
+export type SpaceFolderRemoval = ({ type: 'edit' } & SpaceFolderEdit) | ({ type: 'delete' } & SpaceDeletion);
+
+export interface SpaceFolderRemovalDialog {
+    title: string;
+    message?: string;
+    folderPath?: string;
+    home?: string;
+    deleting: boolean;
+    paths: string[];
+    kept: string[];
+}
+
+export const SPACE_FOLDER_REMOVAL_DIALOG = {
+    load: 'space-folder-removal:load',
+    resize: 'space-folder-removal:resize',
+    apply: 'space-folder-removal:apply',
+    close: 'space-folder-removal:close',
+} as const;
+
+export type SpaceFolderRemovalResult = AppliedSpaceFolderEdit | { canceled: true };

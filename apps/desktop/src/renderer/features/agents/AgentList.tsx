@@ -27,7 +27,7 @@ import {
     Summary,
 } from '@clowdy/icons/14';
 import { cn } from '@clowdy/lib';
-import { mainFolder } from '@clowdy/protocol';
+import { isTerminalRunStatus, mainFolder } from '@clowdy/protocol';
 import { when } from 'mobx';
 import {
     type CSSProperties,
@@ -45,6 +45,7 @@ import { PlaceTransportProvider, usePlaceTransport } from '../../daemon/usePlace
 import { hotkeys, useCommands, useHotkeyScope } from '../../hotkeys';
 import { undoStack } from '../../hotkeys/undo';
 import { SidebarHeading, useRunLabel } from '../../shared';
+import { displayError } from '../../shared/i18nDaemon';
 import { useFileDragHover } from '../../shared/useFileDragHover';
 import { ProjectSelect } from '../../shell/ProjectSelect';
 import { ProjectProvider, useProjectState, useProjectUi, useRootStore } from '../../stores';
@@ -595,7 +596,112 @@ export function AgentList({
     const shownCards = cards.filter(card => card.main || shownAdditional.includes(card));
     const orderedChats =
         bindings !== undefined && allChats.size > 0 ? visibleChats([...allChats.values()], ui.chatOrder) : chats;
-    const order = useChatListOrder(orderedChats, openChatId, cards, shownCards, allChats);
+    const pendingMoves = useRef(new Set<ChatId>());
+    const chatPlaces = new Map<ChatId, string>();
+    if (groupedByWorktree) {
+        for (const card of shownCards) {
+            for (const chat of card.roots) chatPlaces.set(chat.id, card.key);
+        }
+    } else if (grouped) {
+        for (const { group } of groups) {
+            for (const chat of group.roots) chatPlaces.set(chat.id, groupKey(group.folder.id));
+        }
+    }
+    const moveTargets = new Map<
+        string,
+        {
+            folderId: FolderId;
+            daemonId?: string;
+            projectId?: string;
+            path?: string;
+            label: string;
+            card: boolean;
+        }
+    >(
+        shownCards
+            .filter(card => !card.missing && !card.pending && card.daemonStatus === 'connected')
+            .map(
+                card =>
+                    [
+                        card.key,
+                        {
+                            folderId: card.folder.id,
+                            daemonId: card.daemonId,
+                            projectId: card.projectState?.id,
+                            path: card.main ? undefined : card.path,
+                            label: card.main ? card.folderName : (card.branch ?? card.path),
+                            card: true,
+                        },
+                    ] as const
+            )
+    );
+    if (grouped && !groupedByWorktree) {
+        for (const { group, binding } of groups) {
+            const missingFolders = missingByDaemon?.get(binding.daemonId) ?? (binding.isLocal ? missing : NO_MISSING);
+            if (binding.status !== 'connected' || missingFolders.has(group.folder.id)) continue;
+            moveTargets.set(groupKey(group.folder.id), {
+                folderId: group.folder.id,
+                daemonId: binding.daemonId,
+                projectId: binding.project.id,
+                path: undefined,
+                label: group.name,
+                card: false,
+            });
+        }
+    }
+    const chatMove = (id: ChatId, key: string) => {
+        const chat = allChats.get(id);
+        const binding = chatBinding.get(id);
+        const to = moveTargets.get(key);
+        if (
+            !chat ||
+            !binding ||
+            !to ||
+            pendingMoves.current.has(id) ||
+            chat.archivedAt !== undefined ||
+            chat.parentChatId ||
+            chat.sideChat ||
+            chat.workflowRunId ||
+            chat.queue?.length ||
+            chat.projectId !== to.projectId ||
+            binding.daemonId !== to.daemonId
+        )
+            return undefined;
+        const run = runOf(chat);
+        if (run && !isTerminalRunStatus(run.status)) return undefined;
+        const currentFolder = chat.folderId ?? mainFolder(binding.project).id;
+        if (currentFolder === to.folderId && chat.workspace?.path === to.path) return undefined;
+        return { chat, to, state: binding.state };
+    };
+    const order = useChatListOrder(orderedChats, openChatId, cards, shownCards, allChats, {
+        keyOf: id => chatPlaces.get(id),
+        canMove: (id, key) => Boolean(chatMove(id, key)),
+        move: async (id, key) => {
+            const move = chatMove(id, key);
+            if (!move) return false;
+            const { chat, to, state } = move;
+            pendingMoves.current.add(id);
+            try {
+                const result = await root.commandForProject(state, {
+                    type: 'chat.move',
+                    chatId: id,
+                    folderId: to.folderId,
+                    worktreePath: to.path,
+                    expected: { folderId: chat.folderId, workspaceId: chat.workspace?.id },
+                });
+                if (!result.ok) throw new Error(displayError(result.error));
+                if (to.card) ui.expandWorktree(key);
+                else ui.expandFolder(to.folderId);
+                toast.success({ message: m.desktop_conversation_moved_to_place({ place: to.label }) });
+                return true;
+            } catch (error) {
+                toast.error({ message: displayError(error) });
+                return false;
+            } finally {
+                pendingMoves.current.delete(id);
+            }
+        },
+    });
     const archiveSubagent = useRef<(run: Run) => void>(() => {});
     archiveSubagent.current = run => {
         const ownerState = loadedBindings.find(b => b.state.runs.has(run.id))?.state ?? project;
@@ -921,6 +1027,7 @@ export function AgentList({
                 key={groupKey(group.folder.id)}
                 id={groupKey(group.folder.id)}
                 folderBoundary={folderBoundaries.has(groupKey(group.folder.id))}
+                isChatMoveTarget={order.placeDrop === groupKey(group.folder.id)}
                 card={{
                     key: groupKey(group.folder.id),
                     main: true,
@@ -1153,6 +1260,7 @@ export function AgentList({
                         <WorktreeCardHeader
                             card={entry.card}
                             folderBoundary={folderBoundaries.has(entry.card.key)}
+                            isChatMoveTarget={order.placeDrop === entry.card.key}
                             archivedChats={archived}
                             pullRequestStatus={
                                 <BranchPullRequestBadge
@@ -1242,6 +1350,7 @@ export function AgentList({
                         depth={row.depth}
                         count={row.count}
                         engines={row.engines}
+                        drop={order.drop?.indicatorId === row.id ? order.drop.position : undefined}
                     />
                 );
         }
@@ -1563,12 +1672,14 @@ const WorkingSummaryItem = memo(function WorkingSummaryItem({
     depth,
     count,
     engines,
+    drop,
 }: {
     id: string;
     chatTitle: string;
     depth: number;
     count: number;
     engines: readonly string[];
+    drop?: 'before' | 'after';
 }) {
     const label = m.desktop_conversation_working_summary_count({ count });
     const ariaLabel = m.desktop_conversation_expand_working_summary({ title: chatTitle, count });
@@ -1606,6 +1717,7 @@ const WorkingSummaryItem = memo(function WorkingSummaryItem({
             className={styles.workingRow}
             style={{ '--depth': depth } as CSSProperties}
             data-depth={depth}
+            data-drop-position={drop}
         >
             <span className={cn(styles.title, styles.workingLabel)}>{label}</span>
         </GridListItem>

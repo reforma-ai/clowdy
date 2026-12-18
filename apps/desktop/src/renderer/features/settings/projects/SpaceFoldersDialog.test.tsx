@@ -110,22 +110,30 @@ describe('Space folders', () => {
         expect(rows()).toEqual([]);
     });
 
-    it('keeps the row when the local removal confirmation is cancelled', async () => {
-        const trashSpaceFolders = vi.fn(async () => ({ canceled: true }));
-        (window as { desktop?: unknown }).desktop = { trashSpaceFolders };
+    it('keeps the row until the local confirmation returns a successful removal', async () => {
+        let cancel!: (value: { canceled: true }) => void;
+        const confirmSpaceFolderRemoval = vi.fn(
+            () =>
+                new Promise<{ canceled: true }>(resolve => {
+                    cancel = resolve;
+                })
+        );
+        (window as { desktop?: unknown }).desktop = { confirmSpaceFolderRemoval };
         await open({}, ['/work/extra']);
         await act(async () =>
             document.body.querySelector<HTMLButtonElement>('button[aria-label="Remove extra"]')!.click()
         );
         await settle();
 
-        expect(trashSpaceFolders).toHaveBeenCalledExactlyOnceWith(
+        expect(confirmSpaceFolderRemoval).toHaveBeenCalledExactlyOnceWith(
             expect.objectContaining({
+                type: 'edit',
                 projectId: FIXTURE_EMPTY_PROJECT_ID,
                 expectedFolders: expect.arrayContaining([expect.objectContaining({ path: '/work/extra' })]),
             })
         );
         expect(rows()).toEqual([EXISTING, '/work/extra']);
+        await act(async () => cancel({ canceled: true }));
         expect(saved()).toEqual(rows());
     });
 

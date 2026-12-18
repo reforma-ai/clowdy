@@ -736,6 +736,7 @@ export const BACKEND_WORKSPACE_COMMAND_TYPES = [
     'workspace.remove',
     'workspace.setComparisonBase',
     'chat.create',
+    'chat.move',
     'chat.rename',
     'chat.setMode',
     'chat.setAutopilot',

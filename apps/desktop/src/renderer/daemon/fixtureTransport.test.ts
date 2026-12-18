@@ -1116,7 +1116,7 @@ describe('FixtureTransport', () => {
         });
     });
 
-    it('keeps the folder a chat is made in, refuses one the project does not have, and hands the chats of a removed folder back to the main folder', async () => {
+    it('keeps the folder a chat is made in, refuses one the project does not have, and archives the chats of a removed folder', async () => {
         const { transport, events } = await connected();
 
         await transport.command({
@@ -1139,11 +1139,13 @@ describe('FixtureTransport', () => {
                 ?.folders.map(folder => folder.chats)
         ).toEqual([0, 1]);
 
+        const { archiveToken } = await transport.getFolderRemovalPreview(FIXTURE_PROJECT_ID, api);
         events.length = 0;
         await transport.command({
             type: 'project.update',
             projectId: FIXTURE_PROJECT_ID,
             folders: [{ id: 'fld_car_rental' }],
+            folderArchiveToken: archiveToken,
         });
         await vi.advanceTimersByTimeAsync(0);
 
@@ -1152,6 +1154,7 @@ describe('FixtureTransport', () => {
         );
 
         expect(after).not.toHaveProperty('folderId');
+        expect(after?.archivedAt).toBeTypeOf('number');
         expect(events.map(event => event.data.type)).toEqual(['project.upserted', 'chat.upserted', 'skills.changed']);
     });
 

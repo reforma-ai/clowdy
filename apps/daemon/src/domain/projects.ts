@@ -1,7 +1,8 @@
+import { createHmac, randomBytes } from 'node:crypto';
 import { existsSync, mkdirSync, readdirSync, realpathSync, statSync } from 'node:fs';
 import { stat } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join, sep } from 'node:path';
-import { mainFolder } from '@clowdy/protocol';
+import { chatsForRemovedFolders, isTerminalRunStatus, mainFolder } from '@clowdy/protocol';
 
 import {
     type ActorContext,
@@ -10,7 +11,8 @@ import {
     isWorkspaceVisible,
     LOCAL_OWNER_ACTOR,
 } from '../actor';
-import { chatCountsByFolder, clearChatFolders } from '../db/chats';
+import { readArchiveRetention } from '../db/appSettings';
+import { chatCountsByFolder, clearChatFolders, listChats, runsOfChat } from '../db/chats';
 import {
     deleteProjectRow,
     getPersonalProject,
@@ -24,19 +26,27 @@ import {
     projectCounts,
     upsertProject,
 } from '../db/projects';
+import { getRunWork, setRunWork } from '../db/runs';
 import { deleteViewedOutsideFolders } from '../db/viewed';
+import { listWorkflowRuns } from '../db/workflowRuns';
 import { listWorkspaceUses } from '../db/workspaces';
 import { conflict, invalid, notFound, unavailable } from '../errors';
+import { isBelow } from '../fs/paths';
 import { initRepository } from '../git/init';
-import { folderHead } from '../git/state';
+import { folderHead, parseWorktrees } from '../git/state';
 import { newId } from '../ids';
 import { applyAgentChoice } from './agentChoice';
+import { archiveStoppedChats } from './chats';
 import { mergeFolderSettings } from './folderSettings';
 import { git, gitLine } from './git';
+import { folderIdForPath } from './places';
 import { addBlockedLabel } from './taskLabels';
+import { assertNoPendingChatChange, placeOf } from './workspaces';
 
 import type {
     AiMember,
+    Chat,
+    FolderRemovalPreview,
     Project,
     ProjectFolder,
     ProjectFolderInfo,
@@ -315,6 +325,7 @@ export interface ProjectPatch {
     /** The whole new list, in order. */
     folders?: readonly FolderEntry[];
     expectedFolders?: readonly Pick<ProjectFolder, 'id' | 'path'>[];
+    folderArchiveToken?: string;
     settings?: SettingsPatch;
     aiMember?: AiMember;
 }
@@ -401,6 +412,100 @@ export function assertExpectedFolders(
     }
 }
 
+/** For explicit run directories, also recognize worktrees made outside Clowdy. */
+function removedCheckoutOwner(project: Project, removed: ReadonlySet<string>) {
+    let linked: Array<{ id: string; path: string }> | undefined;
+    return (cwd: string) => {
+        // Only read Git from a configured repository. A removed linked checkout does not own its siblings.
+        linked ??= project.folders.flatMap(folder => {
+            if (!removed.has(folder.id) || !existsSync(join(folder.path, '.git'))) return [];
+            const read = git(folder.path, ['worktree', 'list', '--porcelain', '-z'], 1000);
+            if (!read.ok) return [];
+            const [primary, ...others] = parseWorktrees(read.stdout);
+            if (!primary || placeOf(primary.path) !== placeOf(folder.path)) return [];
+            return others.filter(entry => !entry.bare).map(entry => ({ id: folder.id, path: placeOf(entry.path) }));
+        });
+        return linked.find(entry => isBelow(entry.path, cwd, { allowSelf: true }))?.id;
+    };
+}
+
+/** Resolve both the chat's assignment and any working directory its run pinned explicitly. */
+function folderArchivePlan(store: Store, project: Project, removed: ReadonlySet<string>) {
+    const projectChats = listChats(store.db, project.id);
+    const previousMain = mainFolder(project).id;
+    const pinnedToRemoved = new Set<string>();
+    const resetRuns = new Set<string>();
+    const ownerOfCheckout = removedCheckoutOwner(project, removed);
+    for (const chat of projectChats) {
+        if (!chat.orchestratorRunId) continue;
+        const { cwd } = getRunWork(store.db, chat.orchestratorRunId);
+        if (cwd === undefined) continue;
+        const path = placeOf(cwd);
+        const pinned = folderIdForPath(store, project.id, path) ?? ownerOfCheckout(path);
+        if (pinned && removed.has(pinned)) pinnedToRemoved.add(chat.id);
+        if (pinnedToRemoved.has(chat.id) || removed.has(chat.workspace?.folderId ?? chat.folderId ?? previousMain)) {
+            resetRuns.add(chat.orchestratorRunId);
+        }
+    }
+    return {
+        chats: chatsForRemovedFolders(projectChats, previousMain, removed, pinnedToRemoved),
+        pinnedToRemoved,
+        resetRuns,
+    };
+}
+
+const folderArchiveKey = randomBytes(32);
+
+function folderArchiveToken(projectId: string, removed: ReadonlySet<string>, chats: readonly Chat[]): string {
+    return createHmac('sha256', folderArchiveKey)
+        .update(JSON.stringify([projectId, [...removed].sort(), chats.map(chat => chat.id).sort()]))
+        .digest('hex');
+}
+
+export function previewFolderRemoval(store: Store, project: Project, folderId: string): FolderRemovalPreview {
+    const removed = new Set([folderId]);
+    const { chats } = folderArchivePlan(store, project, removed);
+    return {
+        chatCount: chats.length,
+        archiveToken: folderArchiveToken(project.id, removed, chats),
+        archiveRetention: readArchiveRetention(store.db),
+    };
+}
+
+function archiveRemovedFolderChats(
+    store: Store,
+    project: Project,
+    removed: ReadonlySet<string>,
+    confirmedToken: string | undefined
+): string[] {
+    const { chats, pinnedToRemoved, resetRuns } = folderArchivePlan(store, project, removed);
+    if (confirmedToken === undefined) {
+        if (chats.length) {
+            throw conflict('Update Clowdy to confirm archiving chats before removing this folder', undefined, {
+                key: 'daemon_folder_archive_confirmation_required',
+            });
+        }
+    } else if (confirmedToken !== folderArchiveToken(project.id, removed, chats)) {
+        throw conflict('The chats in the removed folders changed. Reopen the confirmation', undefined, {
+            key: 'daemon_folder_archives_changed',
+        });
+    }
+    for (const chat of chats) {
+        assertNoPendingChatChange(store, chat.id);
+        if (
+            runsOfChat(store.db, chat.id).some(run => !isTerminalRunStatus(run.status)) ||
+            listWorkflowRuns(store.db, { originChatId: chat.id, states: ['queued', 'running'] }).length > 0
+        ) {
+            throw conflict('The agents of this chat are still working. Stop the chat first.', undefined, {
+                key: 'daemon_folder_archives_running',
+            });
+        }
+    }
+    archiveStoppedChats(store, chats);
+    for (const runId of resetRuns) setRunWork(store.db, runId, { cwd: null });
+    return [...pinnedToRemoved];
+}
+
 /**
  * Renames the project, gives it another list of folders, or changes its settings. New folders, and a folder moved to another path, take the checks of `addProject`;
  * a new main folder, or the main folder moved, waits until no agent of the project is working, as the agents work in it. The personal space keeps its name and its one folder.
@@ -409,7 +514,8 @@ export function updateProject(
     store: Store,
     projectId: string,
     patch: ProjectPatch,
-    { skills, mcp }: ProjectWatchers
+    { skills, mcp }: ProjectWatchers,
+    beforeWrite?: () => void
 ): Project {
     return store.tx(() => {
         const current = requireProject(store, projectId);
@@ -458,15 +564,26 @@ export function updateProject(
             const members = (current.settings.aiMembers ?? []).filter(member => member.id !== patch.aiMember?.id);
             next.settings.aiMembers = [...members, patch.aiMember];
         }
+        let resetChatIds: string[] = [];
+        if (foldersChanged) {
+            const kept = new Set(folders.map(folder => folder.id));
+            const removed = new Set(current.folders.filter(folder => !kept.has(folder.id)).map(folder => folder.id));
+            if (removed.size) {
+                resetChatIds = archiveRemovedFolderChats(store, current, removed, patch.folderArchiveToken);
+            }
+        }
+
+        beforeWrite?.();
         upsertProject(store.db, next);
         publishProject(store, next);
 
         if (foldersChanged) {
-            // A chat that worked in a folder that left goes back to the main folder: its next turn starts a new conversation there.
+            // A detached chat, including one just archived, will use the main folder on its next turn.
             for (const chat of clearChatFolders(
                 store.db,
                 projectId,
-                folders.map(folder => folder.id)
+                folders.map(folder => folder.id),
+                resetChatIds
             )) {
                 store.emit(projectId, { type: 'chat.upserted', chat });
             }

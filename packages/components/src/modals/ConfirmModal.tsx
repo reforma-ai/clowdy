@@ -17,6 +17,8 @@ import type { ModalOptionsRaw } from '../Modal/typings';
 
 export type OpenConfirmModalOptions = {
     title: string;
+    /** A subtitle between the heading and the message. */
+    description?: ReactNode;
     message: ReactNode;
     confirmLabel?: string;
     /** Emphasis for a non-destructive confirmation. */
@@ -113,6 +115,7 @@ export function openConfirmModal(options: OpenConfirmModalOptions, modalOptions?
 
 export const ConfirmModalContent = observer(function ConfirmModalContent({
     title,
+    description,
     message,
     confirmLabel = m.common_confirm(),
     confirmColor = 'primary',
@@ -214,6 +217,11 @@ export const ConfirmModalContent = observer(function ConfirmModalContent({
                 <Text as="h2" variant="heading-3" id={titleId} wrap="anywhere" className="m-0">
                     {title}
                 </Text>
+                {description && (
+                    <Text variant="md" color="secondary">
+                        {description}
+                    </Text>
+                )}
                 {typeof message === 'string' ? (
                     <Text variant="md" color="secondary">
                         {message}

@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 
 import { useProjectState, useProjectUi } from '../../stores';
-import { folderById } from './agentTree';
+import { folderById, visibleChats } from './agentTree';
 import { chatWorktreeKey, type WorktreeCard } from './worktreeCards';
 
 import type { Chat, ChatId } from '@clowdy/protocol';
@@ -45,11 +45,29 @@ interface DropTarget {
     targetId: ChatId;
     indicatorId: ChatId;
     position: Position;
+    place?: string;
+}
+
+/** The grid's narrow gap belongs to the insertion point above the following row. */
+function rowAfterGap(parent: Element, x: number, y: number): HTMLElement | undefined {
+    let previousBottom: number | undefined;
+    for (const child of parent.children) {
+        if (!(child instanceof HTMLElement) || !child.matches(CHAT_ROW)) {
+            previousBottom = undefined;
+            continue;
+        }
+        const box = child.getBoundingClientRect();
+        if (previousBottom !== undefined && previousBottom <= y && y < box.top && x >= box.left && x <= box.right) {
+            return child;
+        }
+        previousBottom = box.bottom;
+    }
 }
 
 /** A drop on a thread goes after its root's entire block of visible rows. */
 function targetAt(event: DragEvent): DropTarget | null {
-    const row = (event.target as Element).closest<HTMLElement>(CHAT_ROW);
+    const element = event.target as Element;
+    const row = element.closest<HTMLElement>(CHAT_ROW) ?? rowAfterGap(element, event.clientX, event.clientY);
 
     if (!row || !event.currentTarget.contains(row)) return null;
 
@@ -93,14 +111,22 @@ export function useChatListOrder(
     visibleChatId?: ChatId,
     cards: readonly WorktreeCard[] = [],
     shownCards: readonly WorktreeCard[] = cards,
-    knownChats?: ReadonlyMap<ChatId, Chat>
+    knownChats?: ReadonlyMap<ChatId, Chat>,
+    places?: {
+        keyOf: (id: ChatId) => string | undefined;
+        canMove: (id: ChatId, key: string) => boolean;
+        move: (id: ChatId, key: string) => Promise<boolean>;
+    }
 ) {
     const ui = useProjectUi();
     const project = useProjectState();
     const { folders } = project.project;
     const source = useRef<ChatId | null>(null);
     const [drop, setDrop] = useState<DropTarget | null>(null);
+    const [placeDrop, setPlaceDrop] = useState<string>();
     const preview = useRef<Preview | null>(null);
+    const latest = useRef({ chats, knownChats, visibleChatId });
+    latest.current = { chats, knownChats, visibleChatId };
     useEffect(() => () => clearPreview(preview.current), []);
 
     const siblingsOf = (id: ChatId) => {
@@ -131,6 +157,23 @@ export function useChatListOrder(
         });
     };
 
+    const saveOrder = (visible: ChatId[]) => {
+        const { knownChats, visibleChatId } = latest.current;
+        const current = new Set(visible);
+        const saved = new Set(ui.chatOrder);
+        // Keep the slots of archived chats (across all loaded bindings) so restoring one recovers its place.
+        const slots = [
+            ...visible.filter(id => !saved.has(id)),
+            ...ui.chatOrder.filter(id => project.chats.has(id) || (knownChats?.has(id) ?? false)),
+        ];
+        let next = 0;
+
+        ui.setChatOrder(
+            slots.map(id => (current.has(id) ? visible[next++] : id)),
+            visibleChatId
+        );
+    };
+
     const move = (id: ChatId, targetId: ChatId, position: Position) => {
         const siblings = siblingsOf(id).map(chat => chat.id);
         const from = siblings.indexOf(id);
@@ -150,20 +193,30 @@ export function useChatListOrder(
         // Replace just these sibling slots so a move within one folder preserves the flat list's other folders.
         let index = 0;
 
-        const visible = chats.map(chat => (inGroup.has(chat.id) ? siblings[index++] : chat.id));
-        const current = new Set(visible);
-        const saved = new Set(ui.chatOrder);
-        // Keep the slots of archived chats (across all loaded bindings) so restoring one recovers its place.
-        const slots = [
-            ...visible.filter(id => !saved.has(id)),
-            ...ui.chatOrder.filter(id => project.chats.has(id) || (knownChats?.has(id) ?? false)),
-        ];
-        let next = 0;
+        saveOrder(chats.map(chat => (inGroup.has(chat.id) ? siblings[index++] : chat.id)));
+    };
 
-        ui.setChatOrder(
-            slots.map(id => (current.has(id) ? visible[next++] : id)),
-            visibleChatId
-        );
+    const moveToPlace = async (id: ChatId, place: string, target?: DropTarget) => {
+        const anchor = target && (knownChats?.get(target.targetId) ?? project.chats.get(target.targetId));
+        const byWorktree = ui.groupByWorktree;
+        if (!(await places?.move(id, place)) || !target || !anchor) return;
+        // Honor the drop unless its neighboring chat moved while the daemon was processing it.
+        const current = latest.current;
+        const neighbor = current.knownChats?.get(anchor.id) ?? project.chats.get(anchor.id);
+        if (
+            !neighbor ||
+            neighbor.folderId !== anchor.folderId ||
+            (byWorktree && neighbor.workspace?.id !== anchor.workspace?.id)
+        )
+            return;
+        const visible = visibleChats(current.chats, ui.chatOrder).map(chat => chat.id);
+        const from = visible.indexOf(id);
+        if (from < 0) return;
+        visible.splice(from, 1);
+        const at = visible.indexOf(target.targetId);
+        if (at < 0) return;
+        visible.splice(at + (target.position === 'after' ? 1 : 0), 0, id);
+        saveOrder(visible);
     };
 
     const cardSiblings = (id: string) => {
@@ -283,8 +336,9 @@ export function useChatListOrder(
         }
     };
 
-    const dropFor = (event: DragEvent) => {
+    const dropFor = (event: DragEvent): DropTarget | null => {
         if (source.current !== null && event.dataTransfer.types.includes(CARD_DRAG_TYPE)) {
+            if (preview.current) return previewTarget(event, preview.current);
             const card = (event.target as Element).closest<HTMLElement>('[data-worktree-card]');
             const targetId = card?.dataset.worktreeCard;
             if (
@@ -304,6 +358,12 @@ export function useChatListOrder(
         if (source.current === null || !event.dataTransfer.types.includes(CHAT_DRAG_TYPE)) return null;
 
         const target = targetAt(event);
+        const place = target && places?.keyOf(target.targetId);
+        const sourcePlace = places?.keyOf(source.current);
+        if (target && place && sourcePlace && place !== sourcePlace) {
+            return places?.canMove(source.current, place) ? { ...target, place } : null;
+        }
+        if (preview.current) return previewTarget(event, preview.current);
 
         return target &&
             target.targetId !== source.current &&
@@ -312,15 +372,23 @@ export function useChatListOrder(
             : null;
     };
 
+    const placeAt = (event: DragEvent<HTMLDivElement>) => {
+        if (!source.current || !event.dataTransfer.types.includes(CHAT_DRAG_TYPE)) return undefined;
+        const header = (event.target as Element).closest<HTMLElement>('[data-chat-move-place]');
+        return header && event.currentTarget.contains(header) ? header.dataset.chatMovePlace : undefined;
+    };
+
     const end = (committed = false) => {
         clearPreview(preview.current, committed);
         preview.current = null;
         source.current = null;
         setDrop(null);
+        setPlaceDrop(undefined);
     };
 
     return {
         drop,
+        placeDrop,
         startCard(event: DragEvent<HTMLElement>, key: string) {
             source.current = key;
             event.dataTransfer.setData(CARD_DRAG_TYPE, key);
@@ -347,19 +415,34 @@ export function useChatListOrder(
         },
         handlers: {
             onDragOver(event: DragEvent<HTMLDivElement>) {
+                const place = placeAt(event);
+                if (place !== undefined) {
+                    if (preview.current) showPreview(preview.current, null);
+                    const accepted = source.current !== null && places?.canMove(source.current, place);
+                    if (accepted) {
+                        event.preventDefault();
+                    }
+                    event.dataTransfer.dropEffect = accepted ? 'move' : 'none';
+                    setPlaceDrop(accepted ? place : undefined);
+                    setDrop(null);
+                    return;
+                }
+                setPlaceDrop(undefined);
                 const isCard = event.dataTransfer.types.includes(CARD_DRAG_TYPE);
                 const isChat = event.dataTransfer.types.includes(CHAT_DRAG_TYPE);
                 if (source.current && (isCard || isChat)) preview.current ??= measure(event.currentTarget, isCard);
-                const target = preview.current ? previewTarget(event, preview.current) : dropFor(event);
-                if (preview.current) showPreview(preview.current, target);
+                const target = dropFor(event);
+                if (preview.current) showPreview(preview.current, target?.place ? null : target);
 
                 if (target) {
                     event.preventDefault();
-                    event.dataTransfer.dropEffect = 'move';
                 }
+                if (isCard || isChat) event.dataTransfer.dropEffect = target ? 'move' : 'none';
 
                 setDrop(current =>
-                    current?.indicatorId === target?.indicatorId && current?.position === target?.position
+                    current?.indicatorId === target?.indicatorId &&
+                    current?.position === target?.position &&
+                    current?.place === target?.place
                         ? current
                         : target
                 );
@@ -376,19 +459,31 @@ export function useChatListOrder(
                 if (!(next instanceof Node && event.currentTarget.contains(next)) && !inside) {
                     if (preview.current) showPreview(preview.current, null);
                     setDrop(null);
+                    setPlaceDrop(undefined);
                 }
             },
             onDrop(event: DragEvent<HTMLDivElement>) {
-                const target = preview.current ? previewTarget(event, preview.current) : dropFor(event);
+                const place = placeAt(event);
+                const id = source.current;
+                if (place !== undefined) {
+                    if (id && places?.canMove(id, place)) {
+                        event.preventDefault();
+                        void moveToPlace(id, place);
+                    }
+                    end();
+                    return;
+                }
+                const target = dropFor(event);
 
                 if (target && source.current !== null) {
                     event.preventDefault();
                     if (event.dataTransfer.types.includes(CARD_DRAG_TYPE))
                         moveCard(source.current, target.targetId, target.position);
+                    else if (target.place) void moveToPlace(source.current, target.place, target);
                     else move(source.current, target.targetId, target.position);
                 }
 
-                end(Boolean(target));
+                end(Boolean(target && !target.place));
             },
             onDragEnd: () => end(),
         },

@@ -423,10 +423,7 @@
     flex-shrink: 0;
 }
 
-.syncSpaceInfo {
-    display: flex;
-    flex-direction: column;
-    gap: 2px;
+.syncSpaceName {
     flex: 1;
     min-width: 0;
 }

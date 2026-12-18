@@ -23,6 +23,7 @@ import type {
     DocsTree,
     FolderGit,
     FolderId,
+    FolderRemovalPreview,
     FolderWorktrees,
     GitBranchDeleteRequest,
     GitBranchDeleteResult,
@@ -186,6 +187,7 @@ export interface Transport {
      * With a project id, that project alone.
      */
     getProjectsInfo: (projectId?: ProjectId) => Promise<ProjectInfo[]>;
+    getFolderRemovalPreview: (projectId: ProjectId, folderId: FolderId) => Promise<FolderRemovalPreview>;
     /**
      * What git says about one folder of a project: its branches, its default branch and its worktrees, or that the folder is no repository. Read when asked, never
      * pushed: a folder's branches and worktrees change in a terminal or by an agent. `unavailable` for a folder gone from the disk.

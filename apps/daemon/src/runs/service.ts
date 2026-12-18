@@ -50,6 +50,7 @@ import { newId } from '../ids';
 import { EngineLimits } from './limits';
 import { killSurvivor, mayBeSameProcess, signalProcess } from './processes';
 import { QUEUE_REASON, Scheduler } from './scheduler';
+import { sessionReconstructionPrefix } from './sessionReconstruction';
 import { canTransition, NEEDS_REASON } from './transitions';
 
 import type {
@@ -537,7 +538,7 @@ export class RunService {
                 run.role === 'orchestrator' &&
                 run.chatId !== undefined &&
                 run.sessionId &&
-                !run.sessionId.startsWith('clowdy-promoted:') &&
+                !sessionReconstructionPrefix(run.sessionId) &&
                 this.store.forkable(run.engine) &&
                 !lostBackground?.length &&
                 message?.body.kind === 'user' &&

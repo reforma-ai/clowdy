@@ -574,17 +574,25 @@ describe('ProjectsPage project', () => {
             {},
             withFolders(FIXTURE_EMPTY_PROJECT_ID, '/Users/dev/car-rental-api', '/Users/dev/notes')
         );
+        const folderId = store.projectById(FIXTURE_EMPTY_PROJECT_ID)!.folders[1]!.id;
+        const created = await store.command({ type: 'chat.create', projectId: FIXTURE_EMPTY_PROJECT_ID, folderId });
+        if (!created.ok) throw new Error('Could not create the test chat');
+        const { chat } = created.data as { chat: { id: string } };
         await click(container.querySelector<HTMLButtonElement>('button[aria-label="Remove car-rental-api"]')!);
         await flush();
 
         expect(rowPaths()).toEqual(['/Users/dev/clowdy', '/Users/dev/car-rental-api', '/Users/dev/notes']);
         expect(lastConfirm().confirmLabel).toBe('Remove folder');
+        expect(lastConfirm().message).toContain('1 chat will be archived');
+        expect(lastConfirm().message).toContain('after 7 days');
         await act(async () => lastConfirm().onConfirm());
         await closeConfirm();
         await flush();
 
         expect(folderPaths(FIXTURE_EMPTY_PROJECT_ID)).toEqual(['/Users/dev/clowdy', '/Users/dev/notes']);
         expect(rowPaths()).toEqual(folderPaths(FIXTURE_EMPTY_PROJECT_ID));
+        const snapshot = await store.transport.getProjectSnapshot(FIXTURE_EMPTY_PROJECT_ID);
+        expect(snapshot.chats.find(item => item.id === chat.id)).toMatchObject({ archivedAt: expect.any(Number) });
     });
 
     it('restores the order when confirmation of a new main folder is cancelled', async () => {

@@ -1,10 +1,11 @@
 import { afterAll, afterEach, describe, expect, spyOn, test } from 'bun:test';
-import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { type ClowdyEvent, LAST_USED, type Project, type ProjectInfo, ROUTES } from '@clowdy/protocol';
 
 import { openDatabase } from '../src/db/connection';
 import { getPersonalProject, listProjects, projectCounts } from '../src/db/projects';
+import { setRunWork } from '../src/db/runs';
 import { createChat } from '../src/domain/chats';
 import { ensurePersonalProject } from '../src/domain/projects';
 import { projectSnapshot, rootSnapshot } from '../src/domain/snapshots';
@@ -956,6 +957,79 @@ describe('project.update', () => {
         });
     });
 
+    test('removing the main folder archives its chats and restores them into the new main folder', async () => {
+        const gate = new GateEngine();
+        const start = spyOn(gate, 'start');
+        const h = await setup({}, gate);
+        const project = h.openRepo('web');
+        const api = realpathSync.native(makeRepo(h.config.projectsDir, 'api'));
+        const { folders } = h.ok('project.update', {
+            projectId: project.id,
+            folders: [{ path: project.path }, { path: api }],
+        }).project;
+        const primary = folders[0]!;
+        const secondary = folders[1]!;
+        const { chat: followsMain } = h.ok('chat.create', { projectId: project.id });
+        const { chat: explicit } = h.ok('chat.create', { projectId: project.id, folderId: primary.id });
+        const { chat: elsewhere } = h.ok('chat.create', { projectId: project.id, folderId: secondary.id });
+
+        const { chat: pinned } = h.ok('chat.create', { projectId: project.id, folderId: secondary.id });
+
+        const { runId } = h.ok('chat.send', { chatId: pinned.id, text: 'Start with an explicit working directory' });
+        await waitFor(() => gate.isStarted('Start with an explicit working directory'), 'the original chat to start');
+        gate.release('Start with an explicit working directory');
+        await waitFor(() => activeRuns(h, project.id) === 0, 'the original chat to finish');
+        const checkout = join(h.config.projectsDir, 'web-external-worktree');
+        const alias = join(h.config.projectsDir, 'worktree-alias');
+        git(project.path, 'worktree', 'add', '-q', '-b', 'external', checkout);
+        mkdirSync(join(checkout, 'nested'));
+        symlinkSync(checkout, alias, 'dir');
+        setRunWork(h.store.db, runId, { cwd: join(alias, 'nested') });
+
+        const snapshot = () => projectSnapshot(h.store, project.id).chats;
+        const getPreview = async () => (await h.fetch(ROUTES.folderRemovalPreview(project.id, primary.id))).json();
+        const remove = (archiveToken: string) =>
+            h.send('project.update', {
+                projectId: project.id,
+                expectedFolders: folders,
+                folderArchiveToken: archiveToken,
+                folders: [{ id: secondary.id }],
+            });
+        expect(await getPreview()).toMatchObject({
+            chatCount: 3,
+            archiveToken: expect.any(String),
+            archiveRetention: 7,
+        });
+        expect(
+            failure(
+                h.send('project.update', {
+                    projectId: project.id,
+                    folders: [{ id: secondary.id }],
+                })
+            ).code
+        ).toBe('conflict');
+        expect(failure(remove('stale-preview')).code).toBe('conflict');
+        expect(snapshot().every(chat => chat.archivedAt === undefined)).toBe(true);
+        expect(pathsOf(projectOf(h, project.id))).toEqual([project.path, api]);
+
+        const { archiveToken } = await getPreview();
+        expect(remove(archiveToken).ok).toBe(true);
+        expect(snapshot().find(chat => chat.id === followsMain.id)?.archivedAt).toBeTypeOf('number');
+        expect(
+            snapshot()
+                .filter(chat => chat.archivedAt === undefined)
+                .map(chat => chat.id)
+        ).toEqual([elsewhere.id]);
+        expect(snapshot().find(chat => chat.id === explicit.id)?.folderId).toBeUndefined();
+
+        expect(snapshot().find(chat => chat.id === pinned.id)?.folderId).toBeUndefined();
+        h.ok('chat.setArchived', { chatId: pinned.id, archived: false });
+        h.ok('chat.send', { chatId: pinned.id, text: 'Resume in the new main folder' });
+        await waitFor(() => gate.isStarted('Resume in the new main folder'), 'the restored chat to start');
+        expect(start).toHaveBeenLastCalledWith(expect.objectContaining({ cwd: api }));
+        gate.release('Resume in the new main folder');
+    });
+
     test('folder trash reserves the removed path until the desktop releases the response', async () => {
         const h = await setup();
         const project = h.openRepo('web');
@@ -1016,6 +1090,107 @@ describe('project.update', () => {
         }
 
         await waitFor(() => h.send('project.add', { folders: [removed] }).ok, 'the folder reservation to be released');
+    });
+
+    test('folder trash allows an absent worktree that is still referenced by a chat', async () => {
+        const h = await setup();
+        const project = h.openRepo('web');
+        const removed = realpathSync.native(makeRepo(h.config.projectsDir, 'api'));
+        const { folders } = h.ok('project.update', {
+            projectId: project.id,
+            folders: [{ path: project.path }, { path: removed }],
+        }).project;
+        const checkout = join(h.config.projectsDir, 'api-worktree');
+        git(removed, 'worktree', 'add', '-q', '-b', 'feature', checkout);
+        const { chat } = await h.okAsync('chat.create', {
+            projectId: project.id,
+            folderId: folders[1].id,
+            workspace: { mode: 'existing', path: checkout },
+        });
+        expect(chat.workspace?.ready).toBe(true);
+
+        const route = ROUTES.folderTrash(project.id);
+        const preview = async () => (await h.fetch(`${route}?folderId=${folders[1].id}`)).json();
+        expect(await preview()).toEqual({ folderIds: [] });
+
+        git(removed, 'worktree', 'remove', checkout);
+        expect(await preview()).toEqual({ folderIds: [folders[1].id] });
+        const { archiveToken } = await (await h.fetch(ROUTES.folderRemovalPreview(project.id, folders[1].id))).json();
+        const response = await h.fetch(route, {
+            method: 'POST',
+            body: JSON.stringify(
+                command('project.update', {
+                    projectId: project.id,
+                    expectedFolders: folders,
+                    folders: [{ id: folders[0].id }],
+                    folderArchiveToken: archiveToken,
+                })
+            ),
+        });
+        expect(response.status).toBe(200);
+        await response.body!.cancel();
+        expect(pathsOf(projectOf(h, project.id))).toEqual([project.path]);
+    });
+
+    test('folder trash includes a linked worktree when its chat is idle and refuses while the chat is running', async () => {
+        const gate = new GateEngine();
+        const h = await setup({}, gate);
+        const project = h.openRepo('web');
+        const repo = realpathSync.native(makeRepo(h.config.projectsDir, 'api'));
+        const { folders } = h.ok('project.update', {
+            projectId: project.id,
+            folders: [{ path: project.path }, { path: repo }],
+        }).project;
+        const checkout = join(realpathSync.native(h.config.projectsDir), 'api-worktree');
+        git(repo, 'worktree', 'add', '-q', '-b', 'feature', checkout);
+        const { chat } = await h.okAsync('chat.create', {
+            projectId: project.id,
+            folderId: folders[1].id,
+            workspace: { mode: 'existing', path: checkout },
+        });
+        await h.okAsync('chat.create', {
+            projectId: project.id,
+            folderId: folders[1].id,
+            workspace: { mode: 'new' },
+        });
+        const route = ROUTES.folderTrash(project.id);
+        const { folderIds, worktrees } = await (
+            await h.fetch(`${route}?cascade=true&folderId=${folders[1].id}`)
+        ).json();
+        expect({ folderIds, worktrees }).toEqual({
+            folderIds: [folders[1].id],
+            worktrees: { [folders[1].id]: [checkout] },
+        });
+
+        const { archiveToken } = await (await h.fetch(ROUTES.folderRemovalPreview(project.id, folders[1].id))).json();
+        const trash = () =>
+            h.fetch(route, {
+                method: 'POST',
+                body: JSON.stringify({
+                    command: command('project.update', {
+                        projectId: project.id,
+                        expectedFolders: folders,
+                        folderArchiveToken: archiveToken,
+                        folders: [{ id: folders[0].id }],
+                    }),
+                    folderIds,
+                    worktrees,
+                }),
+            });
+        h.ok('chat.send', { chatId: chat.id, text: 'Hold this checkout' });
+        await waitFor(() => gate.isStarted('Hold this checkout'), 'the worktree chat to start');
+        expect((await trash()).status).toBe(409);
+        expect(pathsOf(projectOf(h, project.id))).toEqual([project.path, repo]);
+
+        gate.release('Hold this checkout');
+        await waitFor(() => activeRuns(h, project.id) === 0, 'the worktree chat to finish');
+        const response = await trash();
+        expect(response.status).toBe(200);
+        await response.body!.cancel();
+        expect(pathsOf(projectOf(h, project.id))).toEqual([project.path]);
+        expect(projectSnapshot(h.store, project.id).chats.find(item => item.id === chat.id)).toMatchObject({
+            archivedAt: expect.any(Number),
+        });
     });
 
     test("new folders are checked like the ones of project.add, and another project's folder is fine", async () => {

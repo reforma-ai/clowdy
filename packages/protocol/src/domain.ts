@@ -545,6 +545,39 @@ export function mainFolder(project: Pick<Project, 'folders'>): ProjectFolder {
     return project.folders[0] as ProjectFolder;
 }
 
+/** The open chats that work in removed folders, including the threads that archive with them. */
+export function chatsForRemovedFolders(
+    chats: readonly Chat[],
+    previousMain: FolderId,
+    removed: ReadonlySet<FolderId>,
+    pinnedToRemoved: ReadonlySet<ChatId> = new Set()
+): Chat[] {
+    const children = new Map<ChatId, Chat[]>();
+    for (const chat of chats) {
+        if (!chat.parentChatId) continue;
+        const siblings = children.get(chat.parentChatId) ?? [];
+        siblings.push(chat);
+        children.set(chat.parentChatId, siblings);
+    }
+    const pending = chats.filter(
+        chat =>
+            chat.archivedAt === undefined &&
+            (pinnedToRemoved.has(chat.id) || removed.has(chat.workspace?.folderId ?? chat.folderId ?? previousMain))
+    );
+    const seen = new Set<ChatId>();
+    for (const chat of pending) {
+        if (seen.has(chat.id)) continue;
+        seen.add(chat.id);
+        for (const child of children.get(chat.id) ?? []) pending.push(child);
+    }
+    // Match the order of a normal archive: a parent is passed before its children.
+    const affected = chats.filter(chat => seen.has(chat.id) && (!chat.parentChatId || !seen.has(chat.parentChatId)));
+    for (const chat of affected) {
+        for (const child of children.get(chat.id) ?? []) affected.push(child);
+    }
+    return affected.filter(chat => chat.archivedAt === undefined);
+}
+
 /**
  * A short name for each folder, in the same order: the custom name or the last part of the path, with `-2`, `-3`… after
  * a name an earlier folder already has. No two names are the same, even when a folder is itself called `app-2`.

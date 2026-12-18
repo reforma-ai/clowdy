@@ -3,14 +3,20 @@ import { toast } from '@clowdy/components/Toast';
 import * as m from '@clowdy/i18n/messages';
 import { folderNames, mainFolder, NO_PROJECT_ICON } from '@clowdy/protocol';
 import { runInAction } from 'mobx';
+import { createElement } from 'react';
 
+import { folderRemovalMessage } from '../../../../shared/folderRemovalMessage';
+import { PlaceTransportProvider } from '../../../daemon/usePlaceTransport';
 import { displayError } from '../../../shared/i18nDaemon';
+import { PathText } from '../../../shared/PathText';
 import { perform } from '../../chats/commands';
 import { isRemoteDaemon, nativeFolderDialog } from '../../remote/useRemoteMode';
-import { newMainMessage, removalMessage, removedFolderMessage } from './projectView';
+import { newMainMessage, removalMessage } from './projectView';
 import { MAX_ICON_SOURCE_BYTES, squareIcon } from './squareIcon';
 
+import type { OpenConfirmModalOptions } from '@clowdy/components/modals';
 import type { Project, ProjectFolder, ProjectInfo, ProjectSettings } from '@clowdy/protocol';
+import type { AppliedSpaceFolderEdit, SpaceFolderEdit } from '../../../../shared/spaceFolders';
 import type { CommandInput } from '../../../daemon/transport';
 import type { RootStore } from '../../../stores';
 
@@ -114,7 +120,7 @@ export async function addFolders(root: RootStore, project: Project, picked: read
 }
 
 function confirmFolderChange(
-    dialog: { title: string; message: string; confirmLabel: string },
+    dialog: Pick<OpenConfirmModalOptions, 'title' | 'description' | 'message' | 'confirmLabel'>,
     apply: () => Promise<Project | false>
 ): Promise<boolean> {
     return new Promise(resolve => {
@@ -134,13 +140,25 @@ function confirmFolderChange(
     });
 }
 
+function spaceFolderEdit(project: Project, paths: readonly string[]): SpaceFolderEdit {
+    return {
+        projectId: project.id,
+        expectedFolders: expectedFoldersOf(project),
+        folders: paths.map(path => {
+            const existing = project.folders.find(folder => folder.path === path);
+            return existing ? { id: existing.id } : { path };
+        }),
+    };
+}
+
 /** Replaces the folder list as one edit, keeping the identity and settings of folders already in the space. */
-export async function saveSpaceFolders(
+async function saveSpaceFolders(
     root: RootStore,
     project: Project,
     paths: readonly string[],
-    confirmRemoval = false
-): Promise<Project | false> {
+    trashed?: AppliedSpaceFolderEdit,
+    folderArchiveToken?: string
+): Promise<Project> {
     const initial = project.folders;
     const matches = (candidate: Project | undefined) =>
         candidate?.folders.length === initial.length &&
@@ -149,28 +167,21 @@ export async function saveSpaceFolders(
             return folder.id === latest?.id && folder.path === latest.path;
         });
     const observed = root.projectById?.(project.id) ?? root.projects.find(candidate => candidate.id === project.id);
-    if (!matches(observed)) {
+    if (!trashed && !matches(observed)) {
         const { projects } = await root.transportFor({ projectId: project.id }).getRootSnapshot();
         if (!matches(projects.find(candidate => candidate.id === project.id))) {
             throw new Error(m.desktop_settings_space_folders_reopen());
         }
     }
 
-    const folders = paths.map(path => {
-        const existing = initial.find(folder => folder.path === path);
-        return existing ? { id: existing.id } : { path };
-    });
-    const edit = { projectId: project.id, folders, expectedFolders: expectedFoldersOf(project) };
-    const moveToTrash = window.desktop?.trashSpaceFolders;
-    if (confirmRemoval && (!moveToTrash || isRemoteDaemon(root.transportFor({ projectId: project.id })))) {
-        throw new Error(m.desktop_settings_trash_local_only());
-    }
-    const response =
-        confirmRemoval && moveToTrash
-            ? await moveToTrash(edit)
-            : { result: await root.command({ type: 'project.update', ...edit }), notTrashed: [] };
-    if ('canceled' in response) return false;
-    const { result, notTrashed } = response;
+    const { result, notTrashed } = trashed ?? {
+        result: await root.command({
+            type: 'project.update',
+            ...spaceFolderEdit(project, paths),
+            folderArchiveToken,
+        }),
+        notTrashed: [],
+    };
     if (!result.ok) throw new Error(displayError(result.error));
 
     if (notTrashed.length) {
@@ -188,39 +199,42 @@ export async function removeFolder(
     root: RootStore,
     project: Project,
     folder: ProjectFolder,
-    chats?: number,
     offerTrash = false
 ): Promise<boolean> {
     const remaining = project.folders.filter(other => other.id !== folder.id);
     if (!remaining.length || remaining.length === project.folders.length) return false;
 
     const paths = remaining.map(other => other.path);
-    if (
-        offerTrash &&
-        window.desktop?.trashSpaceFolders &&
-        !isRemoteDaemon(root.transportFor({ projectId: project.id }))
-    ) {
-        return Boolean(await saveSpaceFolders(root, project, paths, true));
+    const confirmLocal = window.desktop?.confirmSpaceFolderRemoval;
+    const transport = root.transportFor({ projectId: project.id });
+    if (offerTrash && confirmLocal && !isRemoteDaemon(transport)) {
+        const response = await confirmLocal({ type: 'edit', ...spaceFolderEdit(project, paths) });
+        if ('canceled' in response) return false;
+        await saveSpaceFolders(root, project, paths, response);
+        return true;
     }
-
     const names = folderNames(project.folders);
     const name = names[project.folders.findIndex(other => other.id === folder.id)] ?? folder.path;
-    const isMain = folder.id === mainFolder(project).id;
-
-    return confirmFolderChange(
-        {
-            title: m.desktop_remove_name({ name }),
-            message: isMain
-                ? newMainMessage(project.name, mainFolder({ folders: remaining }).path, folder.path)
-                : chats === undefined
-                  ? m.desktop_settings_confirm_removed_folders({ main: names[0] ?? mainFolder(project).path })
-                  : chats > 0
-                    ? removedFolderMessage(chats, name, names[0] ?? mainFolder(project).path)
-                    : m.desktop_settings_remove_folder_from_space({ name }),
-            confirmLabel: m.desktop_remove_folder(),
-        },
-        () => saveSpaceFolders(root, project, paths)
-    );
+    const nextMain = folder.id === mainFolder(project).id ? mainFolder({ folders: remaining }).path : undefined;
+    try {
+        const preview = await transport.getFolderRemovalPreview(project.id, folder.id);
+        return confirmFolderChange(
+            {
+                title: m.desktop_remove_name({ name }),
+                description: createElement(
+                    PlaceTransportProvider,
+                    { value: transport },
+                    createElement(PathText, { path: folder.path, variant: 'md', color: 'secondary' })
+                ),
+                message: folderRemovalMessage(preview, nextMain),
+                confirmLabel: m.desktop_remove_folder(),
+            },
+            () => saveSpaceFolders(root, project, paths, undefined, preview.archiveToken)
+        );
+    } catch (error) {
+        toast.error({ message: displayError(error) });
+        return false;
+    }
 }
 
 /** An ordinary reorder applies immediately. Changing the main folder asks first. */
@@ -307,13 +321,11 @@ export async function locateFolderByDialog(root: RootStore, project: Project, fo
 
 /** Asks before removing the space. The local desktop can offer to move safe folders to Trash. */
 export async function removeProject(root: RootStore, project: Project, info: ProjectInfo | undefined): Promise<void> {
-    const removeWithTrash = window.desktop?.removeSpaceWithTrash;
-    if (removeWithTrash && !isRemoteDaemon(root.transportFor({ projectId: project.id }))) {
+    const confirmLocal = window.desktop?.confirmSpaceFolderRemoval;
+    const expectedFolders = expectedFoldersOf(project);
+    if (confirmLocal && !isRemoteDaemon(root.transportFor({ projectId: project.id }))) {
         try {
-            const response = await removeWithTrash({
-                projectId: project.id,
-                expectedFolders: project.folders.map(({ id, path }) => ({ id, path })),
-            });
+            const response = await confirmLocal({ type: 'delete', projectId: project.id, expectedFolders });
             if ('canceled' in response) return;
             if (!response.result.ok) throw new Error(displayError(response.result.error));
             if (response.notTrashed.length) {
@@ -335,10 +347,11 @@ export async function removeProject(root: RootStore, project: Project, info: Pro
             info
         ),
         confirmLabel: m.desktop_settings_copy_remove_space(),
+        initialFocus: 'cancel',
+        errorIn: 'dialog',
         destructive: true,
         onConfirm: async () => {
-            const result = await root.command({ type: 'project.delete', projectId: project.id });
-
+            const result = await root.command({ type: 'project.delete', projectId: project.id, expectedFolders });
             if (!result.ok) throw new Error(displayError(result.error));
         },
     });

@@ -19,7 +19,7 @@ import { usePlaceTransport } from '../../daemon/usePlaceTransport';
 import { useNow } from '../../shared/useNow';
 import { useRootStore } from '../../stores';
 import { openBranchMergeDialog, openMainWorktreeMerge } from './BranchMergeDialog';
-import { baseDisplayName, comparisonBaseLabel } from './baseName';
+import { comparisonBaseLabel } from './baseName';
 import { CommitCountBadge } from './CommitCountBadge';
 import { ComparisonBasePicker } from './ComparisonBasePicker';
 import { changeComparisonBase } from './changeComparisonBase';

@@ -1,6 +1,7 @@
 import { afterAll, afterEach, describe, expect, test } from 'bun:test';
 import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
+import { ROUTES } from '@clowdy/protocol';
 
 import { resolvePlace } from '../src/domain/places';
 import { TerminalService } from '../src/terminals/service';
@@ -758,7 +759,7 @@ describe('the workspaces in the info of the projects', () => {
     });
 
     test('leaves out the row of a worktree whose folder the project dropped: its chat lost it, no page can choose it, and reading it would cost a git call for nothing', async () => {
-        const { h, project, folder, feature, tuning } = await setup();
+        const { h, project, folder, infraFolder, feature, tuning } = await setup();
         const idsOf = async () =>
             (
                 (await (await h.fetch(`/v1/projects/info?project=${project.id}`)).json()) as ProjectInfo[]
@@ -767,7 +768,12 @@ describe('the workspaces in the info of the projects', () => {
         expect(await idsOf()).toEqual([feature.id, tuning.id]);
 
         // The chat of `tuning` loses its folder and its worktree with it; the row and the worktree on the disk stay.
-        h.ok('project.update', { projectId: project.id, folders: [{ id: folder.id }] });
+        const { archiveToken } = await (await h.fetch(ROUTES.folderRemovalPreview(project.id, infraFolder.id))).json();
+        h.ok('project.update', {
+            projectId: project.id,
+            folders: [{ id: folder.id }],
+            folderArchiveToken: archiveToken,
+        });
         expect(h.store.db.query('SELECT 1 FROM workspaces WHERE id = ?').get(tuning.id)).not.toBeNull();
         expect(await idsOf()).toEqual([feature.id]);
     });

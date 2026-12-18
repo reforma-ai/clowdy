@@ -1,4 +1,5 @@
 {
+    "desktop_conversation_moved_to_place": "Chat moved to {place}",
     "desktop_language": "Language",
     "desktop_language_description": "Choose the language used on this computer",
     "desktop_language_system": "System",
@@ -997,18 +998,19 @@
     "desktop_settings_project_missing_personal": "This folder no longer exists. Clowdy makes it again the next time it starts.",
     "desktop_settings_project_missing_main": "This folder no longer exists, so the agents of this space cannot work. If it moved, locate its new place.",
     "desktop_settings_project_missing_folder": "This folder no longer exists, so the agents leave it out",
-    "desktop_settings_project_main_removed": "{projectName} will work in {next} from now on, and {removed} leaves the space. Nothing is moved, copied or deleted. An agent that worked in the old main folder starts a new conversation, so what it remembered may not carry over.",
+    "desktop_settings_project_main_removed": "{next} will become the main folder",
     "desktop_settings_project_main_changed": "{projectName} will work in {next} from now on. Nothing is moved or copied. An agent that worked in the old main folder starts a new conversation, so what it remembered may not carry over.",
-    "desktop_settings_project_folder_removed": [
+    "desktop_settings_archive_removed_folder_chats": [
         {
-            "declarations": ["input count", "input folderName", "input main", "local category = count: plural"],
+            "declarations": ["input count", "local category = count: plural"],
             "selectors": ["category"],
             "match": {
-                "category=one": "1 chat works in {folderName}. It moves to {main}, the main folder, and the next message starts a new conversation there, so what the agent remembered may not carry over. Nothing is moved or deleted on disk.",
-                "category=*": "{count} chats work in {folderName}. They move to {main}, the main folder, and the next message starts a new conversation there, so what the agent remembered may not carry over. Nothing is moved or deleted on disk."
+                "category=one": "1 chat will be archived. Restoring it opens it in the main folder.",
+                "category=*": "{count} chats will be archived. Restoring them opens them in the main folder."
             }
         }
     ],
+    "desktop_settings_folder_archive_retention": "Archived chats are deleted after {days} days",
     "desktop_settings_project_chat_count": [
         {
             "declarations": ["input count", "local category = count: plural"],
@@ -1788,12 +1790,9 @@
     "desktop_settings_edit_space_folders": "Edit folders",
     "desktop_settings_edit_space_folders_action": "Edit folders…",
     "desktop_settings_space_folders_reopen": "The space folders changed. Reopen the editor to see the latest list.",
-    "desktop_settings_confirm_folder_changes": "Save folder changes?",
-    "desktop_settings_confirm_removed_folders": "Chats using removed folders will move to the main folder ({main}) and start a new conversation on their next turn.",
-    "desktop_settings_confirm_new_main": "The new main folder will be {main}",
+    "desktop_settings_trash_folder_and_worktrees": "Move the folder and its worktrees to Trash",
+    "desktop_settings_trash_linked_worktrees": "Linked worktrees",
     "desktop_settings_trash_removed_folder": "Move the folder to Trash",
-    "desktop_settings_trash_removed_folders": "Move the removed folders to Trash",
-    "desktop_settings_trash_local_only": "Folders can be moved to Trash from this computer only",
     "desktop_settings_trash_verify_failed": "Couldn’t verify the local space folders",
     "desktop_settings_trash_folder_changed": "The folder at {path} has moved or changed",
     "desktop_settings_trash_space_folders": "Move the space folders to Trash",
@@ -1801,7 +1800,7 @@
     "desktop_settings_trash_space_kept": "Folders excluded from Trash",
     "desktop_settings_trash_deleted_space_failed": "The space was removed. Couldn’t move to Trash: {paths}.",
     "desktop_settings_trash_failed": "Removed from the space. Couldn’t move to Trash: {paths}.",
-    "desktop_settings_remove_folder_from_space": "Remove {name} from this space",
+    "desktop_settings_folder_trash_unavailable": "Clowdy can’t move this folder to Trash",
     "desktop_settings_folder_clone": "Clone repository…",
     "desktop_settings_folder_add_folders": "Add folders…",
     "desktop_settings_folder_add": "Add folder",
@@ -3840,7 +3839,16 @@
     "desktop_connections_select_spaces_to_sync": "Select Spaces to sync",
     "desktop_connections_sync_spaces_title": "Sync Spaces with {v0}",
     "desktop_connections_sync_spaces_desc": "Choose which local Spaces to sync with {v0} so connected devices can work in them",
-    "desktop_connections_sync_spaces_action": "Sync selected",
+    "desktop_connections_sync_spaces_action": [
+        {
+            "declarations": ["input count", "local category = count: plural"],
+            "selectors": ["category"],
+            "match": {
+                "category=one": "Sync {count} space",
+                "category=*": "Sync {count} spaces"
+            }
+        }
+    ],
     "desktop_connections_spaces_synced": "Spaces synced with {v0}",
     "desktop_settings_space_sync_new_desc": "Uncheck to keep this Space local to this computer",
     "desktop_settings_space_sync_remote_desc": "Spaces on remote devices always sync with {v0}",
