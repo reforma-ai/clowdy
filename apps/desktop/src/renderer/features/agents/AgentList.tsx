@@ -597,6 +597,16 @@ export function AgentList({
     const orderedChats =
         bindings !== undefined && allChats.size > 0 ? visibleChats([...allChats.values()], ui.chatOrder) : chats;
     const pendingMoves = useRef(new Set<ChatId>());
+    const chatPlaces = new Map<ChatId, string>();
+    if (groupedByWorktree) {
+        for (const card of shownCards) {
+            for (const chat of card.roots) chatPlaces.set(chat.id, card.key);
+        }
+    } else if (grouped) {
+        for (const { group } of groups) {
+            for (const chat of group.roots) chatPlaces.set(chat.id, groupKey(group.folder.id));
+        }
+    }
     const moveTargets = new Map<
         string,
         {
@@ -664,31 +674,32 @@ export function AgentList({
         return { chat, to, state: binding.state };
     };
     const order = useChatListOrder(orderedChats, openChatId, cards, shownCards, allChats, {
+        keyOf: id => chatPlaces.get(id),
         canMove: (id, key) => Boolean(chatMove(id, key)),
-        move: (id, key) => {
+        move: async (id, key) => {
             const move = chatMove(id, key);
-            if (!move) return;
+            if (!move) return false;
             const { chat, to, state } = move;
             pendingMoves.current.add(id);
-            void (async () => {
-                try {
-                    const result = await root.commandForProject(state, {
-                        type: 'chat.move',
-                        chatId: id,
-                        folderId: to.folderId,
-                        worktreePath: to.path,
-                        expected: { folderId: chat.folderId, workspaceId: chat.workspace?.id },
-                    });
-                    if (!result.ok) throw new Error(displayError(result.error));
-                    if (to.card) ui.expandWorktree(key);
-                    else ui.expandFolder(to.folderId);
-                    toast.success({ message: m.desktop_conversation_moved_to_place({ place: to.label }) });
-                } catch (error) {
-                    toast.error({ message: displayError(error) });
-                } finally {
-                    pendingMoves.current.delete(id);
-                }
-            })();
+            try {
+                const result = await root.commandForProject(state, {
+                    type: 'chat.move',
+                    chatId: id,
+                    folderId: to.folderId,
+                    worktreePath: to.path,
+                    expected: { folderId: chat.folderId, workspaceId: chat.workspace?.id },
+                });
+                if (!result.ok) throw new Error(displayError(result.error));
+                if (to.card) ui.expandWorktree(key);
+                else ui.expandFolder(to.folderId);
+                toast.success({ message: m.desktop_conversation_moved_to_place({ place: to.label }) });
+                return true;
+            } catch (error) {
+                toast.error({ message: displayError(error) });
+                return false;
+            } finally {
+                pendingMoves.current.delete(id);
+            }
         },
     });
     const archiveSubagent = useRef<(run: Run) => void>(() => {});
@@ -1339,6 +1350,7 @@ export function AgentList({
                         depth={row.depth}
                         count={row.count}
                         engines={row.engines}
+                        drop={order.drop?.indicatorId === row.id ? order.drop.position : undefined}
                     />
                 );
         }
@@ -1660,12 +1672,14 @@ const WorkingSummaryItem = memo(function WorkingSummaryItem({
     depth,
     count,
     engines,
+    drop,
 }: {
     id: string;
     chatTitle: string;
     depth: number;
     count: number;
     engines: readonly string[];
+    drop?: 'before' | 'after';
 }) {
     const label = m.desktop_conversation_working_summary_count({ count });
     const ariaLabel = m.desktop_conversation_expand_working_summary({ title: chatTitle, count });
@@ -1703,6 +1717,7 @@ const WorkingSummaryItem = memo(function WorkingSummaryItem({
             className={styles.workingRow}
             style={{ '--depth': depth } as CSSProperties}
             data-depth={depth}
+            data-drop-position={drop}
         >
             <span className={cn(styles.title, styles.workingLabel)}>{label}</span>
         </GridListItem>

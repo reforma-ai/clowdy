@@ -97,7 +97,7 @@ A monorepo, frontend and backend in separate repositories, or a dozen unrelated 
 
 - **Spaces:** Group related conversations, tasks, documents and repositories. Switch projects without interrupting agents already at work.
 - **Folders:** Add, clone, remove or reorder folders together in the space's folder editor. Manage each repository's branches and worktrees independently.
-- **Worktrees:** Give parallel features separate checkouts, choose where each chat works, see exactly which changes belong to which agent, and bring completed work together. Drag an idle chat onto a folder or worktree heading to move its conversation there (awaiting integration). [Share worktree setup in your repository](./docs/worktree-setup.md). Manage defaults, folder setup, and worktrees in Settings. Clowdy can automatically clean up merged, clean worktrees belonging to long-archived chats.
+- **Worktrees:** Give parallel features separate checkouts, choose where each chat works, see exactly which changes belong to which agent, and bring completed work together. Drag an idle chat between rows or onto the heading of another folder or worktree to move it there (awaiting integration). [Share worktree setup in your repository](./docs/worktree-setup.md). Manage defaults, folder setup, and worktrees in Settings. Clowdy can automatically clean up merged, clean worktrees belonging to long-archived chats.
 
 #### Git, without the busywork
 
