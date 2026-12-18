@@ -870,6 +870,32 @@ describe('project.update', () => {
         expect(pathsOf(projectSnapshot(h.store, project.id).project)).toEqual([project.path, api]);
     });
 
+    test('rejects a folder edit if another edit changed the ordered list', async () => {
+        const h = await setup();
+        const project = h.openRepo('web');
+        const initial = projectOf(h, project.id).folders;
+        const api = realpathSync.native(makeRepo(h.config.projectsDir, 'api'));
+        const notes = realpathSync.native(makeRepo(h.config.projectsDir, 'notes'));
+
+        h.ok('project.update', {
+            projectId: project.id,
+            expectedFolders: initial,
+            folders: [{ id: initial[0].id }, { path: api }],
+        });
+        const stale = failure(
+            h.send('project.update', {
+                projectId: project.id,
+                expectedFolders: initial,
+                folders: [{ id: initial[0].id }, { path: notes }],
+            })
+        );
+
+        expect({ code: stale.code, paths: pathsOf(projectOf(h, project.id)) }).toEqual({
+            code: 'conflict',
+            paths: [project.path, api],
+        });
+    });
+
     test("new folders are checked like the ones of project.add, and another project's folder is fine", async () => {
         const h = await setup();
         const project = h.openRepo('home');

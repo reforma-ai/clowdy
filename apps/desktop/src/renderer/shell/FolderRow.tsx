@@ -91,13 +91,13 @@ export function FolderRow({
             <span className={styles.icon}>
                 <Folder />
             </span>
-            <span className={styles.text}>
+            <div className={styles.text}>
                 <span className={styles.title}>
                     {title}
                     {mark}
                 </span>
                 {details}
-            </span>
+            </div>
             {controls && <span className={styles.actions}>{controls}</span>}
         </div>
     );

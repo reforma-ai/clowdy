@@ -641,6 +641,11 @@ export const commandSchema = z.discriminatedUnion('type', [
         projectId: z.string(),
         aiMember: aiMemberSchema.optional(),
         name: z.string().min(1).optional(),
+        /** The ordered folders the editor started from. Refuse a replacement if another edit changed them. */
+        expectedFolders: z
+            .array(z.object({ id: z.string().min(1), path: z.string().min(1) }))
+            .max(MAX_PROJECT_FOLDERS)
+            .optional(),
         folders: z
             .array(
                 z.union([

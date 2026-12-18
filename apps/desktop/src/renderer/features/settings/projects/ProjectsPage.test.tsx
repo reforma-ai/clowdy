@@ -22,7 +22,7 @@ import { named as labelled } from '../accessibleName';
 import { SettingsWindow } from '../SettingsWindow';
 
 import type { OpenConfirmModalOptions } from '@clowdy/components/modals';
-import type { SortableList as SortableListComponent, SortableListDropContext } from '@clowdy/components/SortableList';
+import type { SortableList as SortableListComponent } from '@clowdy/components/SortableList';
 import type { FolderSettings, ProjectId } from '@clowdy/protocol';
 import type { Transport } from '../../../daemon/transport';
 
@@ -63,7 +63,7 @@ vi.mock('../../../hotkeys/CommandHotkey', async importOriginal => {
 
 /**
  * happy-dom cannot drag, so the tests move a row the way a drop does: through the list's own `onChange`, with the items in their new
- * order, and ask its `canDrop` what a drag would. The real list still draws the rows; each list is found by its label.
+ * order. The real list still draws the rows. Each list is found by its label.
  */
 const sortables = vi.hoisted(
     () =>
@@ -72,7 +72,6 @@ const sortables = vi.hoisted(
             {
                 items: unknown[];
                 onChange: (items: unknown[]) => void;
-                canDrop?: (context: SortableListDropContext<unknown>) => boolean;
             }
         >()
 );
@@ -87,7 +86,6 @@ vi.mock('@clowdy/components/SortableList', async importOriginal => {
             sortables.set(props['aria-label'], {
                 items: [...props.items],
                 onChange: items => props.onChange(items, { item: items[0], index: 0 }),
-                canDrop: props.canDrop as ((context: SortableListDropContext<unknown>) => boolean) | undefined,
             });
 
             return createElement(actual.SortableList, props);
@@ -146,7 +144,7 @@ const named = (text: string) =>
     [...container.querySelectorAll<HTMLButtonElement>('button')].find(
         candidate => candidate.textContent?.trim() === text
     )!;
-/** A button of a window opened over the page: the Add to space dialog, or the clone form over it. */
+/** A button of a window opened over the page: the folder editor, or the clone form over it. */
 const inDialog = (text: string) =>
     [...document.body.querySelectorAll<HTMLButtonElement>('button')].find(
         candidate => candidate.textContent?.trim() === text && !container.contains(candidate)
@@ -175,22 +173,6 @@ const marked = () =>
     rows()
         .filter(item => item.textContent?.includes('Main'))
         .map(item => item.dataset.folderPath);
-
-/** Whether the list lets the folder at `from` be dropped on the one at `to`, as it asks while a row is dragged over another. */
-function canDropOn(from: number, to: number): boolean {
-    const { items, canDrop } = sortables.get('Folders')!;
-    const context = {
-        items: [items[from]],
-        target: items[to],
-        sourceParent: null,
-        sourceLevel: 1,
-        parent: null,
-        targetLevel: 1,
-        dropPosition: 'before' as const,
-    };
-
-    return canDrop?.(context) ?? true;
-}
 
 /** Drops the folder at `from` at `to`. */
 async function move(from: number, to: number) {
@@ -524,12 +506,12 @@ describe('ProjectsPage project', () => {
         // One folder: nothing to remove, it is the project's only one.
         expect(container.querySelector('button[aria-label^="Remove "]')).toBeNull();
 
-        expect(named('Add to space…').getAttribute('data-variant')).toBe('filled');
-        expect(named('Add to space…').getAttribute('data-color')).toBe('contrast');
-        await click(named('Add to space…'));
+        expect(named('Edit folders…').getAttribute('data-variant')).toBe('filled');
+        expect(named('Edit folders…').getAttribute('data-color')).toBe('contrast');
+        await click(named('Edit folders…'));
         expect(inDialog('Add folders…').getAttribute('data-variant')).toBeNull();
         await click(inDialog('Add folders…'));
-        await click(inDialog('Add to space'));
+        await click(inDialog('Save'));
         await flush();
 
         expect(confirm).not.toHaveBeenCalled();
@@ -556,7 +538,7 @@ describe('ProjectsPage project', () => {
         const cloneGit = vi.fn(async (request: { path: string }) => request.path);
 
         await open(FIXTURE_EMPTY_PROJECT_ID, { cloneGit: cloneGit as Transport['cloneGit'] });
-        await click(named('Add to space…'));
+        await click(named('Edit folders…'));
         await click(inDialog('Clone repository…'));
         await flush();
         type(
@@ -576,7 +558,7 @@ describe('ProjectsPage project', () => {
         // The folder waits in the dialog's list, which the button sends: the project has it after its main one, with no further question.
         expect(folderPaths(FIXTURE_EMPTY_PROJECT_ID)).toEqual(['/Users/dev/clowdy']);
 
-        await click(inDialog('Add to space'));
+        await click(inDialog('Save'));
         await flush();
 
         expect(folderPaths(FIXTURE_EMPTY_PROJECT_ID)).toEqual(['/Users/dev/clowdy', '/Users/dev/code/booking-api']);
@@ -590,278 +572,91 @@ describe('ProjectsPage project', () => {
 
         (window as { desktop?: unknown }).desktop = { chooseDirectories: async () => [] };
         await open(FIXTURE_EMPTY_PROJECT_ID, { command });
-        await click(named('Add to space…'));
+        await click(named('Edit folders…'));
         await click(inDialog('Add folders…'));
         await flush();
 
-        expect(inDialog('Add to space').disabled).toBe(true);
+        expect(inDialog('Save').disabled).toBe(true);
         expect(command).not.toHaveBeenCalled();
     });
 
-    it('reorders the folders under the main one at once, with no dialog', async () => {
+    it('saves additions, removals and the new order together after confirmation', async () => {
+        (window as { desktop?: unknown }).desktop = { chooseDirectories: async () => ['/Users/dev/web'] };
         await open(
             FIXTURE_EMPTY_PROJECT_ID,
             {},
             withFolders(FIXTURE_EMPTY_PROJECT_ID, '/Users/dev/car-rental-api', '/Users/dev/notes')
         );
-        await move(2, 1);
-
-        expect(confirm).not.toHaveBeenCalled();
+        await click(named('Edit folders…'));
+        await move(2, 0);
+        await click(document.body.querySelector<HTMLButtonElement>('button[aria-label="Remove car-rental-api"]')!);
+        await click(inDialog('Add folders…'));
         expect(folderPaths(FIXTURE_EMPTY_PROJECT_ID)).toEqual([
             '/Users/dev/clowdy',
-            '/Users/dev/notes',
             '/Users/dev/car-rental-api',
+            '/Users/dev/notes',
         ]);
-        expect(rowPaths()).toEqual(['/Users/dev/clowdy', '/Users/dev/notes', '/Users/dev/car-rental-api']);
-    });
 
-    it('makes another folder main once the person confirmed it, and puts the order back when they did not', async () => {
-        await open(FIXTURE_EMPTY_PROJECT_ID, {}, withFolders(FIXTURE_EMPTY_PROJECT_ID, '/Users/dev/car-rental-api'));
-
-        // With no agent working, a folder can be dragged above the main one.
-        expect(canDropOn(1, 0)).toBe(true);
-
-        await move(1, 0);
-
-        expect(lastConfirm()).toMatchObject({
-            title: 'Make car-rental-api the main folder?',
-            confirmLabel: 'Make main folder',
-        });
-        expect(lastConfirm().message).toContain('Clowdy will work in /Users/dev/car-rental-api from now on');
-        expect(lastConfirm().message).toContain('starts a new conversation');
-        // Nothing is sent before the answer; the list shows the order dragged meanwhile.
-        expect(folderPaths(FIXTURE_EMPTY_PROJECT_ID)).toEqual(['/Users/dev/clowdy', '/Users/dev/car-rental-api']);
-        expect(rowPaths()).toEqual(['/Users/dev/car-rental-api', '/Users/dev/clowdy']);
-
-        closeConfirm();
-        await flush();
-
-        expect(rowPaths()).toEqual(['/Users/dev/clowdy', '/Users/dev/car-rental-api']);
-
-        await move(1, 0);
+        await click(inDialog('Save'));
+        expect(lastConfirm().message).toContain('Chats using those folders will move to the main folder');
         await act(async () => lastConfirm().onConfirm());
-        closeConfirm();
+        await closeConfirm();
         await flush();
 
-        expect(folderPaths(FIXTURE_EMPTY_PROJECT_ID)).toEqual(['/Users/dev/car-rental-api', '/Users/dev/clowdy']);
-        expect(marked()).toEqual(['/Users/dev/car-rental-api']);
-    });
-
-    it('applies a new main folder to the folders the project has when the person confirms, not when the dialog opened', async () => {
-        /** Another window changes the folders while the dialog is open. */
-        const elsewhere = async (folders: ({ id: string } | { path: string })[]) => {
-            await act(
-                async () =>
-                    void (await store.command({ type: 'project.update', projectId: FIXTURE_EMPTY_PROJECT_ID, folders }))
-            );
-            await flush();
-        };
-        const confirmed = async () => {
-            await act(async () => lastConfirm().onConfirm());
-            closeConfirm();
-            await flush();
-        };
-
-        await open(FIXTURE_EMPTY_PROJECT_ID, {}, withFolders(FIXTURE_EMPTY_PROJECT_ID, '/Users/dev/car-rental-api'));
-        await move(1, 0);
-        await elsewhere([{ id: 'fld_clowdy' }, { id: 'fld_added_1' }, { path: '/Users/dev/notes' }]);
-        await confirmed();
-
         expect(folderPaths(FIXTURE_EMPTY_PROJECT_ID)).toEqual([
-            '/Users/dev/car-rental-api',
-            '/Users/dev/clowdy',
             '/Users/dev/notes',
-        ]);
-
-        await click(button('Remove car-rental-api'));
-        await elsewhere([
-            ...store.projects
-                .find(project => project.id === FIXTURE_EMPTY_PROJECT_ID)!
-                .folders.map(folder => ({ id: folder.id })),
-            { path: '/Users/dev/web' },
-        ]);
-        await confirmed();
-
-        expect(folderPaths(FIXTURE_EMPTY_PROJECT_ID)).toEqual([
             '/Users/dev/clowdy',
-            '/Users/dev/notes',
             '/Users/dev/web',
         ]);
+        expect(marked()).toEqual(['/Users/dev/notes']);
     });
 
-    it('asks before removing the main folder, and makes the next one main', async () => {
+    it('keeps the draft when confirmation of a new main folder is cancelled', async () => {
         await open(FIXTURE_EMPTY_PROJECT_ID, {}, withFolders(FIXTURE_EMPTY_PROJECT_ID, '/Users/dev/car-rental-api'));
-        await click(button('Remove clowdy'));
-
-        expect(lastConfirm()).toMatchObject({ title: 'Remove clowdy?', confirmLabel: 'Remove folder' });
-        expect(lastConfirm().message).toContain(
-            'Clowdy will work in /Users/dev/car-rental-api from now on, and /Users/dev/clowdy leaves the space'
-        );
-        expect(folderPaths(FIXTURE_EMPTY_PROJECT_ID)).toHaveLength(2);
-
-        await act(async () => lastConfirm().onConfirm());
-        await flush();
-
-        expect(folderPaths(FIXTURE_EMPTY_PROJECT_ID)).toEqual(['/Users/dev/car-rental-api']);
-        expect(marked()).toEqual(['/Users/dev/car-rental-api']);
-    });
-
-    it('asks before removing a folder that chats work in, saying how many go back to the main folder', async () => {
-        const info = {
-            projectId: FIXTURE_EMPTY_PROJECT_ID,
-            folders: [
-                { folderId: 'fld_clowdy', exists: true, chats: 0 },
-                { folderId: 'fld_added_1', exists: true, chats: 2 },
-            ],
-            chats: 2,
-            tasks: 0,
-            activeRuns: 0,
-        };
-
-        await open(
-            FIXTURE_EMPTY_PROJECT_ID,
-            { getProjectsInfo: async () => [info] },
-            withFolders(FIXTURE_EMPTY_PROJECT_ID, '/Users/dev/car-rental-api')
-        );
-        await click(button('Remove car-rental-api'));
-
-        expect(lastConfirm()).toMatchObject({ title: 'Remove car-rental-api?', confirmLabel: 'Remove folder' });
-        expect(lastConfirm().message).toContain('2 chats work in car-rental-api. They move to clowdy, the main folder');
-        expect(folderPaths(FIXTURE_EMPTY_PROJECT_ID)).toHaveLength(2);
-
-        await act(async () => lastConfirm().onConfirm());
-        await flush();
-
-        expect(folderPaths(FIXTURE_EMPTY_PROJECT_ID)).toEqual(['/Users/dev/clowdy']);
-    });
-
-    it('keeps the folder when the person cancels the removal of one that chats work in', async () => {
-        const info = {
-            projectId: FIXTURE_EMPTY_PROJECT_ID,
-            folders: [
-                { folderId: 'fld_clowdy', exists: true, chats: 0 },
-                { folderId: 'fld_added_1', exists: true, chats: 1 },
-            ],
-            chats: 1,
-            tasks: 0,
-            activeRuns: 0,
-        };
-
-        await open(
-            FIXTURE_EMPTY_PROJECT_ID,
-            { getProjectsInfo: async () => [info] },
-            withFolders(FIXTURE_EMPTY_PROJECT_ID, '/Users/dev/car-rental-api')
-        );
-        await click(button('Remove car-rental-api'));
-        await closeConfirm();
-
-        expect(lastConfirm().message).toContain('1 chat works in car-rental-api. It moves to clowdy');
-        expect(folderPaths(FIXTURE_EMPTY_PROJECT_ID)).toHaveLength(2);
-    });
-
-    it('removes another folder at once, and moves the focus to the folder that takes its place', async () => {
-        (window as { desktop?: unknown }).desktop = { chooseDirectories: async () => [] };
-        await open(
-            FIXTURE_EMPTY_PROJECT_ID,
-            {},
-            withFolders(FIXTURE_EMPTY_PROJECT_ID, '/Users/dev/car-rental-api', '/Users/dev/notes')
-        );
-        await click(button('Remove car-rental-api'));
-        await flush();
-
-        expect(confirm).not.toHaveBeenCalled();
-        expect(folderPaths(FIXTURE_EMPTY_PROJECT_ID)).toEqual(['/Users/dev/clowdy', '/Users/dev/notes']);
-        expect(document.activeElement?.getAttribute('aria-label')).toBe('Remove notes');
-
-        // The last folder left has no Remove: the focus goes on to what adds folders.
-        await click(button('Remove notes'));
-        await flush();
-
-        expect(folderPaths(FIXTURE_EMPTY_PROJECT_ID)).toEqual(['/Users/dev/clowdy']);
-        expect(document.activeElement?.textContent?.trim()).toBe('Add to space…');
-    });
-
-    it("shows the daemon's refusal of a new main folder in the dialog, and of another change as a toast", async () => {
-        const refusal = {
-            ok: false as const,
-            requestId: 'r',
-            error: {
-                code: 'conflict' as const,
-                message: 'The agents of this space are still working. Stop them first.',
-            },
-        };
-
-        await open(
-            FIXTURE_EMPTY_PROJECT_ID,
-            { command: async () => refusal },
-            withFolders(FIXTURE_EMPTY_PROJECT_ID, '/Users/dev/car-rental-api', '/Users/dev/notes')
-        );
+        await click(named('Edit folders…'));
         await move(1, 0);
+        await click(inDialog('Save'));
+
+        expect(lastConfirm().message).toContain('Clowdy will work in /Users/dev/car-rental-api from now on');
+        await closeConfirm();
+        await flush();
+
+        expect(folderPaths(FIXTURE_EMPTY_PROJECT_ID)).toEqual(['/Users/dev/clowdy', '/Users/dev/car-rental-api']);
+        expect(inDialog('Save').disabled).toBe(false);
+    });
+
+    it('keeps a folder added while the editor was open', async () => {
+        await open(FIXTURE_EMPTY_PROJECT_ID, {}, withFolders(FIXTURE_EMPTY_PROJECT_ID, '/Users/dev/car-rental-api'));
+        await click(named('Edit folders…'));
+        await move(1, 0);
+        await click(inDialog('Save'));
+        await act(async () => {
+            await store.command({
+                type: 'project.update',
+                projectId: FIXTURE_EMPTY_PROJECT_ID,
+                folders: [{ id: 'fld_clowdy' }, { id: 'fld_added_1' }, { path: '/Users/dev/notes' }],
+            });
+        });
+        await flush();
+
+        await expect(lastConfirm().onConfirm()).rejects.toThrow('The space folders changed');
+        await closeConfirm();
+        expect(folderPaths(FIXTURE_EMPTY_PROJECT_ID)).toEqual([
+            '/Users/dev/clowdy',
+            '/Users/dev/car-rental-api',
+            '/Users/dev/notes',
+        ]);
+    });
+
+    it('keeps the saved order if the daemon refuses to switch the main folder', async () => {
+        await open(FIXTURE_PROJECT_ID, {}, withFolders(FIXTURE_PROJECT_ID, '/Users/dev/car-rental-api'));
+        await click(named('Edit folders…'));
+        await move(1, 0);
+        await click(inDialog('Save'));
 
         await expect(lastConfirm().onConfirm()).rejects.toThrow('Stop them first');
-
-        closeConfirm();
-        await flush();
-        await move(2, 1);
-
-        expect(toasts.error).toHaveBeenCalledWith({
-            message: 'The agents of this space are still working. Stop them first.',
-        });
-        // The order goes back to the daemon's.
-        expect(rowPaths()).toEqual(['/Users/dev/clowdy', '/Users/dev/car-rental-api', '/Users/dev/notes']);
-    });
-
-    it('keeps the main folder in place while agents work, but moves, adds and removes the others', async () => {
-        (window as { desktop?: unknown }).desktop = { chooseDirectories: async () => ['/Users/dev/notes'] };
-        await open(
-            FIXTURE_PROJECT_ID,
-            {},
-            withFolders(FIXTURE_PROJECT_ID, '/Users/dev/car-rental-api', '/Users/dev/car-rental-web')
-        );
-
-        expect(button('Remove car-rental').disabled).toBe(true);
-        expect(button('Remove car-rental-api').disabled).toBe(false);
-
-        // A drag neither moves the main folder nor puts another above it; the others change places.
-        expect(canDropOn(0, 1)).toBe(false);
-        expect(canDropOn(1, 0)).toBe(false);
-        expect(canDropOn(2, 1)).toBe(true);
-
-        // A drop that reached the top anyway is put back, with no dialog.
-        await move(1, 0);
-
-        expect(confirm).not.toHaveBeenCalled();
-        expect(rowPaths()).toEqual(['/Users/dev/car-rental', '/Users/dev/car-rental-api', '/Users/dev/car-rental-web']);
-
-        await move(2, 1);
-
-        expect(folderPaths(FIXTURE_PROJECT_ID)).toEqual([
-            '/Users/dev/car-rental',
-            '/Users/dev/car-rental-web',
-            '/Users/dev/car-rental-api',
-        ]);
-
-        await click(named('Add to space…'));
-        await click(inDialog('Add folders…'));
-        await click(inDialog('Add to space'));
-        await flush();
-
-        expect(folderPaths(FIXTURE_PROJECT_ID)).toEqual([
-            '/Users/dev/car-rental',
-            '/Users/dev/car-rental-web',
-            '/Users/dev/car-rental-api',
-            '/Users/dev/notes',
-        ]);
-
-        await click(button('Remove car-rental-api'));
-        await flush();
-
-        expect(folderPaths(FIXTURE_PROJECT_ID)).toEqual([
-            '/Users/dev/car-rental',
-            '/Users/dev/car-rental-web',
-            '/Users/dev/notes',
-        ]);
-        expect(toasts.error).not.toHaveBeenCalled();
+        await closeConfirm();
+        expect(folderPaths(FIXTURE_PROJECT_ID)).toEqual(['/Users/dev/car-rental', '/Users/dev/car-rental-api']);
     });
 
     it('keeps Remove space off while agents work, and says why on the disabled button', async () => {
@@ -885,7 +680,7 @@ describe('ProjectsPage project', () => {
         expect(rowPaths()).toEqual(['/Users/dev/Clowdy/Personal']);
         expect(marked()).toEqual(['/Users/dev/Clowdy/Personal']);
         expect(container.querySelector('button[aria-label^="Remove "]')).toBeNull();
-        expect(container.textContent).toContain('Add to space…');
+        expect(container.textContent).toContain('Edit folders…');
         expect(container.textContent).not.toContain('Remove space');
         expect(container.textContent).not.toContain('Delete chats');
         expect(container.textContent).not.toContain('Danger zone');
@@ -1358,7 +1153,10 @@ describe('Worktrees settings and folder names', () => {
 
     it('keeps the settings of a folder when the folders are dragged into another order', async () => {
         await open(FIXTURE_PROJECT_ID, {}, folders(SETTINGS));
+        await click(named('Edit folders…'));
         await move(2, 1);
+        await click(inDialog('Save'));
+        await flush();
 
         expect(rowPaths()).toEqual(['/Users/dev/car-rental', '/Users/dev/notes', '/Users/dev/car-rental-api']);
         expect(settingsOf(FIXTURE_PROJECT_ID, API)).toEqual(SETTINGS);

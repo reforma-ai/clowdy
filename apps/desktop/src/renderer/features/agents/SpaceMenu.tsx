@@ -4,9 +4,9 @@ import * as m from '@clowdy/i18n/messages';
 import { AddFolder, Archive, Settings, WorktreeFolder } from '@clowdy/icons/14';
 import { useRef } from 'react';
 
-import { openAddFolderDialog } from '../../shell/AddFolderDialog';
 import { ProjectProvider, useRootStore } from '../../stores';
-import { addFolders } from '../settings/projects/projectActions';
+import { saveSpaceFolders } from '../settings/projects/projectActions';
+import { openSpaceFoldersDialog } from '../settings/projects/SpaceFoldersDialog';
 import { ArchiveList } from './ArchiveButton';
 
 import type { Chat, ChatId, Project } from '@clowdy/protocol';
@@ -31,11 +31,12 @@ export function SpaceMenuItems({
     onArchive: () => void;
 }) {
     const root = useRootStore();
-    const addFolder = () => {
-        openAddFolderDialog(
-            root.transportFor({ projectId: project.id }),
-            paths => void addFolders(root, project, paths)
-        );
+    const editFolders = () => {
+        openSpaceFoldersDialog({
+            project,
+            transport: root.transportFor({ projectId: project.id }),
+            onSave: paths => saveSpaceFolders(root, project, paths),
+        });
     };
 
     return (
@@ -43,9 +44,9 @@ export function SpaceMenuItems({
             {!project.personal && !shared && (
                 <MenuItem
                     id="add-folder"
-                    text={m.desktop_settings_folder_add_to_space()}
+                    text={m.desktop_settings_edit_space_folders_action()}
                     icon={<AddFolder />}
-                    onAction={addFolder}
+                    onAction={editFolders}
                 />
             )}
             <MenuItem

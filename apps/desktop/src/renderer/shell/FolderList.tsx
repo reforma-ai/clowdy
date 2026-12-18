@@ -1,6 +1,5 @@
 import { Button } from '@clowdy/components/Button';
 import { Input } from '@clowdy/components/Input';
-import { SettingsLayout } from '@clowdy/components/SettingsLayout';
 import { SortableList, type SortableListDropContext } from '@clowdy/components/SortableList';
 import { Text } from '@clowdy/components/Text';
 import * as m from '@clowdy/i18n/messages';
@@ -8,7 +7,6 @@ import { Plus, Version } from '@clowdy/icons/14';
 import { type ReactNode, useEffect, useRef, useState } from 'react';
 
 import { nativeFolderDialog, useRemoteMode } from '../features/remote/useRemoteMode';
-import { openAddFolderDialog } from './AddFolderDialog';
 import { openBrowseFolderDialog } from './BrowseFolderDialog';
 import { openCloneRepository } from './CloneRepositoryForm';
 import styles from './FolderList.module.css';
@@ -43,14 +41,11 @@ export interface FolderListProps<T> {
      * Called with a clone as soon as it starts, for a list that shows the folder while it is made (`useDraftFolders`). Absent: the folder is added with `onAdd` once the clone has made it.
      */
     onClone?: (job: CloneJob) => void;
-    /** Whether the first folder carries the Main mark. Off where the list is only what is about to be added to a project that has a main folder already. */
-    markMain?: boolean;
     /**
      * The daemon the list clones a repository with, so that Clone repository… sits beside Add folders…: the folder it makes goes to `onAdd` like one the person picked.
      * Absent: the list does not clone.
      */
     transport?: Transport;
-    useAddDialog?: boolean;
     /** Separate cards with outside drag grips, for the space detail page. */
     separateCards?: boolean;
     /** What the card says while there are no folders. */
@@ -75,9 +70,7 @@ export function FolderList<T>({
     canDrop,
     onAdd,
     onClone,
-    markMain = true,
     transport,
-    useAddDialog,
     separateCards = false,
     empty,
 }: FolderListProps<T>) {
@@ -116,7 +109,7 @@ export function FolderList<T>({
             separateCard={separateCards}
             name={getName(item)}
             path={getPath(item)}
-            isMain={markMain && index === 0 && (onAdd !== undefined || items.length > 1)}
+            isMain={index === 0}
             onRemove={remove && (() => remove(item, index))}
             isRemoveDisabled={isRemoveDisabled?.(item)}
             actions={renderActions?.(item)}
@@ -157,33 +150,7 @@ export function FolderList<T>({
                           {empty}
                       </Text>
                   )}
-            {onAdd &&
-                (useAddDialog && transport ? (
-                    separateCards ? (
-                        <SettingsLayout.ListActions data-folder-adder>
-                            <Button
-                                variant="filled"
-                                color="contrast"
-                                size="sm"
-                                onPress={() => openAddFolderDialog(transport, onAdd)}
-                            >
-                                <Plus /> {m.desktop_settings_folder_add_to_space()}
-                            </Button>
-                        </SettingsLayout.ListActions>
-                    ) : (
-                        <div data-folder-adder>
-                            <button
-                                type="button"
-                                className={styles.add}
-                                onClick={() => openAddFolderDialog(transport, onAdd)}
-                            >
-                                <Plus /> {m.desktop_settings_folder_add_to_space()}
-                            </button>
-                        </div>
-                    )
-                ) : (
-                    <FolderAdder onAdd={onAdd} onClone={onClone} transport={transport} />
-                ))}
+            {onAdd && <FolderAdder onAdd={onAdd} onClone={onClone} transport={transport} />}
         </div>
     );
 }

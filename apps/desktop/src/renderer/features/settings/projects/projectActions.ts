@@ -169,32 +169,37 @@ function confirmNewMain(
     });
 }
 
-/**
- * Saves the order the person dragged the folders to. A new main folder asks first, since the agents move to it; another order applies at
- * once. Resolves to whether it was saved: false when the person cancelled or the daemon refused.
- */
-export async function reorderFolders(
-    root: RootStore,
-    project: Project,
-    folders: readonly ProjectFolder[]
-): Promise<boolean> {
-    const [next] = folders;
+/** Replaces the folder list as one edit, keeping the identity and settings of folders already in the space. */
+export async function saveSpaceFolders(root: RootStore, project: Project, paths: readonly string[]): Promise<void> {
+    const current = root.projectById(project.id);
+    const initial = project.folders;
+    if (
+        !current ||
+        current.folders.length !== initial.length ||
+        initial.some((folder, index) => {
+            const latest = current.folders[index];
+            return folder.id !== latest?.id || folder.path !== latest.path;
+        })
+    ) {
+        throw new Error(m.desktop_settings_space_folders_reopen());
+    }
 
-    if (!next) return false;
-
-    if (next.id === mainFolder(project).id)
-        return (await perform(root, { type: 'project.update', projectId: project.id, folders: folderEntries(folders) }))
-            .ok;
-
-    const name = folderNames(folders)[0] ?? next.path;
-    // A drag moves one folder: the one dragged to the top goes first, the others keep their order.
-    const change = (current: readonly ProjectFolder[]) => [next, ...current.filter(folder => folder.id !== next.id)];
-
-    return confirmNewMain(root, project, change, {
-        title: m.desktop_make_name_the_main_folder({ name }),
-        message: newMainMessage(project.name, next.path),
-        confirmLabel: m.desktop_make_main_folder(),
+    const folders = paths.map(path => {
+        const existing = initial.find(folder => folder.path === path);
+        return existing ? { id: existing.id } : { path };
     });
+    const result = await root.command({
+        type: 'project.update',
+        projectId: project.id,
+        folders,
+        expectedFolders: initial.map(({ id, path }) => ({ id, path })),
+    });
+    if (!result.ok) throw new Error(displayError(result.error));
+
+    const names = folderNames(initial);
+    const removedNames = names.filter((_, index) => !paths.includes(initial[index]!.path));
+    const updated = (result.data as { project: Project }).project;
+    void root.syncProjectFolders(updated, { removedFolderNames: removedNames });
 }
 
 /**

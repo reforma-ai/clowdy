@@ -1650,7 +1650,7 @@ describe('the heading', () => {
 
         try {
             await press(buttonNamed('Space menu'));
-            await press(menuItem('Add to space…'));
+            await press(menuItem('Edit folders…'));
             const inDialog = (text: string) =>
                 [...document.body.querySelectorAll<HTMLButtonElement>('button')].find(
                     item => item.textContent?.trim() === text
@@ -1662,7 +1662,7 @@ describe('the heading', () => {
             expect(
                 store.projects.find(project => project.id === FIXTURE_PROJECT_ID)?.folders.map(folder => folder.path)
             ).not.toContain('/Users/dev/notes');
-            await press(inDialog('Add to space'));
+            await press(inDialog('Save'));
             await act(async () => void (await new Promise(resolve => setTimeout(resolve, 0))));
 
             expect(choose).toHaveBeenCalledOnce();
@@ -1688,14 +1688,14 @@ describe('the heading', () => {
             );
         try {
             await press(buttonNamed('Space menu'));
-            await vi.waitFor(() => expect(menuItem('Add to space…')).toBeTruthy());
-            await press(menuItem('Add to space…'));
+            await vi.waitFor(() => expect(menuItem('Edit folders…')).toBeTruthy());
+            await press(menuItem('Edit folders…'));
             await vi.waitFor(() => expect(inDialog('Clone repository…')).toBeTruthy());
             await press(inDialog('Clone repository…')!);
             await vi.waitFor(() =>
                 expect(document.body.querySelector('input[aria-label="Repository address"]')).not.toBeNull()
             );
-            expect(inDialog('Add to space')).toBeDefined();
+            expect(inDialog('Save')).toBeDefined();
         } finally {
             for (const modal of [...Modal.opened].reverse()) await act(async () => modal.close(false));
             vi.restoreAllMocks();
@@ -1709,7 +1709,7 @@ describe('the heading', () => {
 
         expect(
             [...document.body.querySelectorAll('[role^="menuitem"]')].some(row =>
-                row.textContent?.includes('Add to space')
+                row.textContent?.includes('Edit folders')
             )
         ).toBe(false);
         expect(menuItem('Space settings')).toBeTruthy();

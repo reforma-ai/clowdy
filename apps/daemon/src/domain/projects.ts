@@ -314,6 +314,7 @@ export interface ProjectPatch {
     name?: string;
     /** The whole new list, in order. */
     folders?: readonly FolderEntry[];
+    expectedFolders?: readonly Pick<ProjectFolder, 'id' | 'path'>[];
     settings?: SettingsPatch;
     aiMember?: AiMember;
 }
@@ -388,7 +389,7 @@ function nextFolders(current: Project, entries: readonly FolderEntry[]): Project
     return folders;
 }
 
-const sameFolders = (a: readonly ProjectFolder[], b: readonly ProjectFolder[]) =>
+const sameFolders = (a: readonly ProjectFolder[], b: readonly Pick<ProjectFolder, 'id' | 'path'>[]) =>
     a.length === b.length && a.every((folder, index) => folder.id === b[index]?.id && folder.path === b[index]?.path);
 
 /**
@@ -403,6 +404,9 @@ export function updateProject(
 ): Project {
     return store.tx(() => {
         const current = requireProject(store, projectId);
+        if (patch.folders && patch.expectedFolders && !sameFolders(current.folders, patch.expectedFolders)) {
+            throw conflict('The space folders changed. Try again');
+        }
         const name = patch.name === undefined ? current.name : cleanName(patch.name);
         const folders = patch.folders === undefined ? current.folders : nextFolders(current, patch.folders);
         const foldersChanged = !sameFolders(folders, current.folders);

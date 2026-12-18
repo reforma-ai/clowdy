@@ -3285,6 +3285,19 @@ export class FixtureTransport implements Transport {
 
                 if (command.folders?.length === 0) return fail('invalid', 'A space needs at least one folder');
 
+                const expected = command.expectedFolders;
+                if (
+                    command.folders &&
+                    expected &&
+                    (expected.length !== project.folders.length ||
+                        expected.some(
+                            (folder, index) =>
+                                folder.id !== project.folders[index]?.id || folder.path !== project.folders[index]?.path
+                        ))
+                ) {
+                    return fail('conflict', 'The space folders changed. Try again');
+                }
+
                 // `{ id }` keeps a folder, `{ id, path }` keeps it at another place (its chats stay with it), `{ path }` adds one.
                 const folders = command.folders?.map(entry => {
                     if (!('id' in entry))

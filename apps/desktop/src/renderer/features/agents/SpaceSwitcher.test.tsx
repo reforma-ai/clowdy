@@ -209,7 +209,7 @@ describe('Space switcher', () => {
             await rightClick(clowdy);
             expect(card()).toBeNull();
             expect(menuItems().map(item => item.textContent?.trim())).toEqual([
-                'Add to space…',
+                'Edit folders…',
                 'Space settings…',
                 'Manage worktrees',
                 'Archived chats',

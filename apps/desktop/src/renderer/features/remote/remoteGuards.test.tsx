@@ -8,13 +8,13 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { FixtureTransport } from '../../daemon/fixtureTransport';
 import { PlaceTransportProvider } from '../../daemon/usePlaceTransport';
-import { openAddFolderDialog } from '../../shell/AddFolderDialog';
 import { openCloneRepository } from '../../shell/CloneRepositoryForm';
 import { FolderList } from '../../shell/FolderList';
 import { pasteFiles } from '../chats/pastedFiles';
 import { clipboardOf } from '../files/systemClipboard';
 import { LocalProgramsItem, OpenInSubmenu, useOpenApps } from '../openWith';
 import { locateFolderByDialog } from '../settings/projects/projectActions';
+import { openSpaceFoldersDialog } from '../settings/projects/SpaceFoldersDialog';
 import { localOnlyHint } from './remoteView';
 import { buttonNamed, press, type, watching } from './testing';
 import { nativeFolderDialog, remoteMode, useRemoteMode } from './useRemoteMode';
@@ -108,7 +108,7 @@ describe('the system folder dialog', () => {
     });
 });
 
-describe('Add to space on a remote transport', () => {
+describe('Space folders on a remote transport', () => {
     const stubLayout = () => {
         const box = { x: 0, y: 0, top: 0, left: 0, right: 400, bottom: 400, width: 400, height: 400 };
         vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue({ ...box, toJSON: () => box });
@@ -120,7 +120,21 @@ describe('Add to space on a remote transport', () => {
 
         stubLayout();
         vi.spyOn(Modal, 'create').mockImplementation(options => create({ ...options, animate: false }));
-        act(() => openAddFolderDialog(transport, onAdd));
+        act(() =>
+            openSpaceFoldersDialog({
+                project: {
+                    id: 'remote',
+                    name: 'Remote',
+                    folders: [{ id: 'root', path: '/srv/root' }],
+                    taskPrefix: '',
+                    settings: {},
+                    position: 0,
+                    createdAt: 0,
+                },
+                transport,
+                onSave: onAdd,
+            })
+        );
         await settle();
 
         return onAdd;
@@ -153,9 +167,9 @@ describe('Add to space on a remote transport', () => {
 
         await type(field, '/home/deploy/app/');
         await press(buttonNamed(document.body, 'Add folder'));
-        await press(buttonNamed(document.body, 'Add to space'));
+        await press(buttonNamed(document.body, 'Save'));
 
-        expect(onAdd).toHaveBeenCalledExactlyOnceWith(['/home/deploy/app']);
+        expect(onAdd).toHaveBeenCalledExactlyOnceWith(['/srv/root', '/home/deploy/app']);
         expect(bridge.chooseDirectories).not.toHaveBeenCalled();
     });
 
