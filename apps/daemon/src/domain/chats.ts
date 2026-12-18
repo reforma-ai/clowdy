@@ -1,7 +1,5 @@
 import {
-    applyAutopilotLevel,
     chatModeForAutopilotLevel,
-    defaultAutopilotPolicy,
     isTerminalRunStatus,
     mainFolder,
     normalizeAutopilotPolicy,
@@ -251,17 +249,18 @@ export function createChat(store: Store, input: NewChat, workspaces?: Pick<Confi
 
         const folderId = workspace?.folderId ?? input.folderId;
         const now = Date.now();
-        const profiles =
-            !input.autopilotPolicy && !input.parentChatId && input.workflowRunId === undefined
-                ? readAutopilotProfiles(store.db)
-                : undefined;
+        const profiles = readAutopilotProfiles(store.db);
         const fallbackMode: ChatMode =
             input.parentChatId || input.workflowRunId !== undefined ? 'autopilot' : 'default';
-        const defaultLevel = (input.mode ?? fallbackMode) === 'default' ? 'off' : 'safe';
+        const isThreadOrWorker = Boolean(input.parentChatId || input.workflowRunId !== undefined);
         const autopilotPolicy = input.autopilotPolicy
-            ? (normalizeAutopilotPolicy(input.autopilotPolicy) ?? input.autopilotPolicy)
-            : profiles?.[defaultLevel]
-              ? applyAutopilotLevel(defaultAutopilotPolicy(defaultLevel), defaultLevel, profiles)
+            ? resolveAutopilotPolicy(
+                  input.autopilotPolicy,
+                  chatModeForAutopilotLevel(input.autopilotPolicy.level),
+                  profiles
+              )
+            : !isThreadOrWorker
+              ? resolveAutopilotPolicy(undefined, input.mode ?? fallbackMode, profiles)
               : undefined;
         const mode = autopilotPolicy ? chatModeForAutopilotLevel(autopilotPolicy.level) : (input.mode ?? fallbackMode);
 
@@ -486,7 +485,9 @@ export function setChatMode(store: Store, chatId: string, mode: ChatMode): Chat 
             return chat;
         }
 
-        const nextPolicy = chat.autopilotPolicy ? resolveAutopilotPolicy(chat.autopilotPolicy, mode) : undefined;
+        const nextPolicy = chat.autopilotPolicy
+            ? resolveAutopilotPolicy(chat.autopilotPolicy, mode, readAutopilotProfiles(store.db))
+            : undefined;
 
         return saveChat(store, {
             ...chat,
@@ -514,7 +515,11 @@ export function setChatAutopilot(store: Store, chatId: string, policy: Autopilot
             normalizedInput.level === 'off'
                 ? (normalizedInput.lastActiveLevel ?? previousActive)
                 : normalizedInput.level;
-        const normalized: AutopilotPolicy = { ...normalizedInput, lastActiveLevel };
+        const normalized = resolveAutopilotPolicy(
+            { ...normalizedInput, lastActiveLevel },
+            mode,
+            readAutopilotProfiles(store.db)
+        );
 
         if (chat.mode === mode && JSON.stringify(chat.autopilotPolicy) === JSON.stringify(normalized)) {
             return chat;

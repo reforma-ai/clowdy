@@ -3,7 +3,7 @@ import { z } from 'zod';
 
 import { getChatOwner, getRunOwner } from '../actor';
 import { BackendTaskClient, backendLinkOf, workerStoreFor } from '../backend/client';
-import { getDelegationSnapshot, readBrowserEnabled } from '../db/appSettings';
+import { getDelegationSnapshot, readAutopilotProfiles, readBrowserEnabled } from '../db/appSettings';
 import { getChat } from '../db/chats';
 import { backendTaskTools } from './backend-task-tools';
 import { browserTools, computerCleanupTool } from './browser-tools';
@@ -75,7 +75,9 @@ function allTools(deps: ToolDeps, run: Run, mode: ChatMode, taskChannel: TaskCha
     const link = backendLinkOf(deps.config.dataDir, run.projectId);
     const tasks = link ? linkedTaskTools(deps, run, link) : orchestratorTaskTools(deps, run);
     const chat = run.chatId ? getChat(deps.store.db, run.chatId) : undefined;
-    const allowAskUser = !chat?.parentChatId && Boolean(resolveAutopilotPolicy(chat?.autopilotPolicy, mode).grill);
+    const allowAskUser =
+        !chat?.parentChatId &&
+        Boolean(resolveAutopilotPolicy(chat?.autopilotPolicy, mode, readAutopilotProfiles(deps.store.db)).grill);
 
     return [
         ...gitTools(deps, run),

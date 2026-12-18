@@ -2,9 +2,10 @@ import { Database } from 'bun:sqlite';
 import { afterAll, afterEach, describe, expect, test } from 'bun:test';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { defaultAutopilotPolicy } from '@clowdy/protocol';
+import { defaultAutopilotPolicy, preferencesFromAutopilotPolicy } from '@clowdy/protocol';
 
 import { BrowserBroker } from '../src/browser/broker';
+import { writeAutopilotProfiles } from '../src/db/appSettings';
 import { getProject } from '../src/db/projects';
 import { upsertRun } from '../src/db/runs';
 import { getTask, upsertTask } from '../src/db/tasks';
@@ -238,29 +239,27 @@ describe('the tool vocabulary', () => {
             expect(tool.schema).toBeDefined();
         }
 
-        // Enabling Grill in Safe/Full exposes ask_user to the root chat, while disabling Grill in Off omits it.
+        // Enabling Grill in global Safe/Off profiles controls ask_user exposure, while divergent caller mode stays aligned.
         const chatId = asking.orchestrator.chatId!;
-        setChatAutopilot(asking.h.daemon.services.store, chatId, {
-            ...defaultAutopilotPolicy('safe'),
-            grill: true,
+        writeAutopilotProfiles(asking.h.daemon.services.store.db, {
+            safe: { ...preferencesFromAutopilotPolicy(defaultAutopilotPolicy('safe')), grill: true },
+            off: { ...preferencesFromAutopilotPolicy(defaultAutopilotPolicy('off')), grill: false },
         });
+        setChatAutopilot(asking.h.daemon.services.store, chatId, defaultAutopilotPolicy('safe'));
         expect(
             toolsFor(toolDeps(asking.h.daemon.services), asking.orchestrator, 'autopilot').map(t => t.name)
         ).toContain('ask_user');
 
-        setChatAutopilot(asking.h.daemon.services.store, chatId, {
-            ...defaultAutopilotPolicy('off'),
-            grill: false,
-        });
+        setChatAutopilot(asking.h.daemon.services.store, chatId, defaultAutopilotPolicy('off'));
         expect(
             toolsFor(toolDeps(asking.h.daemon.services), asking.orchestrator, 'default').map(t => t.name)
         ).not.toContain('ask_user');
 
         // Divergent caller mode still stays aligned via resolveAutopilotPolicy.
-        setChatAutopilot(asking.h.daemon.services.store, chatId, {
-            ...defaultAutopilotPolicy('off'),
-            grill: true,
+        writeAutopilotProfiles(asking.h.daemon.services.store.db, {
+            off: { ...preferencesFromAutopilotPolicy(defaultAutopilotPolicy('off')), grill: true },
         });
+        setChatAutopilot(asking.h.daemon.services.store, chatId, defaultAutopilotPolicy('off'));
         expect(
             toolsFor(toolDeps(asking.h.daemon.services), asking.orchestrator, 'autopilot').map(t => t.name)
         ).not.toContain('ask_user');

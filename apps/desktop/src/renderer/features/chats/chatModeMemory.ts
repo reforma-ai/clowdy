@@ -3,11 +3,10 @@ import {
     type AutopilotLevelProfiles,
     type AutopilotPolicy,
     type AutopilotPreferences,
+    applyAutopilotLevel,
     autopilotLevelProfilesSchema,
     autopilotPolicySchema,
     type ChatMode,
-    clampAutopilotPolicyForLevel,
-    defaultAutopilotPermissions,
     defaultAutopilotPolicy,
     normalizeAutopilotPolicy,
     resolveAutopilotTriage,
@@ -82,16 +81,31 @@ export function readAutopilotProfiles(
     }
 }
 
+export function writeAutopilotProfiles(
+    profiles: Partial<AutopilotLevelProfiles>,
+    storage: KeyValueStorage | undefined = browserStorage()
+): void {
+    const next: Partial<AutopilotLevelProfiles> = {};
+    for (const level of ['off', 'safe', 'full'] as const) {
+        const entry = profiles[level];
+        if (entry) next[level] = normalizePreferences(entry);
+    }
+    writeStored(storage, PROFILES_STORAGE_KEY, next);
+}
+
 export function writeAutopilotProfile(
     level: AutopilotLevel,
     preferences: AutopilotPreferences,
     storage: KeyValueStorage | undefined = browserStorage()
 ): void {
     const current = readAutopilotProfiles(storage);
-    writeStored(storage, PROFILES_STORAGE_KEY, {
-        ...current,
-        [level]: normalizePreferences(preferences),
-    });
+    writeAutopilotProfiles(
+        {
+            ...current,
+            [level]: preferences,
+        },
+        storage
+    );
 }
 
 export function readRememberedAutopilotPolicy(
@@ -143,26 +157,8 @@ export function startingAutopilotPolicy(
                   ? 'safe'
                   : 'off';
 
-    const profile = savedProfiles?.[level];
-    if (profile) {
-        const lastActiveLevel = level === 'off' ? (rememberedPolicy?.lastActiveLevel ?? 'safe') : level;
-        return clampAutopilotPolicyForLevel({
-            level,
-            lastActiveLevel,
-            permissions: profile.permissions ?? defaultAutopilotPermissions(level),
-            grill: profile.grill,
-            tests: profile.tests ?? true,
-            review: { ...profile.review },
-            delivery: {
-                mode: profile.delivery.mode,
-                triage: resolveAutopilotTriage(profile.delivery.triage),
-            },
-        });
-    }
-
-    if (preferredLevel === undefined && preferredMode === undefined && rememberedPolicy !== undefined) {
-        return clampAutopilotPolicyForLevel(rememberedPolicy);
-    }
-
-    return defaultAutopilotPolicy(level);
+    const explicitChoice = preferredLevel !== undefined || preferredMode !== undefined;
+    const lastActiveLevel =
+        level === 'off' ? (explicitChoice ? 'safe' : (rememberedPolicy?.lastActiveLevel ?? 'safe')) : level;
+    return applyAutopilotLevel({ ...defaultAutopilotPolicy(level), lastActiveLevel }, level, savedProfiles);
 }

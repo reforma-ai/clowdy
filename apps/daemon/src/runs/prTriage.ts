@@ -7,6 +7,7 @@ import {
 } from '@clowdy/protocol';
 
 import { getChatOwner } from '../actor';
+import { readAutopilotProfiles } from '../db/appSettings';
 import {
     getChatPullRequestLink,
     listAllChatPullRequestLinks,
@@ -25,7 +26,7 @@ import { queueOf } from '../domain/queue';
 import { errorMessage } from '../errors';
 import { sendMessage } from './messages';
 
-import type { AutopilotPolicy, Chat, ChatPullRequestLink, Run } from '@clowdy/protocol';
+import type { AutopilotLevelProfiles, AutopilotPolicy, Chat, ChatPullRequestLink, Run } from '@clowdy/protocol';
 import type { Place } from '../domain/places';
 import type { PullRequestTriageComment, PullRequestTriageDetails } from '../git/pullRequestTriage';
 import type { MessageDeps } from './messages';
@@ -181,8 +182,11 @@ export function buildTriagePrompt(input: {
     return lines.join('\n');
 }
 
-function isPolicyEligible(chat: Chat): { policy: AutopilotPolicy; eligible: boolean } {
-    const policy = clampAutopilotPolicyForLevel(resolveAutopilotPolicy(chat.autopilotPolicy, chat.mode));
+function isPolicyEligible(
+    chat: Chat,
+    profiles: Partial<AutopilotLevelProfiles>
+): { policy: AutopilotPolicy; eligible: boolean } {
+    const policy = clampAutopilotPolicyForLevel(resolveAutopilotPolicy(chat.autopilotPolicy, chat.mode, profiles));
     const triage = resolveAutopilotTriage(policy.delivery.triage);
     const eligible =
         chat.parentChatId === undefined &&
@@ -355,7 +359,8 @@ export class PrTriageService {
         const chat = getChat(store.db, link.chatId);
         if (!chat) return;
 
-        const { eligible } = isPolicyEligible(chat);
+        const profiles = readAutopilotProfiles(store.db);
+        const { eligible } = isPolicyEligible(chat, profiles);
         if (!eligible) {
             if (link.triagePausedReason) {
                 store.tx(() => {
@@ -380,7 +385,7 @@ export class PrTriageService {
             const freshChat = getChat(store.db, link.chatId);
             if (!freshLink || !freshChat) return;
 
-            const { policy, eligible: stillEligible } = isPolicyEligible(freshChat);
+            const { policy, eligible: stillEligible } = isPolicyEligible(freshChat, readAutopilotProfiles(store.db));
             if (!stillEligible) {
                 if (freshLink.triagePausedReason) {
                     updateChatPullRequestTriage(store.db, freshLink.id, { pausedReason: null });

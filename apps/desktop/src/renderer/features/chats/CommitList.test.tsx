@@ -24,21 +24,23 @@ afterEach(async () => {
     await act(async () => root.render(null));
 });
 
+const commitRows = () => container.querySelectorAll('[role="row"]:not([data-key="show-all"])');
+
 it('shows an empty list without a disclosure', async () => {
     await act(async () => root.render(<CommitList commits={[]} total={0} />));
-    expect(container.querySelectorAll('[data-summary-row-key]')).toHaveLength(0);
+    expect(commitRows()).toHaveLength(0);
     expect(container.querySelector('[data-key="show-all"]')).toBeNull();
 });
 
 it('shows five commits without a disclosure at the limit', async () => {
     await act(async () => root.render(<CommitList commits={commits.slice(0, 5)} total={5} />));
-    expect(container.querySelectorAll('[data-summary-row-key]')).toHaveLength(5);
+    expect(commitRows()).toHaveLength(5);
     expect(container.querySelector('[data-key="show-all"]')).toBeNull();
 });
 
 it('shows five commits and expands a longer read-only list', async () => {
     await act(async () => root.render(<CommitList commits={commits} total={6} />));
-    expect(container.querySelectorAll('[data-summary-row-key]')).toHaveLength(5);
+    expect(commitRows()).toHaveLength(5);
     const disclosure = container.querySelector<HTMLElement>('[data-key="show-all"]')!;
     expect(disclosure).not.toBeNull();
     await act(async () => {
@@ -46,5 +48,5 @@ it('shows five commits and expands a longer read-only list', async () => {
         disclosure.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
         disclosure.dispatchEvent(new KeyboardEvent('keyup', { key: 'Enter', bubbles: true }));
     });
-    expect(container.querySelectorAll('[data-summary-row-key]')).toHaveLength(6);
+    expect(commitRows()).toHaveLength(6);
 });

@@ -1,5 +1,5 @@
 import { afterAll, afterEach, describe, expect, test } from 'bun:test';
-import { defaultAutopilotPolicy } from '@clowdy/protocol';
+import { defaultAutopilotPolicy, preferencesFromAutopilotPolicy } from '@clowdy/protocol';
 
 import { listChatPullRequestLinks, updateChatPullRequestTriage } from '../src/db/chatPullRequests';
 import { linkChatPullRequest } from '../src/domain/chatPullRequests';
@@ -710,6 +710,19 @@ describe('PrTriageService daemon integration', () => {
         const updated = listChatPullRequestLinks(h.store.db, root.id)[0];
         expect(updated?.triagePausedReason).toBeUndefined();
         expect(updated?.triageCycles).toBe(1);
+
+        // Changing the global Safe profile delivery mode away from PR disables triage and clears pausedReason on existing chats.
+        updateChatPullRequestTriage(h.store.db, link.id, { pausedReason: 'Paused earlier' });
+        h.ok('settings.setAutopilotProfiles', {
+            profiles: {
+                safe: {
+                    ...preferencesFromAutopilotPolicy(defaultAutopilotPolicy('safe')),
+                    delivery: { ...defaultAutopilotPolicy('safe').delivery, mode: 'keep' },
+                },
+            },
+        });
+        await h.daemon.services.prTriage.pollOnce();
+        expect(listChatPullRequestLinks(h.store.db, root.id)[0]?.triagePausedReason).toBeUndefined();
 
         // Turning Autopilot off clears any paused indicator on the next sweep.
         updateChatPullRequestTriage(h.store.db, link.id, { pausedReason: 'Paused earlier' });
