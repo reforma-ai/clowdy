@@ -190,7 +190,7 @@ describe('Enrolled machines in one Space', () => {
 
         const choices = root.spaceMachineChoices(FIXTURE_PROJECT_ID);
         expect(choices.map(choice => [choice.name, choice.isLocal, choice.linked])).toEqual([
-            ['This computer', true, true],
+            ['This Mac', true, true],
             ['Build box', false, true],
         ]);
 
@@ -673,7 +673,7 @@ describe('Enrolled machines in one Space', () => {
             );
         });
 
-        const machineTrigger = host.querySelector('[aria-label="Machine: This computer"]') as HTMLButtonElement;
+        const machineTrigger = host.querySelector('[aria-label="Machine: This Mac"]') as HTMLButtonElement;
         act(() => machineTrigger.click());
         expect(document.body.textContent).toContain('Needs a folder with a git remote');
 
@@ -794,6 +794,19 @@ describe('Enrolled machines in one Space', () => {
             lastSeenAt: Date.now(),
             workspace: { access: 'owner' },
         };
+        const ownLocalMachine: BackendMachineView = {
+            id: 'm_me',
+            name: 'kachurun-macbook-pro',
+            ownerUserId: 'user_local',
+            platform: 'darwin',
+            arch: 'arm64',
+            teamId: null,
+            restricted: false,
+            capabilities: null,
+            online: true,
+            lastSeenAt: Date.now(),
+            workspace: { access: 'owner' },
+        };
         const bridge: BackendsBridge = {
             ...fixtureBackends(),
             list: async () => [localConn, cloudConn],
@@ -802,7 +815,10 @@ describe('Enrolled machines in one Space', () => {
                     return {
                         ok: true,
                         status: 200,
-                        body: connectionId === 'cloud' ? [cloudBox, sshOnCloud] : [sshOnLocal, sshOnlyLocal],
+                        body:
+                            connectionId === 'cloud'
+                                ? [cloudBox, sshOnCloud]
+                                : [ownLocalMachine, sshOnLocal, sshOnlyLocal],
                     };
                 }
                 if (method === 'GET' && path === '/v1/teams') {
@@ -826,7 +842,7 @@ describe('Enrolled machines in one Space', () => {
         await root.load();
 
         const choices = root.spaceMachineChoices(FIXTURE_PROJECT_ID);
-        expect(choices.map(c => c.name)).toEqual(['This computer', 'Mac Mini', 'Docker 1', 'Homelab SSH']);
+        expect(choices.map(c => c.name)).toEqual(['This Mac', 'Mac Mini', 'Docker 1', 'Homelab SSH']);
 
         const host = document.createElement('div');
         document.body.append(host);
@@ -843,7 +859,7 @@ describe('Enrolled machines in one Space', () => {
             );
         });
 
-        const trigger = host.querySelector('[aria-label="Machine: This computer"]') as HTMLButtonElement;
+        const trigger = host.querySelector('[aria-label="Machine: This Mac"]') as HTMLButtonElement;
         act(() => trigger.click());
         expect(document.body.textContent).toContain('Mac Mini');
         expect(document.body.textContent).toContain('Docker 1');

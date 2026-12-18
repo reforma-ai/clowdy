@@ -12,6 +12,7 @@ import { BackendTaskSource, isTaskCommand } from '../features/backends/taskSourc
 import { keepEqual } from '../features/changes/keepEqual';
 import { currentPullRequestAttribution, syncGitAutoSync } from '../features/changes/sourceControlPreferences';
 import { branchPrefix } from '../features/chats/branchPrefix';
+import { thisComputerName } from '../features/remote/remoteView';
 import { isSideChat, sideChatsOf } from '../features/sideChats/sideChatsStore';
 import { panelPlace, placeKey } from '../features/sidePanel/currentPlace';
 import { panelOrder } from '../features/sidePanel/panelOrder';
@@ -914,18 +915,10 @@ export class RootStore {
         return this.ui.forProject(this.uiProjectIdFor(projectId));
     }
 
-    /** Display name of a daemon (`This computer` or its machine name). */
+    /** Display name of a daemon (`This Mac` / `This computer` or its machine name). */
     daemonLabel(daemonId: string): string {
         if (daemonId === this.daemons.primaryId) {
-            const own = this.#backends?.worker.memberships[0];
-            if (own) {
-                const conn = this.#backends?.connectionOfBackend(own.backendId);
-                const machine = conn
-                    ? this.#backends?.directories.get(conn.id)?.machines.find(m => m.id === own.machineId)
-                    : undefined;
-                if (machine) return machine.name;
-            }
-            return 'This computer';
+            return thisComputerName();
         }
         const parsed = parseEnrolledDaemonId(daemonId);
         if (parsed) {
@@ -1039,14 +1032,6 @@ export class RootStore {
         machineId?: string;
         backendId?: string;
     }> {
-        const localConn = this.#backends?.connected.find(c => c.kind === 'local');
-        const ownLocalId =
-            localConn && this.#backends?.worker.memberships.find(m => m.backendId === localConn.backendId)?.machineId;
-        const localName =
-            (localConn &&
-                ownLocalId &&
-                this.#backends?.directories.get(localConn.id)?.machines.find(m => m.id === ownLocalId)?.name) ||
-            'This computer';
         const choices: Array<{
             daemonId: string;
             name: string;
@@ -1054,7 +1039,7 @@ export class RootStore {
             connectionId?: string;
             machineId?: string;
             backendId?: string;
-        }> = [{ daemonId: LOCAL_DAEMON_ID, name: localName, isLocal: true }];
+        }> = [{ daemonId: LOCAL_DAEMON_ID, name: thisComputerName(), isLocal: true }];
         if (!this.#backends) return choices;
         const seenMachineIds = new Set<string>();
         const ordered = [
@@ -1092,13 +1077,10 @@ export class RootStore {
         const localBinding = bindings.find(binding => binding.isLocal);
         if (localBinding) {
             seen.add(localBinding.daemonId);
-            const conn = space ? this.#backends?.connectionOfBackend(space.backendId) : undefined;
-            const ownMachine =
-                conn && this.#backends?.directories.get(conn.id)?.machines.find(m => m.id === localBinding.machineId);
             choices.push({
                 daemonId: localBinding.daemonId,
                 isLocal: true,
-                name: ownMachine?.name ?? 'This computer',
+                name: thisComputerName(),
                 ...(localBinding.machineId && { machineId: localBinding.machineId }),
                 ...(space && { backendId: space.backendId, spaceId: space.spaceId }),
                 online: true,

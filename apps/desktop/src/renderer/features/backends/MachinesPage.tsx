@@ -1,6 +1,6 @@
 import { Button } from '@clowdy/components/Button';
 import { Chip } from '@clowdy/components/Chip';
-import { Menu, MenuItem, MenuSeparator, MenuTrigger } from '@clowdy/components/List';
+import { Menu, MenuItem, MenuTrigger } from '@clowdy/components/List';
 import { openConfirmModal } from '@clowdy/components/modals';
 import { Popover } from '@clowdy/components/Popover';
 import { SettingsLayout } from '@clowdy/components/SettingsLayout';
@@ -15,8 +15,6 @@ import { observer } from 'mobx-react-lite';
 import { useEffect, useState } from 'react';
 
 import { CLOUD_BACKEND_CONNECTION_ID } from '../../../shared/backends';
-import { enrolledDaemonId } from '../../../shared/daemons';
-import { openAddProject } from '../../shell/projectDialogs';
 import { useOptionalRootStore } from '../../stores';
 import { reasonOf } from '../remote/remoteActions';
 import { remoteEnvironments } from '../remote/remoteStore';
@@ -555,7 +553,6 @@ export const MachinesPage = observer(function MachinesPage() {
                                 const access = item.workspace?.access;
                                 const canControl = access === 'owner' || access === 'granted';
                                 const isOwner = access === 'owner' || item.ownerUserId === connection.user?.id;
-                                const canAddSpace = Boolean(root && item.online && canControl);
                                 const needsCode = Boolean(item.controllerRequired && !canControl);
                                 const details = [
                                     machineDescription(item, backends.now),
@@ -607,7 +604,7 @@ export const MachinesPage = observer(function MachinesPage() {
                                                     {m.desktop_connections_enter_code()}
                                                 </Button>
                                             )}
-                                            {(canAddSpace || isOwner) && (
+                                            {isOwner && (
                                                 <MenuTrigger>
                                                     <Button
                                                         variant="filling"
@@ -623,34 +620,17 @@ export const MachinesPage = observer(function MachinesPage() {
                                                             aria-label={`${item.name} actions`}
                                                             size="md"
                                                             onAction={key => {
-                                                                if (key === 'add-space' && root) {
-                                                                    openAddProject(root, {
-                                                                        daemonId: enrolledDaemonId(
-                                                                            connection.id,
-                                                                            item.id
-                                                                        ),
-                                                                    });
-                                                                } else if (key === 'remove') {
+                                                                if (key === 'remove') {
                                                                     confirmRemoveMachine(connection, item);
                                                                 }
                                                             }}
                                                         >
-                                                            {canAddSpace && (
-                                                                <MenuItem
-                                                                    id="add-space"
-                                                                    text={m.desktop_settings_copy_add_space()}
-                                                                    icon={<Plus />}
-                                                                />
-                                                            )}
-                                                            {canAddSpace && isOwner && <MenuSeparator />}
-                                                            {isOwner && (
-                                                                <MenuItem
-                                                                    id="remove"
-                                                                    text={m.common_remove()}
-                                                                    icon={<Trash />}
-                                                                    isDanger
-                                                                />
-                                                            )}
+                                                            <MenuItem
+                                                                id="remove"
+                                                                text={m.common_remove()}
+                                                                icon={<Trash />}
+                                                                isDanger
+                                                            />
                                                         </Menu>
                                                     </Popover>
                                                 </MenuTrigger>

@@ -535,6 +535,7 @@ describe('Machines page', () => {
         await press(buttonNamed(row, 'clowdy-linux-2 actions'));
         await settle();
         expect(text(document.body)).toContain('Remove');
+        expect(text(document.body)).not.toContain('Add space');
         await press(
             document.body.querySelector<HTMLElement>('[role="menuitem"][data-key="remove"], [role="menuitem"]')
         );

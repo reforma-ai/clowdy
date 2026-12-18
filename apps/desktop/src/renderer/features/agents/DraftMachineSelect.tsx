@@ -3,6 +3,7 @@ import { Popover } from '@clowdy/components/Popover';
 import * as m from '@clowdy/i18n/messages';
 import { Check, Laptop, Server } from '@clowdy/icons/14';
 
+import { thisComputerName } from '../remote/remoteView';
 import { ChipTrigger } from './ChipTrigger';
 
 import type { DaemonMachineChoice } from '../../stores/RootStore';
@@ -15,6 +16,10 @@ export interface DraftMachineSelectProps {
     disabledReason?: string;
     disableRemoteReason?: string;
     onPick: (choice: DaemonMachineChoice) => void;
+}
+
+function choiceLabel(choice: DaemonMachineChoice): string {
+    return choice.isLocal ? thisComputerName() : choice.name;
 }
 
 /**
@@ -33,11 +38,12 @@ export function DraftMachineSelect({
     const selected = choices.find(choice => choice.daemonId === selectedDaemonId) ?? choices[0];
     if (!selected) return null;
 
+    const selectedLabel = choiceLabel(selected);
     const trigger = (
         <ChipTrigger
             icon={selected.isLocal ? <Laptop aria-hidden="true" /> : <Server aria-hidden="true" />}
-            label={ensuring ? m.desktop_connecting_name({ name: selected.name }) : selected.name}
-            aria-label={`Machine: ${selected.name}`}
+            label={ensuring ? m.desktop_connecting_name({ name: selectedLabel }) : selectedLabel}
+            aria-label={`Machine: ${selectedLabel}`}
             isDisabled={disabled || ensuring}
             disabledReason={disabledReason}
         />
@@ -81,7 +87,7 @@ export function DraftMachineSelect({
                             <MenuItem
                                 key={choice.daemonId}
                                 id={choice.daemonId}
-                                text={choice.name}
+                                text={choiceLabel(choice)}
                                 icon={choice.isLocal ? <Laptop /> : <Server />}
                                 isDisabled={unavailable}
                                 endAffix={
