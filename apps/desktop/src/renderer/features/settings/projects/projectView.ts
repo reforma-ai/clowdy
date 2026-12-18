@@ -105,9 +105,7 @@ export function folderViews(
 }
 
 /** Why a missing folder matters: without the main one the agents cannot work; another is left out of what they get. */
-export function missingFolderNote(project: Pick<Project, 'personal'>, isMain: boolean): string {
-    if (project.personal) return m.desktop_settings_project_missing_personal();
-
+export function missingFolderNote(_project: Pick<Project, 'personal'>, isMain: boolean): string {
     return isMain ? m.desktop_settings_project_missing_main() : m.desktop_settings_project_missing_folder();
 }
 

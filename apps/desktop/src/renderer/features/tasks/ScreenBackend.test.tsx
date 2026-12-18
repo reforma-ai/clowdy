@@ -226,6 +226,23 @@ describe('A link that arrives after the window started', () => {
 
         stop();
     });
+
+    it('offers a Sign in button that opens Cloud & Devices when the Space backend is signed out', async () => {
+        await mountLinked();
+
+        backends.connections = backends.connections.map(connection =>
+            connection.id === 'team' ? { ...connection, backendId: null, user: null, status: 'signedOut' } : connection
+        );
+        await wait();
+        await draw();
+
+        expect(page.container.textContent).toContain('Sign in to Design team to view and manage tasks');
+        const signInButton = buttonNamed('Sign in');
+        expect(signInButton).toBeDefined();
+        await click(signInButton);
+        expect(page.store.ui.settingsOpen).toBe(true);
+        expect(page.store.ui.settingsPage).toBe('machines');
+    });
 });
 
 describe('Tasks screen of a backend-only Space', () => {

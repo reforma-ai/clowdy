@@ -871,14 +871,14 @@ describe('ProjectsPage project', () => {
         expect(container.textContent).toContain('Agents are working in this space');
     });
 
-    it('shows the personal space with its one folder, read only, and new-chat settings only', async () => {
+    it('lets folders be moved or added in the personal space without offering rename or removal', async () => {
         await open(FIXTURE_PERSONAL_PROJECT_ID);
 
         expect(labelled(container, 'input', 'Name')).toBeNull();
         expect(rowPaths()).toEqual(['/Users/dev/Clowdy/Personal']);
-        expect(marked()).toEqual([]);
+        expect(marked()).toEqual(['/Users/dev/Clowdy/Personal']);
         expect(container.querySelector('button[aria-label^="Remove "]')).toBeNull();
-        expect(container.textContent).not.toContain('Add folders');
+        expect(container.textContent).toContain('Add to space…');
         expect(container.textContent).not.toContain('Remove space');
         expect(container.textContent).not.toContain('Delete chats');
         expect(container.textContent).not.toContain('Danger zone');

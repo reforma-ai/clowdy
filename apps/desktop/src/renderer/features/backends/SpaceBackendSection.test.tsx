@@ -195,7 +195,28 @@ describe('Space backend section', () => {
         expect(toasts.success).toHaveBeenCalledWith({ message: 'Space synced with Clowdy Cloud' });
     });
 
-    it('renders the Synced badge in ProjectRow only for remote-linked Spaces', async () => {
+    it('shows a sign-in prompt instead of Backend unavailable when a synced Space backend is signed out', async () => {
+        await draw([LOCAL, CLOUD_OUT], [{ projectId: 'p1', backendId: CLOUD_IN.backendId!, spaceId: 's_cloud' }]);
+
+        expect(text()).toContain('Sign in to Clowdy Cloud to access this synced Space');
+        expect(text()).not.toContain('Backend unavailable');
+        expect(syncSwitch()?.checked).toBe(true);
+        expect(syncSwitch()?.disabled).toBe(true);
+
+        const signInButton = [...container.querySelectorAll('button')].find(b => b.textContent?.trim() === 'Sign in');
+        expect(signInButton).toBeDefined();
+        await press(signInButton);
+        expect(document.body.querySelector('[role="dialog"]')?.textContent).toContain('Sign in');
+    });
+
+    it('explains account mismatch when signed in to a different backend or account', async () => {
+        await draw([LOCAL, TEAM_BACKEND], [{ projectId: 'p1', backendId: CLOUD_IN.backendId!, spaceId: 's_cloud' }]);
+
+        expect(text()).toContain('Synced with another backend or account');
+        expect(text()).not.toContain('Backend unavailable');
+    });
+
+    it('renders the Cloud badge in ProjectRow only for remote-linked Spaces', async () => {
         const [{ ProjectRow }, { RootStore, RootStoreProvider }] = await Promise.all([
             import('../settings/projects/ProjectRow'),
             import('../../stores'),
@@ -242,8 +263,97 @@ describe('Space backend section', () => {
         await settle();
 
         const buttons = [...container.querySelectorAll<HTMLElement>('[data-project-id]')];
-        expect(buttons[0]?.textContent).toContain('Synced');
-        expect(buttons[1]?.textContent).not.toContain('Synced');
+        expect(buttons[0]?.textContent).toContain('Cloud');
+        expect(buttons[0]?.querySelector('[data-tone="success"]')).not.toBeNull();
+        expect(buttons[1]?.textContent).not.toContain('Cloud');
+        rootStore.dispose();
+    });
+
+    it('shows Backend unavailable and neutral Cloud badge when a retained-ID connection is offline', async () => {
+        const [{ ProjectRow }, { RootStore, RootStoreProvider }] = await Promise.all([
+            import('../settings/projects/ProjectRow'),
+            import('../../stores'),
+        ]);
+        const retainedUnreachable = { ...CLOUD_IN, status: 'unreachable' as const };
+        await draw([LOCAL, retainedUnreachable], [{ projectId: 'p1', backendId: CLOUD_IN.backendId!, spaceId: 's1' }]);
+
+        expect(text()).toContain('Backend unavailable');
+        expect(text()).not.toContain('Synced as');
+        expect(syncSwitch()?.checked).toBe(true);
+        expect(syncSwitch()?.disabled).toBe(true);
+
+        const rootStore = new RootStore(daemon.transport, {
+            storage: { getItem: () => null, setItem: () => undefined },
+        });
+        const OfflineRow = watching(() => (
+            <RootStoreProvider value={rootStore}>
+                <ProjectRow
+                    project={{
+                        id: 'p1',
+                        name: 'Cloud Space',
+                        folders: [{ id: 'f1', path: '/tmp/cloud' }],
+                        taskPrefix: 'CLD',
+                        settings: {},
+                        createdAt: 0,
+                        position: 0,
+                    }}
+                    info={undefined}
+                    onManage={() => undefined}
+                    onOpen={() => undefined}
+                />
+            </RootStoreProvider>
+        ));
+        act(() => root.render(<OfflineRow />));
+        await settle();
+
+        const row = container.querySelector<HTMLElement>('[data-project-id="p1"]');
+        expect(row?.textContent).toContain('Cloud');
+        expect(row?.querySelector('[data-tone="success"]')).toBeNull();
+        rootStore.dispose();
+    });
+
+    it('shows Sign in and neutral Cloud badge when a retained-ID connection is unauthorized', async () => {
+        const [{ ProjectRow }, { RootStore, RootStoreProvider }] = await Promise.all([
+            import('../settings/projects/ProjectRow'),
+            import('../../stores'),
+        ]);
+        const retainedUnauthorized = { ...CLOUD_IN, status: 'unauthorized' as const };
+        await draw([LOCAL, retainedUnauthorized], [{ projectId: 'p1', backendId: CLOUD_IN.backendId!, spaceId: 's1' }]);
+
+        expect(text()).toContain('Sign in to Clowdy Cloud to access this synced Space');
+        expect(text()).not.toContain('Backend unavailable');
+        expect(text()).not.toContain('Synced as');
+        expect(syncSwitch()?.checked).toBe(true);
+        expect(syncSwitch()?.disabled).toBe(true);
+        expect([...container.querySelectorAll('button')].some(b => b.textContent?.trim() === 'Sign in')).toBe(true);
+
+        const rootStore = new RootStore(daemon.transport, {
+            storage: { getItem: () => null, setItem: () => undefined },
+        });
+        const UnauthRow = watching(() => (
+            <RootStoreProvider value={rootStore}>
+                <ProjectRow
+                    project={{
+                        id: 'p1',
+                        name: 'Cloud Space',
+                        folders: [{ id: 'f1', path: '/tmp/cloud' }],
+                        taskPrefix: 'CLD',
+                        settings: {},
+                        createdAt: 0,
+                        position: 0,
+                    }}
+                    info={undefined}
+                    onManage={() => undefined}
+                    onOpen={() => undefined}
+                />
+            </RootStoreProvider>
+        ));
+        act(() => root.render(<UnauthRow />));
+        await settle();
+
+        const row = container.querySelector<HTMLElement>('[data-project-id="p1"]');
+        expect(row?.textContent).toContain('Cloud');
+        expect(row?.querySelector('[data-tone="success"]')).toBeNull();
         rootStore.dispose();
     });
 });

@@ -79,7 +79,6 @@ export function syncLocalSpaceFolders({
     const link = backends.linkOf(project.id);
     const connection = link && backends.connectionOfBackend(link.backendId);
     if (!link || !connection || !isConnected(connection)) return Promise.resolve();
-    if (project.personal && (!removedFolderNames || removedFolderNames.length === 0)) return Promise.resolve();
 
     const key = `${link.backendId}:${link.spaceId}:${project.id}`;
     return serializeSync(key, async () => {
