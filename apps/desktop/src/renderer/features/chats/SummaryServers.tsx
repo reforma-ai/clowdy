@@ -14,6 +14,7 @@ import { SERVERS_STALE_NOTE } from '../servers/serversStore';
 import { useServers } from '../servers/useServers';
 import { placePath } from '../sidePanel/currentPlace';
 import { ComposerBannerList } from './ComposerBanner';
+import { SummaryPackageScripts } from './SummaryPackageScripts';
 import { SummaryGroup } from './SummaryRow';
 import styles from './SummaryServers.module.css';
 
@@ -116,12 +117,7 @@ function ServerRows({
     );
 }
 
-/**
- * The project's preview servers, as the last group of Info: each server of the chat's place (`.clowdy/launch.json` and `.claude/launch.json`, merged by the daemon) with its address and
- * the control for its state, and a row for a launch file that could not be read. The group is drawn only when there is something to list, so a project with no launch files shows
- * nothing, and nothing before the first read ends. On a remote host it says in one phrase that servers are not available there, and draws no row or control.
- * The list is read for as long as the group is drawn, which is as long as Info is (`useServers`), so nothing is read while Info is shut.
- */
+/** The Info group for the chat's saved commands and links, launch file problems, and scripts it can add. */
 export function SummaryServers({ place }: { place: Place }) {
     const project = useProjectState();
     const { explanation, servers, actions } = useServers(project.id, place);
@@ -135,32 +131,41 @@ export function SummaryServers({ place }: { place: Place }) {
             </SummaryGroup>
         );
 
-    if (!servers?.settled) return null;
-
-    const { rows, problems } = servers;
-
-    if (rows.length === 0 && problems.length === 0) return null;
+    const rows = servers?.rows ?? [];
+    const problems = servers?.problems ?? [];
+    const canEdit = servers !== undefined && actions.canEdit !== false;
 
     return (
         <SummaryGroup
             title={m.desktop_conversation_commands_and_links()}
             summary={
-                // Where the entries are written: the launch file, opened to be edited. A link in the heading, quiet as the "Show all commits" row is, and as bright when it is pointed at.
-                <Button
-                    variant="inline"
-                    color="secondary"
-                    aria-label={m.desktop_conversation_configure_commands_and_links()}
-                    onPress={() => void actions.addServer(EDIT_LAUNCH_FILE_FAILURE)}
-                >
-                    {m.desktop_settings_delegation_configure()}
-                </Button>
+                canEdit && (
+                    <Button
+                        variant="inline"
+                        color="secondary"
+                        aria-label={m.desktop_workspace_edit_commands_and_links()}
+                        onPress={() => void actions.addServer(EDIT_LAUNCH_FILE_FAILURE)}
+                    >
+                        {m.desktop_conversation_edit()}
+                    </Button>
+                )
             }
         >
-            <ServerRows rows={rows} problems={problems} actions={actions} projectId={project.id} place={place} />
-            {servers.stale && (
+            {(rows.length > 0 || problems.length > 0) && (
+                <ServerRows rows={rows} problems={problems} actions={actions} projectId={project.id} place={place} />
+            )}
+            {servers?.stale && (
                 <Text variant="xs" color="secondary" className={styles.explanation}>
                     {SERVERS_STALE_NOTE}
                 </Text>
+            )}
+            {canEdit && servers.settled && (
+                <SummaryPackageScripts
+                    key={`${servers.key.folderId}:${servers.key.workspaceId ?? ''}`}
+                    servers={servers}
+                    rows={rows}
+                    empty={servers.isEmpty}
+                />
             )}
         </SummaryGroup>
     );

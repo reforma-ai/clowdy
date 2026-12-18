@@ -196,7 +196,7 @@ Clowdy contains design-system code, icon packs, a file manager, an animation and
 
 ## npm packages
 
-514 packages from the production dependencies of the desktop app, the daemon and the backend's web pages, with the license each declares in its `package.json`. The copyright column is the notice from the package's own license file, line by line.
+515 packages from the production dependencies of the desktop app, the daemon and the backend's web pages, with the license each declares in its `package.json`. The copyright column is the notice from the package's own license file, line by line.
 
 | Package | Version | License | Copyright | Source |
 | --- | --- | --- | --- | --- |
@@ -509,6 +509,7 @@ Clowdy contains design-system code, icon packs, a file manager, an animation and
 | `js-yaml` | 4.3.2 | MIT | Copyright (C) 2011-2015 by Vitaly Puzrin | https://github.com/nodeca/js-yaml |
 | `json-schema-traverse` | 1.0.0 | MIT | Copyright (c) 2017 Evgeny Poberezkin | https://github.com/epoberezkin/json-schema-traverse |
 | `json-schema-typed` | 8.0.2 | BSD-2-Clause | Copyright (c) Remy Rylan † | https://github.com/RemyRylan/json-schema-typed |
+| `jsonc-parser` | 3.3.1 | MIT | Copyright (c) Microsoft | https://github.com/microsoft/node-jsonc-parser |
 | `jsonfile` | 6.2.1 | MIT | Copyright (c) 2012-2015, JP Richardson \<jprichardson@gmail.com\> | https://github.com/jprichardson/node-jsonfile |
 | `katex` | 0.18.10 | MIT | Copyright (c) 2013-2020 Khan Academy and other contributors | https://github.com/KaTeX/KaTeX |
 | `khroma` | 2.1.0 | UNKNOWN | Copyright (c) 2019-present Fabio Spampinato, Andrew Maney | https://github.com/fabiospampinato/khroma |

@@ -36,3 +36,27 @@
     margin-inline: var(--spacing-xs);
     padding: var(--spacing-xs) var(--spacing-md);
 }
+
+.suggestions {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: var(--spacing-xs);
+    padding-inline: var(--spacing-md);
+}
+
+.scripts {
+    --clowdy-listbox-item-height: var(--spacing-24);
+    --clowdy-listbox-item-padding: var(--spacing-2) var(--spacing-xs);
+
+    flex-direction: row;
+    flex-wrap: wrap;
+    gap: var(--spacing-xs);
+}
+
+.script {
+    width: auto;
+    max-width: 100%;
+    gap: var(--spacing-4);
+    border: 1px solid var(--color-secondary-muted);
+}

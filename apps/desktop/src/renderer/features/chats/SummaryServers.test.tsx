@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
 import { toast } from '@clowdy/components/Toast';
+import * as m from '@clowdy/i18n/messages';
 import { observer } from 'mobx-react-lite';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
@@ -91,6 +92,13 @@ const press = (target: Element) =>
         target.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, cancelable: true, button: 0 }));
         (target as HTMLElement).click();
     });
+const pressEnter = (target: HTMLElement) =>
+    act(async () => {
+        target.focus();
+        const enter = { bubbles: true, cancelable: true, key: 'Enter' };
+        target.dispatchEvent(new KeyboardEvent('keydown', enter));
+        target.dispatchEvent(new KeyboardEvent('keyup', enter));
+    });
 
 const group = () => container.querySelector('[role="group"][aria-label="Commands and links"]');
 const rows = () => [...container.querySelectorAll<HTMLElement>('[data-testid="server-row"]')];
@@ -141,22 +149,49 @@ describe('what the group draws', () => {
         ]);
     });
 
-    it('draws nothing for a project that lists no server and has no launch file that cannot be read', async () => {
+    it('shows the group and its edit action for a project without commands or scripts', async () => {
         await setup({ none: true });
         const read = vi.spyOn(transport, 'listServers');
 
         await draw();
 
         expect(read).toHaveBeenCalledOnce();
-        expect(group()).toBeNull();
+        expect(
+            group()?.querySelector(`button[aria-label="${m.desktop_workspace_edit_commands_and_links()}"]`)
+        ).toBeInstanceOf(HTMLButtonElement);
     });
 
-    it('draws nothing before the first read has ended', async () => {
+    it('shows an empty group while reading the launch configuration', async () => {
         await setup(undefined, base => overrideTransport(base, { listServers: () => new Promise(() => undefined) }));
 
         await draw();
 
-        expect(group()).toBeNull();
+        expect(group()).not.toBeNull();
+        expect(rows()).toEqual([]);
+    });
+
+    it.each([
+        ['a click', press],
+        ['Enter', pressEnter],
+    ] as const)('adds an offered script with %s without running it or opening the editor', async (_input, activate) => {
+        await setup({ none: true });
+        const files = transport.fileSystem(FIXTURE_PROJECT_ID, PLACE.folderId, PLACE.workspaceId);
+        await files.write('package.json', '{ "packageManager": "bun@1.4.4", "scripts": { "dev": "vite" } }');
+        const start = vi.spyOn(transport, 'startServer');
+
+        await draw();
+        const add = group()!.querySelector<HTMLElement>(
+            `[role="row"][aria-label="${m.desktop_conversation_add_script({ script: 'dev' })}"]`
+        )!;
+        await activate(add);
+
+        const file = await files.read('.clowdy/launch.json');
+        expect(file.kind === 'text' && JSON.parse(file.text)).toEqual({
+            version: '0.0.1',
+            configurations: [{ name: 'dev', runtimeExecutable: 'bun', runtimeArgs: ['run', 'dev'] }],
+        });
+        expect(start).not.toHaveBeenCalled();
+        expect(openInFiles).not.toHaveBeenCalled();
     });
 
     it('offers Stop, and no Play, for a server that is starting', async () => {
@@ -520,18 +555,17 @@ describe('what the controls do', () => {
 });
 
 describe('the heading of the group', () => {
-    const configure = () =>
-        group()?.querySelector<HTMLButtonElement>('button[aria-label="Configure commands and links"]');
+    const edit = () =>
+        group()?.querySelector<HTMLButtonElement>(
+            `button[aria-label="${m.desktop_workspace_edit_commands_and_links()}"]`
+        );
 
-    it('has a Configure link that opens the launch file to be edited in the Files tab', async () => {
+    it('opens the launch file from the heading’s edit action', async () => {
         await setup();
 
         await draw();
 
-        expect(configure()?.textContent).toBe('Configure');
-        expect(configure()?.closest('[role="row"]')).toBeNull();
-
-        await press(configure()!);
+        await press(edit()!);
 
         expect(vi.mocked(openInFiles).mock.calls.map(call => call[3])).toEqual(['.clowdy/launch.json']);
     });
@@ -541,7 +575,7 @@ describe('the heading of the group', () => {
         vi.mocked(openInFiles).mockResolvedValueOnce(false);
 
         await draw();
-        await press(configure()!);
+        await press(edit()!);
 
         expect(vi.mocked(toast.error)).toHaveBeenCalledWith(
             expect.objectContaining({ title: 'Couldn’t open the launch file' })
