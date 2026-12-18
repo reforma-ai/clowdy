@@ -6,7 +6,8 @@ import {
     type AutopilotLevel,
     type AutopilotLevelProfiles,
     type AutopilotPolicy,
-    preferencesFromAutopilotPolicy,
+    chatModeForAutopilotLevel,
+    resolveAutopilotPolicy,
     toggleAutopilotPolicy,
 } from '@clowdy/protocol';
 import { useRef, useState } from 'react';
@@ -14,7 +15,7 @@ import { useRef, useState } from 'react';
 import { type AutopilotGitContext, AutopilotPopover } from './AutopilotPopover';
 import styles from './AutopilotToggle.module.css';
 import { autopilotLevelLabel, autopilotModeTitle, formatAutopilotPolicySummary } from './autopilotPolicyDisplay';
-import { readAutopilotProfiles, writeAutopilotProfile } from './chatModeMemory';
+import { readAutopilotProfiles } from './chatModeMemory';
 
 import type { ProjectId } from '@clowdy/protocol';
 import type { Place } from '../sidePanel/currentPlace';
@@ -60,9 +61,12 @@ export function AutopilotToggle({
 }: AutopilotToggleProps) {
     const [isOpen, setIsOpen] = useState(false);
     const quickToggleRef = useRef(false);
+    const effectivePolicy = profiles
+        ? resolveAutopilotPolicy(policy, chatModeForAutopilotLevel(policy.level), profiles)
+        : policy;
     const name = m.desktop_conversation_autopilot();
-    const statusLabel = autopilotLevelLabel(policy.level);
-    const ModeIcon = MODE_ICON[policy.level];
+    const statusLabel = autopilotLevelLabel(effectivePolicy.level);
+    const ModeIcon = MODE_ICON[effectivePolicy.level];
 
     return (
         <PopoverTrigger
@@ -74,13 +78,7 @@ export function AutopilotToggle({
                     const nextProfiles: Partial<AutopilotLevelProfiles> = {
                         ...(profiles ?? readAutopilotProfiles()),
                     };
-                    if (!nextProfiles[policy.level]) {
-                        const snapshot = preferencesFromAutopilotPolicy(policy);
-                        nextProfiles[policy.level] = snapshot;
-                        if (onProfilesChange) void onProfilesChange(nextProfiles);
-                        else writeAutopilotProfile(policy.level, snapshot);
-                    }
-                    onChange(toggleAutopilotPolicy(policy, nextProfiles));
+                    onChange(toggleAutopilotPolicy(effectivePolicy, nextProfiles));
                     return;
                 }
                 setIsOpen(nextOpen);
@@ -92,12 +90,12 @@ export function AutopilotToggle({
                 rounded
                 className={styles.pill}
                 contentClassName={styles.content}
-                data-level={policy.level}
+                data-level={effectivePolicy.level}
                 aria-label={name}
                 tooltip={
                     <>
-                        <div className={styles.tooltipTitle}>{autopilotModeTitle(policy.level)}</div>
-                        <div>{formatAutopilotPolicySummary(policy)}</div>
+                        <div className={styles.tooltipTitle}>{autopilotModeTitle(effectivePolicy.level)}</div>
+                        <div>{formatAutopilotPolicySummary(effectivePolicy)}</div>
                         {appliesLater && <div>{m.desktop_conversation_a_change_applies_from_the_next_message()}</div>}
                     </>
                 }
@@ -117,7 +115,7 @@ export function AutopilotToggle({
             </Button>
             <Popover placement="top end" spacing="xl" className={styles.popover}>
                 <AutopilotPopover
-                    policy={policy}
+                    policy={effectivePolicy}
                     profiles={profiles}
                     appliesLater={appliesLater}
                     onChange={onChange}

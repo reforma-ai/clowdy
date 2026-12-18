@@ -1,6 +1,6 @@
 import { existsSync, mkdirSync, readdirSync, realpathSync, statSync } from 'node:fs';
 import { stat } from 'node:fs/promises';
-import { basename, isAbsolute, join, sep } from 'node:path';
+import { basename, dirname, isAbsolute, join, sep } from 'node:path';
 import { mainFolder } from '@clowdy/protocol';
 
 import {
@@ -266,41 +266,37 @@ function prepareFolder(folder: string): boolean {
     return true;
 }
 
+function canonicalMissingAware(target: string): string {
+    try {
+        return realpathSync.native(target);
+    } catch {
+        const parent = dirname(target);
+        if (parent === target) return target;
+        return join(canonicalMissingAware(parent), basename(target));
+    }
+}
+
 /**
- * The person's own space: a project flagged `personal` in `personalDir` (`~/Clowdy/Personal`), for chats that belong to no repository. Called
- * at every start, so it makes the project the first time and afterwards only makes sure its folder is there (it may have been deleted) and
- * that the project still points at it: the person cannot choose this folder, so a new `personalDir` takes the project with it, and the old
- * folder stays where it was. Never throws.
+ * The person's own space: a project flagged `personal` in `personalDir` (`~/Clowdy/Personal`), for chats that belong to no repository.
+ * Created once on first start with `config.personalDir`; after that, whatever folders the person moves or adds to it stay across starts. Never throws.
  */
 export function ensurePersonalProject(store: Store, config: Config): Project | undefined {
     try {
         const existing = getPersonalProject(store.db);
         const folder = config.personalDir;
 
+        if (existing) {
+            if (mainFolder(existing).path === canonicalMissingAware(folder)) {
+                prepareFolder(folder);
+            }
+            return existing;
+        }
+
         if (!prepareFolder(folder)) {
-            return existing;
+            return undefined;
         }
 
-        const path = realpathSync.native(folder);
-
-        if (!existing) {
-            return insertProject(store, { name: PERSONAL_NAME, folders: [path], personal: true });
-        }
-
-        const main = mainFolder(existing);
-
-        if (main.path === path && existing.folders.length === 1) {
-            return existing;
-        }
-
-        return store.tx(() => {
-            const moved = { ...existing, folders: [{ ...main, path }] };
-
-            upsertProject(store.db, moved);
-            publishProject(store, moved);
-
-            return moved;
-        });
+        return insertProject(store, { name: PERSONAL_NAME, folders: [realpathSync.native(folder)], personal: true });
     } catch (error) {
         console.warn('[clowdy] the personal space cannot be set up:', error);
 
@@ -411,8 +407,8 @@ export function updateProject(
         const folders = patch.folders === undefined ? current.folders : nextFolders(current, patch.folders);
         const foldersChanged = !sameFolders(folders, current.folders);
 
-        if (current.personal && (name !== current.name || foldersChanged)) {
-            throw conflict('The personal space cannot be renamed or given other folders');
+        if (current.personal && name !== current.name) {
+            throw conflict('The personal space cannot be renamed');
         }
 
         if (current.personal && patch.settings?.icon !== undefined) {

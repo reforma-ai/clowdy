@@ -3313,8 +3313,7 @@ export class FixtureTransport implements Transport {
                     nextFolders.map(folder => `${folder.id}:${folder.path}`).join('|') !==
                     project.folders.map(folder => `${folder.id}:${folder.path}`).join('|');
 
-                if (project.personal && (renamed || refoldered))
-                    return fail('conflict', 'The personal space cannot be renamed or given other folders');
+                if (project.personal && renamed) return fail('conflict', 'The personal space cannot be renamed');
 
                 if (project.personal && command.settings?.icon !== undefined)
                     return fail('conflict', 'The personal space has no icon of its own');

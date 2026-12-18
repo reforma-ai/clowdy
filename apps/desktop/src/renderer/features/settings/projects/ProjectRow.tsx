@@ -71,7 +71,12 @@ export const ProjectRow = observer(function ProjectRow({
             marks={
                 <>
                     {synced && (
-                        <Badge size="xs" color="success" icon={<Cloud />} textValue={m.desktop_connections_synced()}>
+                        <Badge
+                            size="xs"
+                            color={isSyncedRemote ? 'success' : undefined}
+                            icon={<Cloud />}
+                            textValue={m.desktop_connections_synced()}
+                        >
                             {m.desktop_connections_synced()}
                         </Badge>
                     )}

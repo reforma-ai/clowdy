@@ -7,7 +7,6 @@ it('restores only local administration paths', () => {
         '/o/c343d5/spaces',
         '/o/c343d5/spaces/space',
         '/o/c343d5/people',
-        '/o/c343d5/policy',
         '/account',
         '/organizations',
     ]) {
@@ -22,6 +21,7 @@ it('restores only local administration paths', () => {
         '/o/12345/spaces',
         '/o/1234567/spaces',
         '/o/c343d5/machines',
+        '/o/c343d5/policy',
         '/o/c343d5/spaces/../people',
         '/o/c343d5/spaces%2fspace',
         '/auth/logout',

@@ -6,9 +6,10 @@ import { Text } from '@clowdy/components/Text';
 import * as m from '@clowdy/i18n/messages';
 import { type FormEvent, type RefObject, useEffect, useRef, useState } from 'react';
 
-import { nativeFolderDialog } from '../features/remote/useRemoteMode';
+import { isRemoteDaemon, nativeFolderDialog } from '../features/remote/useRemoteMode';
 import { tildePath } from '../shared/displayPath';
 import { homeFolder } from '../shared/homeFolder';
+import { openBrowseFolderDialog } from './BrowseFolderDialog';
 import styles from './CloneRepositoryForm.module.css';
 import { type CloneFailure, CloneJob, reasonOf } from './cloneJob';
 
@@ -151,14 +152,15 @@ export function CloneRepositoryForm({ transport, onClone }: CloneRepositoryProps
     };
 
     // A dialog that fails to open is a dialog that was closed: the folder stays as it was. A repository goes to one folder, and the dialog may hand back several.
-    const pick = () =>
-        void choose?.().then(
-            ([picked, ...more]) => {
-                if (more.length > 0) setKept({ inputs, chooseOneFolder: true });
-                else if (picked) setFolder(picked);
-            },
-            () => undefined
-        );
+    const applyPicked = ([picked, ...more]: string[]) => {
+        if (more.length > 0) setKept({ inputs, chooseOneFolder: true });
+        else if (picked) setFolder(picked);
+    };
+    const pick = choose
+        ? () => void choose().then(applyPicked, () => undefined)
+        : isRemoteDaemon(transport) && transport?.listDirectories
+          ? () => openBrowseFolderDialog(transport, applyPicked)
+          : undefined;
 
     return (
         <form className={styles.form} onSubmit={submit}>
@@ -182,7 +184,7 @@ export function CloneRepositoryForm({ transport, onClone }: CloneRepositoryProps
                 shown={known}
                 home={home}
                 isLocked={false}
-                onPick={choose ? pick : undefined}
+                onPick={pick}
                 onType={setFolder}
                 onReset={() => {
                     setFolder('');

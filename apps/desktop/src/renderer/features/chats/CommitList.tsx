@@ -3,16 +3,13 @@ import { GridListItem } from '@clowdy/components/List';
 import { Text } from '@clowdy/components/Text';
 import * as m from '@clowdy/i18n/messages';
 import { ChevronDown } from '@clowdy/icons/14';
-import { cn } from '@clowdy/lib';
 import { useState } from 'react';
 
 import { formatElapsed } from '../../shared/time';
 import { useNow } from '../../shared/useNow';
 import { ComposerBannerList } from './ComposerBanner';
 import styles from './SummaryBranchLists.module.css';
-import motionStyles from './SummaryListMotion.module.css';
 import { SummaryGroup, SummaryNote } from './SummaryRow';
-import { useSummaryListMotion } from './useSummaryListMotion';
 
 import type { GitCommit } from '@clowdy/protocol';
 import type { ReactNode } from 'react';
@@ -36,14 +33,13 @@ export function CommitList({
     const now = useNow();
     const [all, setAll] = useState(false);
     const visible = all ? commits : commits.slice(0, 5);
-    const motion = useSummaryListMotion(visible, commit => commit.sha);
 
     const content = (
         <>
-            {motion.rows.length ? (
+            {visible.length ? (
                 <Collapsible as="Fragment" defaultOpen>
-                    <ComposerBannerList label={m.desktop_conversation_branch_commits()} listRef={motion.listRef}>
-                        {motion.rows.map(({ item: commit, phase }, index) => (
+                    <ComposerBannerList label={m.desktop_conversation_branch_commits()}>
+                        {visible.map((commit, index) => (
                             <GridListItem
                                 key={commit.sha}
                                 id={commit.sha}
@@ -53,11 +49,9 @@ export function CommitList({
                                         ? m.desktop_open_commit_subject_in_changes({ subject: commit.subject })
                                         : commit.subject
                                 }
-                                className={cn(styles.commit, phase !== 'stable' && motionStyles[phase])}
-                                data-summary-row-key={commit.sha}
-                                isDisabled={phase === 'exit'}
+                                className={styles.commit}
                                 data-first={index === 0 || undefined}
-                                data-last={index === motion.rows.length - 1 || undefined}
+                                data-last={index === visible.length - 1 || undefined}
                                 onAction={onCommit ? () => onCommit(commit.sha) : undefined}
                                 icon={<span className={styles.dot} aria-hidden />}
                                 endAffix={

@@ -1,3 +1,4 @@
+import { Button } from '@clowdy/components/Button';
 import { openConfirmModal } from '@clowdy/components/modals';
 import { SettingsLayout } from '@clowdy/components/SettingsLayout';
 import { Switch } from '@clowdy/components/Switch';
@@ -22,19 +23,37 @@ export function spaceSyncStatus(store: Backends, projectId: string) {
     const remoteTarget = store.activeRemote;
     const defaultTargetName = remoteTarget ? connectionName(remoteTarget) : CLOUD_BACKEND_NAME;
     const localBackendId = store.connections.find(candidate => candidate.kind === 'local')?.backendId;
-    const isSyncedRemote = Boolean(link && connection && connection.kind !== 'local');
+    const isSyncedRemote = Boolean(link && connection && connection.kind !== 'local' && isConnected(connection));
     const isLocal = Boolean(link && connection?.kind === 'local');
-    const isRemoteOffline = Boolean(link && !connection && (!localBackendId || link.backendId !== localBackendId));
-    const syncedName = isSyncedRemote && connection ? connectionName(connection) : defaultTargetName;
+    const isRemoteOffline = Boolean(
+        link && (!connection || !isConnected(connection)) && (!localBackendId || link.backendId !== localBackendId)
+    );
+    const isAccountMismatch = Boolean(
+        isRemoteOffline && remoteTarget && isConnected(remoteTarget) && remoteTarget.backendId !== link?.backendId
+    );
+    const authTarget = connection && connection.kind !== 'local' ? connection : remoteTarget;
+    const needsSignInForSynced = Boolean(
+        isRemoteOffline &&
+            !isAccountMismatch &&
+            (!authTarget || authTarget.status === 'signedOut' || authTarget.status === 'unauthorized')
+    );
+    const signInTargetName = authTarget ? connectionName(authTarget) : defaultTargetName;
+    const syncedName =
+        (isSyncedRemote || (isRemoteOffline && !isAccountMismatch)) && connection
+            ? connectionName(connection)
+            : defaultTargetName;
 
     return {
         link,
         connection,
         remoteTarget,
         defaultTargetName,
+        signInTargetName,
         isSyncedRemote,
         isLocal,
         isRemoteOffline,
+        isAccountMismatch,
+        needsSignInForSynced,
         syncedName,
     };
 }
@@ -75,11 +94,22 @@ export const SpaceSyncRow = observer(function SpaceSyncRow({
     projectName: string;
 }) {
     const [syncing, setSyncing] = useState(false);
-    const { link, connection, remoteTarget, defaultTargetName, isSyncedRemote, isLocal, isRemoteOffline, syncedName } =
-        spaceSyncStatus(backends, projectId);
+    const {
+        link,
+        connection,
+        remoteTarget,
+        defaultTargetName,
+        signInTargetName,
+        isSyncedRemote,
+        isLocal,
+        isRemoteOffline,
+        isAccountMismatch,
+        needsSignInForSynced,
+        syncedName,
+    } = spaceSyncStatus(backends, projectId);
     const spaceName = useSpaceName(
-        connection?.kind !== 'local' ? connection?.id : undefined,
-        connection?.kind !== 'local' ? link?.spaceId : undefined
+        isSyncedRemote ? connection?.id : undefined,
+        isSyncedRemote ? link?.spaceId : undefined
     );
 
     if (!backends.available) return null;
@@ -125,10 +155,30 @@ export const SpaceSyncRow = observer(function SpaceSyncRow({
           ? remoteReady
               ? m.desktop_connections_sync_space_local_desc({ v0: defaultTargetName })
               : m.desktop_connections_sign_in_to_sync_space({ v0: defaultTargetName })
-          : m.desktop_connections_backend_unavailable();
+          : needsSignInForSynced
+            ? m.desktop_connections_sign_in_to_access_synced_space({ v0: signInTargetName })
+            : isAccountMismatch
+              ? m.desktop_connections_synced_to_another_account()
+              : m.desktop_connections_backend_unavailable();
 
     return (
         <SettingsLayout.Row title={title} description={description}>
+            {needsSignInForSynced && (
+                <Button
+                    variant="bordered"
+                    size="sm"
+                    onPress={() =>
+                        openCloudSignInDialog({
+                            store: backends,
+                            description: m.desktop_connections_sign_in_to_access_synced_space({
+                                v0: signInTargetName,
+                            }),
+                        })
+                    }
+                >
+                    {m.desktop_connections_sign_in()}
+                </Button>
+            )}
             <Switch
                 size="sm"
                 isSelected={isSyncedRemote || isRemoteOffline}

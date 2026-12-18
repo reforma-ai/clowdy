@@ -1037,7 +1037,7 @@
     ],
     "desktop_settings_project_no_items": "Todavía no hay chats ni tareas",
     "desktop_settings_project_holdings": "{chats}, {tasks}",
-    "desktop_settings_project_personal_note": "Tu Space personal contiene chats que no pertenecen a ningún repositorio. Está en la carpeta de Clowdy y no se puede renombrar, mover ni eliminar.",
+    "desktop_settings_project_personal_note": "Tu Space personal contiene chats que no pertenecen a ningún repositorio. No se puede renombrar ni eliminar.",
     "desktop_settings_project_remove_counts": "Se eliminarán definitivamente de Clowdy «{name}», sus {chats} y {tasks}, y el trabajo de sus agentes.",
     "desktop_settings_project_remove": "Se eliminarán definitivamente de Clowdy «{name}», sus chats y tareas, y el trabajo de sus agentes.",
     "desktop_settings_project_keeps_folder": "La carpeta {path} y todo su contenido permanecerán en tu equipo.",
@@ -1785,7 +1785,6 @@
     "desktop_settings_folder_clone": "Clonar…",
     "desktop_settings_folder_add_folders": "Añadir carpetas…",
     "desktop_settings_folder_add": "Añadir carpeta",
-    "desktop_settings_folder_browse_remote": "Explorar carpetas remotas…",
     "desktop_settings_folder_choose_or_clone": "Elige carpetas o clona un repositorio",
     "desktop_settings_space_folder_auto": "Si no añades carpetas, Clowdy crea una con el nombre del Space",
     "desktop_settings_space_add_failed": "No se pudo añadir el espacio",
@@ -3815,7 +3814,7 @@
     "desktop_connections_sign_in_to_v0": "Inicia sesión en {v0}",
     "desktop_settings_target_device": "Dispositivo",
     "desktop_connections_sync_with_v0": "Sincronizar con {v0}",
-    "desktop_connections_synced": "Sincronizado",
+    "desktop_connections_synced": "Nube",
     "desktop_connections_synced_with_v0_desc": "Las tareas, ajustes y carpetas se sincronizan con {v0}; los dispositivos conectados acceden a los chats cuando están en línea",
     "desktop_connections_synced_as_v0_on_v1": "Sincronizado como {v0} en {v1}",
     "desktop_connections_sync_space_local_desc": "Guarda las tareas y ajustes en {v0} para que los dispositivos conectados trabajen en este Space y abran chats en línea",
@@ -3831,6 +3830,7 @@
     "desktop_connections_sync_spaces_action": "Sincronizar seleccionados",
     "desktop_connections_spaces_synced": "Spaces sincronizados con {v0}",
     "desktop_settings_space_sync_new_desc": "Desmarca para mantener este Space solo en este equipo",
+    "desktop_settings_space_sync_remote_desc": "Los Spaces en dispositivos remotos siempre se sincronizan con {v0}",
     "desktop_settings_space_sync_sign_in_desc": "Inicia sesión en {v0} para sincronizar nuevos Spaces entre dispositivos conectados",
     "desktop_conversation_sync_space_to_use_remote_devices": "Sincroniza este Space con {backend} en los ajustes para que los dispositivos remotos puedan trabajar con las tareas",
     "desktop_conversation_personal_space_local_only": "Personal Space solo se ejecuta en este equipo",
@@ -3921,5 +3921,8 @@
     "desktop_autopilot_summary_no_tests": "omite pruebas",
     "desktop_autopilot_merge_protected_off": "El worktree principal está en {branch}; si la rama está protegida, los commits se quedan en tu rama",
     "desktop_autopilot_merge_protected_safe": "El worktree principal está en {branch}; si la rama está protegida, abrirá un Pull Request",
-    "desktop_autopilot_merge_protected_full": "El worktree principal está en {branch}; si la rama está protegida, abrirá y fusionará un Pull Request"
+    "desktop_autopilot_merge_protected_full": "El worktree principal está en {branch}; si la rama está protegida, abrirá y fusionará un Pull Request",
+    "desktop_connections_sign_in_to_access_synced_space": "Inicia sesión en {v0} para acceder a este Space sincronizado",
+    "desktop_connections_synced_to_another_account": "Sincronizado con otro backend o cuenta",
+    "desktop_connections_sign_in_to_load_tasks": "Inicia sesión en {v0} para ver y gestionar tareas"
 }

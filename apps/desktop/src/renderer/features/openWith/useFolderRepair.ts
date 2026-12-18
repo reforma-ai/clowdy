@@ -21,7 +21,7 @@ export function useFolderRepair(folder: ProjectFolder, missing: boolean): Folder
     const root = useRootStore();
     const state = useProjectState();
     const transport = usePlaceTransport();
-    if (!missing || state.project.personal || !window.desktop?.chooseDirectories) return undefined;
+    if (!missing || !window.desktop?.chooseDirectories) return undefined;
 
     const canLocate = nativeFolderDialog(transport) !== undefined;
     const canRemove = state.project.folders.length > 1;

@@ -10,6 +10,7 @@
     gap: 2px;
     overflow-x: auto;
     scrollbar-width: none;
+    app-region: no-drag;
 }
 
 .tabs {
@@ -64,4 +65,8 @@
     display: flex;
     top: calc(50% - 10px);
     right: calc(50% - 12px);
+}
+
+.popover {
+    app-region: no-drag;
 }

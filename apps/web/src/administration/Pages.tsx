@@ -6,7 +6,6 @@ import { useOutletContext } from 'react-router-dom';
 
 import styles from './Administration.module.css';
 import { People } from './People';
-import { Policy } from './Policy';
 import { SpacePage, Spaces } from './Spaces';
 
 import type { BackendBrowserDirectory } from '@clowdy/protocol';
@@ -78,8 +77,4 @@ export function PeoplePage() {
     ) : (
         <Text role="alert">{m.web_only_organization_administrators_can_manage_people()}</Text>
     );
-}
-export function PolicyPage() {
-    const { org, admin, session, reload } = useOutletContext<Context>();
-    return org ? <Policy key={org.id} teamId={org.id} admin={admin} session={session} unavailable={reload} /> : null;
 }

@@ -307,11 +307,11 @@ describe('Add to space', () => {
             expect(onAdd).toHaveBeenCalledExactlyOnceWith([TARGET]);
         });
 
-        it('browses and selects an existing remote directory on remote transports', async () => {
+        it('browses and selects an existing remote directory via Add folders on remote transports', async () => {
             const onAdd = vi.fn();
             await open(onAdd, { isLocal: false });
 
-            await press('Browse remote folders…');
+            await press('Add folders…');
             await settle();
 
             const list = document.body.querySelector('[aria-label="Remote folders"]')!;

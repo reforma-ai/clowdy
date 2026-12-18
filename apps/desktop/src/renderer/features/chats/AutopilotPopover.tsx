@@ -9,7 +9,6 @@ import {
     type AutopilotLevelProfiles,
     type AutopilotPolicy,
     applyAutopilotLevel,
-    preferencesFromAutopilotPolicy,
 } from '@clowdy/protocol';
 import { observer } from 'mobx-react-lite';
 import { use, useState } from 'react';
@@ -25,7 +24,7 @@ import {
     autopilotModeTitle,
     formatAutopilotPolicySummary,
 } from './autopilotPolicyDisplay';
-import { readAutopilotProfiles, writeAutopilotProfile } from './chatModeMemory';
+import { readAutopilotProfiles, writeAutopilotProfiles } from './chatModeMemory';
 import { ReasoningSlider } from './ReasoningSlider';
 
 import type { ProjectId } from '@clowdy/protocol';
@@ -54,13 +53,6 @@ const DEFAULT_GIT_CONTEXT: AutopilotGitContext = {
     isWorktree: false,
 };
 
-function persistProfilesFallback(profiles: Partial<AutopilotLevelProfiles>): void {
-    for (const level of LEVELS) {
-        const entry = profiles[level];
-        if (entry) writeAutopilotProfile(level, entry);
-    }
-}
-
 function AutopilotPopoverBody({
     policy,
     profiles,
@@ -85,16 +77,11 @@ function AutopilotPopoverBody({
 
     const saveProfiles = (next: Partial<AutopilotLevelProfiles>) => {
         if (onProfilesChange) return onProfilesChange(next);
-        persistProfilesFallback(next);
+        writeAutopilotProfiles(next);
     };
 
     const setLevel = (level: AutopilotLevel) => {
-        const nextProfiles = resolveProfiles();
-        if (!nextProfiles[policy.level]) {
-            nextProfiles[policy.level] = preferencesFromAutopilotPolicy(policy);
-            void saveProfiles(nextProfiles);
-        }
-        onChange(applyAutopilotLevel(policy, level, nextProfiles));
+        onChange(applyAutopilotLevel(policy, level, resolveProfiles()));
     };
 
     const openConfigure = () => {

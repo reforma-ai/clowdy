@@ -84,12 +84,16 @@ export function ArchiveList({
     onOpenChat,
     showContext = false,
     autoFocus = false,
+    isLoading = false,
+    error,
 }: {
     chats: (Chat & { archivedAt: number })[];
     onClose: () => void;
     onOpenChat?: (chatId: ChatId) => void;
     showContext?: boolean;
     autoFocus?: boolean;
+    isLoading?: boolean;
+    error?: string;
 }) {
     const root = useRootStore();
     const project = useProjectState();
@@ -135,7 +139,15 @@ export function ArchiveList({
                 <Search slot="prefix" aria-hidden size={14} />
             </Input>
             <Separator spacing="xs" />
-            {chats.length === 0 ? (
+            {chats.length === 0 && error ? (
+                <Text variant="sm" color="secondary" className={styles.empty}>
+                    {error}
+                </Text>
+            ) : chats.length === 0 && isLoading ? (
+                <Text variant="sm" color="secondary" className={styles.empty}>
+                    {m.desktop_worktree_chats_loading()}
+                </Text>
+            ) : chats.length === 0 ? (
                 <Text variant="sm" color="secondary" className={styles.empty}>
                     {m.desktop_no_archived_chats()}
                 </Text>

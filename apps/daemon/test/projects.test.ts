@@ -273,7 +273,7 @@ describe('the personal space', () => {
         }
     });
 
-    test('follows its folder when that moved: the person cannot choose it, so the row is pointed at the new one', () => {
+    test('keeps an existing personal project folder across restarts even when config.personalDir changes', () => {
         const store = new Store(openDatabase(':memory:'));
         const before = testConfig();
         const after = testConfig();
@@ -281,24 +281,14 @@ describe('the personal space', () => {
         try {
             const made = ensurePersonalProject(store, before) as Project;
             const cursor = store.headCursor();
-            const moved = ensurePersonalProject(store, after) as Project;
-            const folder = realpathSync.native(after.personalDir);
+            const kept = ensurePersonalProject(store, after) as Project;
+            const folder = realpathSync.native(before.personalDir);
 
-            expect(moved).toMatchObject({
-                id: made.id,
-                folders: [{ id: made.folders[0].id, path: folder }],
-                personal: true,
-                position: 0,
-            });
-            expect(listProjects(store.db)).toEqual([moved]);
+            expect(kept).toEqual(made);
+            expect(kept.folders[0]?.path).toBe(folder);
+            expect(listProjects(store.db)).toEqual([made]);
             expect(git(folder, 'rev-parse', '--show-toplevel')).toBe(folder);
-            expect(store.eventsAfter(cursor, undefined, 10).map(event => [event.projectId, event.data.type])).toEqual([
-                [made.id, 'project.upserted'],
-            ]);
-
-            // Starting again in the same place changes nothing.
-            expect(ensurePersonalProject(store, after)).toEqual(moved);
-            expect(store.headCursor()).toBe(cursor + 1);
+            expect(store.headCursor()).toBe(cursor);
         } finally {
             store.db.close();
         }
@@ -595,32 +585,24 @@ describe('project.delete', () => {
 });
 
 describe('project.update', () => {
-    test('the personal space cannot be renamed or given other folders, but keeps its settings', async () => {
+    test('the personal space cannot be renamed, while its folders and settings can change', async () => {
         const h = await setup();
         const { id, folders } = h.personal;
-        const elsewhere = makeRepo(h.config.projectsDir, 'elsewhere');
+        const elsewhere = realpathSync.native(makeRepo(h.config.projectsDir, 'elsewhere'));
 
         expect(failure(h.send('project.update', { projectId: id, name: 'Mine' })).code).toBe('conflict');
-        expect(failure(h.send('project.update', { projectId: id, folders: [{ path: elsewhere }] })).code).toBe(
-            'conflict'
-        );
-        expect(
-            failure(h.send('project.update', { projectId: id, folders: [{ id: folders[0].id }, { path: elsewhere }] }))
-                .code
-        ).toBe('conflict');
         expect(h.personal).toMatchObject({ name: 'Personal', folders });
 
-        // Saying what it already is does no harm, and the settings are the person's.
         const updated = h.ok('project.update', {
             projectId: id,
             name: 'Personal',
-            folders: [{ id: folders[0].id }],
+            folders: [{ id: folders[0].id }, { path: elsewhere }],
             settings: { engine: 'claude', chatMode: 'default' },
         }).project as Project;
 
         expect(updated).toMatchObject({
             name: 'Personal',
-            folders,
+            folders: [folders[0], expect.objectContaining({ path: elsewhere })],
             personal: true,
             position: 0,
             settings: { engine: 'claude', chatMode: 'default' },

@@ -144,7 +144,7 @@ describe('missingFolderNote', () => {
             'This folder no longer exists, so the agents of this space cannot work. If it moved, locate its new place.'
         );
         expect(missingFolderNote({}, false)).toBe('This folder no longer exists, so the agents leave it out');
-        expect(missingFolderNote({ personal: true }, true)).toContain('Clowdy makes it again');
+        expect(missingFolderNote({ personal: true }, true)).toContain('locate its new place');
     });
 });
 

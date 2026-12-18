@@ -27,7 +27,7 @@ export function adminRoute(organization?: string, page = 'overview', space?: str
     if (!organization) return '/organizations';
     const base = `/o/${encodeURIComponent(organization)}`;
     if (page === 'space' && space) return `${base}/spaces/${encodeURIComponent(space)}`;
-    return `${base}/${page === 'people' || page === 'policy' ? page : 'spaces'}`;
+    return `${base}/${page === 'people' ? page : 'spaces'}`;
 }
 export function Administration({
     session,
@@ -46,13 +46,7 @@ export function Administration({
     const { organizationShortId: organization = '', spaceId = '' } = useParams();
     const location = useLocation();
     const routerNavigate = useNavigate();
-    const page = spaceId
-        ? 'space'
-        : location.pathname.endsWith('/people')
-          ? 'people'
-          : location.pathname.endsWith('/policy')
-            ? 'policy'
-            : 'overview';
+    const page = spaceId ? 'space' : location.pathname.endsWith('/people') ? 'people' : 'overview';
     const [data, setData] = useState<BackendBrowserDirectory>();
     const [headerAction, setHeaderAction] = useState<HTMLDivElement | null>(null);
     const [error, setError] = useState('');
@@ -102,7 +96,6 @@ export function Administration({
     const items = [
         ...(org ? [{ id: 'overview', name: 'Spaces', icon: <Projects /> }] : []),
         ...(admin ? [{ id: 'people', name: m.web_people(), icon: <Team /> }] : []),
-        ...(org ? [{ id: 'policy', name: m.web_policy(), icon: <Settings /> }] : []),
     ];
     // A Space's page is one of the Organization's Spaces: the sidebar keeps Spaces selected.
     const active = page === 'space' ? 'space' : items.some(item => item.id === page) ? page : 'overview';

@@ -75,15 +75,8 @@ function allowedPermissionsForLevel(current?: GlobalPermissionPresetId): GlobalP
     return current === 'ask' ? ['ask', ...base] : base;
 }
 
-function initialDraftProfiles(
-    profiles: Partial<AutopilotLevelProfiles> | undefined,
-    activePolicy: AutopilotPolicy | undefined
-): Partial<AutopilotLevelProfiles> {
-    const next: Partial<AutopilotLevelProfiles> = { ...profiles };
-    if (activePolicy && !next[activePolicy.level]) {
-        next[activePolicy.level] = preferencesFromAutopilotPolicy(activePolicy);
-    }
-    return next;
+function initialDraftProfiles(profiles: Partial<AutopilotLevelProfiles> | undefined): Partial<AutopilotLevelProfiles> {
+    return { ...profiles };
 }
 
 export function openAutopilotConfigureDialog(options: AutopilotConfigureDialogOptions): void {
@@ -106,7 +99,7 @@ function AutopilotConfigureContent({
     const { modal } = useModalContext();
     const [activeTab, setActiveTab] = useState<AutopilotLevel>(() => initialLevel ?? activePolicy?.level ?? 'safe');
     const [draftProfiles, setDraftProfiles] = useState<Partial<AutopilotLevelProfiles>>(() =>
-        initialDraftProfiles(profiles, activePolicy)
+        initialDraftProfiles(profiles)
     );
 
     const basePolicy = activePolicy ?? defaultAutopilotPolicy(activeTab);

@@ -95,7 +95,7 @@ export function ProjectCard({
     slot: number | undefined;
     row: HTMLElement;
     anchor?: HTMLElement;
-    placement?: 'right' | 'top';
+    placement?: 'right' | 'top' | 'bottom';
 }) {
     const cardRef = useRef<HTMLDivElement>(null);
     const { activity } = useRootStore();

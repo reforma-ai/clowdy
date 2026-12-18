@@ -332,7 +332,35 @@ export function chatModeForAutopilotLevel(level: AutopilotLevel): ChatMode {
     return level === 'off' ? 'default' : 'autopilot';
 }
 
-export function resolveAutopilotPolicy(policy: AutopilotPolicy | undefined, mode: ChatMode): AutopilotPolicy {
+export function resolveAutopilotPolicy(
+    policy: AutopilotPolicy | undefined,
+    mode: ChatMode,
+    savedProfiles?: Partial<AutopilotLevelProfiles>
+): AutopilotPolicy {
+    if (savedProfiles !== undefined) {
+        let level: AutopilotLevel = mode === 'default' ? 'off' : 'safe';
+        let lastActiveLevel: ActiveAutopilotLevel | undefined;
+        if (policy) {
+            const clean = normalizeAutopilotPolicy(policy) ?? policy;
+            if (mode === 'default' && clean.level !== 'off') {
+                level = 'off';
+                lastActiveLevel = clean.level;
+            } else if (mode === 'autopilot' && clean.level === 'off') {
+                level = clean.lastActiveLevel ?? 'safe';
+                lastActiveLevel = level;
+            } else {
+                level = clean.level;
+                lastActiveLevel = clean.lastActiveLevel;
+            }
+        }
+        const base = defaultAutopilotPolicy(level);
+        return applyAutopilotLevel(
+            { ...base, ...(lastActiveLevel !== undefined && { lastActiveLevel }) },
+            level,
+            savedProfiles
+        );
+    }
+
     if (!policy) {
         return defaultAutopilotPolicy(mode === 'default' ? 'off' : 'safe');
     }

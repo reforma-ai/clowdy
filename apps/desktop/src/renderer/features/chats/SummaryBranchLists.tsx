@@ -15,11 +15,9 @@ import { placeChangesOf } from '../changes/PlaceChanges';
 import { CommitList } from './CommitList';
 import { ComposerBannerList } from './ComposerBanner';
 import styles from './SummaryBranchLists.module.css';
-import motionStyles from './SummaryListMotion.module.css';
 import { SummaryGroup, SummaryNote } from './SummaryRow';
 import { useCloseSummary } from './summaryContext';
 import { type SummaryGit, summaryGitState } from './useSummaryGit';
-import { useSummaryListMotion } from './useSummaryListMotion';
 
 import type { GitChanges } from '@clowdy/protocol';
 import type { RefObject } from 'react';
@@ -41,7 +39,6 @@ export function SummaryBranchLists({
     const state = summaryGitState(git);
     const base = state.kind === 'repository' ? state.status.base : undefined;
     const files = changes ? (allFiles ? changes.files : changes.files.slice(0, 5)) : [];
-    const fileMotion = useSummaryListMotion(files, file => file.path);
     if (!base) return null;
     const openChanges = (scope: string, path?: string) => {
         if (!git.facts) return;
@@ -63,25 +60,21 @@ export function SummaryBranchLists({
                     title={m.desktop_conversation_changed_files()}
                     summary={changes ? `${changes.fileCount}` : undefined}
                 >
-                    {fileMotion.rows.length ? (
+                    {files.length ? (
                         <Collapsible as="Fragment" defaultOpen>
                             <ComposerBannerList
                                 label={m.desktop_conversation_changed_files()}
-                                listRef={fileMotion.listRef}
                                 onAction={id => {
                                     if (id === 'show-all') setAllFiles(value => !value);
                                     else openChanges('', id.slice(5));
                                 }}
                             >
-                                {fileMotion.rows.map(({ item: file, phase }) => (
+                                {files.map(file => (
                                     <GridListItem
                                         key={file.path}
                                         id={`file:${file.path}`}
                                         textValue={file.path}
-                                        className={phase !== 'stable' ? motionStyles[phase] : undefined}
-                                        data-summary-row-key={file.path}
                                         data-diff-row
-                                        isDisabled={phase === 'exit'}
                                         aria-label={m.desktop_open_path_in_changes_detail({
                                             path: file.path,
                                             detail:

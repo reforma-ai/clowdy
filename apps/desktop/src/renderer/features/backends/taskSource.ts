@@ -1,8 +1,9 @@
 import * as m from '@clowdy/i18n/messages';
 import { makeAutoObservable, observable, reaction, runInAction } from 'mobx';
 
+import { CLOUD_BACKEND_NAME } from '../../../shared/backends';
 import { BackendRequestError, type Backends } from './backendsStore';
-import { isConnected } from './backendsView';
+import { connectionName, isConnected } from './backendsView';
 import {
     type BackendTaskExtras,
     extrasOf,
@@ -205,9 +206,37 @@ export class BackendTaskSource {
         return connection;
     }
 
+    /** Whether the Space cannot be reached because the account needs sign-in or another account is active. */
+    get authIssue(): 'signed_out' | 'account_mismatch' | undefined {
+        const connection = this.connection;
+        if (connection) {
+            if (isConnected(connection)) return undefined;
+            if (connection.status === 'unauthorized' || connection.status === 'signedOut') return 'signed_out';
+            return undefined;
+        }
+        const localBackendId = this.backends.connections.find(candidate => candidate.kind === 'local')?.backendId;
+        if (localBackendId && this.target.backendId === localBackendId) return undefined;
+        const remote = this.backends.activeRemote;
+        if (remote && isConnected(remote) && remote.backendId !== this.target.backendId) return 'account_mismatch';
+        if (!remote || remote.status === 'signedOut' || remote.status === 'unauthorized') return 'signed_out';
+        return undefined;
+    }
+
     /** Why the backend cannot be reached now, in words for the person; `undefined` while it answers. */
     get unreachable(): string | undefined {
         const connection = this.connection;
+
+        if (this.authIssue === 'signed_out') {
+            const name = connection
+                ? connectionName(connection)
+                : this.backends.activeRemote
+                  ? connectionName(this.backends.activeRemote)
+                  : CLOUD_BACKEND_NAME;
+            return m.desktop_connections_sign_in_to_load_tasks({ v0: name });
+        }
+        if (this.authIssue === 'account_mismatch') {
+            return m.desktop_connections_synced_to_another_account();
+        }
 
         if (!connection) return m.desktop_connections_this_computer_is_not_connected_to_the_backend_of_this_space();
 

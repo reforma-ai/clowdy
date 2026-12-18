@@ -195,14 +195,7 @@ describe('AutopilotToggle', () => {
         await draw(off, onChange);
         await cmdClick(pill());
         expect(document.body.querySelector('[role="dialog"]')).toBeNull();
-        expect(onChange).toHaveBeenLastCalledWith(
-            expect.objectContaining({
-                level: 'full',
-                grill: false,
-                review: { code: true, visual: false },
-                delivery: expect.objectContaining({ mode: 'merge-checkout' }),
-            })
-        );
+        expect(onChange).toHaveBeenLastCalledWith(defaultAutopilotPolicy('full'));
 
         // With per-level profiles saved, Cmd+Click Manual <-> Full restores each mode's own choices.
         const fullWithGrill: AutopilotPolicy = { ...fullTweaked, grill: true };
@@ -556,6 +549,18 @@ describe('AutopilotToggle', () => {
             "Autopilot modeDoesn't ask about decisions, auto-reviews code and UI, and opens and merges PR with full triage and auto-reply"
         );
         expect(tooltip()).toContain('A change applies from the next message');
+
+        // Stale per-chat fields on an existing chat are overridden by global profiles.
+        await draw(
+            {
+                ...defaultAutopilotPolicy('off'),
+                review: { code: true, visual: false },
+            },
+            vi.fn(),
+            { profiles: {} }
+        );
+        await reach();
+        expect(tooltip()).toBe('Manual modeGrills decisions with you and commits to current branch');
     });
 
     it('warns per mode when Main worktree delivery targets the base branch on a remote repo', async () => {

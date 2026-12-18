@@ -3,15 +3,13 @@ import { Menu, MenuItem, MenuSection, MenuSeparator, MenuTrigger, SubmenuTrigger
 import { Popover } from '@clowdy/components/Popover';
 import { Switch } from '@clowdy/components/Switch';
 import * as m from '@clowdy/i18n/messages';
-import { AddFolder, Archive, Check, ChevronRight, Eye, List, More, Settings, WorktreeFolder } from '@clowdy/icons/14';
+import { Check, ChevronRight, Eye, List, More } from '@clowdy/icons/14';
 import { useRef, useState } from 'react';
 
-import { openAddFolderDialog } from '../../shell/AddFolderDialog';
-import { useProjectState, useProjectUi, useRootStore } from '../../stores';
-import { addFolders } from '../settings/projects/projectActions';
-import { ArchiveList } from './ArchiveButton';
+import { useProjectState, useProjectUi } from '../../stores';
 import { CHAT_LIST_OPTIONS } from './chatListPreferences';
 import styles from './ProjectMenu.module.css';
+import { archivedChatsOf, SpaceArchivePopover, SpaceMenuItems } from './SpaceMenu';
 
 const layouts = [
     {
@@ -36,23 +34,15 @@ const layouts = [
 
 /** Project actions and the display options for its chat list. */
 export function ProjectMenu() {
-    const root = useRootStore();
     const projectState = useProjectState();
     const project = projectState.project;
     const [archiveOpen, setArchiveOpen] = useState(false);
     const menuButton = useRef<HTMLButtonElement>(null);
-    const restoreArchiveFocus = useRef(false);
     const ui = useProjectUi();
     const layout = ui.groupByWorktree ? 'worktree' : ui.groupByFolder ? 'folder' : 'simple';
     const layoutLabel = layouts.find(option => option.id === layout)!.label;
     const filters = CHAT_LIST_OPTIONS.filter(option => option.isOn()).map(option => option.id);
-
-    const addFolder = () => {
-        openAddFolderDialog(
-            root.transportFor({ projectId: project.id }),
-            paths => void addFolders(root, project, paths)
-        );
-    };
+    const archivedChats = archivedChatsOf(projectState);
 
     return (
         <>
@@ -69,34 +59,7 @@ export function ProjectMenu() {
                 </Button>
                 <Popover placement="bottom end" spacing="xs" width={240}>
                     <Menu aria-label={m.desktop_conversation_space_menu()} size="sm">
-                        {!project.personal && (
-                            <MenuItem
-                                id="add-folder"
-                                text={m.desktop_settings_folder_add_to_space()}
-                                icon={<AddFolder />}
-                                onAction={addFolder}
-                            />
-                        )}
-                        <MenuItem
-                            id="settings"
-                            text={m.desktop_space_settings_open()}
-                            icon={<Settings />}
-                            onAction={() => root.ui.openProjectSettings(project.id)}
-                        />
-                        {!!project.folders.length && (
-                            <MenuItem
-                                id="manage-worktrees"
-                                text={m.desktop_worktree_manage()}
-                                icon={<WorktreeFolder />}
-                                onAction={() => root.ui.openWorktreeSettings(project.id)}
-                            />
-                        )}
-                        <MenuItem
-                            id="archive"
-                            text={m.desktop_settings_copy_archived_chats()}
-                            icon={<Archive />}
-                            onAction={() => setArchiveOpen(true)}
-                        />
+                        <SpaceMenuItems project={project} onArchive={() => setArchiveOpen(true)} />
                         <MenuSeparator />
                         <SubmenuTrigger>
                             <MenuItem
@@ -181,36 +144,13 @@ export function ProjectMenu() {
                     </Menu>
                 </Popover>
             </MenuTrigger>
-            <Popover
+            <SpaceArchivePopover
+                projectState={projectState}
+                chats={archivedChats}
                 triggerRef={menuButton}
                 isOpen={archiveOpen}
-                onOpenChange={open => {
-                    setArchiveOpen(open);
-                    if (!open && restoreArchiveFocus.current) {
-                        restoreArchiveFocus.current = false;
-                        requestAnimationFrame(() => menuButton.current?.focus());
-                    }
-                }}
-                placement="bottom end"
-                spacing="xs"
-                width={280}
-            >
-                <div
-                    onKeyDownCapture={event => {
-                        if (event.key === 'Escape' && event.currentTarget.contains(event.target as Node))
-                            restoreArchiveFocus.current = true;
-                    }}
-                >
-                    <ArchiveList
-                        chats={projectState.chatList.filter(
-                            (chat): chat is typeof chat & { archivedAt: number } => chat.archivedAt !== undefined
-                        )}
-                        showContext
-                        onClose={() => setArchiveOpen(false)}
-                        autoFocus
-                    />
-                </div>
-            </Popover>
+                onOpenChange={setArchiveOpen}
+            />
         </>
     );
 }
