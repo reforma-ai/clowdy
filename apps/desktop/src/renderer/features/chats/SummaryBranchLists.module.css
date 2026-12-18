@@ -45,6 +45,10 @@
     min-width: 0;
     overflow: hidden;
 }
+
+.incomplete {
+    @ruleset visually-hidden;
+}
 .chevron {
     color: var(--color-secondary-muted-text);
 }
@@ -59,3 +63,4 @@
 .reveal:is([data-hovered], [data-focus-visible]) .revealLabel {
     color: var(--color-text);
 }
+@reference '@clowdy/styles/rulesets';

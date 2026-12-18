@@ -55,8 +55,7 @@ export function SummaryContent({
 }) {
     const { blocks, progress, lastRun } = useBlocksToShow(chat, run, stream);
     const git = useSummaryGit(chat);
-    const changes = useSummaryChanges(git, 'branch');
-    const allChanges = useSummaryChanges(git, 'all');
+    const changes = useSummaryChanges(git);
     const { folder, workspace } = git.place;
     const checkout = JSON.stringify([folder.id, workspace?.id]);
     const commits = useRef<HTMLDivElement>(null);
@@ -67,19 +66,18 @@ export function SummaryContent({
                 chat={chat}
                 git={git}
                 lastRun={lastRun}
-                branchChanges={changes}
                 onCommits={() => commits.current?.scrollIntoView({ block: 'start', behavior: 'smooth' })}
             />
             <SummaryPullRequests key={JSON.stringify([checkout, git.branch])} git={git} />
             {blocks.includes('tasks') && progress && <TasksBanner key={chat.id} progress={progress} />}
             <RunningAgents key={chat.id} chat={chat} />
-            <SummaryBranchLists key={checkout} git={git} changes={allChanges} commitsRef={commits} />
+            <SummaryBranchLists key={checkout} git={git} changes={changes} commitsRef={commits} />
             <SummaryServers place={git.place} />
         </div>
     );
 }
 
-function useSummaryChanges(git: SummaryGit, scope: 'branch' | 'all') {
+function useSummaryChanges(git: SummaryGit) {
     const transport = usePlaceTransport();
     const project = useProjectState();
     const state = summaryGitState(git);
@@ -92,11 +90,11 @@ function useSummaryChanges(git: SummaryGit, scope: 'branch' | 'all') {
     const key = JSON.stringify([project.id, folder.id, workspace?.id, head?.kind, headKey, base?.state, mergeBase]);
     const [read, setRead] = useState<{ transport: typeof transport; key: string; changes: GitChanges | null }>();
     useEffect(() => {
-        if (!base || (scope === 'branch' && base.state !== 'ready')) return;
+        if (!base) return;
         let active = true;
         const place = { folderId: folder.id, ...(workspace && { workspaceId: workspace.id }) };
         transport
-            .getGitChanges(project.id, place, scope)
+            .getGitChanges(project.id, place, 'all')
             .then(changes => {
                 if (active) setRead({ transport, key, changes });
             })
@@ -111,7 +109,7 @@ function useSummaryChanges(git: SummaryGit, scope: 'branch' | 'all') {
         return () => {
             active = false;
         };
-    }, [transport, project.id, folder.id, workspace?.id, key, generation, scope]);
+    }, [transport, project.id, folder.id, workspace?.id, key, generation]);
     const answer = read?.transport === transport && read.key === key ? read.changes : undefined;
     return answer &&
         answer.isRepository &&

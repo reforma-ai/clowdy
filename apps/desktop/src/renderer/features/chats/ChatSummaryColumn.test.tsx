@@ -267,7 +267,7 @@ describe('the column', () => {
         expect(column()).not.toBeNull();
     });
 
-    it('scrolls to branch commits before opening a file', async () => {
+    it('scrolls from the comparison to branch commits before opening a file', async () => {
         const scroll = vi.fn();
         Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', { configurable: true, value: scroll });
         await chatPage(FIXTURE_WORKSPACE_CHAT_ID);
@@ -276,7 +276,7 @@ describe('the column', () => {
                 column()!.querySelector('[role="row"][aria-label^="Open src/booking/price.ts in Changes"]')
             ).not.toBeNull()
         );
-        await press(column()!.querySelector('[role="row"][aria-label="Show branch commits"]')!);
+        await press(column()!.querySelector('[role="row"][aria-label^="Compared with main"]')!);
         expect(scroll).toHaveBeenCalledOnce();
         await press(column()!.querySelector('[role="row"][aria-label^="Open src/booking/price.ts in Changes"]')!);
         expect(ui().sidePanelOpen).toBe(true);

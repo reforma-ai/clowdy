@@ -1,5 +1,5 @@
 import { Collapsible } from '@clowdy/components/Collapsible';
-import { FileDiffStat, fileDiffStatLabel } from '@clowdy/components/DiffStat';
+import { DiffStat, FileDiffStat, fileDiffStatLabel } from '@clowdy/components/DiffStat';
 import { GridListItem } from '@clowdy/components/List';
 import { PathText } from '@clowdy/components/PathText';
 import { Text } from '@clowdy/components/Text';
@@ -39,6 +39,7 @@ export function SummaryBranchLists({
     const state = summaryGitState(git);
     const base = state.kind === 'repository' ? state.status.base : undefined;
     const files = changes ? (allFiles ? changes.files : changes.files.slice(0, 5)) : [];
+    const incomplete = changes && !changes.statsComplete ? m.desktop_files_not_counted() : undefined;
     if (!base) return null;
     const openChanges = (scope: string, path?: string) => {
         if (!git.facts) return;
@@ -52,13 +53,26 @@ export function SummaryBranchLists({
         <>
             {base.state === 'ready' && (
                 <div ref={commitsRef}>
-                    <CommitList commits={base.commits} total={base.ahead} onCommit={openChanges} />
+                    <CommitList commits={base.commits} onCommit={openChanges} />
                 </div>
             )}
             <div>
                 <SummaryGroup
                     title={m.desktop_conversation_changed_files()}
-                    summary={changes ? `${changes.fileCount}` : undefined}
+                    summary={
+                        changes && (
+                            <span title={incomplete}>
+                                {changes.fileCount}
+                                {(changes.additions > 0 || changes.deletions > 0) && (
+                                    <>
+                                        {' ('}
+                                        <DiffStat added={changes.additions} removed={changes.deletions} />)
+                                    </>
+                                )}
+                                {incomplete && <span className={styles.incomplete}>{` ${incomplete}`}</span>}
+                            </span>
+                        )
+                    }
                 >
                     {files.length ? (
                         <Collapsible as="Fragment" defaultOpen>

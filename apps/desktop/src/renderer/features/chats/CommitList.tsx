@@ -24,7 +24,7 @@ export function CommitList({
     empty,
 }: {
     commits: GitCommit[];
-    total: number;
+    total?: number;
     onCommit?: (sha: string) => void;
     wrapContent?: (content: ReactNode) => ReactNode;
     headingInset?: boolean;
@@ -93,7 +93,11 @@ export function CommitList({
     );
 
     return (
-        <SummaryGroup title={m.desktop_conversation_commits()} summary={`${total}`} headingInset={headingInset}>
+        <SummaryGroup
+            title={m.desktop_conversation_commits()}
+            summary={total === undefined ? undefined : `${total}`}
+            headingInset={headingInset}
+        >
             {wrapContent ? wrapContent(content) : content}
         </SummaryGroup>
     );

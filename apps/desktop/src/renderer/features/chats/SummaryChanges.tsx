@@ -1,27 +1,15 @@
 import { GridList } from '@clowdy/components/List';
 import { Text } from '@clowdy/components/Text';
 import * as m from '@clowdy/i18n/messages';
-import {
-    AttentionCircle,
-    Commit,
-    CommitPull,
-    CommitPush,
-    Diff,
-    FilePlus,
-    Message,
-    Oclock,
-    Upload,
-} from '@clowdy/icons/14';
+import { AttentionCircle, CommitPull, Diff, FilePlus, Message, Oclock, Upload } from '@clowdy/icons/14';
 
 import { useProjectState, useRootStore } from '../../stores';
 import { baseDisplayName } from '../changes/baseName';
 import { changesSummary } from '../changes/changesStage';
-import { summarize } from '../changes/gitFacts';
-import { additionsWords, deletionsWords, filesWords } from '../changes/gitSummary';
-import { baseStateWords } from '../changes/listState';
+import { filesWords } from '../changes/gitSummary';
 import { openRunInChanges, openScopeInChanges } from '../changes/openRunInChanges';
 import { openChat } from './archiveChat';
-import { ChangesNote as SummaryNote, ChangesItem as SummaryRow, WorkspaceMenuOwner } from './ChangesItem';
+import { ChangesItem as SummaryRow, WorkspaceMenuOwner } from './ChangesItem';
 import { ComparisonBaseRow } from './ComparisonBaseRow';
 import { plateTotals } from './lastRunRows';
 import styles from './SummaryBlocks.module.css';
@@ -31,7 +19,7 @@ import { useCloseSummary } from './summaryContext';
 import { type SummaryWords, stateNote } from './summaryNotes';
 import { type SummaryGit, summaryGitState } from './useSummaryGit';
 
-import type { Chat, GitChanges, GitScope } from '@clowdy/protocol';
+import type { Chat, GitScope } from '@clowdy/protocol';
 import type { ReactNode } from 'react';
 import type { LastRunPlateData } from './LastRunPlate';
 
@@ -127,13 +115,11 @@ export function SummaryChanges({
     git,
     lastRun,
     onCommits,
-    branchChanges,
 }: {
     chat: Chat;
     git: SummaryGit;
     lastRun: LastRunPlateData | undefined;
     onCommits: () => void;
-    branchChanges: Extract<GitChanges, { isRepository: true }> | null | undefined;
 }) {
     const state = summaryGitState(git);
     const openChanges = useOpenChanges(git);
@@ -148,7 +134,6 @@ export function SummaryChanges({
     if (state.kind === 'repository' && facts) {
         const summary = changesSummary(state.status, facts.pr);
         const line = summary?.uncommittedLine;
-        const branch = branchChanges ? summarize(branchChanges) : undefined;
         const { base } = state.status;
         rows.push(
             <ComparisonBaseRow
@@ -157,40 +142,18 @@ export function SummaryChanges({
                 facts={facts}
             />
         );
-        if (base.state === 'ready')
+        if (base.state === 'ready') {
+            const comparison = `${m.desktop_compared_with()} ${baseDisplayName(base.name)}`;
+            const divergence = `${base.ahead} ahead, ${base.behind} behind`;
             rows.push(
                 <SummaryRow
                     key="divergence"
                     icon={<Diff aria-hidden="true" />}
-                    detail={`${base.ahead} ahead, ${base.behind} behind`}
-                >
-                    {m.desktop_compared_with()} {baseDisplayName(base.name)}
-                </SummaryRow>
-            );
-
-        if (branch?.baseState === 'ready') {
-            const ahead = state.status.base.state === 'ready' ? state.status.base.ahead : undefined;
-            rows.push(
-                <SummaryRow
-                    key="commits"
-                    icon={<CommitPush />}
-                    detail={<Counts additions={additionsWords(branch)} deletions={deletionsWords(branch)} />}
-                    pressLabel="Show branch commits"
+                    detail={divergence}
+                    pressLabel={`${comparison}, ${divergence}. ${m.desktop_show_commits()}`}
                     onPress={onCommits}
                 >
-                    {ahead === undefined ? 'Commits unavailable' : `${ahead} ${ahead === 1 ? 'commit' : 'commits'}`} (
-                    {filesWords(branch.files)})
-                </SummaryRow>
-            );
-        } else if (branchChanges === null) {
-            rows.push(<SummaryNote key="branch-error">{WORDS.unreadable}</SummaryNote>);
-        } else if (branch) {
-            rows.push(
-                <SummaryRow key="base" icon={<Commit />}>
-                    <span className={styles.note}>
-                        {baseStateWords(branch.baseState) ??
-                            m.desktop_conversation_there_is_no_base_branch_to_compare_with_yet()}
-                    </span>
+                    {comparison}
                 </SummaryRow>
             );
         }
@@ -209,7 +172,7 @@ export function SummaryChanges({
                 </SummaryRow>
             );
 
-        // The lines of the rail's tooltip about commits: the stage's own while it is about commits or a stopped merge, and the sync button's.
+        // Keep problems and upstream sync counts alongside the comparison with the base branch.
         if (summary?.stageLine && summary.stage === 'problem')
             rows.push(
                 <SummaryRow
@@ -222,11 +185,11 @@ export function SummaryChanges({
                 </SummaryRow>
             );
 
-        if (summary?.syncLine)
+        if (summary?.syncLine && summary.syncKind !== 'update')
             rows.push(
                 <SummaryRow
                     key="sync"
-                    icon={summary.syncKind === 'update' || summary.syncKind === 'pull' ? <CommitPull /> : <Upload />}
+                    icon={summary.syncKind === 'pull' ? <CommitPull /> : <Upload />}
                     pressLabel={`Open Changes, ${summary.syncLine}`}
                     onPress={() => openChanges()}
                 >

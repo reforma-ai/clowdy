@@ -1,7 +1,6 @@
 // @vitest-environment happy-dom
 
 import { getLocale, setLocale } from '@clowdy/i18n';
-import { CommitPull, CommitPush } from '@clowdy/icons/14';
 import { commitScope } from '@clowdy/protocol';
 import { observer } from 'mobx-react-lite';
 import { act } from 'react';
@@ -504,7 +503,7 @@ describe('the context block', () => {
 });
 
 describe('the changes block', () => {
-    it('keeps changed files and commit counts visible while the same place refreshes', async () => {
+    it('keeps changed files and the comparison visible while the same place refreshes', async () => {
         let release: (() => void) | undefined;
         let waiting: Promise<void> | undefined;
         await start({
@@ -518,7 +517,7 @@ describe('the changes block', () => {
         });
         await open();
         expect(rowIn('Changed files', 'Open src/booking/price.ts in Changes')).toBeTruthy();
-        expect(rowIn('Workspace', 'Show branch commits')).toBeTruthy();
+        expect(rowIn('Workspace', 'Compared with main')).toBeTruthy();
 
         waiting = new Promise(resolve => {
             release = resolve;
@@ -533,22 +532,32 @@ describe('the changes block', () => {
         );
         await settle();
         expect(rowIn('Changed files', 'Open src/booking/price.ts in Changes')).toBeTruthy();
-        expect(rowIn('Workspace', 'Show branch commits')).toBeTruthy();
+        expect(rowIn('Workspace', 'Compared with main')).toBeTruthy();
 
         await act(async () => release!());
         await settle();
         expect(rowIn('Changed files', 'Open src/booking/price.ts in Changes')).toBeTruthy();
     });
 
-    it('counts the files not committed and what is committed on the branch, and opens the Changes tab on a press', async () => {
-        await start();
+    it('puts the file and line totals together in Changed files and opens uncommitted changes from Workspace', async () => {
+        await start({
+            wrap: base =>
+                overrideTransport(base, {
+                    getGitChanges: async (...args) => {
+                        const result = await base.getGitChanges(...args);
+                        return result.isRepository && args[2] === 'all'
+                            ? { ...result, fileCount: 48, additions: 383, deletions: 1640 }
+                            : result;
+                    },
+                }),
+        });
         await open();
 
         expect(text('Workspace')).toContain('3 uncommitted files');
-        expect(text('Workspace')).toContain('2 commits');
-        expect(text('Workspace')).toContain('4 files');
-        expect(text('Workspace')).toMatch(/\+\d+/);
-        expect(text('Workspace')).toMatch(/−\d+/);
+        expect(rowIn('Workspace', 'Compared with main').textContent).toContain('2 ahead, 1 behind');
+        expect(text('Workspace')).not.toContain('commits (');
+        expect(lines('Commits')[0]).toBe('Commits');
+        expect(lines('Changed files')[0]).toBe('Changed files48 (+383−1640)');
 
         const ui = store.ui.forProject(FIXTURE_PROJECT_ID);
         const chat = store.selectedProject!.chats.get(FIXTURE_WORKSPACE_CHAT_ID)!;
@@ -568,37 +577,54 @@ describe('the changes block', () => {
         expect(infoPanel()).toBeNull();
     });
 
-    it('reports a failed branch changes read even when status is available', async () => {
+    it('reports a failed Changed files read and keeps the comparison available', async () => {
         await start({
             wrap: base =>
                 overrideTransport(base, {
                     getGitChanges: async (...args) => {
-                        if (args[2] === 'branch') throw new TransportError('Git is busy', 500);
+                        if (args[2] === 'all') throw new TransportError('Git is busy', 500);
                         return base.getGitChanges(...args);
                     },
                 }),
         });
         await open();
 
-        expect(text('Workspace')).toContain("Couldn't read the changes");
-        expect(text('Workspace')).toContain('3 uncommitted files');
+        expect(text('Changed files')).toContain("Couldn't read changed files");
+        expect(rowIn('Workspace', 'Compared with main').textContent).toContain('2 ahead, 1 behind');
     });
 
-    it('keeps the commit count when the branch has no net file changes', async () => {
+    it('shows the comparison when the branch has no net file changes', async () => {
         await start({
             wrap: base =>
                 overrideTransport(base, {
                     getGitChanges: async (...args) => {
                         const changes = await base.getGitChanges(...args);
-                        return changes.isRepository && args[2] === 'branch'
+                        return changes.isRepository && args[2] === 'all'
                             ? { ...changes, fileCount: 0, files: [], additions: 0, deletions: 0 }
                             : changes;
                     },
                 }),
         });
         await open();
-        expect(text('Workspace')).toContain('2 commits');
-        expect(text('Workspace')).toContain('0 files');
+        expect(rowIn('Workspace', 'Compared with main').textContent).toContain('2 ahead, 1 behind');
+        expect(lines('Changed files')[0]).toBe('Changed files0');
+    });
+
+    it('explains incomplete line counts even when neither total can be shown', async () => {
+        await start({
+            wrap: base =>
+                overrideTransport(base, {
+                    getGitChanges: async (...args) => {
+                        const result = await base.getGitChanges(...args);
+                        return result.isRepository && args[2] === 'all'
+                            ? { ...result, additions: 0, deletions: 0, statsComplete: false }
+                            : result;
+                    },
+                }),
+        });
+        await open();
+
+        expect(lines('Changed files')[0]).toContain("Some files weren't counted");
     });
 
     it('says a tree too big to list has more files than it counts, as the rail does', async () => {
@@ -622,8 +648,7 @@ describe('the changes block', () => {
         await open();
 
         expect(text('Workspace')).not.toContain('Everything is committed');
-        expect(text('Workspace')).toContain('0 commits');
-        expect(text('Workspace')).toContain('0 files');
+        expect(lines('Changed files')[0]).toBe('Changed files0');
     });
 
     it('says why there is nothing to count for a place that is no repository and a worktree that is not made', async () => {
@@ -1353,19 +1378,14 @@ describe('the rows of the changes group', () => {
         expect(infoPanel()).toBeNull();
     });
 
-    it('scrolls to the branch lists and opens an uncommitted file in all changes scope', async () => {
+    it('scrolls from the comparison to the commits and opens an uncommitted file from Changed files', async () => {
         const scroll = vi.fn();
         Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', { configurable: true, value: scroll });
         await start({ wrap: crowded, tweak: noPullRequest });
         await open();
-        await press(rowIn('Workspace', 'Show branch commits'));
+        await press(rowIn('Workspace', 'Compared with main'));
         expect(scroll).toHaveBeenCalledOnce();
         expect((scroll.mock.instances[0] as HTMLElement).contains(block('Commits'))).toBe(true);
-        expect(rowIn('Workspace', 'Show branch commits').textContent).toContain('30 commits (4 files)');
-        const { renderToStaticMarkup } = await import('react-dom/server');
-        expect(rowIn('Workspace', 'Show branch commits').querySelector('svg')?.outerHTML).toBe(
-            renderToStaticMarkup(<CommitPush />).replace(/^<span[^>]*>|<\/span>$/g, '')
-        );
         expect(rowIn('Changed files', 'Open src/booking/price.ts in Changes')).toBeTruthy();
         await press(rowIn('Changed files', 'Open notes.md in Changes'));
         expect(model().scope).toBe('all');
@@ -1407,7 +1427,6 @@ describe('the rows of the changes group', () => {
                 }),
         });
         await open();
-        expect(text('Workspace')).toContain('4 files');
         expect(text('Changed files')).not.toContain('7.txt');
         expect(text('Changed files')).toContain('Binary');
         const show = [...block('Changed files').querySelectorAll<HTMLElement>('[role="row"]')].find(button =>
@@ -1465,22 +1484,19 @@ describe('the rows of the changes group', () => {
                 overrideTransport(base, {
                     getGitChanges: async (...args) => {
                         const result = await base.getGitChanges(...args);
-                        return result.isRepository && (args[2] === 'branch' || args[2] === 'all')
-                            ? { ...result, from: '0'.repeat(40) }
-                            : result;
+                        return result.isRepository && args[2] === 'all' ? { ...result, from: '0'.repeat(40) } : result;
                     },
                 }),
         });
         await open();
-        expect(rowIn('Workspace', 'Show branch commits')).toBeNull();
+        expect(rowIn('Workspace', 'Compared with main')).toBeTruthy();
         expect(text('Changed files')).toContain("Couldn't read changed files");
     });
 
     it('keeps the uncommitted and upstream actions separate from branch lists', async () => {
         await start({ wrap: crowded, tweak: noPullRequest });
         await open();
-        expect(text('Workspace')).toContain('30 commits');
-        expect(text('Workspace')).toContain('4 files');
+        expect(rowIn('Workspace', 'Compared with main').textContent).toContain('30 ahead');
         await openChangesRow(rowIn('Workspace', 'Open Changes, 3+ uncommitted files'));
         expect(model().scope).toBe('uncommitted');
         await open();
@@ -1532,8 +1548,7 @@ describe('the rows of the changes group', () => {
         await vi.waitFor(() => expect(railLines()).toContain('9 commits to push'));
 
         expect(railLines()).toEqual(['30 commits not in main', '9 commits to push', '3+ uncommitted files']);
-        expect(text('Workspace')).toContain('30 commits');
-        expect(text('Workspace')).toContain('4 files');
+        expect(rowIn('Workspace', 'Compared with main').textContent).toContain('30 ahead');
         expect(commitLines().sort()).toEqual(['3+ uncommitted files', '9 commits to push']);
 
         // Checks that fail on the open pull request are what the rail's first line says, and Info's changes say it in the same words.
@@ -1577,7 +1592,7 @@ describe('the rows of the changes group', () => {
         expect(text('Workspace')).not.toContain('Everything is committed');
     });
 
-    it('uses CommitPull for merge-from-base rows', async () => {
+    it('shows the number of commits behind the base only in the comparison', async () => {
         await start({
             wrap: base =>
                 overrideTransport(base, {
@@ -1594,12 +1609,8 @@ describe('the rows of the changes group', () => {
                 }),
         });
         await open();
-        const mergeRow = rowIn('Workspace', 'Open Changes, 7 commits to merge from main');
-        expect(mergeRow).toBeTruthy();
-        const { renderToStaticMarkup } = await import('react-dom/server');
-        expect(mergeRow.querySelector('svg')?.outerHTML).toBe(
-            renderToStaticMarkup(<CommitPull />).replace(/^<span[^>]*>|<\/span>$/g, '')
-        );
+        expect(rowIn('Workspace', 'Compared with main').textContent).toContain('7 behind');
+        expect(text('Workspace')).not.toContain('commits to merge from main');
     });
 });
 
