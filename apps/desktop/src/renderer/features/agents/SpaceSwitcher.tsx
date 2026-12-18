@@ -1,7 +1,9 @@
 import { Button } from '@clowdy/components/Button';
+import { Menu } from '@clowdy/components/List';
+import { Popover, useContextMenu } from '@clowdy/components/Popover';
 import * as m from '@clowdy/i18n/messages';
 import { Plus } from '@clowdy/icons/14';
-import { useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 
 import { ActivityIndicator } from '../../shared/ActivityIndicator';
 import { ProjectIcon } from '../../shared/ProjectIcon';
@@ -11,8 +13,12 @@ import { slotOfProject } from '../../shell/projectSwitch';
 import { useRootStore } from '../../stores';
 import { connectionName } from '../backends/backendsView';
 import { keyOf } from '../backends/sharedSpaceDirectory';
+import { openChat } from '../chats/archiveChat';
 import { railLabels } from '../sidePanel/railLabelsPreference';
+import { archivedChatsOf, SpaceArchivePopover, SpaceMenuItems } from './SpaceMenu';
 import styles from './SpaceSwitcher.module.css';
+
+import type { ProjectId } from '@clowdy/protocol';
 
 /** Space navigation stays in the same order as the selector and swipe gesture. */
 export function SpaceSwitcher({ vertical = false }: { vertical?: boolean }) {
@@ -21,12 +27,33 @@ export function SpaceSwitcher({ vertical = false }: { vertical?: boolean }) {
     const rail = useRef<HTMLElement>(null);
     const position = useRef({ x: Number.NaN, y: Number.NaN });
     const [cardRow, setCardRow] = useState<HTMLElement | null>(null);
+    const contextMenu = useContextMenu();
+    const { close: closeContextMenu } = contextMenu;
+    const [menuProjectId, setMenuProjectId] = useState<ProjectId | null>(null);
+    const [archiveProjectId, setArchiveProjectId] = useState<ProjectId | null>(null);
+    const archiveTriggerRef = useRef<Element | null>(null);
+    const restoreMenuFocus = useRef(false);
     const projects = [
         ...root.navigationProjects.filter(project => project.personal),
         ...root.navigationProjects.filter(project => !project.personal),
     ];
     // The tabs hold one space and nothing says there can be more: a plus after it opens the place where a space is added.
     const offersAdding = !vertical && !projects.some(project => !project.personal);
+    const menuProject = menuProjectId ? projects.find(candidate => candidate.id === menuProjectId) : undefined;
+    const menuShared = menuProject ? root.sharedSpaces.some(item => keyOf(item) === menuProject.id) : false;
+    const archiveProject = archiveProjectId ? root.projectState(archiveProjectId) : undefined;
+    const archiveChats = archiveProject ? archivedChatsOf(archiveProject) : [];
+    const archiveError =
+        archiveProject?.status === 'failed' ? archiveProject.error || "Couldn't load archived chats" : undefined;
+
+    useEffect(() => closeContextMenu, [closeContextMenu]);
+
+    useEffect(() => {
+        if (contextMenu.isOpen && !menuProject) {
+            closeContextMenu();
+            setMenuProjectId(null);
+        }
+    }, [contextMenu.isOpen, menuProject, closeContextMenu]);
 
     useLayoutEffect(() => {
         const viewport = list.current;
@@ -51,13 +78,22 @@ export function SpaceSwitcher({ vertical = false }: { vertical?: boolean }) {
         return () => observer.disconnect();
     }, [root.selectedProjectId, projects.length, vertical]);
 
+    const openContextMenuFor = (row: HTMLElement, x: number, y: number) => {
+        const projectId = row.dataset.spaceCardRow;
+        if (!projectId) return;
+        archiveTriggerRef.current = row.querySelector('button') ?? row;
+        setCardRow(null);
+        setMenuProjectId(projectId);
+        contextMenu.openAt(x, y, row.ownerDocument);
+    };
+
     return (
         <nav
             ref={rail}
             className={vertical ? styles.rail : styles.tabs}
             aria-label={m.desktop_conversation_switch_space()}
             onPointerMove={event => {
-                if (event.pointerType === 'touch') return;
+                if (event.pointerType === 'touch' || contextMenu.isOpen) return;
                 if (event.clientX === position.current.x && event.clientY === position.current.y) return;
                 position.current = { x: event.clientX, y: event.clientY };
                 const target = event.target as Element;
@@ -70,10 +106,26 @@ export function SpaceSwitcher({ vertical = false }: { vertical?: boolean }) {
                 setCardRow(null);
             }}
             onFocusCapture={event => {
+                if (contextMenu.isOpen) return;
                 setCardRow((event.target as Element).closest<HTMLElement>('[data-space-card-row]'));
             }}
             onBlurCapture={event => {
                 if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setCardRow(null);
+            }}
+            onContextMenu={event => {
+                const row = (event.target as Element).closest<HTMLElement>('[data-space-card-row]');
+                if (!row) return;
+                event.preventDefault();
+                openContextMenuFor(row, event.clientX, event.clientY);
+            }}
+            onKeyDown={event => {
+                if (event.key !== 'ContextMenu' && !(event.shiftKey && event.key === 'F10')) return;
+                const row = (event.target as Element).closest<HTMLElement>('[data-space-card-row]');
+                if (!row) return;
+                event.preventDefault();
+                event.stopPropagation();
+                const rect = (row.querySelector('button') ?? row).getBoundingClientRect();
+                openContextMenuFor(row, rect.left, rect.bottom);
             }}
         >
             <div ref={list} className={styles.items}>
@@ -171,7 +223,8 @@ export function SpaceSwitcher({ vertical = false }: { vertical?: boolean }) {
                     />
                 )}
             </div>
-            {cardRow &&
+            {!contextMenu.isOpen &&
+                cardRow &&
                 rail.current &&
                 (() => {
                     const project = projects.find(candidate => candidate.id === cardRow.dataset.spaceCardRow);
@@ -185,6 +238,69 @@ export function SpaceSwitcher({ vertical = false }: { vertical?: boolean }) {
                         />
                     ) : null;
                 })()}
+            {contextMenu.isOpen && menuProject && (
+                <Popover
+                    {...contextMenu.popoverProps}
+                    onOpenChange={open => {
+                        contextMenu.popoverProps.onOpenChange?.(open);
+                        if (!open) {
+                            setMenuProjectId(null);
+                            if (restoreMenuFocus.current) {
+                                restoreMenuFocus.current = false;
+                                const target = archiveTriggerRef.current;
+                                if (target instanceof HTMLElement) requestAnimationFrame(() => target.focus());
+                            }
+                        }
+                    }}
+                    placement="bottom start"
+                    spacing="xs"
+                    width={240}
+                    className={styles.popover}
+                >
+                    <div
+                        onKeyDownCapture={event => {
+                            if (event.key === 'Escape' && event.currentTarget.contains(event.target as Node))
+                                restoreMenuFocus.current = true;
+                        }}
+                    >
+                        <Menu aria-label={m.desktop_conversation_space_menu()} size="sm">
+                            <SpaceMenuItems
+                                project={menuProject}
+                                shared={menuShared}
+                                onArchive={() => {
+                                    root.prepareProject(menuProject.id);
+                                    setArchiveProjectId(menuProject.id);
+                                }}
+                            />
+                        </Menu>
+                    </div>
+                </Popover>
+            )}
+            <SpaceArchivePopover
+                projectState={archiveProject}
+                chats={archiveChats}
+                isLoading={archiveProject?.status === 'loading'}
+                error={archiveError}
+                triggerRef={archiveTriggerRef}
+                isOpen={archiveProjectId !== null}
+                onOpenChange={open => {
+                    if (!open) setArchiveProjectId(null);
+                }}
+                placement={vertical ? 'right top' : 'bottom start'}
+                className={styles.popover}
+                onOpenChat={
+                    archiveProject
+                        ? chatId => {
+                              void openChat(root, archiveProject, root.projectUi(archiveProject.id), chatId).then(
+                                  () => {
+                                      if (root.selectedProjectId !== archiveProject.id)
+                                          root.selectProject(archiveProject.id);
+                                  }
+                              );
+                          }
+                        : undefined
+                }
+            />
         </nav>
     );
 }

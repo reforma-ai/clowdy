@@ -66,3 +66,7 @@
     top: calc(50% - 10px);
     right: calc(50% - 12px);
 }
+
+.popover {
+    app-region: no-drag;
+}

@@ -2,10 +2,16 @@
 import { observer } from 'mobx-react-lite';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { FIXTURE_EMPTY_PROJECT_ID, FIXTURE_PROJECT_ID } from '../../daemon/fixtureData';
+import {
+    createFixtureData,
+    FIXTURE_EMPTY_PROJECT_ID,
+    FIXTURE_PROJECT_ID,
+    withFixtureWorktrees,
+} from '../../daemon/fixtureData';
 import { FixtureTransport } from '../../daemon/fixtureTransport';
+import { overrideTransport } from '../../daemon/testing';
 import { RootStore, RootStoreProvider } from '../../stores';
 import { railLabels } from '../sidePanel/railLabelsPreference';
 import { ProjectDots } from './ProjectDots';
@@ -167,6 +173,202 @@ describe('Space switcher', () => {
             'projects',
             null,
         ]);
+    });
+
+    it.each([false, true])(
+        'opens the space actions menu on right-click in %s vertical layout and routes actions to that space',
+        async vertical => {
+            await act(async () =>
+                view.render(
+                    <RootStoreProvider value={store}>
+                        <Switcher vertical={vertical} />
+                    </RootStoreProvider>
+                )
+            );
+            const nav = container.querySelector('nav')!;
+            const buttonNamed = (name: string) =>
+                [...nav.querySelectorAll('button')].find(button =>
+                    button.getAttribute('aria-label')?.startsWith(name)
+                )!;
+            const card = () => document.body.querySelector<HTMLElement>('[data-project-card]');
+            const menu = () => document.body.querySelector<HTMLElement>('[role="menu"]');
+            const menuItems = () => [...(menu()?.querySelectorAll<HTMLElement>('[role="menuitem"]') ?? [])];
+            const rightClick = (target: Element) =>
+                act(async () => {
+                    target.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
+                });
+
+            const clowdy = buttonNamed('Clowdy');
+            act(() =>
+                clowdy.dispatchEvent(
+                    new PointerEvent('pointermove', { bubbles: true, pointerType: 'mouse', clientX: 12 })
+                )
+            );
+            expect(card()).not.toBeNull();
+
+            await rightClick(clowdy);
+            expect(card()).toBeNull();
+            expect(menuItems().map(item => item.textContent?.trim())).toEqual([
+                'Add to space…',
+                'Space settings…',
+                'Manage worktrees',
+                'Archived chats',
+            ]);
+
+            const settings = menuItems().find(item => item.textContent?.includes('Space settings'))!;
+            await act(async () => settings.click());
+            expect([
+                store.selectedProjectId,
+                store.ui.settingsOpen,
+                store.ui.settingsPage,
+                store.ui.settingsProjectId,
+            ]).toEqual([FIXTURE_PROJECT_ID, true, 'projects', FIXTURE_EMPTY_PROJECT_ID]);
+
+            const personal = buttonNamed('Personal');
+            await rightClick(personal);
+            expect(menuItems().map(item => item.textContent?.trim())).toEqual([
+                'Space settings…',
+                'Manage worktrees',
+                'Archived chats',
+            ]);
+
+            if (vertical) {
+                await act(async () => {
+                    menu()!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+                    menu()!.dispatchEvent(new KeyboardEvent('keyup', { key: 'Escape', bubbles: true }));
+                });
+                await rightClick(buttonNamed('Manage spaces'));
+                expect(menu()).toBeNull();
+            }
+        }
+    );
+
+    it('loads and opens an unselected space archive from the context menu', async () => {
+        store.dispose();
+        const data = withFixtureWorktrees(createFixtureData());
+        store = new RootStore(new FixtureTransport({ data }));
+        await store.load();
+        store.selectProject(FIXTURE_EMPTY_PROJECT_ID, { instant: true });
+        await vi.waitFor(() => expect(store.projectState(FIXTURE_EMPTY_PROJECT_ID)?.status).toBe('ready'));
+
+        await act(async () =>
+            view.render(
+                <RootStoreProvider value={store}>
+                    <Switcher />
+                </RootStoreProvider>
+            )
+        );
+
+        const carRental = [...container.querySelectorAll('button')].find(button =>
+            button.getAttribute('aria-label')?.startsWith('Car Rental')
+        )!;
+        await act(async () => {
+            carRental.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
+        });
+        const archiveItem = [...document.body.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(item =>
+            item.textContent?.includes('Archived chats')
+        )!;
+        await act(async () => archiveItem.click());
+
+        await vi.waitFor(() => {
+            const archive = document.body.querySelector<HTMLElement>('[role="grid"][aria-label="Archived chats"]');
+            expect(archive?.textContent).toContain('Show the weekend surcharge in the form');
+        });
+        expect(store.selectedProjectId).toBe(FIXTURE_EMPTY_PROJECT_ID);
+
+        const chatRow = [
+            ...document.body.querySelectorAll<HTMLElement>('[aria-label="Archived chats"] [role="row"]'),
+        ].find(row => row.textContent?.includes('Show the weekend surcharge in the form'))!;
+        await act(async () => {
+            chatRow.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+            chatRow.dispatchEvent(new KeyboardEvent('keyup', { key: 'Enter', bubbles: true }));
+        });
+
+        await vi.waitFor(() => expect(store.selectedProjectId).toBe(FIXTURE_PROJECT_ID));
+        expect(store.selectedProjectUi?.chatId).toBeTruthy();
+    });
+
+    it('opens the context menu via Shift+F10, restores focus on Escape, and cleans up if the space is removed', async () => {
+        await act(async () =>
+            view.render(
+                <RootStoreProvider value={store}>
+                    <Switcher />
+                </RootStoreProvider>
+            )
+        );
+        const nav = container.querySelector('nav')!;
+        const clowdy = [...nav.querySelectorAll('button')].find(button =>
+            button.getAttribute('aria-label')?.startsWith('Clowdy')
+        )!;
+        const menu = () => document.body.querySelector<HTMLElement>('[role="menu"]');
+
+        act(() => clowdy.focus());
+        await act(async () => {
+            clowdy.dispatchEvent(new KeyboardEvent('keydown', { key: 'F10', shiftKey: true, bubbles: true }));
+        });
+        expect(menu()).not.toBeNull();
+
+        await act(async () => {
+            menu()!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+            menu()!.dispatchEvent(new KeyboardEvent('keyup', { key: 'Escape', bubbles: true }));
+        });
+        await vi.waitFor(() => expect(menu()).toBeNull());
+        await vi.waitFor(() => expect(document.activeElement).toBe(clowdy));
+
+        await act(async () => {
+            clowdy.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
+        });
+        expect(menu()).not.toBeNull();
+
+        await act(async () => {
+            store.projects = store.projects.filter(project => project.id !== FIXTURE_EMPTY_PROJECT_ID);
+        });
+        await vi.waitFor(() => expect(menu()).toBeNull());
+
+        const carRental = [...nav.querySelectorAll('button')].find(button =>
+            button.getAttribute('aria-label')?.startsWith('Car Rental')
+        )!;
+        act(() =>
+            carRental.dispatchEvent(
+                new PointerEvent('pointermove', { bubbles: true, pointerType: 'mouse', clientX: 40 })
+            )
+        );
+        expect(document.body.querySelector('[data-project-card]')?.textContent).toContain('Car Rental');
+    });
+
+    it('shows the load error instead of an empty state when an unselected space archive fails to load', async () => {
+        store.dispose();
+        const base = new FixtureTransport();
+        const transport = overrideTransport(base, {
+            getProjectSnapshot: async projectId => {
+                if (projectId === FIXTURE_EMPTY_PROJECT_ID) throw new Error('Space unreachable');
+                return base.getProjectSnapshot(projectId);
+            },
+        });
+        store = new RootStore(transport);
+        await store.load();
+        store.selectProject(FIXTURE_PROJECT_ID, { instant: true });
+
+        await act(async () =>
+            view.render(
+                <RootStoreProvider value={store}>
+                    <Switcher />
+                </RootStoreProvider>
+            )
+        );
+        const clowdy = [...container.querySelectorAll('button')].find(button =>
+            button.getAttribute('aria-label')?.startsWith('Clowdy')
+        )!;
+        await act(async () => {
+            clowdy.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
+        });
+        const archiveItem = [...document.body.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(item =>
+            item.textContent?.includes('Archived chats')
+        )!;
+        await act(async () => archiveItem.click());
+
+        await vi.waitFor(() => expect(document.body.textContent).toContain('Space unreachable'));
+        expect(document.body.textContent).not.toContain('No archived chats');
     });
 });
 
