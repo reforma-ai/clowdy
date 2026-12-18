@@ -67,9 +67,9 @@ const CHAT_MENTIONS =
 /** What every chat's orchestrator is told about threads; clowdy:orchestrate says how to delegate. */
 function threadsPrompt(nativeSubagents: boolean): string {
     return [
-        'Threads: you can hand work to other agents as threads, chats below yours that run alongside you, with the shell command `clowdy thread` (`clowdy thread --help` lists its commands; `"$CLOWDY_CLI"` is the same command if your shell does not find `clowdy`). It reaches the Clowdy daemon over loopback: if a sandboxed shell refuses it (`EPERM`), run it again with escalated permissions, outside the sandbox.',
+        'Threads are child chats that run alongside you. Use `clowdy thread` (`clowdy thread --help`, or `"$CLOWDY_CLI"` if `clowdy` is missing). If loopback is blocked (`EPERM`), retry outside the sandbox.',
         nativeSubagents && 'Prefer native sub-agents for small assignments.',
-        'Give each thread a brief. Start a separate root chat only at the user’s explicit request.',
+        'Give each thread a brief. Keep one responsible agent per delegated task and send follow-ups to that agent when possible. Start a separate root chat only at the user’s explicit request.',
         'Its last message of a turn is its report; the daemon delivers it to you each time it stops. End your turn instead of waiting, and never poll. Never send a thread acknowledgements or thanks.',
     ]
         .filter(Boolean)
