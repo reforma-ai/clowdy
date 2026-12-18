@@ -37,6 +37,7 @@ import type {
     BackendTaskLocation,
     BackendTaskReference,
     BackendTaskStatus,
+    BackendTaskStatusCategory,
     TaskAssignee,
 } from '@clowdy/protocol';
 import type { BackendStore } from './store';
@@ -644,6 +645,7 @@ export class BackendTasks {
                 revision: 1,
             };
             this.apply(space, row, input, now);
+            if (this.store.journalActivity) this.recordActivity(row, now, { status: this.category(row.statusId) });
             return this.task(this.row(spaceId, row.id));
         });
     }
@@ -692,8 +694,15 @@ export class BackendTasks {
             const row = this.row(spaceId, reference);
             if (input.expectedRevision !== undefined && input.expectedRevision !== row.revision)
                 throw new BackendError('conflict', `Task changed since revision ${input.expectedRevision}`);
+            const previousStatusId = row.statusId;
+            const now = Date.now();
             row.revision += 1;
-            this.apply(space, row, input, Date.now());
+            this.apply(space, row, input, now);
+            if (this.store.journalActivity && previousStatusId !== row.statusId) {
+                const from = this.category(previousStatusId);
+                const to = this.category(row.statusId);
+                if (from !== to) this.recordActivity(row, now, { from, to });
+            }
             return this.task(this.row(spaceId, row.id));
         });
     }
@@ -925,10 +934,25 @@ export class BackendTasks {
             .get(taskId);
     }
 
-    private category(row: TaskRow) {
-        return (
-            this.db.query('SELECT category FROM task_statuses WHERE id=?').get(row.statusId) as { category: string }
-        ).category;
+    private category(statusId: string): BackendTaskStatusCategory {
+        return this.db
+            .query<{ category: BackendTaskStatusCategory }, [string]>('SELECT category FROM task_statuses WHERE id=?')
+            .get(statusId)!.category;
+    }
+
+    private recordActivity(
+        task: TaskRow,
+        at: number,
+        data: { status: BackendTaskStatusCategory } | { from: BackendTaskStatusCategory; to: BackendTaskStatusCategory }
+    ): void {
+        // These are Space-level facts. A task can reference several folders, machines and chats.
+        this.db.run('INSERT INTO activity_events (at, kind, project_id, task_id, data) VALUES (?,?,?,?,?)', [
+            at,
+            'status' in data ? 'task.created' : 'task.transition',
+            task.spaceId,
+            task.id,
+            JSON.stringify(data),
+        ]);
     }
 
     /**
@@ -964,13 +988,13 @@ export class BackendTasks {
             const claimed = batch.find(member => this.live(member.id) && !own(member.id));
             if (claimed)
                 throw new BackendError('conflict', `Task ${key(claimed)} is claimed by a chat: release it first`);
-            const open = batch.filter(
-                member => !isClosedCategory(this.category(member) as BackendTaskStatus['category'])
-            );
-            if (open.length > 0 && !cancel)
-                throw invalid(
-                    `${open.slice(0, 5).map(key).join(', ')} not closed: close them first, or archive with cancel`
-                );
+            const open = batch
+                .map(member => ({ member, category: this.category(member.statusId) }))
+                .filter(({ category }) => !isClosedCategory(category));
+            if (open.length > 0 && !cancel) {
+                const keys = open.slice(0, 5).map(({ member }) => key(member));
+                throw invalid(`${keys.join(', ')} not closed: close them first, or archive with cancel`);
+            }
             const now = Date.now();
             const latest = (
                 this.db
@@ -980,10 +1004,13 @@ export class BackendTasks {
                     .get(spaceId) as { latest: number }
             ).latest;
             const archivedAt = Math.max(now, latest + 1);
-            const canceled = this.status(spaceId, 'canceled').id;
+            const canceled = this.status(spaceId, 'canceled');
+            for (const { member, category } of open) {
+                this.db.run('UPDATE tasks SET statusId=?, closedAt=? WHERE id=?', [canceled.id, now, member.id]);
+                if (this.store.journalActivity && category !== canceled.category)
+                    this.recordActivity(member, now, { from: category, to: canceled.category });
+            }
             for (const member of batch) {
-                if (open.includes(member))
-                    this.db.run('UPDATE tasks SET statusId=?, closedAt=? WHERE id=?', [canceled, now, member.id]);
                 this.db.run('UPDATE tasks SET updatedAt=?, revision=revision+1 WHERE id=?', [now, member.id]);
                 this.db.run('INSERT INTO task_archive VALUES (?,?)', [member.id, archivedAt]);
                 this.db.run(
@@ -994,7 +1021,7 @@ export class BackendTasks {
             return {
                 task: this.task(this.row(spaceId, root.id)),
                 archived: batch.map(member => member.id),
-                canceled: open.map(member => member.id),
+                canceled: open.map(({ member }) => member.id),
             };
         });
     }
@@ -1444,7 +1471,7 @@ export class BackendTasks {
     linkable(spaceId: string, reference: string): TaskRow {
         const row = this.row(spaceId, reference);
         if (this.archivedAt(row.id) !== null) throw invalid('The task is archived: restore it first');
-        if (this.category(row) === 'canceled') throw invalid('The task is canceled: reopen it first');
+        if (this.category(row.statusId) === 'canceled') throw invalid('The task is canceled: reopen it first');
         return row;
     }
 

@@ -1,5 +1,6 @@
 import { isClosedCategory } from '@clowdy/protocol';
 
+import { recordActivity } from '../db/activity';
 import { listStatuses } from '../db/projects';
 import { countArchivedTasks, latestArchiveTime, listAllTasks, listArchivedTasks, upsertTask } from '../db/tasks';
 import { conflict, invalid } from '../errors';
@@ -95,18 +96,26 @@ export function archiveTask(store: Store, runs: RunLookup, taskId: string, optio
         const canceled: Task[] = [];
 
         for (const member of batch) {
-            const wasOpen = open.includes(member);
+            const cancel = open.includes(member) ? canceledStatus : undefined;
             const next: Task = {
                 ...member,
                 archivedAt,
-                ...(wasOpen && canceledStatus && { statusId: canceledStatus.id, closedAt: now, updatedAt: now }),
+                ...(cancel && { statusId: cancel.id, closedAt: now, updatedAt: now }),
             };
 
             upsertTask(store.db, next);
             store.emit(next.projectId, { type: 'task.upserted', task: next });
             archived.push(next);
 
-            if (wasOpen) {
+            if (cancel) {
+                recordActivity(store.db, {
+                    kind: 'task.transition',
+                    at: now,
+                    projectId: member.projectId,
+                    taskId: member.id,
+                    from: statusOf(member)?.category ?? 'todo',
+                    to: cancel.category,
+                });
                 canceled.push(next);
             }
         }

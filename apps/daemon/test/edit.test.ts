@@ -145,6 +145,7 @@ const state = (h: Harness) => ({
     runs: count(h, 'runs'),
     items: count(h, 'stream_items'),
     files: count(h, 'attachments'),
+    activity: count(h, 'activity_events'),
     folders: attachmentFolders(h),
     rows: h.store.db.query('SELECT * FROM runs ORDER BY created_at, id').all(),
     queue: h.store.db.query('SELECT queue, queue_paused FROM chats ORDER BY created_at, id').all(),
@@ -1145,6 +1146,19 @@ describe('chat.edit as a command', () => {
 
         await waitFor(() => engine.turns.length === 4 && h.run(runId).status === 'succeeded', 'the new turn to end');
         expect((await read()).map(textOf)).toEqual(['one', 'tool', 'answer 1', 'again', 'tool', 'answer 4']);
+        expect(
+            h.store.db
+                .query(`
+                    SELECT kind, data FROM activity_events
+                    WHERE chat_id = ? AND run_id = ? AND kind IN ('chat.message', 'chat.message.edited') ORDER BY id
+                `)
+                .all(chat.id, runId)
+        ).toEqual([
+            { kind: 'chat.message', data: '{}' },
+            { kind: 'chat.message', data: '{}' },
+            { kind: 'chat.message', data: '{}' },
+            { kind: 'chat.message.edited', data: '{}' },
+        ]);
     });
 
     test('a repeat that comes while the first still waits for the agent waits for it too', async () => {

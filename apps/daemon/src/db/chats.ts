@@ -1,6 +1,7 @@
 import { ACTIVE_RUN_STATUSES, normalizeAutopilotPolicy } from '@clowdy/protocol';
 
 import { type ActorContext, type ChatOwner, sqlChatOwnerCondition } from '../actor';
+import { recordActivity } from './activity';
 import { clean, parseJson, toJson } from './json';
 import { deleteRuns } from './runs';
 import { EMBEDDED_WORKSPACE, embeddedWorkspace } from './workspaces';
@@ -137,6 +138,10 @@ export function searchChats(
  * and its call are set when made and nothing changes them.
  */
 export function upsertChat(db: Database, chat: Chat, owner?: ChatOwner): void {
+    const previous = db.query('SELECT archived_at FROM chats WHERE id = ?').get(chat.id) as {
+        archived_at: number | null;
+    } | null;
+
     db.query(`
         INSERT INTO chats (id, project_id, side_chat, title, mode, autopilot_policy, engine, model, effort, fast, orchestrator_run_id, parent_chat_id, delegation_role, workflow_run_id, workflow_call, folder_id, workspace_id, source_chat_id, forked_at_seq,
             archived_at, queue, queue_paused, created_at, updated_at, owner_backend_id, owner_user_id)
@@ -172,6 +177,23 @@ export function upsertChat(db: Database, chat: Chat, owner?: ChatOwner): void {
         owner?.backendId ?? null,
         owner?.userId ?? null
     );
+
+    const scope = { projectId: chat.projectId, chatId: chat.id };
+    if (!previous) {
+        const chatKind =
+            chat.workflowRunId !== undefined
+                ? 'workflow'
+                : chat.parentChatId
+                  ? 'thread'
+                  : chat.sideChat
+                    ? 'side'
+                    : 'root';
+        recordActivity(db, { ...scope, kind: 'chat.created', chatKind, at: chat.createdAt });
+    } else if (previous.archived_at === null && chat.archivedAt !== undefined) {
+        recordActivity(db, { ...scope, kind: 'chat.archived', at: chat.archivedAt });
+    } else if (previous.archived_at !== null && chat.archivedAt === undefined) {
+        recordActivity(db, { ...scope, kind: 'chat.restored', at: Date.now() });
+    }
 }
 
 /** Writes the chat's place without letting a stale ordinary chat save change it back. */

@@ -48,7 +48,7 @@ const endpoint = join(directory, 'endpoint.json');
 try {
     const local = process.env.CLOWDY_BACKEND_LOCAL === '1';
     const network = local ? readLocalBackendNetwork(directory) : undefined;
-    store = new BackendStore(directory);
+    store = new BackendStore(directory, { journalActivity: local });
     store.bootstrap(bootstrap => {
         // This runs inside the bootstrap transaction: a failed file write rolls it back.
         const path = join(directory, 'local-credentials.json');

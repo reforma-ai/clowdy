@@ -1132,6 +1132,11 @@ function openExistingWorkspace(
         return toChatWorkspace(shared);
     }
 
+    // Git may leave a partial checkout behind if worktree add stops while the entry is locked.
+    if (entry.locked === 'initializing') {
+        throw conflict(`The worktree ${path} is still marked as initializing`);
+    }
+
     const record = {
         id: newId('wks'),
         projectId: project.id,
