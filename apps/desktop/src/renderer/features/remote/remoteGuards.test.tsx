@@ -169,7 +169,7 @@ describe('Space folders on a remote transport', () => {
         await press(buttonNamed(document.body, 'Add folder'));
         await press(buttonNamed(document.body, 'Save'));
 
-        expect(onAdd).toHaveBeenCalledExactlyOnceWith(['/srv/root', '/home/deploy/app']);
+        expect(onAdd).toHaveBeenCalledExactlyOnceWith(['/srv/root', '/home/deploy/app'], false);
         expect(bridge.chooseDirectories).not.toHaveBeenCalled();
     });
 

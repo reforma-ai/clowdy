@@ -1,7 +1,7 @@
 import { afterAll, afterEach, describe, expect, spyOn, test } from 'bun:test';
 import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { type ClowdyEvent, LAST_USED, type Project, type ProjectInfo } from '@clowdy/protocol';
+import { type ClowdyEvent, LAST_USED, type Project, type ProjectInfo, ROUTES } from '@clowdy/protocol';
 
 import { openDatabase } from '../src/db/connection';
 import { getPersonalProject, listProjects, projectCounts } from '../src/db/projects';
@@ -896,6 +896,62 @@ describe('project.update', () => {
         });
     });
 
+    test('folder trash reserves the removed path until the desktop releases the response', async () => {
+        const h = await setup();
+        const project = h.openRepo('web');
+        const removed = realpathSync.native(makeRepo(h.config.projectsDir, 'api'));
+        const initial = (
+            h.ok('project.update', {
+                projectId: project.id,
+                folders: [{ path: project.path }, { path: removed }],
+            }).project as Project
+        ).folders;
+
+        const other = h.openRepo('other');
+        const otherFolder = realpathSync.native(makeRepo(h.config.projectsDir, 'other-api'));
+        const otherInitial = (
+            h.ok('project.update', {
+                projectId: other.id,
+                folders: [{ path: other.path }, { path: otherFolder }],
+            }).project as Project
+        ).folders;
+
+        const response = await h.fetch(ROUTES.folderTrash(project.id), {
+            method: 'POST',
+            body: JSON.stringify(
+                command('project.update', {
+                    projectId: project.id,
+                    expectedFolders: initial,
+                    folders: [{ id: initial[0].id }],
+                })
+            ),
+        });
+        expect(response.status).toBe(200);
+        const reader = response.body!.getReader();
+        try {
+            const { value } = await reader.read();
+            expect(JSON.parse(new TextDecoder().decode(value).trim())).toMatchObject({ ok: true });
+            expect(pathsOf(projectOf(h, project.id))).toEqual([project.path]);
+            expect(failure(h.send('project.add', { folders: [removed] })).code).toBe('conflict');
+            const concurrent = await h.fetch(ROUTES.folderTrash(other.id), {
+                method: 'POST',
+                body: JSON.stringify(
+                    command('project.update', {
+                        projectId: other.id,
+                        expectedFolders: otherInitial,
+                        folders: [{ id: otherInitial[0].id }, { path: removed }],
+                    })
+                ),
+            });
+            expect(concurrent.status).toBe(409);
+            expect(pathsOf(projectOf(h, other.id))).toEqual([other.path, otherFolder]);
+        } finally {
+            await reader.cancel();
+        }
+
+        await waitFor(() => h.send('project.add', { folders: [removed] }).ok, 'the folder reservation to be released');
+    });
+
     test("new folders are checked like the ones of project.add, and another project's folder is fine", async () => {
         const h = await setup();
         const project = h.openRepo('home');
@@ -1041,6 +1097,18 @@ describe('project.update', () => {
             folders: [{ id: main.id }, { path: api }],
         });
         const second = grown.folders[1].id;
+
+        const trash = await h.fetch(ROUTES.folderTrash(project.id), {
+            method: 'POST',
+            body: JSON.stringify(
+                command('project.update', {
+                    projectId: project.id,
+                    expectedFolders: grown.folders,
+                    folders: [{ id: main.id }],
+                })
+            ),
+        });
+        expect(await trash.json()).toMatchObject({ ok: false, error: working });
 
         expect(
             failure(

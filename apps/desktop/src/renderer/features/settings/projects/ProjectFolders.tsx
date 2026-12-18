@@ -62,7 +62,7 @@ export function ProjectFolders({ project, info, infoFailed }: ProjectFoldersProp
                         openSpaceFoldersDialog({
                             project,
                             transport: root.transportFor({ projectId: project.id }),
-                            onSave: paths => saveSpaceFolders(root, project, paths),
+                            onSave: (paths, trash) => saveSpaceFolders(root, project, paths, trash),
                         })
                     }
                 >

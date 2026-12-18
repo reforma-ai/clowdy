@@ -28,7 +28,7 @@ const type = (field: HTMLInputElement, value: string) =>
     });
 const EXISTING = '/Users/dev/clowdy';
 const open = async (
-    onSave: (paths: readonly string[]) => Promise<void>,
+    onSave: (paths: readonly string[], trash: boolean) => Promise<void>,
     overrides: Partial<Transport> = {},
     path = EXISTING
 ) => {
@@ -74,7 +74,7 @@ describe('Space folders', () => {
 
         await press('Save');
 
-        expect(onSave).toHaveBeenCalledExactlyOnceWith([EXISTING, '/work/project']);
+        expect(onSave).toHaveBeenCalledExactlyOnceWith([EXISTING, '/work/project'], false);
         expect(Modal.opened).toHaveLength(0);
     });
 
@@ -95,7 +95,7 @@ describe('Space folders', () => {
         await settle();
         await press('Save');
 
-        expect(onSave).toHaveBeenCalledExactlyOnceWith([EXISTING, '/work/a', '/work/c']);
+        expect(onSave).toHaveBeenCalledExactlyOnceWith([EXISTING, '/work/a', '/work/c'], false);
         expect(Modal.opened).toHaveLength(0);
     });
 
@@ -131,6 +131,23 @@ describe('Space folders', () => {
 
         expect(onSave).not.toHaveBeenCalled();
         expect(rows()).toEqual([]);
+    });
+
+    it('keeps the folder draft when the local removal confirmation is cancelled', async () => {
+        (window as { desktop?: unknown }).desktop = { trashSpaceFolders: vi.fn() };
+        const onSave = vi.fn(async () => false);
+        const project = createFixtureData().projects.find(project => project.id === FIXTURE_EMPTY_PROJECT_ID)!;
+        project.folders.push({ id: 'extra', path: '/work/extra' });
+        act(() => openSpaceFoldersDialog({ project, transport: new FixtureTransport(), onSave }));
+        await settle();
+        await act(async () =>
+            document.body.querySelector<HTMLButtonElement>('button[aria-label="Remove extra"]')!.click()
+        );
+        await press('Save');
+
+        expect(onSave).toHaveBeenCalledExactlyOnceWith([EXISTING], true);
+        expect(rows()).toEqual([EXISTING]);
+        expect(button('Save').disabled).toBe(false);
     });
 
     describe('cloning from it', () => {
@@ -210,7 +227,7 @@ describe('Space folders', () => {
 
             await press('Save');
 
-            expect(onSave).toHaveBeenCalledExactlyOnceWith([EXISTING, '/private/Users/dev/code/booking-api']);
+            expect(onSave).toHaveBeenCalledExactlyOnceWith([EXISTING, '/private/Users/dev/code/booking-api'], false);
         });
 
         it('cancels the clone when its row is removed, and a failed clone takes its row away', async () => {
@@ -276,7 +293,7 @@ describe('Space folders', () => {
             await settle();
             await press('Save');
 
-            expect(onSave).toHaveBeenCalledExactlyOnceWith([EXISTING, TARGET]);
+            expect(onSave).toHaveBeenCalledExactlyOnceWith([EXISTING, TARGET], false);
         });
 
         it('saves picked and cloned folders together once the clone finishes', async () => {
@@ -295,7 +312,7 @@ describe('Space folders', () => {
             await settle();
             await press('Save');
 
-            expect(onSave).toHaveBeenCalledExactlyOnceWith([EXISTING, '/work/ready', TARGET]);
+            expect(onSave).toHaveBeenCalledExactlyOnceWith([EXISTING, '/work/ready', TARGET], false);
         });
 
         it('does not attach a clone that completes after the editor is closed', async () => {
@@ -328,7 +345,7 @@ describe('Space folders', () => {
             await press('Save');
             await settle();
 
-            expect(onSave).toHaveBeenCalledExactlyOnceWith([EXISTING, '/Users/dev']);
+            expect(onSave).toHaveBeenCalledExactlyOnceWith([EXISTING, '/Users/dev'], false);
         });
     });
 });

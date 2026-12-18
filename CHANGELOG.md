@@ -2,6 +2,10 @@
 
 Major product additions by date, newest first. Dates describe implementation milestones rather than desktop shell releases. Features awaiting integration are marked accordingly. Preview features may have platform or deployment limitations; availability in the latest installer can differ. Routine fixes, styling changes and internal refactors are omitted.
 
+## 2026-12-18
+
+- Added one editor for a space’s folders, with a single save for additions, removals and reordering. Local desktop removals can also move the folders to the system Trash (awaiting integration).
+
 ## 2026-12-14
 
 - Added macOS Computer Use settings with an on/off switch, app approvals, protected apps, and links to system permissions from Computer Use and Dictation (awaiting integration).

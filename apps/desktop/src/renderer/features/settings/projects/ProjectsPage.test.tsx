@@ -598,7 +598,7 @@ describe('ProjectsPage project', () => {
         ]);
 
         await click(inDialog('Save'));
-        expect(lastConfirm().message).toContain('Chats using those folders will move to the main folder');
+        expect(lastConfirm().message).toContain('Chats using removed folders will move to the main folder');
         await act(async () => lastConfirm().onConfirm());
         await closeConfirm();
         await flush();

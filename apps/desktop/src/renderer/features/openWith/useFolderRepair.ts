@@ -9,7 +9,7 @@ import type { ProjectFolder } from '@clowdy/protocol';
 export interface FolderRepair {
     /** Asks for the folder's new place, and moves the folder there: its chats stay with it. Absent on a remote environment, where the system's dialog would pick a folder of this computer. */
     locate?: () => void;
-    /** Takes the folder out of the project (asking first when chats work in it, or when it is the main one); absent for the project's only folder. */
+    /** Takes the folder out of the project (asking first); absent for the project's only folder. */
     remove?: () => void;
 }
 

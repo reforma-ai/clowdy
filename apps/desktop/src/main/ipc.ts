@@ -2,8 +2,9 @@ import { mkdtemp, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import { THEMES, type Theme } from '@clowdy/constants';
+import * as m from '@clowdy/i18n/messages';
 import { MAX_ATTACHMENT_BYTES, ROUTES } from '@clowdy/protocol';
-import { BrowserWindow, dialog, Notification, screen, shell, systemPreferences } from 'electron';
+import { app, BrowserWindow, dialog, Notification, screen, shell, systemPreferences } from 'electron';
 
 import {
     type ClipboardFile,
@@ -28,6 +29,7 @@ import { changeLocale, localeSnapshot } from './locale';
 import { nativeScrollAvailable, nativeScrollSnapshot } from './nativeScroll';
 import { isTrustedUrl } from './security';
 import { registerSpeechIpc, type SpeechIpcService } from './speech/ipc';
+import { trashSpaceFolders } from './trashSpaceFolders';
 
 import type { IpcMain, IpcMainInvokeEvent } from 'electron';
 import type { BackendsBridge } from '../shared/backends';
@@ -506,6 +508,45 @@ export function registerIpc(
         assertTrustedSender(event, trustedOrigin);
 
         return openPath(path, app);
+    });
+
+    ipcMain.handle(IPC_CHANNELS.trashSpaceFolders, async (event, edit: unknown) => {
+        assertTrustedSender(event, trustedOrigin);
+        const window = BrowserWindow.fromWebContents(event.sender);
+        const daemon = await getDaemon();
+        if (!window?.isFocused() || !daemon) throw new Error(m.desktop_settings_trash_verify_failed());
+
+        return trashSpaceFolders(
+            edit,
+            daemon,
+            path => shell.trashItem(path),
+            app.getPath('userData'),
+            async (paths, main, previous) => {
+                const { response, checkboxChecked } = await dialog.showMessageBox(window, {
+                    type: 'warning',
+                    title: m.desktop_settings_confirm_folder_changes(),
+                    message: m.desktop_settings_confirm_folder_changes(),
+                    detail: [
+                        ...paths,
+                        '',
+                        main !== previous && m.desktop_settings_confirm_new_main({ main }),
+                        m.desktop_settings_confirm_removed_folders({ main }),
+                    ]
+                        .filter(line => line !== false)
+                        .join('\n'),
+                    buttons: [m.common_cancel(), m.common_save()],
+                    defaultId: 0,
+                    cancelId: 0,
+                    checkboxLabel:
+                        paths.length === 1
+                            ? m.desktop_settings_trash_removed_folder()
+                            : m.desktop_settings_trash_removed_folders(),
+                    checkboxChecked: false,
+                    noLink: true,
+                });
+                return response !== 1 ? 'cancel' : checkboxChecked ? 'trash' : 'detach';
+            }
+        );
     });
 
     ipcMain.handle(IPC_CHANNELS.clipboardFiles, event => {

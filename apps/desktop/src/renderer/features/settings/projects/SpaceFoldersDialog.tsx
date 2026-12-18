@@ -9,6 +9,7 @@ import { type FormEvent, useRef, useState } from 'react';
 import { CloneProgress } from '../../../shell/CloneProgress';
 import { FolderList } from '../../../shell/FolderList';
 import { useDraftFolders } from '../../../shell/useDraftFolders';
+import { isRemoteDaemon } from '../../remote/useRemoteMode';
 import { newMainMessage } from './projectView';
 import styles from './SpaceFoldersDialog.module.css';
 
@@ -18,7 +19,7 @@ import type { Transport } from '../../../daemon/transport';
 interface SpaceFoldersOptions {
     project: Project;
     transport: Transport;
-    onSave: (paths: readonly string[]) => Promise<void>;
+    onSave: (paths: readonly string[], confirmRemoval: boolean) => Promise<boolean | void>;
 }
 
 /** The space menu and Settings open the same draft of the space's folder order. */
@@ -76,33 +77,40 @@ function SpaceFoldersForm({
         modal.setDismissable(false);
 
         let saved = false;
-        const save = async () => {
-            await onSave(draft.folders);
-            saved = true;
+        const save = async (confirmRemoval = false) => {
+            saved = (await onSave(draft.folders, confirmRemoval)) !== false;
         };
 
         try {
             const mainChanged = main !== savedPaths[0];
-            const removesFolders = savedPaths.some(path => !draft.folders.includes(path));
-            const mainMessage = mainChanged ? newMainMessage(project.name, main) : '';
-
-            if (removesFolders || mainChanged) {
+            const removed = savedPaths.filter(path => !draft.folders.includes(path));
+            const removesFolders = removed.length > 0;
+            const canTrash = removesFolders && !isRemoteDaemon(transport) && window.desktop?.trashSpaceFolders;
+            const removeName = folderNames(project.folders)[savedPaths.indexOf(removed[0]!)];
+            if (canTrash) {
+                await save(true);
+            } else if (removesFolders || mainChanged) {
                 await new Promise<void>(resolve => {
                     openConfirmModal(
                         {
                             title: removesFolders
-                                ? m.desktop_settings_confirm_folder_changes()
+                                ? removed.length === 1 && removeName
+                                    ? m.desktop_remove_name({ name: removeName })
+                                    : m.desktop_settings_confirm_folder_changes()
                                 : m.desktop_make_name_the_main_folder({ name: names[0] ?? main }),
                             message: removesFolders
-                                ? [mainMessage, m.desktop_settings_confirm_removed_folders({ main })]
+                                ? [
+                                      mainChanged && `${m.desktop_settings_confirm_new_main({ main })}.`,
+                                      m.desktop_settings_confirm_removed_folders({ main }),
+                                  ]
                                       .filter(Boolean)
                                       .join(' ')
-                                : mainMessage,
+                                : newMainMessage(project.name, main),
                             confirmLabel: m.common_save(),
                             confirmColor: 'contrast',
                             initialFocus: 'cancel',
                             errorIn: 'dialog',
-                            onConfirm: save,
+                            onConfirm: () => save(),
                         },
                         { onClose: () => resolve() }
                     );

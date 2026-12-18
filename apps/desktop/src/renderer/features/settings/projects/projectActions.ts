@@ -6,7 +6,7 @@ import { runInAction } from 'mobx';
 
 import { displayError } from '../../../shared/i18nDaemon';
 import { perform } from '../../chats/commands';
-import { nativeFolderDialog } from '../../remote/useRemoteMode';
+import { isRemoteDaemon, nativeFolderDialog } from '../../remote/useRemoteMode';
 import { newMainMessage, removalMessage, removedFolderMessage } from './projectView';
 import { MAX_ICON_SOURCE_BYTES, squareIcon } from './squareIcon';
 
@@ -170,7 +170,12 @@ function confirmNewMain(
 }
 
 /** Replaces the folder list as one edit, keeping the identity and settings of folders already in the space. */
-export async function saveSpaceFolders(root: RootStore, project: Project, paths: readonly string[]): Promise<void> {
+export async function saveSpaceFolders(
+    root: RootStore,
+    project: Project,
+    paths: readonly string[],
+    confirmRemoval: boolean
+): Promise<boolean> {
     const current = root.projectById(project.id);
     const initial = project.folders;
     if (
@@ -188,24 +193,31 @@ export async function saveSpaceFolders(root: RootStore, project: Project, paths:
         const existing = initial.find(folder => folder.path === path);
         return existing ? { id: existing.id } : { path };
     });
-    const result = await root.command({
-        type: 'project.update',
-        projectId: project.id,
-        folders,
-        expectedFolders: initial.map(({ id, path }) => ({ id, path })),
-    });
+    const edit = { projectId: project.id, folders, expectedFolders: initial.map(({ id, path }) => ({ id, path })) };
+    const moveToTrash = window.desktop?.trashSpaceFolders;
+    if (confirmRemoval && (!moveToTrash || isRemoteDaemon(root.transportFor({ projectId: project.id })))) {
+        throw new Error(m.desktop_settings_trash_local_only());
+    }
+    const response =
+        confirmRemoval && moveToTrash
+            ? await moveToTrash(edit)
+            : { result: await root.command({ type: 'project.update', ...edit }), notTrashed: [] };
+    if ('canceled' in response) return false;
+    const { result, notTrashed } = response;
     if (!result.ok) throw new Error(displayError(result.error));
 
+    if (notTrashed.length) {
+        toast.error({ message: m.desktop_settings_trash_failed({ paths: notTrashed.join(', ') }) });
+    }
     const names = folderNames(initial);
     const removedNames = names.filter((_, index) => !paths.includes(initial[index]!.path));
     const updated = (result.data as { project: Project }).project;
     void root.syncProjectFolders(updated, { removedFolderNames: removedNames });
+    return true;
 }
 
 /**
- * Takes a folder out of the project; the folder and its files stay on disk. Without the main folder the next one becomes main, which asks first;
- * another folder goes at once, unless chats work in it (`chats`, from the daemon's info): they go back to the main folder, which asks first too.
- * Resolves to whether it was removed.
+ * Confirms taking a missing folder out of the space, even if no chat uses it. An affected chat goes back to the main folder.
  */
 export async function removeFolder(
     root: RootStore,
@@ -223,19 +235,11 @@ export async function removeFolder(
     const change = (current: readonly ProjectFolder[]) => current.filter(other => other.id !== folder.id);
     const isMain = folder.id === mainFolder(project).id;
 
-    if (!isMain && chats === 0) {
-        const result = await perform(root, {
-            type: 'project.update',
-            projectId: project.id,
-            folders: folderEntries(folders),
-        });
-        if (result.ok) syncFoldersChange(root, project, folders, [name]);
-        return result.ok;
-    }
-
     const message = isMain
         ? newMainMessage(project.name, mainFolder({ folders }).path, folder.path)
-        : removedFolderMessage(chats, name, names[0] ?? mainFolder(project).path);
+        : chats > 0
+          ? removedFolderMessage(chats, name, names[0] ?? mainFolder(project).path)
+          : m.desktop_settings_remove_folder_from_space({ name });
 
     return confirmNewMain(
         root,

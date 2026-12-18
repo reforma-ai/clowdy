@@ -19,6 +19,7 @@ vi.mock('electron', async () => {
         show() {}
     }
     return {
+        app: { getPath: vi.fn(() => '/app-data') },
         BrowserWindow: { fromWebContents: vi.fn() },
         dialog: {},
         Notification: FakeNotification,
@@ -78,6 +79,40 @@ function callFrom(frame: { url: string } | null, mainFrame: unknown = frame) {
 }
 
 const settle = () => new Promise(resolve => setTimeout(resolve, 0));
+
+test('asks for local folder removal with Trash unchecked and saves nothing on cancel', async () => {
+    const folders = [
+        { id: 'main', path: '/work/main' },
+        { id: 'folder', path: '/work/folder' },
+    ];
+    const read = vi.fn(async () => Response.json({ projects: [{ id: 'space', folders }] }));
+    const window = { isFocused: () => true };
+    const showMessageBox = vi.fn(async () => ({ response: 0, checkboxChecked: true }));
+    vi.mocked(BrowserWindow.fromWebContents).mockReturnValueOnce(window as never);
+    Object.assign(dialog, { showMessageBox });
+    vi.stubGlobal('fetch', read);
+    try {
+        const handler = register({ getDaemon: async () => ADDRESS }).handlers.get(IPC_CHANNELS.trashSpaceFolders)!;
+        const result = await handler(callFrom({ url: `${TRUSTED}/` }), {
+            projectId: 'space',
+            expectedFolders: folders,
+            folders: [{ id: 'main' }],
+        });
+
+        expect(showMessageBox).toHaveBeenCalledExactlyOnceWith(
+            window,
+            expect.objectContaining({
+                checkboxChecked: false,
+                checkboxLabel: 'Move the folder to Trash',
+                detail: expect.stringContaining('/work/folder'),
+            })
+        );
+        expect(result).toEqual({ canceled: true });
+        expect(read).toHaveBeenCalledTimes(1);
+    } finally {
+        vi.unstubAllGlobals();
+    }
+});
 
 describe('daemon communication diagnostics', () => {
     test('logs safe delayed categories once and reports recovery', () => {

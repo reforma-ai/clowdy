@@ -1,4 +1,6 @@
 {
+    "daemon_trash_folder_in_use": "No se puede mover {path} a la papelera porque se solapa con una carpeta que sigue en uso",
+    "daemon_trash_linked_worktrees": "Quita los árboles de trabajo vinculados antes de mover {path} a la papelera",
     "daemon_7dc1715aa242": "Pi no pudo obtener la lista de modelos",
     "daemon_d2b63ade2136": "Pi no encontró modelos disponibles",
     "daemon_0416bc73b707": "Antigravity no pudo consultar su cuota",

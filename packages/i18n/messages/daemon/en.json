@@ -1,4 +1,6 @@
 {
+    "daemon_trash_folder_in_use": "Can’t move {path} to Trash because it overlaps a folder still in use",
+    "daemon_trash_linked_worktrees": "Remove linked worktrees before moving {path} to Trash",
     "daemon_7dc1715aa242": "Pi could not list its models",
     "daemon_d2b63ade2136": "Pi listed no available models",
     "daemon_0416bc73b707": "Antigravity could not read its quota",
