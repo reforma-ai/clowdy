@@ -870,12 +870,41 @@ describe('granular Autopilot policies', () => {
         };
         expect(normalizeAutopilotPolicy(legacyPolicy)?.delivery.mode).toBe('keep');
 
+        expect(offPrompt).not.toContain('Treat actionable suggestions');
+        expect(
+            systemPrompt(
+                'autopilot',
+                project,
+                '/tmp/demo',
+                undefined,
+                undefined,
+                undefined,
+                defaultAutopilotPolicy('off')
+            )
+        ).not.toContain('Treat actionable suggestions');
+
         const safeWithGrill = systemPrompt('autopilot', project, '/tmp/demo', undefined, undefined, undefined, {
             ...defaultAutopilotPolicy('safe'),
             grill: true,
         });
         expect(safeWithGrill).toContain('Autopilot Safe mode with Grill');
         expect(safeWithGrill).toContain('ask_user');
+        expect(safeWithGrill).toContain('instead of deciding internally');
+        expect(safeWithGrill).toContain('once settled, proceed');
+        expect(safeWithGrill).toContain('Treat actionable suggestions');
+
+        const fullWithGrill = systemPrompt('autopilot', project, '/tmp/demo', undefined, undefined, undefined, {
+            ...defaultAutopilotPolicy('full'),
+            grill: true,
+        });
+        expect(fullWithGrill).toContain('Autopilot Full mode with Grill');
+        expect(fullWithGrill).toContain('instead of deciding internally');
+        expect(fullWithGrill).toContain('full tool and delivery authority');
+        expect(fullWithGrill).toContain('Treat actionable suggestions');
+
+        expect(safePrompt).toContain('to challenge choices');
+        expect(safePrompt).toContain('Treat actionable suggestions');
+        expect(safePrompt).not.toContain('for a grill');
 
         const offWithoutGrill = systemPrompt('default', project, '/tmp/demo', undefined, undefined, undefined, {
             ...defaultAutopilotPolicy('off'),

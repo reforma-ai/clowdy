@@ -57,12 +57,14 @@ export function StreamRow({
     item,
     answer = false,
     animateEntry = false,
+    breakout = false,
     show,
     context,
 }: {
     item: StreamItem;
     answer?: boolean;
     animateEntry?: boolean;
+    breakout?: boolean;
     show?: MessageActionsShow;
     context: StreamRowContext;
 }) {
@@ -122,6 +124,7 @@ export function StreamRow({
                     streaming={!body.done}
                     at={item.at}
                     actions={actions}
+                    breakoutTables={breakout}
                 />
             );
         case 'reasoning':

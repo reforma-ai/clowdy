@@ -577,6 +577,7 @@ export const StreamView = observer(function StreamView({
                                                             item={block.item}
                                                             animateEntry={entranceIds?.includes(block.item.id)}
                                                             answer={block.answer}
+                                                            breakout
                                                             show={
                                                                 messageActions && hasMessageActions(block)
                                                                     ? block.item.id === lastWithActions

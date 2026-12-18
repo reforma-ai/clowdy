@@ -478,12 +478,16 @@ describe('the prompts of a run', () => {
         const handsOn = systemPrompt('default', project, undefined, undefined, undefined, noSkills);
         const handsOff = systemPrompt('autopilot', project, undefined, undefined, undefined, noSkills);
 
-        expect(handsOn).toContain('Start clear work requests in the same turn');
-        expect(handsOff).toContain('Start clear work requests in the same turn');
+        expect(handsOn).toContain('Start authorized work in the same turn');
+        expect(handsOff).toContain('Start authorized work in the same turn');
+        expect(handsOn).toContain('workflow skill/guide');
+        expect(handsOff).toContain('workflow skill/guide');
         expect(handsOn).toContain('ask_user');
         expect(handsOff).not.toContain('ask_user');
         expect(handsOff).toContain('assumption');
         expect(handsOn).not.toContain('assumption');
+        expect(handsOn).not.toContain('Treat actionable suggestions');
+        expect(handsOff).toContain('Treat actionable suggestions');
         expect(handsOn).not.toContain('Follow clowdy:orchestrate');
         expect(handsOff).not.toContain('Follow clowdy:orchestrate');
     });

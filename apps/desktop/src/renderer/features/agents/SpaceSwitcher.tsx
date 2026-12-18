@@ -6,6 +6,7 @@ import { Plus } from '@clowdy/icons/14';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 
 import { ActivityIndicator } from '../../shared/ActivityIndicator';
+import { SWIPE_OVERLAYS } from '../../shared/overlays';
 import { ProjectIcon } from '../../shared/ProjectIcon';
 import { RailItem } from '../../shared/RailItem';
 import { ProjectCard } from '../../shell/ProjectCard';
@@ -45,8 +46,13 @@ export function SpaceSwitcher({ vertical = false }: { vertical?: boolean }) {
     const archiveChats = archiveProject ? archivedChatsOf(archiveProject) : [];
     const archiveError =
         archiveProject?.status === 'failed' ? archiveProject.error || "Couldn't load archived chats" : undefined;
+    const overlayOpen = contextMenu.isOpen || archiveProjectId !== null || root.ui.settingsOpen;
 
     useEffect(() => closeContextMenu, [closeContextMenu]);
+
+    useEffect(() => {
+        if (overlayOpen) setCardRow(null);
+    }, [overlayOpen]);
 
     useEffect(() => {
         if (contextMenu.isOpen && !menuProject) {
@@ -93,7 +99,7 @@ export function SpaceSwitcher({ vertical = false }: { vertical?: boolean }) {
             className={vertical ? styles.rail : styles.tabs}
             aria-label={m.desktop_conversation_switch_space()}
             onPointerMove={event => {
-                if (event.pointerType === 'touch' || contextMenu.isOpen) return;
+                if (event.pointerType === 'touch' || overlayOpen || document.querySelector(SWIPE_OVERLAYS)) return;
                 if (event.clientX === position.current.x && event.clientY === position.current.y) return;
                 position.current = { x: event.clientX, y: event.clientY };
                 const target = event.target as Element;
@@ -106,7 +112,7 @@ export function SpaceSwitcher({ vertical = false }: { vertical?: boolean }) {
                 setCardRow(null);
             }}
             onFocusCapture={event => {
-                if (contextMenu.isOpen) return;
+                if (overlayOpen || document.querySelector(SWIPE_OVERLAYS)) return;
                 setCardRow((event.target as Element).closest<HTMLElement>('[data-space-card-row]'));
             }}
             onBlurCapture={event => {
@@ -223,7 +229,7 @@ export function SpaceSwitcher({ vertical = false }: { vertical?: boolean }) {
                     />
                 )}
             </div>
-            {!contextMenu.isOpen &&
+            {!overlayOpen &&
                 cardRow &&
                 rail.current &&
                 (() => {
@@ -263,7 +269,15 @@ export function SpaceSwitcher({ vertical = false }: { vertical?: boolean }) {
                                 restoreMenuFocus.current = true;
                         }}
                     >
-                        <Menu aria-label={m.desktop_conversation_space_menu()} size="sm">
+                        <Menu
+                            aria-label={m.desktop_conversation_space_menu()}
+                            size="sm"
+                            onAction={() => {
+                                restoreMenuFocus.current = false;
+                                closeContextMenu();
+                                setMenuProjectId(null);
+                            }}
+                        >
                             <SpaceMenuItems
                                 project={menuProject}
                                 shared={menuShared}

@@ -2,7 +2,6 @@ import { Button } from '@clowdy/components/Button';
 import { Input } from '@clowdy/components/Input';
 import { SettingsLayout } from '@clowdy/components/SettingsLayout';
 import { Spinner } from '@clowdy/components/Spinner';
-import { Text } from '@clowdy/components/Text';
 import * as m from '@clowdy/i18n/messages';
 import { Close } from '@clowdy/icons/12';
 import { NO_PROJECT_ICON } from '@clowdy/protocol';
@@ -169,18 +168,14 @@ function RemoveRow({ project, info }: { project: Project; info: ProjectInfo | un
             : m.desktop_settings_project_remove_many_folders({ name: project.name });
 
     return (
-        <SettingsLayout.Row
-            title={m.desktop_settings_copy_remove_space()}
-            description={description}
-            footer={
-                working && (
-                    <Text variant="sm" color="warning" role="status">
-                        {m.desktop_space_agents_working()}
-                    </Text>
-                )
-            }
-        >
-            <Button color="danger" size="sm" isDisabled={working} onPress={() => removeProject(root, project, info)}>
+        <SettingsLayout.Row title={m.desktop_settings_copy_remove_space()} description={description}>
+            <Button
+                color="danger"
+                size="sm"
+                isDisabled={working}
+                disabledReason={working ? m.desktop_space_agents_working() : undefined}
+                onPress={() => removeProject(root, project, info)}
+            >
                 {m.desktop_settings_copy_remove_space()}
             </Button>
         </SettingsLayout.Row>

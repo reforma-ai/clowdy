@@ -864,11 +864,18 @@ describe('ProjectsPage project', () => {
         expect(toasts.error).not.toHaveBeenCalled();
     });
 
-    it('keeps Remove space off while agents work, and says why', async () => {
+    it('keeps Remove space off while agents work, and says why on the disabled button', async () => {
         await open(FIXTURE_PROJECT_ID);
 
         expect(named('Remove space').disabled).toBe(true);
-        expect(container.textContent).toContain('Agents are working in this space');
+        expect(container.textContent).not.toContain('Agents are working in this space');
+        const trigger = container.querySelector<HTMLElement>(
+            '[role="button"][aria-disabled="true"][aria-label="Remove space"]'
+        )!;
+        await act(async () => trigger.focus());
+        expect(document.body.querySelector('[role="tooltip"]')?.textContent).toContain(
+            'Agents are working in this space'
+        );
     });
 
     it('lets folders be moved or added in the personal space without offering rename or removal', async () => {
