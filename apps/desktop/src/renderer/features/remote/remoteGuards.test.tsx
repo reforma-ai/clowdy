@@ -16,7 +16,7 @@ import { clipboardOf } from '../files/systemClipboard';
 import { LocalProgramsItem, OpenInSubmenu, useOpenApps } from '../openWith';
 import { locateFolderByDialog } from '../settings/projects/projectActions';
 import { localOnlyHint } from './remoteView';
-import { buttonNamed, press, settle, type, watching } from './testing';
+import { buttonNamed, press, type, watching } from './testing';
 import { nativeFolderDialog, remoteMode, useRemoteMode } from './useRemoteMode';
 
 import type { Project, ProjectFolder } from '@clowdy/protocol';
@@ -27,6 +27,7 @@ import type { RootStore } from '../../stores';
 
 const remoteTransport = Object.assign(new FixtureTransport(), { isLocal: false });
 const localTransport = new FixtureTransport();
+const settle = () => act(async () => void (await new Promise(resolve => setTimeout(resolve, 60))));
 
 const APPS: OpenApps = {
     editors: [{ id: 'cursor', name: 'Cursor' }],
@@ -108,9 +109,16 @@ describe('the system folder dialog', () => {
 });
 
 describe('Add to space on a remote transport', () => {
+    const stubLayout = () => {
+        const box = { x: 0, y: 0, top: 0, left: 0, right: 400, bottom: 400, width: 400, height: 400 };
+        vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue({ ...box, toJSON: () => box });
+        vi.spyOn(HTMLElement.prototype, 'getClientRects').mockReturnValue([box] as unknown as DOMRectList);
+    };
+
     const open = async (transport = localTransport, onAdd = vi.fn()) => {
         const create = Modal.create.bind(Modal);
 
+        stubLayout();
         vi.spyOn(Modal, 'create').mockImplementation(options => create({ ...options, animate: false }));
         act(() => openAddFolderDialog(transport, onAdd));
         await settle();
@@ -118,9 +126,25 @@ describe('Add to space on a remote transport', () => {
         return onAdd;
     };
 
-    it('starts with the path of a folder on the remote host, and never opens the system dialog', async () => {
+    it('opens the remote folder browser on a browsable remote transport, and never opens the system dialog', async () => {
         const bridge = desktop();
-        const onAdd = await open(remoteTransport);
+        await open(remoteTransport);
+
+        expect(document.body.querySelector('input[aria-label="Remote folder path"]')).toBeNull();
+        expect(buttonNamed(document.body, 'Add folders…')).toBeDefined();
+        expect(buttonNamed(document.body, 'Clone repository…')).toBeDefined();
+
+        await press(buttonNamed(document.body, 'Add folders…'));
+        await settle();
+
+        expect(bridge.chooseDirectories).not.toHaveBeenCalled();
+        expect(document.body.textContent).toContain('Choose remote folder');
+    });
+
+    it('falls back to a typed remote path when the remote transport cannot list directories', async () => {
+        const bridge = desktop();
+        const withoutBrowse = Object.assign(new FixtureTransport(), { isLocal: false, listDirectories: undefined });
+        const onAdd = await open(withoutBrowse);
         const field = document.body.querySelector<HTMLInputElement>('input[aria-label="Remote folder path"]')!;
 
         expect(field).not.toBeNull();
@@ -156,13 +180,35 @@ describe('the folder list on a remote transport', () => {
         />
     );
 
-    it('asks for a typed path and clones, with no Add folders button that would pick a folder of this computer', () => {
-        desktop();
+    it('keeps the identical Add folders button on a browsable remote transport and opens the remote folder browser instead of the native dialog', async () => {
+        const create = Modal.create.bind(Modal);
+        vi.spyOn(Modal, 'create').mockImplementation(options => create({ ...options, animate: false }));
+        const bridge = desktop();
 
         const container = document.body.appendChild(document.createElement('div'));
         const root = createRoot(container);
 
         act(() => root.render(list(remoteTransport)));
+
+        expect(container.querySelector('input[aria-label="Remote folder path"]')).toBeNull();
+        expect(container.textContent).toContain('Add folders…');
+        expect(container.textContent).toContain('Clone repository…');
+
+        await press(buttonNamed(container, 'Add folders…'));
+        expect(bridge.chooseDirectories).not.toHaveBeenCalled();
+        expect(document.body.textContent).toContain('Choose remote folder');
+
+        act(() => root.unmount());
+    });
+
+    it('falls back to a typed remote path when the remote transport cannot list directories', () => {
+        desktop();
+
+        const withoutBrowse = Object.assign(new FixtureTransport(), { isLocal: false, listDirectories: undefined });
+        const container = document.body.appendChild(document.createElement('div'));
+        const root = createRoot(container);
+
+        act(() => root.render(list(withoutBrowse)));
 
         expect(container.querySelector('input[aria-label="Remote folder path"]')).not.toBeNull();
         expect(container.textContent).not.toContain('Add folders…');
@@ -186,11 +232,14 @@ describe('the folder list on a remote transport', () => {
 });
 
 describe('Clone repository on a remote transport', () => {
-    it('has no Choose folder button, so the folder is typed and stays on the server', async () => {
+    it('keeps Choose folder and opens the remote folder browser on browsable remote transports, falling back to typed path otherwise', async () => {
         const create = Modal.create.bind(Modal);
+        const box = { x: 0, y: 0, top: 0, left: 0, right: 400, bottom: 400, width: 400, height: 400 };
+        vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue({ ...box, toJSON: () => box });
+        vi.spyOn(HTMLElement.prototype, 'getClientRects').mockReturnValue([box] as unknown as DOMRectList);
 
         vi.spyOn(Modal, 'create').mockImplementation(options => create({ ...options, animate: false }));
-        desktop();
+        const bridge = desktop();
 
         act(() => openCloneRepository({ transport: localTransport, onClone: vi.fn() }));
         await settle();
@@ -199,6 +248,18 @@ describe('Clone repository on a remote transport', () => {
         for (const modal of [...Modal.opened]) await act(async () => modal.close(false));
 
         act(() => openCloneRepository({ transport: remoteTransport, onClone: vi.fn() }));
+        await settle();
+
+        expect(buttonNamed(document.body, 'Choose folder…')).toBeDefined();
+        await press(buttonNamed(document.body, 'Choose folder…'));
+        await settle();
+        expect(bridge.chooseDirectories).not.toHaveBeenCalled();
+        expect(document.body.textContent).toContain('Choose remote folder');
+
+        for (const modal of [...Modal.opened]) await act(async () => modal.close(false));
+
+        const withoutBrowse = Object.assign(new FixtureTransport(), { isLocal: false, listDirectories: undefined });
+        act(() => openCloneRepository({ transport: withoutBrowse, onClone: vi.fn() }));
         await settle();
 
         expect(buttonNamed(document.body, 'Choose folder…')).toBeUndefined();
