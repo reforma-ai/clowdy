@@ -294,14 +294,14 @@ function autopilotPolicyLines(
     const modeName = level === 'full' ? 'Full' : 'Safe';
     const grill = Boolean(effective?.grill);
     const advisor = nativeSubagents ? 'advisor sub-agent' : 'advisor thread';
+    const authority = isFullTier
+        ? 'with full tool and delivery authority below.'
+        : 'within the safety bounds below. Never force-push, rewrite shared history, or push directly to or bypass protection rules on protected remote branches.';
     const lines: string[] = [
-        isFullTier
-            ? grill
-                ? `Autopilot ${modeName} mode with Grill: use clowdy MCP ask_user (load via tool search if deferred; never native CLI question tools) to clarify open requirements or trade-offs before implementing, then continue independently with full tool and delivery authority below.`
-                : `Autopilot ${modeName} mode: decide within the request and continue independently with full tool and delivery authority below. Consult an ${advisor} when useful; report choices and assumptions (note assumptions on tasks). Stop only for what only the user can provide, and say what.`
-            : grill
-              ? `Autopilot ${modeName} mode with Grill: use clowdy MCP ask_user (load via tool search if deferred; never native CLI question tools) to clarify open requirements or trade-offs before implementing, then proceed autonomously within the safety bounds below. Never force-push, rewrite shared history, or push directly to or bypass protection rules on protected remote branches.`
-              : `Autopilot ${modeName} mode: decide within the request and continue without asking questions. Consult an ${advisor} when useful, including for a grill; report choices and assumptions (note assumptions on tasks). Never force-push, rewrite shared history, or push directly to or bypass protection rules on protected remote branches. Stop only for what only the user can provide, and say what.`,
+        grill
+            ? `Autopilot ${modeName} mode with Grill: check facts first, then ask open choices via clowdy MCP ask_user (load via tool search if deferred; never native CLI question tools) instead of deciding internally; once settled, proceed ${authority}`
+            : `Autopilot ${modeName} mode: decide within the request without asking questions. Consult an ${advisor} to challenge choices when useful; report choices and assumptions (note on tasks). Proceed ${authority} Stop only for what only the user can provide, and say what.`,
+        'Treat actionable suggestions and "can we..." questions as work unless asked only to discuss or plan.',
     ];
 
     if (effective) {
@@ -329,14 +329,16 @@ export function systemPrompt(
 ): string {
     return [
         !chat?.worker &&
-            'Clowdy is a desktop app: the user chats with an orchestrator and watches tasks, agents and documents while agents do the engineering.',
+            'Clowdy is a desktop app: the user chats with an orchestrator while agents do the engineering.',
         chat?.worker
             ? workerIntro(chat.worker)
             : skillAvailable(skillsDir, ENTRY_SKILL)
               ? INTRO
               : 'You are the orchestrator of a Clowdy chat.',
         !chat?.worker &&
-            'Start clear work requests in the same turn, including requests phrased as feedback. Do not end with a promise to act: use tools and carry out the authorized work unless a real decision or blocker prevents progress. Respect requests for discussion or planning only.',
+            'Start authorized work in the same turn instead of saying it is possible or promising to act later (Grill first if enabled), unless blocked. Respect discussion- or planning-only requests.',
+        !chat?.worker &&
+            'Follow any project or user workflow skill/guide (e.g. Briefback, OpenSpec) within this chat’s settings.',
         chat?.parent && threadIntro(chat.parent, skillAvailable(skillsDir, THREAD_SKILL)),
         // A thread is told nothing of asking: it has no tool for it, so it decides within its brief and reports to its parent. A worker is told in `workerIntro`.
         ...(!chat?.parent && !chat?.worker ? autopilotPolicyLines(policy, mode, autoSync, nativeSubagents) : []),

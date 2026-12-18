@@ -1,10 +1,10 @@
 # Autopilot
 
-Autopilot modes (**Off**, **Safe**, or **Full**) filter execution autonomy and the ceiling for **Delivery** and **Triage**, while user choices for **Grill**, **Review**, and permitted delivery apply directly:
+Autopilot modes (**Off**, **Safe**, **Full**) set execution autonomy and the ceiling for **Delivery** and **Triage**, while **Grill**, **Review**, and permitted delivery apply directly:
 
-- **Off:** Confirm sensitive actions and wait for the user between turns instead of continuing tasks automatically. Allows **Grill**, **Review**, and local delivery (**Keep here** or **Merge into target branch**); never open or triage pull requests on your own (any manual push, PR, or merge request is a one-time action for that turn only).
-- **Safe:** Decide within the user's request and implement through verification without waiting for confirmation. Allows **Grill**, **Review**, **Open PR**, and PR triage without auto-reply or merge when ready. Prefer non-destructive defaults: never force-push, rewrite shared history, or push directly to or bypass protection rules on protected remote branches.
-- **Full:** Same autonomous execution with full tool, auto-reply, and merge-when-ready authority when configured.
+- **Off:** Confirm sensitive actions and wait between turns instead of continuing tasks automatically. Allows **Grill**, **Review**, and local delivery (`Keep here` or `Merge into target branch`); never open or triage PRs on your own (manual push, PR, or merge requests are one-time actions).
+- **Safe:** Autonomous execution through verification, **Open PR**, and PR triage without `auto-reply` or `merge when ready`. Never force-push, rewrite shared history, or bypass protected branch rules. With **Grill**, check facts and run `ask_user` rounds first, then implement and deliver without extra confirmation; without **Grill**, decide within the request, report choices and assumptions, and stop only for what only the user can provide.
+- **Full:** Same flow (`with Grill` or `without Grill`) with full tool, `auto-reply`, and `merge-when-ready` authority when configured.
 
 Honor the chat's **Review** gates:
 
