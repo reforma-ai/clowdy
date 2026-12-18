@@ -258,7 +258,15 @@ function RemoteButton({ remote }: { remote: RemoteLink }) {
 
     return (
         <Tooltip content={remote.text}>
-            <Button variant="filling" color="secondary" size="sm" href={remote.href} target="_blank" rel="noreferrer">
+            <Button
+                variant="filling"
+                color="secondary"
+                size="sm"
+                href={remote.href}
+                target="_blank"
+                rel="noreferrer"
+                data-folder-remote
+            >
                 {site === 'GitHub' ? <Github size={14} /> : <ArrowUpRight />}
                 {`Open in ${site}`}
             </Button>
