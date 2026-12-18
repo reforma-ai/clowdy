@@ -24,7 +24,7 @@ export interface ToolRun {
  * the final answer of a finished turn (a turn still running has none yet). `foldFinishedWork` makes the first two; `groupToolRuns` adds the third.
  */
 export type StreamBlock =
-    | { kind: 'item'; item: StreamItem; answer?: true }
+    | { kind: 'item'; item: StreamItem; answer?: true; actions?: true }
     | { kind: 'worked'; key: string; label: string; items: StreamItem[] }
     | ToolRun
     | { kind: 'imageViews'; key: string; items: StreamItem[] };
@@ -71,13 +71,57 @@ const needsAttention = (item: StreamItem) =>
             Boolean(item.body.imageError))) ||
     (item.body.kind === 'approval' && item.body.state === 'open');
 
-function plain(turn: StreamItem[], answer?: StreamItem): StreamBlock[] {
+function plain(turn: readonly StreamItem[], answer?: StreamItem): StreamBlock[] {
     return turn.map(item => (item === answer ? { kind: 'item', item, answer: true } : { kind: 'item', item }));
 }
 
+/** Length from which a single-line intermediate assistant message counts as a real answer rather than pre-tool narration. */
+const SUBSTANTIVE_ANSWER_CHARS = 180;
+
+const isToolWork = (item: StreamItem) => item.body.kind === 'tool' || item.body.kind === 'approval';
+
+/** Multi-line messages or longer prose are real answers rather than short single-line narration ("Looking.") before a tool call. */
+const isSubstantiveText = (text: string) => {
+    const trimmed = text.trim();
+
+    return trimmed.length >= SUBSTANTIVE_ANSWER_CHARS || trimmed.includes('\n');
+};
+
 /**
- * A turn that is over keeps what the person said and the answer, and folds the work between them (tool calls,
- * notes and messages on the way) under one "Worked for" line. Errors, questions and open requests for permission stay out of the fold. A thought that comes after the answer was
+ * An earlier completed assistant message in a turn stays outside "Worked for" when no tool work follows it before the
+ * final answer (e.g. answer -> reasoning -> follow-up) or when its text is substantive.
+ */
+function isKeptIntermediateAnswer(item: StreamItem, index: number, lastToolWork: number): boolean {
+    if (!isAnswer(item) || item.body.kind !== 'assistant') return false;
+
+    return isSubstantiveText(item.body.text) || index > lastToolWork;
+}
+
+function foldSegment(
+    between: readonly StreamItem[],
+    trailing: readonly StreamItem[],
+    startAt: number,
+    endAt: number,
+    kept: (item: StreamItem) => boolean,
+    tail: StreamBlock[]
+): StreamBlock[] {
+    const work = [...between.filter(item => !kept(item)), ...trailing];
+
+    if (work.length === 0) return [...plain(between), ...tail];
+
+    const label = workedForLabel(startAt, endAt);
+
+    return [
+        { kind: 'worked', key: `worked-${work[0].id}`, label, items: work },
+        ...plain(between.filter(kept)),
+        ...tail,
+    ];
+}
+
+/**
+ * A turn that is over keeps what the person said, the answer (plus any substantive or post-tool-less earlier answers),
+ * and folds the work around them (tool calls, notes and brief pre-tool narration) under "Worked for" lines in chronological
+ * segments. Errors, questions and open requests for permission stay out of the fold. A thought that comes after the answer was
  * thought before it, as far as the person can tell, so it joins the work in the fold and is no loose line under the answer.
  */
 function foldTurn(turn: StreamItem[], answered: boolean): StreamBlock[] {
@@ -96,30 +140,59 @@ function foldTurn(turn: StreamItem[], answered: boolean): StreamBlock[] {
         item => item.body.kind === 'tool' && isBrowserCall(item.body.name) && Boolean(browserNavigationUrl(item.body))
     );
     const kept = (item: StreamItem) => needsAttention(item) || item === lastSite;
-    const work = [...between.filter(item => !kept(item)), ...after.filter(isThought)];
+    const blocks: StreamBlock[] = [...plain(turn.slice(0, head))];
+    let lastToolWork = -1;
 
-    if (work.length === 0) return plain(turn, answer);
+    if (answerAt >= 0) {
+        for (let index = end - 1; index >= head; index--) {
+            if (isToolWork(turn[index])) {
+                lastToolWork = index;
+                break;
+            }
+        }
+    }
 
-    const label = workedForLabel(turn[0].at, (answer ?? turn.at(-1)!).at);
+    let segStart = head;
+    let segStartAt = turn[0].at;
 
-    return [
-        ...plain(turn.slice(0, head)),
-        { kind: 'worked', key: `worked-${work[0].id}`, label, items: work },
-        ...plain(between.filter(kept)),
-        ...plain(
-            after.filter(item => !isThought(item)),
-            answer
-        ),
-    ];
+    for (let index = head; index < end; index++) {
+        if (!isKeptIntermediateAnswer(turn[index], index, lastToolWork)) continue;
+
+        const item = turn[index];
+
+        blocks.push(
+            ...foldSegment(turn.slice(segStart, index), [], segStartAt, item.at, kept, [
+                { kind: 'item', item, actions: true },
+            ])
+        );
+        segStart = index + 1;
+        segStartAt = item.at;
+    }
+
+    blocks.push(
+        ...foldSegment(
+            turn.slice(segStart, end),
+            after.filter(isThought),
+            segStartAt,
+            (answer ?? turn.at(-1)!).at,
+            kept,
+            plain(
+                after.filter(item => !isThought(item)),
+                answer
+            )
+        )
+    );
+
+    return blocks;
 }
 
-/** The blocks that carry a row of message actions: what the person wrote (not an agent's or a thread's words) and the final answer of a finished turn. */
+/** The blocks that carry a row of message actions: what the person wrote (not an agent's or a thread's words), the final answer of a finished turn, and kept intermediate answers. */
 export function hasMessageActions(block: StreamBlock): block is Extract<StreamBlock, { kind: 'item' }> {
     if (block.kind !== 'item') return false;
 
     const { body } = block.item;
 
-    return block.answer === true || (body.kind === 'user' && !body.from);
+    return block.answer === true || block.actions === true || (body.kind === 'user' && !body.from);
 }
 
 /**
