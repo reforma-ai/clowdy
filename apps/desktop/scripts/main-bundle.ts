@@ -46,6 +46,7 @@ export async function buildMain(outdir: string, define: Record<string, string> =
             path.join(src, 'preload/browserPopup.ts'),
             path.join(src, 'preload/browserCapture.ts'),
             path.join(src, 'preload/annotationSurface.ts'),
+            path.join(src, 'preload/spaceFolderRemoval.ts'),
         ],
         root: src,
         outdir,

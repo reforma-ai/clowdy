@@ -165,7 +165,7 @@ function RemoveRow({ project, info }: { project: Project; info: ProjectInfo | un
     const [pending, setPending] = useState(false);
     const working = (info?.activeRuns ?? 0) > 0;
     const offersTrash =
-        window.desktop?.removeSpaceWithTrash && !isRemoteDaemon(root.transportFor({ projectId: project.id }));
+        window.desktop?.confirmSpaceFolderRemoval && !isRemoteDaemon(root.transportFor({ projectId: project.id }));
     const description = offersTrash
         ? m.desktop_settings_project_remove({ name: project.name })
         : project.folders.length === 1

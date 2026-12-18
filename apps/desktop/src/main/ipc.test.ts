@@ -5,6 +5,7 @@ import { BrowserWindow, dialog, Notification, screen, shell, systemPreferences }
 import { describe, expect, test, vi } from 'vitest';
 
 import { IPC_CHANNELS, TEST_NOTIFICATION_ID } from '../shared/bridge';
+import { SPACE_FOLDER_REMOVAL_DIALOG } from '../shared/spaceFolders';
 import { registerIpc } from './ipc';
 
 vi.mock('electron', async () => {
@@ -80,79 +81,11 @@ function callFrom(frame: { url: string } | null, mainFrame: unknown = frame) {
 
 const settle = () => new Promise(resolve => setTimeout(resolve, 0));
 
-test('asks for local folder removal with Trash unchecked and saves nothing on cancel', async () => {
-    const folders = [
-        { id: 'main', path: '/work/main' },
-        { id: 'folder', path: '/work/folder' },
-    ];
-    const read = vi.fn(async () => Response.json({ projects: [{ id: 'space', folders }] }));
-    const window = { isFocused: () => true };
-    const showMessageBox = vi.fn(async () => ({ response: 0, checkboxChecked: true }));
-    vi.mocked(BrowserWindow.fromWebContents).mockReturnValueOnce(window as never);
-    Object.assign(dialog, { showMessageBox });
-    vi.stubGlobal('fetch', read);
-    try {
-        const handler = register({ getDaemon: async () => ADDRESS }).handlers.get(IPC_CHANNELS.trashSpaceFolders)!;
-        const result = await handler(callFrom({ url: `${TRUSTED}/` }), {
-            projectId: 'space',
-            expectedFolders: folders,
-            folders: [{ id: 'main' }],
-        });
-
-        expect(showMessageBox).toHaveBeenCalledExactlyOnceWith(
-            window,
-            expect.objectContaining({
-                checkboxChecked: false,
-                checkboxLabel: 'Move the folder to Trash',
-                detail: expect.stringContaining('/work/folder'),
-            })
-        );
-        expect(result).toEqual({ canceled: true });
-        expect(read).toHaveBeenCalledTimes(1);
-    } finally {
-        vi.unstubAllGlobals();
-    }
-});
-
-test('the space deletion confirmation names the folders for Trash and the folders kept on disk', async () => {
-    const directory = await realpath(await mkdtemp(join(tmpdir(), 'clowdy-delete-space-')));
-    const folders = [
-        { id: 'main', path: join(directory, 'main') },
-        { id: 'shared', path: join(directory, 'shared') },
-    ];
-    const window = { isFocused: () => true };
-    const showMessageBox = vi.fn(async () => ({ response: 0, checkboxChecked: false }));
-    const read = vi
-        .fn()
-        .mockResolvedValueOnce(Response.json({ projects: [{ id: 'space', name: 'Space', folders }] }))
-        .mockResolvedValueOnce(Response.json({ folderIds: ['main'] }))
-        .mockResolvedValueOnce(Response.json({ isRepository: false }));
-    try {
-        await Promise.all(folders.map(folder => mkdir(folder.path)));
-        vi.mocked(BrowserWindow.fromWebContents).mockReturnValueOnce(window as never);
-        Object.assign(dialog, { showMessageBox });
-        vi.stubGlobal('fetch', read);
-        const handler = register({ getDaemon: async () => ADDRESS }).handlers.get(IPC_CHANNELS.removeSpaceWithTrash)!;
-        const result = await handler(callFrom({ url: `${TRUSTED}/` }), {
-            projectId: 'space',
-            expectedFolders: folders,
-        });
-
-        expect(showMessageBox).toHaveBeenCalledExactlyOnceWith(
-            window,
-            expect.objectContaining({
-                buttons: ['Cancel', 'Remove space'],
-                checkboxChecked: false,
-                detail: expect.stringContaining(
-                    `Folders eligible for Trash\n${folders[0].path}\n\nFolders excluded from Trash\n${folders[1].path}`
-                ),
-            })
-        );
-        expect(result).toEqual({ canceled: true });
-    } finally {
-        vi.unstubAllGlobals();
-        await rm(directory, { recursive: true, force: true });
-    }
+test('the app page cannot apply an isolated folder removal confirmation', async () => {
+    const { handlers } = register();
+    const event = callFrom({ url: `${TRUSTED}/` });
+    const apply = handlers.get(SPACE_FOLDER_REMOVAL_DIALOG.apply)!;
+    await expect(apply(event, true)).rejects.toThrow('Untrusted space folder confirmation');
 });
 
 describe('daemon communication diagnostics', () => {

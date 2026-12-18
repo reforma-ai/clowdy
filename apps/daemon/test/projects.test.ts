@@ -1018,6 +1018,100 @@ describe('project.update', () => {
         await waitFor(() => h.send('project.add', { folders: [removed] }).ok, 'the folder reservation to be released');
     });
 
+    test('folder trash allows an absent worktree that is still referenced by a chat', async () => {
+        const h = await setup();
+        const project = h.openRepo('web');
+        const removed = realpathSync.native(makeRepo(h.config.projectsDir, 'api'));
+        const { folders } = h.ok('project.update', {
+            projectId: project.id,
+            folders: [{ path: project.path }, { path: removed }],
+        }).project;
+        const checkout = join(h.config.projectsDir, 'api-worktree');
+        git(removed, 'worktree', 'add', '-q', '-b', 'feature', checkout);
+        const { chat } = await h.okAsync('chat.create', {
+            projectId: project.id,
+            folderId: folders[1].id,
+            workspace: { mode: 'existing', path: checkout },
+        });
+        expect(chat.workspace?.ready).toBe(true);
+
+        const route = ROUTES.folderTrash(project.id);
+        const preview = async () => (await h.fetch(`${route}?folderId=${folders[1].id}`)).json();
+        expect(await preview()).toEqual({ folderIds: [] });
+
+        git(removed, 'worktree', 'remove', checkout);
+        expect(await preview()).toEqual({ folderIds: [folders[1].id] });
+        const response = await h.fetch(route, {
+            method: 'POST',
+            body: JSON.stringify(
+                command('project.update', {
+                    projectId: project.id,
+                    expectedFolders: folders,
+                    folders: [{ id: folders[0].id }],
+                })
+            ),
+        });
+        expect(response.status).toBe(200);
+        await response.body!.cancel();
+        expect(pathsOf(projectOf(h, project.id))).toEqual([project.path]);
+    });
+
+    test('folder trash includes a linked worktree when its chat is idle and refuses while the chat is running', async () => {
+        const gate = new GateEngine();
+        const h = await setup({}, gate);
+        const project = h.openRepo('web');
+        const repo = realpathSync.native(makeRepo(h.config.projectsDir, 'api'));
+        const { folders } = h.ok('project.update', {
+            projectId: project.id,
+            folders: [{ path: project.path }, { path: repo }],
+        }).project;
+        const checkout = join(realpathSync.native(h.config.projectsDir), 'api-worktree');
+        git(repo, 'worktree', 'add', '-q', '-b', 'feature', checkout);
+        const { chat } = await h.okAsync('chat.create', {
+            projectId: project.id,
+            folderId: folders[1].id,
+            workspace: { mode: 'existing', path: checkout },
+        });
+        await h.okAsync('chat.create', {
+            projectId: project.id,
+            folderId: folders[1].id,
+            workspace: { mode: 'new' },
+        });
+        const route = ROUTES.folderTrash(project.id);
+        const { folderIds, worktrees } = await (
+            await h.fetch(`${route}?cascade=true&folderId=${folders[1].id}`)
+        ).json();
+        expect({ folderIds, worktrees }).toEqual({
+            folderIds: [folders[1].id],
+            worktrees: { [folders[1].id]: [checkout] },
+        });
+
+        const trash = () =>
+            h.fetch(route, {
+                method: 'POST',
+                body: JSON.stringify({
+                    command: command('project.update', {
+                        projectId: project.id,
+                        expectedFolders: folders,
+                        folders: [{ id: folders[0].id }],
+                    }),
+                    folderIds,
+                    worktrees,
+                }),
+            });
+        h.ok('chat.send', { chatId: chat.id, text: 'Hold this checkout' });
+        await waitFor(() => gate.isStarted('Hold this checkout'), 'the worktree chat to start');
+        expect((await trash()).status).toBe(409);
+        expect(pathsOf(projectOf(h, project.id))).toEqual([project.path, repo]);
+
+        gate.release('Hold this checkout');
+        await waitFor(() => activeRuns(h, project.id) === 0, 'the worktree chat to finish');
+        const response = await trash();
+        expect(response.status).toBe(200);
+        await response.body!.cancel();
+        expect(pathsOf(projectOf(h, project.id))).toEqual([project.path]);
+    });
+
     test("new folders are checked like the ones of project.add, and another project's folder is fine", async () => {
         const h = await setup();
         const project = h.openRepo('home');

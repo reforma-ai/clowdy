@@ -992,15 +992,15 @@
     "desktop_settings_project_missing_personal": "Esta carpeta ya no existe. Clowdy la volverá a crear la próxima vez que se inicie.",
     "desktop_settings_project_missing_main": "Esta carpeta ya no existe y los agentes de este Space no pueden trabajar. Si la moviste, indica dónde está.",
     "desktop_settings_project_missing_folder": "Esta carpeta ya no existe y los agentes la omitirán",
-    "desktop_settings_project_main_removed": "{projectName} trabajará en {next} a partir de ahora y {removed} saldrá del Space. No se moverá, copiará ni eliminará nada. Los agentes que trabajaban en la carpeta principal anterior iniciarán una conversación nueva y podrían perder el contexto.",
+    "desktop_settings_project_main_removed": "{projectName} trabajará en {next} a partir de ahora y {removed} saldrá del Space. Los agentes que trabajaban en la carpeta principal anterior iniciarán una conversación nueva y podrían perder el contexto.",
     "desktop_settings_project_main_changed": "{projectName} trabajará en {next} a partir de ahora. No se moverá ni copiará nada. Los agentes que trabajaban en la carpeta principal anterior iniciarán una conversación nueva y podrían perder el contexto.",
     "desktop_settings_project_folder_removed": [
         {
             "declarations": ["input count", "input folderName", "input main", "local category = count: plural"],
             "selectors": ["category"],
             "match": {
-                "category=one": "Hay {count} chat en {folderName} y pasará a la carpeta principal, {main}. El siguiente mensaje iniciará una conversación nueva y el agente podría perder el contexto. Los archivos del disco se conservarán.",
-                "category=*": "Hay {count} chats en {folderName} y pasarán a la carpeta principal, {main}. El siguiente mensaje iniciará una conversación nueva y el agente podría perder el contexto. Los archivos del disco se conservarán."
+                "category=one": "Hay {count} chat en {folderName} y pasará a la carpeta principal, {main}. El siguiente mensaje iniciará una conversación nueva y el agente podría perder el contexto.",
+                "category=*": "Hay {count} chats en {folderName} y pasarán a la carpeta principal, {main}. El siguiente mensaje iniciará una conversación nueva y el agente podría perder el contexto."
             }
         }
     ],
@@ -1783,12 +1783,10 @@
     "desktop_settings_edit_space_folders": "Editar carpetas",
     "desktop_settings_edit_space_folders_action": "Editar carpetas…",
     "desktop_settings_space_folders_reopen": "Las carpetas del espacio han cambiado. Abre de nuevo el editor para ver la lista actual.",
-    "desktop_settings_confirm_folder_changes": "¿Guardar los cambios de las carpetas?",
     "desktop_settings_confirm_removed_folders": "Los chats de las carpetas retiradas pasarán a la carpeta principal ({main}) e iniciarán una conversación nueva en el siguiente turno.",
-    "desktop_settings_confirm_new_main": "La nueva carpeta principal será {main}",
+    "desktop_settings_trash_folder_and_worktrees": "Mover la carpeta y sus árboles de trabajo a la papelera",
+    "desktop_settings_trash_linked_worktrees": "Árboles de trabajo vinculados",
     "desktop_settings_trash_removed_folder": "Mover la carpeta a la papelera",
-    "desktop_settings_trash_removed_folders": "Mover las carpetas retiradas a la papelera",
-    "desktop_settings_trash_local_only": "Solo puedes mover a la papelera las carpetas de este equipo",
     "desktop_settings_trash_verify_failed": "No se pudieron verificar las carpetas del espacio local",
     "desktop_settings_trash_folder_changed": "La carpeta en {path} se ha movido o ha cambiado",
     "desktop_settings_trash_space_folders": "Mover las carpetas del espacio a la papelera",

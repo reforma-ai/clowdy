@@ -28,8 +28,9 @@ import { readComputerInfo as defaultReadComputerInfo } from './computerInfo';
 import { changeLocale, localeSnapshot } from './locale';
 import { nativeScrollAvailable, nativeScrollSnapshot } from './nativeScroll';
 import { isTrustedUrl } from './security';
+import { registerSpaceFolderRemovalDialogs } from './spaceFolderRemovalDialog';
 import { registerSpeechIpc, type SpeechIpcService } from './speech/ipc';
-import { trashSpaceFolders } from './trashSpaceFolders';
+import { prepareSpaceFolderRemoval } from './trashSpaceFolders';
 
 import type { IpcMain, IpcMainInvokeEvent } from 'electron';
 import type { BackendsBridge } from '../shared/backends';
@@ -510,66 +511,22 @@ export function registerIpc(
         return openPath(path, app);
     });
 
-    const confirmFolderRemoval = async (event: Sender, edit: unknown, deleteSpace: boolean) => {
+    const folderRemovalDialogs = registerSpaceFolderRemovalDialogs(ipcMain, trustedOrigin);
+    ipcMain.handle(IPC_CHANNELS.confirmSpaceFolderRemoval, async (event, edit: unknown) => {
         assertTrustedSender(event, trustedOrigin);
         const window = BrowserWindow.fromWebContents(event.sender);
+        if (!window?.isFocused()) throw new Error(m.desktop_settings_trash_verify_failed());
         const daemon = await getDaemon();
-        if (!window?.isFocused() || !daemon) throw new Error(m.desktop_settings_trash_verify_failed());
-
-        return trashSpaceFolders(
+        if (!daemon) throw new Error(m.desktop_settings_trash_verify_failed());
+        const prepared = await prepareSpaceFolderRemoval(
             edit,
             daemon,
             path => shell.trashItem(path),
-            app.getPath('userData'),
-            async preview => {
-                const { paths } = preview;
-                const deleting = preview.type === 'delete';
-                const title = preview.name
-                    ? m.desktop_remove_name({ name: preview.name })
-                    : m.desktop_settings_confirm_folder_changes();
-                const detail = deleting
-                    ? [
-                          m.desktop_settings_project_remove({ name: preview.name }),
-                          ...(paths.length ? ['', m.desktop_settings_trash_space_available(), ...paths] : []),
-                          ...(preview.kept.length ? ['', m.desktop_settings_trash_space_kept(), ...preview.kept] : []),
-                      ].join('\n')
-                    : [
-                          ...paths,
-                          '',
-                          preview.nextMain !== preview.currentMain &&
-                              m.desktop_settings_confirm_new_main({ main: preview.nextMain }),
-                          m.desktop_settings_confirm_removed_folders({ main: preview.nextMain }),
-                      ]
-                          .filter(line => line !== false)
-                          .join('\n');
-                const checkboxLabel = deleting
-                    ? m.desktop_settings_trash_space_folders()
-                    : paths.length === 1
-                      ? m.desktop_settings_trash_removed_folder()
-                      : m.desktop_settings_trash_removed_folders();
-                const { response, checkboxChecked } = await dialog.showMessageBox(window, {
-                    type: 'warning',
-                    title,
-                    message: title,
-                    detail,
-                    buttons: [
-                        m.common_cancel(),
-                        deleting ? m.desktop_settings_copy_remove_space() : m.desktop_remove_folder(),
-                    ],
-                    defaultId: 0,
-                    cancelId: 0,
-                    ...(paths.length && { checkboxLabel, checkboxChecked: false }),
-                    noLink: true,
-                });
-                return response !== 1 ? 'cancel' : checkboxChecked ? 'trash' : 'detach';
-            },
-            { deleteSpace }
+            app.getPath('userData')
         );
-    };
-    ipcMain.handle(IPC_CHANNELS.trashSpaceFolders, (event, edit: unknown) => confirmFolderRemoval(event, edit, false));
-    ipcMain.handle(IPC_CHANNELS.removeSpaceWithTrash, (event, deletion: unknown) =>
-        confirmFolderRemoval(event, deletion, true)
-    );
+        if (window.isDestroyed() || !window.isFocused()) return { canceled: true };
+        return folderRemovalDialogs.open(window, prepared);
+    });
 
     ipcMain.handle(IPC_CHANNELS.clipboardFiles, event => {
         assertTrustedSender(event, trustedOrigin);

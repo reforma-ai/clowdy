@@ -1524,6 +1524,11 @@ class StepItem {
 /** The workspaces being prepared, by place: two chats that come to one worktree together wait for each other, so it is made once. */
 const preparing = new WeakMap<Store, Map<string, Promise<unknown>>>();
 
+/** A worktree can have a pending database record before Git creates its directory. */
+export function workspacePreparationInProgress(store: Store, path: string): boolean {
+    return preparing.get(store)?.has(pathKey(placeOf(path))) ?? false;
+}
+
 /** Resolves when the promise does, or rejects with the signal's reason when it aborts first. */
 export function until<T>(promise: Promise<T>, signal: AbortSignal | undefined): Promise<T> {
     if (!signal) {

@@ -55,6 +55,7 @@ export default defineConfig({
             input: {
                 app: resolve(desktopRoot, 'src/renderer/index.html'),
                 annotation: resolve(desktopRoot, 'src/renderer/annotation-overlay.html'),
+                spaceFolderRemoval: resolve(desktopRoot, 'src/renderer/space-folder-removal.html'),
             },
         },
     },
