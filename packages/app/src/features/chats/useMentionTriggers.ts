@@ -20,16 +20,16 @@ const orNothing = <T>(promise: Promise<T[]>): Promise<T[]> => promise.catch(() =
  */
 export function useMentionTriggers(
     box: RefObject<HTMLElement | null>,
-    place: Place,
+    place: Place | undefined,
     currentChatId?: string
 ): readonly RichInputTrigger[] {
     const root = useRootStore();
     const project = useProjectState();
     const transport = usePlaceTransport();
     // The ids and the state of the place, not the object, which is made again on every draw of the box.
-    const folderId = place.folder.id;
-    const workspaceId = place.workspace?.id;
-    const ready = isPlaceReady(place);
+    const folderId = place?.folder?.id;
+    const workspaceId = place?.workspace?.id;
+    const ready = place ? isPlaceReady(place) : false;
     // The catalog is read from disk by the daemon: once per change to the skills, project, or transport.
     const skills = useRef<{
         revision: number;
@@ -39,6 +39,7 @@ export function useMentionTriggers(
     } | null>(null);
 
     return useMemo(() => {
+        if (!place || !folderId) return [];
         const projectId = project.project.id;
         const menu = { placement: 'top' as const, getAnchorRect: () => box.current?.getBoundingClientRect() ?? null };
 

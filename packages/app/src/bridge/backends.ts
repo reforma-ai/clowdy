@@ -142,6 +142,7 @@ export interface BackendWorkspaceBinding {
     url: string;
     token: string;
     status: BackendWorkspaceStatus;
+    backendTunnel?: boolean;
 }
 
 /** `window.desktop.backends`. */

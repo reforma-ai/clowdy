@@ -73,3 +73,69 @@ it('selects same-named backend Spaces without local writes and refuses a revoked
         started.stop();
     }
 });
+
+it('resolves a remembered offline enrolled selection back to the cloud Space in cloudOnly mode', async () => {
+    const data: Record<string, string> = {};
+    const storage = {
+        getItem: (key: string) => data[key] ?? null,
+        setItem: (key: string, value: string) => {
+            data[key] = value;
+        },
+        removeItem: (key: string) => {
+            delete data[key];
+        },
+    };
+    const spaceProjectId = keyOf({ connection: CLOUD_IN, space: { id: 'spc_1', teamId: 'team_1', name: 'Cloud App' } });
+    storage.setItem(
+        'clowdy:selected-project',
+        JSON.stringify({ projectId: spaceProjectId, daemonId: 'enrolled:cloud:mach_1' })
+    );
+    const backends = new Backends();
+    const bridge = mockBackends([CLOUD_IN], {
+        'GET /v1/machines': ok([]),
+        'GET /v1/teams': ok([{ id: 'team_1', name: 'Core', role: 'owner', createdAt: 1 }]),
+        'GET /v1/spaces': ok([{ id: 'spc_1', name: 'Cloud App', teamId: 'team_1', createdAt: 1 }]),
+        'GET /v1/spaces/spc_1/tasks': ok({
+            revision: 1,
+            statuses: [],
+            tasks: [],
+            labels: [],
+            links: [],
+        }),
+        'GET /v1/spaces/spc_1/folders': ok([]),
+        'GET /v1/spaces/spc_1/assignees': ok([]),
+    });
+    const ensureWorkspace = vi.fn(async () => ({
+        daemonId: 'enrolled:cloud:mach_1',
+        url: 'https://cloud.clowdy.app/v1/machines/mach_1/daemon',
+        token: 'live-token',
+        status: 'offline' as const,
+        backendTunnel: true,
+    }));
+
+    const started = backends.start(bridge);
+    await started.loaded;
+    const root = new RootStore(new FixtureTransport(), {
+        storage,
+        backends,
+        ensureWorkspace,
+        cloudOnly: true,
+    });
+    try {
+        await root.load();
+        await vi.waitFor(() => {
+            expect(root.daemons.entryOf('enrolled:cloud:mach_1')?.status).toBe('offline');
+        });
+        expect(root.pendingRemoteSelection).toBeDefined();
+
+        await backends.refresh();
+        await root.refreshSharedSpaces(true);
+
+        expect(root.pendingRemoteSelection).toBeUndefined();
+        expect(root.selectedProjectId).toBe(spaceProjectId);
+        expect(root.selectedProject?.backendOnly).toBe(true);
+    } finally {
+        root.dispose();
+        started.stop();
+    }
+});

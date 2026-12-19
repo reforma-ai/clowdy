@@ -18,7 +18,7 @@ import {
 } from '@clowdy/icons/14';
 import { AiProviders, Keyboard, Microphone, Notifications } from '@clowdy/icons/16';
 import { observer } from 'mobx-react-lite';
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 
 import { type SettingsPage, useRootStore } from '../../stores';
 import { MachinesPage } from '../backends';
@@ -257,17 +257,30 @@ function headerAction(page: SettingsPage, showAddSpace: boolean): ReactNode {
     return undefined;
 }
 
+const WEB_EXCLUDED_SETTINGS_PAGES = new Set<SettingsPage>([
+    'dictation',
+    'browser',
+    'computer-use',
+    'system-access',
+    'about',
+]);
+
 /**
  * Global settings, drawn by the shared `SettingsLayout`: a sidebar of the pages in their groups (no title over it), the page chosen in it under its title, and, over Projects, the page of
  * one project with a path back in the title. The window state keeps both (`UiStore.settingsPage`, `settingsProjectId`), and the layout only asks to change them.
  * Nothing here belongs to a project.
  */
 export const SettingsWindow = observer(function SettingsWindow() {
-    const { ui, navigationProjects: projects, projects: localProjects, sharedSpaces } = useRootStore();
+    const root = useRootStore();
+    const { ui, navigationProjects: projects, projects: localProjects, sharedSpaces } = root;
     const [headerTarget, setHeaderTarget] = useState<HTMLDivElement | null>(null);
     const [footerTarget, setFooterTarget] = useState<HTMLDivElement | null>(null);
     const slots = { headerTarget, footerTarget, openSystemAccess: () => ui.showSettingsPage('system-access') };
-    const page = PAGES.find(candidate => candidate.id === ui.settingsPage) ?? PAGES[0]!;
+    const visiblePages = useMemo(
+        () => (root.cloudOnly ? PAGES.filter(candidate => !WEB_EXCLUDED_SETTINGS_PAGES.has(candidate.id)) : PAGES),
+        [root.cloudOnly]
+    );
+    const page = visiblePages.find(candidate => candidate.id === ui.settingsPage) ?? visiblePages[0]!;
     const project =
         page.id === 'projects' && ui.settingsProjectId
             ? projects.find(candidate => candidate.id === ui.settingsProjectId)
@@ -275,7 +288,7 @@ export const SettingsWindow = observer(function SettingsWindow() {
 
     return (
         <SettingsLayout
-            items={PAGES}
+            items={visiblePages}
             edgeFade="var(--modal-background)"
             selectedId={page.id}
             onSelectedChange={id => ui.showSettingsPage(id as SettingsPage)}

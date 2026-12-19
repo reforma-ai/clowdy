@@ -68,7 +68,13 @@ export class DaemonRegistry {
         this.#wrap = options.wrapTransport ?? (t => t);
         this.#createEnrolledTransport =
             options.createEnrolledTransport ??
-            (binding => new HttpTransport({ url: binding.url, token: binding.token, isLocal: false }));
+            (binding =>
+                new HttpTransport({
+                    url: binding.url,
+                    token: binding.token,
+                    isLocal: false,
+                    ...(binding.backendTunnel && { backendTunnel: true }),
+                }));
         this.entries.set(primaryId, {
             daemonId: primaryId,
             kind: 'local',
@@ -188,6 +194,15 @@ export class DaemonRegistry {
             runInAction(() => {
                 this.entries.set(key, { ...entry, status: 'connected', error: undefined });
             });
+        }
+    }
+
+    /** Updates the in-memory bearer token for all enrolled transports belonging to `connectionId`. */
+    applyEnrolledToken(connectionId: string, token: string): void {
+        if (!token) return;
+        for (const entry of this.entries.values()) {
+            if (entry.kind !== 'enrolled' || entry.connectionId !== connectionId) continue;
+            if (entry.transport instanceof HttpTransport) entry.transport.setToken(token);
         }
     }
 

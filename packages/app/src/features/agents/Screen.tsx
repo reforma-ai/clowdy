@@ -205,14 +205,16 @@ export function Screen() {
             setMachineError(null);
             const spaceFolders = spaceProject.project.folders;
             const spaceNames = folderNames(spaceFolders);
-            const currentLocal = draftTarget(spaceFolders, ui.draftFolderId).folder;
-            const pickedFolder = !choice.isLocal
-                ? overrideFolderId
-                    ? spaceFolders.find(folder => folder.id === overrideFolderId)
-                    : folderGitUrls.get(currentLocal.id)
-                      ? currentLocal
-                      : (spaceFolders.find(folder => Boolean(folderGitUrls.get(folder.id))) ?? currentLocal)
-                : undefined;
+            const currentLocal =
+                spaceFolders.length > 0 ? draftTarget(spaceFolders, ui.draftFolderId).folder : undefined;
+            const pickedFolder =
+                !choice.isLocal && spaceFolders.length > 0
+                    ? overrideFolderId
+                        ? spaceFolders.find(folder => folder.id === overrideFolderId)
+                        : currentLocal && folderGitUrls.get(currentLocal.id)
+                          ? currentLocal
+                          : (spaceFolders.find(folder => Boolean(folderGitUrls.get(folder.id))) ?? currentLocal)
+                    : undefined;
             const pickedIndex = pickedFolder ? spaceFolders.indexOf(pickedFolder) : -1;
             const pickedName = pickedIndex !== -1 ? (spaceNames[pickedIndex] ?? pickedFolder?.path) : undefined;
             const resolvedFolderId = pickedFolder
@@ -398,17 +400,47 @@ export function Screen() {
                         />
                     )
                 ) : !activeProject || activeProject.backendOnly || activeProject.project.folders.length === 0 ? (
-                    <Unreachable
-                        message={
-                            ensuringMachine
-                                ? m.desktop_preparing_space_on_name({ name: root.daemonLabel(ensuringMachine) })
-                                : (machineError ?? m.desktop_conversation_no_machine_is_available_for_this_space_yet())
-                        }
-                        onRetry={() => {
-                            const ready = machineChoices.find(choice => choice.online && choice.status !== 'revoked');
-                            if (ready) void handlePickMachine(ready);
-                        }}
-                    />
+                    root.cloudOnly ? (
+                        wrap(
+                            <DraftChat
+                                key={`${ui.draftId}:${ui.navigationVersion}:no-machine`}
+                                missing={activeMissing}
+                                sidebarWorktrees={activeSidebarWorktrees}
+                                spaceFolders={spaceProject.project.folders}
+                                remoteNoGitIds={remoteNoGitIds}
+                                disableRemoteReason={disableRemoteReason}
+                                machineChoices={machineChoices}
+                                selectedDaemonId={activeDaemonId}
+                                ensuringMachine={ensuringMachine}
+                                machineStatusError={machineError}
+                                noMachineReason={
+                                    ensuringMachine
+                                        ? m.desktop_preparing_space_on_name({ name: root.daemonLabel(ensuringMachine) })
+                                        : machineChoices.some(choice => choice.online && choice.status !== 'revoked') &&
+                                            !machineError
+                                          ? m.desktop_conversation_preparing_space_on_the_selected_machine()
+                                          : machineChoices.length === 0
+                                            ? 'Add a device to start chats in this Space'
+                                            : m.desktop_conversation_no_machine_is_available_for_this_space_yet()
+                                }
+                            />
+                        )
+                    ) : (
+                        <Unreachable
+                            message={
+                                ensuringMachine
+                                    ? m.desktop_preparing_space_on_name({ name: root.daemonLabel(ensuringMachine) })
+                                    : (machineError ??
+                                      m.desktop_conversation_no_machine_is_available_for_this_space_yet())
+                            }
+                            onRetry={() => {
+                                const ready = machineChoices.find(
+                                    choice => choice.online && choice.status !== 'revoked'
+                                );
+                                if (ready) void handlePickMachine(ready);
+                            }}
+                        />
+                    )
                 ) : (
                     wrap(
                         <DraftChat

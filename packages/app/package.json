@@ -21,6 +21,7 @@
         "./daemon/*": "./src/daemon/*.ts",
         "./stores": "./src/stores/index.ts",
         "./stores/*": "./src/stores/*.ts",
+        "./shell/*": "./src/shell/*.tsx",
         "./shared/homeFolder": "./src/shared/homeFolder.ts",
         "./shared/i18nDaemon": "./src/shared/i18nDaemon.ts",
         "./shared/PathText": "./src/shared/PathText.tsx",

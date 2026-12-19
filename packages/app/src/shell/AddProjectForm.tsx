@@ -60,7 +60,7 @@ export const AddProjectForm = observer(function AddProjectForm({
     const initialMachine =
         initialDaemonId && machines.some(machine => machine.daemonId === initialDaemonId)
             ? initialDaemonId
-            : LOCAL_DAEMON_ID;
+            : (machines[0]?.daemonId ?? LOCAL_DAEMON_ID);
     const [selectedDaemonId, setSelectedDaemonId] = useState<string>(initialMachine);
     const remoteTarget = backends.activeRemote;
     const targetName = remoteTarget ? connectionName(remoteTarget) : CLOUD_BACKEND_NAME;

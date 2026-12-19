@@ -55,6 +55,7 @@ const COALESCE_MS = 1_000;
 /** Reads the agents again every five minutes and when the window comes back, so the badges are not hours old. Cleans up with the component. */
 function useUsagePolling(root: RootStore) {
     useEffect(() => {
+        if (root.cloudOnly) return;
         let lastAt = Number.NEGATIVE_INFINITY;
         const refetch = () => {
             const at = Date.now();

@@ -1,5 +1,5 @@
 import { createServer } from 'node:http';
-import { PROTOCOL_HEADER, PROTOCOL_VERSION } from '@clowdy/protocol';
+import { PROTOCOL_HEADER, PROTOCOL_VERSION, terminalTokenProtocol } from '@clowdy/protocol';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { COMMUNICATION_DELAY_MS, HttpTransport, monitorBody } from './httpTransport';
@@ -1083,5 +1083,62 @@ describe('HTTP descriptor propagation', () => {
             details: error.details,
             status: 403,
         });
+    });
+});
+
+describe('HttpTransport over backend tunnel', () => {
+    it('strips the tunnel base path from interactive socket paths and uses x-clowdy-backend-protocol', async () => {
+        const { open, sockets } = scriptedSockets();
+        const { calls, fetchImpl } = scriptedFetch([json({ ok: true, protocol: 2 }), json({ projects: [] })]);
+        const transport = new TestHttpTransport({
+            url: 'https://cloud.clowdy.app/v1/machines/m_1/daemon',
+            token: 'session-token-1',
+            isLocal: false,
+            backendTunnel: true,
+            fetch: fetchImpl,
+            openSocket: open,
+        });
+
+        try {
+            expect(transport.isLocal).toBe(false);
+            await transport.getHealth();
+            expect(calls[0]!.url).toBe('https://cloud.clowdy.app/v1/machines/m_1/daemon/v1/health');
+            const healthHeaders = new Headers(calls[0]!.init.headers);
+            expect(healthHeaders.get('authorization')).toBe('Bearer session-token-1');
+            expect(healthHeaders.get('x-clowdy-backend-protocol')).toBe('1');
+            expect(healthHeaders.get('x-clowdy-protocol')).toBeNull();
+
+            const projectsPromise = transport.getProjectsInfo();
+            expect(sockets).toHaveLength(1);
+            expect(sockets[0]!.url).toBe('wss://cloud.clowdy.app/v1/machines/m_1/daemon/v1/interactive?protocol=2');
+            expect(sockets[0]!.protocols).toEqual(['clowdy.interactive.v1', terminalTokenProtocol('session-token-1')]);
+            sockets[0]!.ready();
+            expect(sockets[0]!.sent[0]).toMatchObject({
+                lane: 'background',
+                method: 'GET',
+                path: '/v1/projects/info',
+            });
+            sockets[0]!.reply({ type: 'response', id: sockets[0]!.sent[0]!.id, status: 200, body: [] });
+            expect(await projectsPromise).toEqual([]);
+
+            transport.setToken('session-token-2');
+            const gitPromise = transport.getGitStatus('p1', { folderId: 'f1' });
+            expect(sockets).toHaveLength(2);
+            expect(sockets[1]!.protocols).toEqual(['clowdy.interactive.v1', terminalTokenProtocol('session-token-2')]);
+            sockets[1]!.ready();
+            expect(sockets[1]!.sent[0]).toMatchObject({
+                lane: 'interactive',
+                path: '/v1/projects/p1/git/status?folderId=f1',
+            });
+            sockets[1]!.reply({
+                type: 'response',
+                id: sockets[1]!.sent[0]!.id,
+                status: 200,
+                body: { isRepository: false },
+            });
+            expect(await gitPromise).toEqual({ isRepository: false });
+        } finally {
+            transport.close();
+        }
     });
 });

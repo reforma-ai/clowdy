@@ -54,6 +54,101 @@ export function DraftChat({
     machineStatusError,
     onPickMachine,
     onEnsureFolder,
+    noMachineReason,
+}: {
+    missing: ReadonlySet<FolderId>;
+    sidebarWorktrees?: readonly FolderWorktrees[];
+    spaceFolders?: readonly ProjectFolder[];
+    remoteNoGitIds?: ReadonlySet<FolderId>;
+    disableRemoteReason?: string;
+    machineChoices?: readonly DaemonMachineChoice[];
+    selectedDaemonId?: string;
+    ensuringMachine?: string | null;
+    machineStatusError?: string | null;
+    onPickMachine?: (choice: DaemonMachineChoice) => void;
+    onEnsureFolder?: (folder: ProjectFolder) => void;
+    noMachineReason?: string;
+}) {
+    const project = useProjectState();
+    if (noMachineReason || project.project.folders.length === 0) {
+        return (
+            <DisabledDraftChat
+                reason={noMachineReason ?? m.desktop_conversation_no_machine_is_available_for_this_space_yet()}
+                machineStatusError={machineStatusError}
+            />
+        );
+    }
+    return (
+        <ActiveDraftChat
+            missing={missing}
+            sidebarWorktrees={sidebarWorktrees}
+            spaceFolders={spaceFolders}
+            remoteNoGitIds={remoteNoGitIds}
+            disableRemoteReason={disableRemoteReason}
+            machineChoices={machineChoices}
+            selectedDaemonId={selectedDaemonId}
+            ensuringMachine={ensuringMachine}
+            machineStatusError={machineStatusError}
+            onPickMachine={onPickMachine}
+            onEnsureFolder={onEnsureFolder}
+        />
+    );
+}
+
+function DisabledDraftChat({ reason, machineStatusError }: { reason: string; machineStatusError?: string | null }) {
+    const root = useRootStore();
+    const project = useProjectState();
+
+    return (
+        <div className={styles.draft}>
+            <div className={styles.center}>
+                <ChatGreeting />
+
+                <ContentColumn className={styles.composerSlot}>
+                    <Composer
+                        chat={undefined}
+                        run={undefined}
+                        minLines={3}
+                        start={{
+                            projectId: project.id,
+                            disabled: true,
+                            disabledPlaceholder: reason,
+                            disabledAction: {
+                                label: m.desktop_connections_connect_machine(),
+                                onPress: () => root.ui.openSettings('machines'),
+                            },
+                            waiting: reason,
+                            onStarted: () => false,
+                        }}
+                        controls={
+                            <>
+                                <Text color="secondary">{reason}</Text>
+                                {machineStatusError && (
+                                    <Text color="danger" role="status">
+                                        {machineStatusError}
+                                    </Text>
+                                )}
+                            </>
+                        }
+                    />
+                </ContentColumn>
+            </div>
+        </div>
+    );
+}
+
+function ActiveDraftChat({
+    missing,
+    sidebarWorktrees,
+    spaceFolders,
+    remoteNoGitIds,
+    disableRemoteReason,
+    machineChoices,
+    selectedDaemonId,
+    ensuringMachine,
+    machineStatusError,
+    onPickMachine,
+    onEnsureFolder,
 }: {
     missing: ReadonlySet<FolderId>;
     sidebarWorktrees?: readonly FolderWorktrees[];

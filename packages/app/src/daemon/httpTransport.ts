@@ -1,4 +1,5 @@
 import {
+    BACKEND_PROTOCOL_VERSION,
     INTERACTIVE_SOCKET_PATH,
     MAX_INTERACTIVE_TIMEOUT_MS,
     PROTOCOL_HEADER,
@@ -146,6 +147,8 @@ export interface HttpTransportOptions {
     token: string;
     /** Whether this daemon runs on this computer (false for SSH/enrolled remote daemons); defaults to true. */
     isLocal?: boolean;
+    /** True when requests go through the collaboration backend's `/v1/machines/:id/daemon` tunnel directly. */
+    backendTunnel?: boolean;
     /** For tests. */
     fetch?: FetchRequest;
     /** For tests: how long a retry waits. */
@@ -165,12 +168,24 @@ const COMMAND_RETRY_MS = 500;
 /** A slow response may still complete: this timer only informs, it never aborts or retries it. */
 export const COMMUNICATION_DELAY_MS = 10_000;
 
+const BACKEND_PROTOCOL_HEADER = 'x-clowdy-backend-protocol';
+
 const sleepFor = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms));
 
-const headersFor = (token: string): Record<string, string> => ({
+const headersFor = (token: string, backendTunnel = false): Record<string, string> => ({
     authorization: `Bearer ${token}`,
-    [PROTOCOL_HEADER]: String(PROTOCOL_VERSION),
+    ...(backendTunnel
+        ? { [BACKEND_PROTOCOL_HEADER]: String(BACKEND_PROTOCOL_VERSION) }
+        : { [PROTOCOL_HEADER]: String(PROTOCOL_VERSION) }),
 });
+
+function basePathOf(base: string): string {
+    try {
+        return new URL(base).pathname.replace(/\/+$/, '');
+    } catch {
+        return '';
+    }
+}
 
 function isCommandResult(value: unknown): value is CommandResult {
     return typeof value === 'object' && value !== null && 'ok' in value && 'requestId' in value;
@@ -304,9 +319,11 @@ function browserSettings(value: unknown): BrowserSettings {
  */
 export class HttpTransport implements Transport {
     #base: string;
+    #basePath: string;
     #token: string;
     #headers: Record<string, string>;
     #isLocal: boolean;
+    #backendTunnel: boolean;
     readonly #fetch: FetchRequest;
     readonly #sleep: (ms: number) => Promise<void>;
     readonly #bodyTrackers = new WeakMap<
@@ -327,13 +344,16 @@ export class HttpTransport implements Transport {
         url,
         token,
         isLocal = true,
+        backendTunnel = false,
         fetch: fetchImpl = (...args) => fetch(...args),
         sleep = sleepFor,
         openSocket,
     }: HttpTransportOptions) {
         this.#base = url.replace(/\/+$/, '');
+        this.#basePath = basePathOf(this.#base);
         this.#token = token;
-        this.#headers = headersFor(token);
+        this.#backendTunnel = backendTunnel;
+        this.#headers = headersFor(token, backendTunnel);
         this.#isLocal = isLocal;
         const address = () => ({ url: this.#base, token: this.#token });
         const diagnose = async () => {
@@ -378,16 +398,16 @@ export class HttpTransport implements Transport {
                 native = false
             ): FetchRequest =>
             (input, init) => {
-                const url = new URL(String(input));
+                const routePath = this.#routePath(new URL(String(input)).pathname);
                 const method = init?.method ?? 'GET';
-                const kind = url.pathname.includes('/git')
+                const kind = routePath.includes('/git')
                     ? 'git'
-                    : url.pathname.includes('/attachments') ||
-                        /^\/v1\/runs\/[^/]+\/items\/[^/]+\/images\/[^/]+$/.test(url.pathname)
+                    : routePath.includes('/attachments') ||
+                        /^\/v1\/runs\/[^/]+\/items\/[^/]+\/images\/[^/]+$/.test(routePath)
                       ? 'attachment'
-                      : url.pathname === ROUTES.commands || url.pathname.includes('/messages')
+                      : routePath === ROUTES.commands || routePath.includes('/messages')
                         ? 'message'
-                        : url.pathname.includes('/fs/')
+                        : routePath.includes('/fs/')
                           ? 'files'
                           : 'other';
                 const operation =
@@ -398,7 +418,7 @@ export class HttpTransport implements Transport {
                         : kind === 'message'
                           ? 'command'
                           : kind === 'git'
-                            ? url.pathname.endsWith('/git/status')
+                            ? routePath.endsWith('/git/status')
                                 ? 'git-status'
                                 : 'git-operation'
                             : kind === 'files'
@@ -436,15 +456,23 @@ export class HttpTransport implements Transport {
         const overSocket = tracked((input, init, state) => this.#overSocket(input, init, http, state), true);
         this.#fetch = (input, init) => {
             const url = new URL(String(input));
+            const routePath = this.#routePath(url.pathname);
             const method = init?.method ?? 'GET';
             const accept = new Headers(init?.headers).get('accept');
             // A read asked after a change is made after it: it does not join one that started before (`#shared`).
             if (method !== 'GET') this.#underWay.clear();
             // Streams (clone and sync progress) are expected to stay open. Their connection status has its own indicator.
             if (accept === 'text/event-stream') return http(input, init);
-            return interactiveLane(method, url.pathname, accept) ? overSocket(input, init) : overHttp(input, init);
+            return interactiveLane(method, routePath, accept) ? overSocket(input, init) : overHttp(input, init);
         };
         this.#sleep = sleep;
+    }
+
+    #routePath(pathname: string): string {
+        if (this.#basePath && (pathname === this.#basePath || pathname.startsWith(`${this.#basePath}/`))) {
+            return pathname.slice(this.#basePath.length) || '/';
+        }
+        return pathname;
     }
 
     /**
@@ -459,15 +487,16 @@ export class HttpTransport implements Transport {
         onState?: (state: 'sent' | 'queued' | 'started' | 'http') => void
     ): Promise<Response> {
         const url = new URL(String(input));
+        const routePath = this.#routePath(url.pathname);
         const method = (init?.method ?? 'GET') as InteractiveMethod;
-        const lane = interactiveLane(method, url.pathname) as InteractiveLane;
-        const gitRead = isGitPlaceRead(method, url.pathname);
+        const lane = interactiveLane(method, routePath) as InteractiveLane;
+        const gitRead = isGitPlaceRead(method, routePath);
         const forgeRead =
-            (gitRead && /\/pull-requests?$/.test(url.pathname)) ||
+            (gitRead && /\/pull-requests?$/.test(routePath)) ||
             (method === 'GET' &&
-                (url.pathname === ROUTES.gitlab ||
-                    url.pathname === ROUTES.gitLabAccount ||
-                    /^\/v1\/projects\/[^/]+\/chats\/[^/]+\/pull-requests$/.test(url.pathname)));
+                (routePath === ROUTES.gitlab ||
+                    routePath === ROUTES.gitLabAccount ||
+                    /^\/v1\/projects\/[^/]+\/chats\/[^/]+\/pull-requests$/.test(routePath)));
         const socket = gitRead ? this.#git : lane === 'background' ? this.#background : this.#foreground;
         let body: unknown;
         if (init?.body !== undefined && init.body !== null) {
@@ -488,7 +517,7 @@ export class HttpTransport implements Transport {
                     lane,
                     onState,
                     method,
-                    path: url.pathname + url.search,
+                    path: routePath + url.search,
                     ...(body !== undefined && { body }),
                     timeoutMs: forgeRead
                         ? FORGE_TIMEOUT_MS
@@ -587,12 +616,35 @@ export class HttpTransport implements Transport {
         return this.#isLocal;
     }
 
-    setAddress({ url, token, isLocal }: { url: string; token: string; isLocal?: boolean }): void {
+    setAddress({
+        url,
+        token,
+        isLocal,
+        backendTunnel,
+    }: {
+        url: string;
+        token: string;
+        isLocal?: boolean;
+        backendTunnel?: boolean;
+    }): void {
         this.#base = url.replace(/\/+$/, '');
+        this.#basePath = basePathOf(this.#base);
         this.#token = token;
-        this.#headers = headersFor(token);
+        if (backendTunnel !== undefined) this.#backendTunnel = backendTunnel;
+        this.#headers = headersFor(token, this.#backendTunnel);
         if (isLocal !== undefined) this.#isLocal = isLocal;
         // A refresh must never share a read that belonged to the previous daemon address.
+        this.#underWay.clear();
+        this.#foreground.reset();
+        this.#background.reset();
+        this.#git.reset();
+    }
+
+    /** Updates the bearer token without changing the target URL (e.g. a refreshed browser session token). */
+    setToken(token: string): void {
+        if (this.#token === token) return;
+        this.#token = token;
+        this.#headers = headersFor(token, this.#backendTunnel);
         this.#underWay.clear();
         this.#foreground.reset();
         this.#background.reset();
@@ -1513,8 +1565,8 @@ export class HttpTransport implements Transport {
     }
 
     getHealth(signal?: AbortSignal): Promise<Health> {
-        // Sent bare, as `main` probes it: a daemon of another protocol major refuses a request that names its own, and then the version of the daemon that most needs reading could not be read.
-        return this.#get(ROUTES.health, {}, signal);
+        // Sent bare directly to a local daemon so another protocol major can report itself; tunneled requests authenticate with the backend first.
+        return this.#get(ROUTES.health, this.#backendTunnel ? this.#headers : {}, signal);
     }
 
     getAgents(): Promise<AgentInfo[]> {

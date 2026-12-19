@@ -1,3 +1,4 @@
+import { Button } from '@clowdy/components/Button';
 import { ListBoxItem } from '@clowdy/components/List';
 import { PanelLoadingState } from '@clowdy/components/Panel';
 import { Select } from '@clowdy/components/Select';
@@ -66,7 +67,9 @@ export const MachineHeaderSelect = observer(function MachineHeaderSelect() {
 export const SettingsDaemonScope = observer(function SettingsDaemonScope({ children }: { children: ReactNode }) {
     const root = useRootStore();
     const choices = machineChoices(root);
-    const selected = choices.find(choice => choice.daemonId === root.ui.settingsDaemonId);
+    const selected =
+        choices.find(choice => choice.daemonId === root.ui.settingsDaemonId) ??
+        (root.cloudOnly ? choices[0] : undefined);
     const [openError, setOpenError] = useState<string>('');
     const [retryTick, setRetryTick] = useState(0);
 
@@ -92,6 +95,21 @@ export const SettingsDaemonScope = observer(function SettingsDaemonScope({ child
             active = false;
         };
     }, [root, selected?.daemonId, selected?.connectionId, selected?.machineId, selected?.backendId, retryTick]);
+
+    if (root.cloudOnly && !selected) {
+        return (
+            <SettingsLayout.Page>
+                <SettingsLayout.EmptyCard
+                    label="Add a machine to configure providers, skills, and tools"
+                    action={
+                        <Button color="contrast" size="sm" onPress={() => root.ui.showSettingsPage('machines')}>
+                            {m.desktop_connections_connect_machine()}
+                        </Button>
+                    }
+                />
+            </SettingsLayout.Page>
+        );
+    }
 
     if (!isRemote) {
         return <PlaceTransportProvider value={root.transport}>{children}</PlaceTransportProvider>;

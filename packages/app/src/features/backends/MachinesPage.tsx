@@ -113,7 +113,7 @@ export const MachinesPage = observer(function MachinesPage() {
     const [savingSleep, setSavingSleep] = useState(false);
 
     useEffect(() => {
-        if (!root?.transport) return;
+        if (!root?.transport || root.cloudOnly) return;
         let active = true;
         void root.transport
             .getPowerSettings()
@@ -332,161 +332,169 @@ export const MachinesPage = observer(function MachinesPage() {
     return (
         <SettingsLayout.Page description={m.desktop_machine_page_description()}>
             <CloudSection />
-            <SettingsLayout.Section title={m.desktop_connections_this_device()}>
-                <SettingsLayout.Card as="section" divided={false} aria-label={name}>
-                    <SettingsLayout.Block className={styles.deviceCard}>
-                        <div className={styles.computerHeader}>
-                            <div className={styles.pairedBadge} aria-hidden>
-                                <PlatformIcon size={16} />
+            {!root?.cloudOnly && (
+                <SettingsLayout.Section title={m.desktop_connections_this_device()}>
+                    <SettingsLayout.Card as="section" divided={false} aria-label={name}>
+                        <SettingsLayout.Block className={styles.deviceCard}>
+                            <div className={styles.computerHeader}>
+                                <div className={styles.pairedBadge} aria-hidden>
+                                    <PlatformIcon size={16} />
+                                </div>
+                                <div className={styles.computerIdentity}>
+                                    <Text variant="heading-4" truncate>
+                                        {headline}
+                                    </Text>
+                                    <Text variant="xs" color="secondary">
+                                        {subtitle}
+                                    </Text>
+                                </div>
                             </div>
-                            <div className={styles.computerIdentity}>
-                                <Text variant="heading-4" truncate>
-                                    {headline}
-                                </Text>
-                                <Text variant="xs" color="secondary">
-                                    {subtitle}
-                                </Text>
-                            </div>
-                        </div>
-                        {backends.bridge && cloud && (
-                            <>
-                                <SettingsLayout.Card divided>
-                                    <SettingsLayout.Row
-                                        icon={<Plug size={16} />}
-                                        title={m.desktop_connections_remote_access()}
-                                        description={m.desktop_connections_allow_other_devices_to_control_v0({
-                                            v0: computerPhrase,
-                                        })}
-                                    >
-                                        <Switch
-                                            size="sm"
-                                            isDisabled={openingPairing}
-                                            isPending={togglingRemote}
-                                            isSelected={remoteControlOn}
-                                            onChange={next => void onToggleRemoteControl(next)}
-                                        />
-                                    </SettingsLayout.Row>
-                                    {remoteControlOn && (
+                            {backends.bridge && cloud && (
+                                <>
+                                    <SettingsLayout.Card divided>
                                         <SettingsLayout.Row
-                                            icon={<Mug size={16} />}
-                                            title={m.desktop_connections_keep_v0_awake({ v0: computerPhrase })}
-                                            description={m.desktop_connections_prevent_idle_sleep_while_remote_access_is_enabled()}
+                                            icon={<Plug size={16} />}
+                                            title={m.desktop_connections_remote_access()}
+                                            description={m.desktop_connections_allow_other_devices_to_control_v0({
+                                                v0: computerPhrase,
+                                            })}
                                         >
                                             <Switch
                                                 size="sm"
-                                                isDisabled={!root?.transport || sleepMode === undefined || savingSleep}
-                                                isSelected={sleepMode === 'always'}
-                                                onChange={next => void onToggleKeepAwake(next)}
+                                                isDisabled={openingPairing}
+                                                isPending={togglingRemote}
+                                                isSelected={remoteControlOn}
+                                                onChange={next => void onToggleRemoteControl(next)}
                                             />
                                         </SettingsLayout.Row>
-                                    )}
-                                </SettingsLayout.Card>
-
-                                {remoteControlOn &&
-                                    (controllers.length === 0 ? (
-                                        <SettingsLayout.Card divided={false} className={styles.pairEmptyCard}>
-                                            <Laptop size={20} className={styles.pairEmptyIcon} aria-hidden />
-                                            <Text variant="md" weight="medium">
-                                                {m.desktop_machine_devices_can_control({ computer: computerPhrase })}
-                                            </Text>
-                                            <Text variant="xs" color="secondary">
-                                                {m.desktop_machine_use_pairing_code()}
-                                            </Text>
-                                            <Button
-                                                variant="ghost"
-                                                color="secondary"
-                                                size="sm"
-                                                className={styles.pairEmptyAction}
-                                                isPending={openingPairing}
-                                                onPress={() => void openPairingCode()}
+                                        {remoteControlOn && (
+                                            <SettingsLayout.Row
+                                                icon={<Mug size={16} />}
+                                                title={m.desktop_connections_keep_v0_awake({ v0: computerPhrase })}
+                                                description={m.desktop_connections_prevent_idle_sleep_while_remote_access_is_enabled()}
                                             >
-                                                {m.desktop_machine_get_pairing_code()}
-                                            </Button>
-                                        </SettingsLayout.Card>
-                                    ) : (
-                                        <div className={styles.pairedSection}>
-                                            <div className={styles.pairedHeader}>
-                                                <div className={styles.pairedTitle}>
-                                                    <Text variant="heading-5">
-                                                        {m.desktop_connections_paired_devices()}
-                                                    </Text>
-                                                    <Text variant="sm" color="secondary">
-                                                        {controllers.length}
-                                                    </Text>
-                                                </div>
-                                                <div className={styles.devicesActions}>
-                                                    <Button
-                                                        variant="filling"
-                                                        color="secondary"
-                                                        size="xs"
-                                                        iconOnly
-                                                        aria-label={m.desktop_connections_refresh_devices()}
-                                                        isPending={refreshing}
-                                                        onPress={() => void refreshDevices()}
-                                                    >
-                                                        <Refresh size={14} aria-hidden />
-                                                    </Button>
-                                                    <Button
-                                                        variant="filling"
-                                                        color="secondary"
-                                                        size="sm"
-                                                        isPending={openingPairing}
-                                                        onPress={() => void openPairingCode()}
-                                                    >
-                                                        <Plus size={14} aria-hidden />
-                                                        {m.desktop_connections_pair_device()}
-                                                    </Button>
-                                                </div>
-                                            </div>
-                                            <SettingsLayout.Card as="ul" divided>
-                                                {controllers.map(controller => {
-                                                    const ControllerIcon = PLATFORM_ICONS[controller.platform];
-                                                    return (
-                                                        <li key={controller.id} className={styles.pairedRow}>
-                                                            <div className={styles.pairedDevice}>
-                                                                <div className={styles.pairedBadge} aria-hidden>
-                                                                    <ControllerIcon size={16} />
-                                                                </div>
-                                                                <div className={styles.pairedIdentity}>
-                                                                    <Text variant="sm" weight="medium" truncate>
-                                                                        {controller.name}
-                                                                    </Text>
-                                                                    <Text variant="xs" color="secondary" truncate>
-                                                                        {controllerDetails(controller)}
-                                                                    </Text>
-                                                                </div>
-                                                            </div>
-                                                            <div className={styles.pairedMeta}>
-                                                                {controller.lastSeenAt !== null && (
-                                                                    <Text variant="xs" color="secondary">
-                                                                        {m.desktop_connections_last_seen_v0({
-                                                                            v0: formatAgo(
-                                                                                controller.lastSeenAt,
-                                                                                backends.now
-                                                                            ),
-                                                                        })}
-                                                                    </Text>
-                                                                )}
-                                                                <Button
-                                                                    variant="bordered"
-                                                                    color="secondary"
-                                                                    size="sm"
-                                                                    onPress={() => confirmRevokeController(controller)}
-                                                                >
-                                                                    {m.desktop_connections_revoke_access()}
-                                                                </Button>
-                                                            </div>
-                                                        </li>
-                                                    );
-                                                })}
+                                                <Switch
+                                                    size="sm"
+                                                    isDisabled={
+                                                        !root?.transport || sleepMode === undefined || savingSleep
+                                                    }
+                                                    isSelected={sleepMode === 'always'}
+                                                    onChange={next => void onToggleKeepAwake(next)}
+                                                />
+                                            </SettingsLayout.Row>
+                                        )}
+                                    </SettingsLayout.Card>
+
+                                    {remoteControlOn &&
+                                        (controllers.length === 0 ? (
+                                            <SettingsLayout.Card divided={false} className={styles.pairEmptyCard}>
+                                                <Laptop size={20} className={styles.pairEmptyIcon} aria-hidden />
+                                                <Text variant="md" weight="medium">
+                                                    {m.desktop_machine_devices_can_control({
+                                                        computer: computerPhrase,
+                                                    })}
+                                                </Text>
+                                                <Text variant="xs" color="secondary">
+                                                    {m.desktop_machine_use_pairing_code()}
+                                                </Text>
+                                                <Button
+                                                    variant="ghost"
+                                                    color="secondary"
+                                                    size="sm"
+                                                    className={styles.pairEmptyAction}
+                                                    isPending={openingPairing}
+                                                    onPress={() => void openPairingCode()}
+                                                >
+                                                    {m.desktop_machine_get_pairing_code()}
+                                                </Button>
                                             </SettingsLayout.Card>
-                                        </div>
-                                    ))}
-                            </>
-                        )}
-                    </SettingsLayout.Block>
-                </SettingsLayout.Card>
-            </SettingsLayout.Section>
+                                        ) : (
+                                            <div className={styles.pairedSection}>
+                                                <div className={styles.pairedHeader}>
+                                                    <div className={styles.pairedTitle}>
+                                                        <Text variant="heading-5">
+                                                            {m.desktop_connections_paired_devices()}
+                                                        </Text>
+                                                        <Text variant="sm" color="secondary">
+                                                            {controllers.length}
+                                                        </Text>
+                                                    </div>
+                                                    <div className={styles.devicesActions}>
+                                                        <Button
+                                                            variant="filling"
+                                                            color="secondary"
+                                                            size="xs"
+                                                            iconOnly
+                                                            aria-label={m.desktop_connections_refresh_devices()}
+                                                            isPending={refreshing}
+                                                            onPress={() => void refreshDevices()}
+                                                        >
+                                                            <Refresh size={14} aria-hidden />
+                                                        </Button>
+                                                        <Button
+                                                            variant="filling"
+                                                            color="secondary"
+                                                            size="sm"
+                                                            isPending={openingPairing}
+                                                            onPress={() => void openPairingCode()}
+                                                        >
+                                                            <Plus size={14} aria-hidden />
+                                                            {m.desktop_connections_pair_device()}
+                                                        </Button>
+                                                    </div>
+                                                </div>
+                                                <SettingsLayout.Card as="ul" divided>
+                                                    {controllers.map(controller => {
+                                                        const ControllerIcon = PLATFORM_ICONS[controller.platform];
+                                                        return (
+                                                            <li key={controller.id} className={styles.pairedRow}>
+                                                                <div className={styles.pairedDevice}>
+                                                                    <div className={styles.pairedBadge} aria-hidden>
+                                                                        <ControllerIcon size={16} />
+                                                                    </div>
+                                                                    <div className={styles.pairedIdentity}>
+                                                                        <Text variant="sm" weight="medium" truncate>
+                                                                            {controller.name}
+                                                                        </Text>
+                                                                        <Text variant="xs" color="secondary" truncate>
+                                                                            {controllerDetails(controller)}
+                                                                        </Text>
+                                                                    </div>
+                                                                </div>
+                                                                <div className={styles.pairedMeta}>
+                                                                    {controller.lastSeenAt !== null && (
+                                                                        <Text variant="xs" color="secondary">
+                                                                            {m.desktop_connections_last_seen_v0({
+                                                                                v0: formatAgo(
+                                                                                    controller.lastSeenAt,
+                                                                                    backends.now
+                                                                                ),
+                                                                            })}
+                                                                        </Text>
+                                                                    )}
+                                                                    <Button
+                                                                        variant="bordered"
+                                                                        color="secondary"
+                                                                        size="sm"
+                                                                        onPress={() =>
+                                                                            confirmRevokeController(controller)
+                                                                        }
+                                                                    >
+                                                                        {m.desktop_connections_revoke_access()}
+                                                                    </Button>
+                                                                </div>
+                                                            </li>
+                                                        );
+                                                    })}
+                                                </SettingsLayout.Card>
+                                            </div>
+                                        ))}
+                                </>
+                            )}
+                        </SettingsLayout.Block>
+                    </SettingsLayout.Card>
+                </SettingsLayout.Section>
+            )}
             {(hasPairing || hasSsh) && (
                 <SettingsLayout.Section
                     title={m.desktop_connections_remote_machines()}

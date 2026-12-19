@@ -1,8 +1,9 @@
 import { toast } from '@clowdy/components/Toast';
 import { reaction } from 'mobx';
 
+import { type BackendsBridge, CLOUD_BACKEND_CONNECTION_ID } from './bridge/backends';
 import { TEST_NOTIFICATION_ID } from './bridge/bridge';
-import { createTransport, resolveDaemonConfig } from './daemon/config';
+import { createTransport, createUnavailableTransport, resolveDaemonConfig } from './daemon/config';
 import { backends, desktopBackends } from './features/backends';
 import { dictation } from './features/chats/dictation/dictationStore';
 import { watchNativeActivity } from './features/native-activity/nativeActivity';
@@ -11,11 +12,11 @@ import { showNotificationToast } from './features/notifications/notificationToas
 import { notifyActivity } from './features/notifications/notifyActivity';
 import { remoteEnvironments } from './features/remote/remoteStore';
 import { type Notice, RootStore } from './stores/RootStore';
-import { initialUiFromSearch } from './stores/UiStore';
+import { type InitialProjectUi, initialUiFromSearch } from './stores/UiStore';
 import { watchUpdates } from './updateOffer';
 
-import type { BackendsBridge } from './bridge/backends';
 import type { RemoteBridge } from './bridge/remote';
+import type { KeyValueStorage } from './stores/storage';
 
 const TOAST_KIND = { info: 'info', warn: 'warning', error: 'error' } as const;
 
@@ -138,6 +139,58 @@ export async function createDesktopRoot(): Promise<{ root: RootStore; dispose: (
         backendsStarted.stop();
         clearTimeout(remoteRefreshTimer);
         stopRemoteRefresh();
+        stopWatchingLinks();
+        root.dispose();
+    };
+
+    return { root, dispose };
+}
+
+/** Boots the cloud-only web app's `RootStore` against a browser `BackendsBridge`. */
+export function createWebRoot({
+    backendsBridge,
+    storage,
+    initialUi,
+    onTokenChange,
+    connectionId = CLOUD_BACKEND_CONNECTION_ID,
+}: {
+    backendsBridge: BackendsBridge;
+    storage?: KeyValueStorage;
+    initialUi?: InitialProjectUi;
+    onTokenChange?: (listener: (token: string) => void) => () => void;
+    connectionId?: string;
+}): { root: RootStore; dispose: () => void } {
+    const transport = createUnavailableTransport('No local daemon is running in the browser', false);
+    const root = new RootStore(transport, {
+        storage,
+        notify: showNotice,
+        activityEvent: notifyActivity,
+        initialUi,
+        backends,
+        ensureWorkspace: backendsBridge.ensureWorkspace,
+        cloudOnly: true,
+    });
+    const stopWorkspaceStatus = backendsBridge.onWorkspaceStatus?.(status => root.applyWorkspaceStatus(status));
+    const stopTokenWatch = onTokenChange?.(token => root.daemons.applyEnrolledToken(connectionId, token));
+    const stopWatchingLinks = root.watchLinks();
+    const backendsStarted = backends.start(backendsBridge, undefined);
+    let disposed = false;
+
+    void backendsStarted.loaded.then(() => {
+        if (!disposed) void backends.refresh();
+    });
+
+    void root.load();
+
+    if (import.meta.env.DEV) {
+        (window as Window & { __clowdy?: unknown }).__clowdy = { root };
+    }
+
+    const dispose = () => {
+        disposed = true;
+        stopWorkspaceStatus?.();
+        stopTokenWatch?.();
+        backendsStarted.stop();
         stopWatchingLinks();
         root.dispose();
     };

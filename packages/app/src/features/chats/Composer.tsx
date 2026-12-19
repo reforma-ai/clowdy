@@ -297,6 +297,12 @@ export interface ComposerProps {
          */
         around?: (create: () => Promise<CommandResult>) => Promise<CommandResult>;
         waiting?: string;
+        /** Disables typing and sending before a machine or workspace is ready. */
+        disabled?: boolean;
+        /** Optional placeholder shown inside the disabled field. */
+        disabledPlaceholder?: string;
+        /** Action offered beside attach when the composer is disabled (e.g. "Add device"). */
+        disabledAction?: { label: string; onPress: () => void };
         onStarted: (chatId: ChatId, draftKey?: string) => unknown;
         defaults?: { engine?: string; mode?: ChatMode; autopilotLevel?: AutopilotLevel };
         initialModel?: import('./modelSelection').ModelChoice;
@@ -429,7 +435,7 @@ export function Composer({
     const checking = checkingKeys.current.has(key);
     const unresolved = Boolean(start?.journal?.get()?.operation || start?.journal?.get()?.firstMessage);
     const discarding = Boolean(start?.journal?.get()?.deleting);
-    const draftLocked = Boolean(start && (inFlight || checking || unresolved || discarding));
+    const draftLocked = Boolean(start && (start.disabled || inFlight || checking || unresolved || discarding));
     // The mode a new chat starts in: what was picked on this page for this project, else the initial level/mode or the last pick.
     const [rememberedPolicy, setRememberedPolicy] = useState(readRememberedAutopilotPolicy);
     const [rememberedProfiles, setRememberedProfiles] = useState(readAutopilotProfiles);
@@ -507,12 +513,15 @@ export function Composer({
     const { folders, personal } = useProjectState().project;
     // Where the message is read: the chat's folder and its worktree, or the folder of the new chat and the worktree it chose when that exists (a new worktree is made by the first
     // message, so there is none to name before). The `@` menu lists that place's files and documents, and a path in the message is the one the agent reads from its working directory there.
-    const place = target
-        ? chatPlace(folders, target)
-        : {
-              folder: folderById(folders, start?.folderId),
-              ...(start?.workspaceRow && { workspace: start.workspaceRow }),
-          };
+    const place =
+        folders.length === 0
+            ? undefined
+            : target
+              ? chatPlace(folders, target)
+              : {
+                    folder: folderById(folders, start?.folderId),
+                    ...(start?.workspaceRow && { workspace: start.workspaceRow }),
+                };
     const triggers = useMentionTriggers(box, place, chat?.id);
     // The message the box replies to, shown as a card above the field. The box of an edit frame has none.
     const replyTo = useReplyQuote(key);
@@ -587,7 +596,7 @@ export function Composer({
           ? running
               ? m.desktop_conversation_stop_the_agent_to_edit()
               : uploadHint
-          : model.noProvider && !unresolved && !existingPending
+          : model.noProvider && !start?.disabled && !unresolved && !existingPending
             ? NO_PROVIDER_HINT
             : existingPending
               ? undefined
@@ -703,7 +712,8 @@ export function Composer({
         field.current?.focus();
     };
 
-    const pasted = (files: readonly File[]) =>
+    const pasted = (files: readonly File[]) => {
+        if (draftLocked || !place) return;
         void pasteFiles(files, {
             folders,
             place,
@@ -711,9 +721,10 @@ export function Composer({
             mention: chips => field.current?.insertMentions(chips),
             attach: attach.add,
         });
+    };
 
     const mentionFiles = (files: readonly ClipboardFile[], point?: { x: number; y: number }): boolean => {
-        if (draftLocked) return false;
+        if (draftLocked || !place) return false;
         const input = field.current;
         const chips = mentionedFiles(files, folders, place);
 
@@ -869,8 +880,9 @@ export function Composer({
         const pending = start?.journal?.get()?.operation ?? start?.journal?.get()?.firstMessage;
         const held = filesOf(key);
         const message = sentAttachmentMessage(from, held, model.choice?.engine);
-        // Nothing to send, or Send is off for a reason the box shows (the Send tooltip): a file still uploading or failed, no provider, the folder not read yet.
+        // Nothing to send, or Send is off for a reason the box shows (the Send tooltip): a disabled draft, a file still uploading or failed, no provider, the folder not read yet.
         if (
+            draftLocked ||
             (!message && held.length === 0 && (editMode || annotationsOf(key).length === 0) && !pending) ||
             held.some(file => file.status !== 'ready') ||
             (model.noProvider && !pending) ||
@@ -1781,9 +1793,11 @@ export function Composer({
                                 placeholder={
                                     editMode
                                         ? m.desktop_conversation_edit_message()
-                                        : busy
-                                          ? m.desktop_conversation_queue_another_message()
-                                          : m.desktop_conversation_write_a_message()
+                                        : start?.disabled && start.disabledPlaceholder
+                                          ? start.disabledPlaceholder
+                                          : busy
+                                            ? m.desktop_conversation_queue_another_message()
+                                            : m.desktop_conversation_write_a_message()
                                 }
                                 submitOnEnter
                                 onSubmit={(next, origin) =>
@@ -1832,7 +1846,12 @@ export function Composer({
 
                                 <div className={styles.row}>
                                     <div className={styles.start}>
-                                        {!editMode && (model.noProvider || needsSignIn) && (
+                                        {!editMode && start?.disabled && start.disabledAction && (
+                                            <Button variant="bordered" size="sm" onPress={start.disabledAction.onPress}>
+                                                {start.disabledAction.label}
+                                            </Button>
+                                        )}
+                                        {!editMode && !start?.disabled && (model.noProvider || needsSignIn) && (
                                             <Button
                                                 variant="bordered"
                                                 size="sm"
@@ -1879,21 +1898,21 @@ export function Composer({
                                                     <ContextRing chat={chat} run={run} />
                                                 )}
 
-                                                {model.noProvider ? (
+                                                {model.noProvider && !start?.disabled ? (
                                                     <Unavailable
                                                         label={m.desktop_conversation_model()}
                                                         hint={NO_PROVIDER_HINT}
                                                     >
                                                         <ModelPickerOff />
                                                     </Unavailable>
-                                                ) : (
+                                                ) : !start?.disabled ? (
                                                     <ModelPicker
                                                         allowFast
                                                         choice={model.choice}
                                                         providers={model.providers}
                                                         onPick={model.pick}
                                                     />
-                                                )}
+                                                ) : null}
                                             </>
                                         )}
 
@@ -1950,8 +1969,8 @@ export function Composer({
                                 profiles={activeProfiles}
                                 // While the orchestrator works the mode still changes, from its next message on.
                                 appliesLater={running}
-                                // A chat made by a first message that failed keeps the mode it was made with.
-                                isDisabled={!chat && made !== undefined}
+                                // A disabled draft or a chat made by a first message that failed keeps the mode as it is.
+                                isDisabled={Boolean(start?.disabled) || (!chat && made !== undefined)}
                                 projectId={target?.projectId ?? start?.projectId}
                                 place={place}
                                 isWorktree={

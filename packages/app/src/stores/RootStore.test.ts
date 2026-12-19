@@ -703,4 +703,73 @@ describe('RootStore resync', () => {
         expect(feeds).toHaveLength(2);
         root.dispose();
     });
+
+    it('boots in cloudOnly mode without querying local daemon APIs or advertising a local machine', async () => {
+        const getRootSnapshot = vi.fn(() => Promise.reject(new Error('should not call getRootSnapshot')));
+        const getAgents = vi.fn(() => Promise.reject(new Error('should not call getAgents')));
+        const getBrowserSettings = vi.fn(() => Promise.reject(new Error('should not call getBrowserSettings')));
+        const transport = overrideTransport(new FixtureTransport(), {
+            getRootSnapshot,
+            getAgents,
+            getBrowserSettings,
+        });
+        const backends = new Backends();
+        const bridge = mockBackends(
+            [
+                {
+                    id: 'cloud',
+                    kind: 'remote',
+                    builtin: true,
+                    name: 'Clowdy Cloud',
+                    url: 'https://cloud.clowdy.app',
+                    backendId: 'backend_cloud',
+                    user: { id: 'usr_1', name: 'Ada', disabled: false },
+                    ca: null,
+                    status: 'connected',
+                },
+            ],
+            {
+                'GET /v1/machines': ok([
+                    {
+                        id: 'mach_1',
+                        name: 'Studio Mac',
+                        platform: 'darwin',
+                        ownerUserId: 'usr_1',
+                        online: true,
+                        createdAt: 1,
+                        workspace: { access: 'owner' },
+                    },
+                ]),
+                'GET /v1/teams': ok([]),
+            }
+        );
+        await backends.start(bridge, undefined).loaded;
+        await backends.refresh();
+
+        const root = new RootStore(transport, {
+            storage: memoryStorage(),
+            backends,
+            cloudOnly: true,
+        });
+        await root.load();
+        await root.refreshAgents();
+
+        expect(root.phase).toBe('ready');
+        expect(root.agentsStatus).toBe('ready');
+        expect(root.browserSettings.enabled).toBe(false);
+        expect(getRootSnapshot).not.toHaveBeenCalled();
+        expect(getAgents).not.toHaveBeenCalled();
+        expect(getBrowserSettings).not.toHaveBeenCalled();
+        expect(root.availableCreateMachines()).toEqual([
+            {
+                daemonId: 'enrolled:cloud:mach_1',
+                name: 'Studio Mac',
+                isLocal: false,
+                connectionId: 'cloud',
+                machineId: 'mach_1',
+                backendId: 'backend_cloud',
+            },
+        ]);
+        root.dispose();
+    });
 });

@@ -108,7 +108,7 @@ function Outlet() {
             <Unreachable
                 message={pending.error ?? m.desktop_settings_space_remote_lost()}
                 onRetry={() => void root.retryPendingSelection()}
-                onUseLocal={() => root.clearPendingSelection()}
+                onUseLocal={root.cloudOnly ? undefined : () => root.clearPendingSelection()}
             />
         );
     }
@@ -130,7 +130,7 @@ function Outlet() {
 
     const hasAgentBindings =
         root.projectBindings(project.id).length > 0 || root.spaceMachineChoices(project.id).length > 0;
-    return project.backendOnly && !hasAgentBindings ? <TasksScreen /> : <AgentsScreen />;
+    return !root.cloudOnly && project.backendOnly && !hasAgentBindings ? <TasksScreen /> : <AgentsScreen />;
 }
 
 function Loading() {

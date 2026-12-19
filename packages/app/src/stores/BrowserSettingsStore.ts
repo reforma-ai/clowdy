@@ -27,21 +27,25 @@ export class BrowserSettingsStore {
     /** How many changes are on their way to the daemon. */
     pending = 0;
     #kept: boolean | undefined;
+    #forcedDisabled: boolean;
     #chain: Promise<unknown> = Promise.resolve();
     #reading: Promise<void> | undefined;
 
     constructor(
         private readonly transport: Transport,
-        private readonly storage?: KeyValueStorage
+        private readonly storage?: KeyValueStorage,
+        options?: { forcedDisabled?: boolean }
     ) {
         const kept = readStored(storage, ENABLED_KEY);
 
         this.#kept = typeof kept === 'boolean' ? kept : undefined;
+        this.#forcedDisabled = options?.forcedDisabled === true;
         makeAutoObservable<BrowserSettingsStore, 'transport' | 'storage'>(this, { transport: false, storage: false });
     }
 
     /** The built-in browser is on: the Browser tab, its shortcuts and the ways to open a page in it show, and agents get the browser tool. */
     get enabled(): boolean {
+        if (this.#forcedDisabled) return false;
         return this.settings?.enabled ?? this.#kept ?? true;
     }
 
@@ -52,11 +56,12 @@ export class BrowserSettingsStore {
 
     /** The switch can be changed: the daemon has answered and nothing is on its way. */
     get ready(): boolean {
-        return this.settings !== undefined && !this.saving;
+        return !this.#forcedDisabled && this.settings !== undefined && !this.saving;
     }
 
     /** Reads the settings. Calls made while a read runs share it, and the promise never rejects: a failure is `status` and `error`. */
     load(): Promise<void> {
+        if (this.#forcedDisabled) return Promise.resolve();
         if (this.#reading) return this.#reading;
 
         const reading = this.#run(() => this.#read()).finally(() => {

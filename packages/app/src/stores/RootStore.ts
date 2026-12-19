@@ -195,6 +195,8 @@ export interface RootStoreOptions {
     ensureWorkspace?: (input: { connectionId: string; machineId: string }) => Promise<BackendWorkspaceBinding>;
     wrapEnrolledTransport?: (transport: Transport) => Transport;
     createEnrolledTransport?: (binding: BackendWorkspaceBinding) => Transport;
+    /** Runs without a local daemon (e.g. the hosted web app), using only cloud backends and enrolled machines. */
+    cloudOnly?: boolean;
 }
 
 /** The app's state: the daemon connection, the project list, and the loaded projects. */
@@ -323,6 +325,21 @@ export class RootStore {
                 this.ui.forgetProject(state.id);
             }
         }
+        if (
+            this.cloudOnly &&
+            this.#pendingSelection &&
+            this.selectedProjectId === this.#pendingSelection.projectId &&
+            !this.#states.has(this.#pendingSelection.projectId) &&
+            !this.#enrolledUiStates.has(this.#pendingSelection.projectId) &&
+            this.daemons.entryOf(this.#pendingSelection.daemonId)?.status !== 'connecting' &&
+            spaces.some(choice => keyOf(choice) === this.#pendingSelection!.projectId)
+        ) {
+            this.selectProject(this.#pendingSelection.projectId, {
+                instant: true,
+                daemonId: this.#pendingSelection.daemonId,
+            });
+            return;
+        }
         if (this.selectedProjectId && !this.navigationProjects.some(project => project.id === this.selectedProjectId)) {
             if (this.#pendingSelection?.projectId === this.selectedProjectId) return;
             this.selectedProjectId = null;
@@ -335,7 +352,9 @@ export class RootStore {
             this.projects.length === 0 &&
             this.sharedSpaces[0]
         ) {
-            this.selectProject(keyOf(this.sharedSpaces[0]), { instant: true });
+            const stored = readSelectedProject(this.#storage);
+            const restored = stored && this.sharedSpaces.find(choice => keyOf(choice) === stored.projectId);
+            this.selectProject(keyOf(restored ?? this.sharedSpaces[0]), { instant: true });
         }
     }
     selectedProjectId: ProjectId | null = null;
@@ -428,6 +447,7 @@ export class RootStore {
     #activityTargetCursor: number | undefined;
     #feedCursor = 0;
     disposed = false;
+    readonly cloudOnly: boolean;
     readonly #disposeCallbacks = new Set<() => void>();
     readonly #backends: Backends | undefined;
     readonly #hasEnrolledFactory: boolean;
@@ -445,8 +465,10 @@ export class RootStore {
             ensureWorkspace,
             wrapEnrolledTransport,
             createEnrolledTransport,
+            cloudOnly = false,
         }: RootStoreOptions = {}
     ) {
+        this.cloudOnly = cloudOnly;
         this.#backends = backends;
         this.#hasEnrolledFactory = Boolean(createEnrolledTransport);
         this.#storage = storage;
@@ -458,7 +480,7 @@ export class RootStore {
             wrapTransport: wrapEnrolledTransport,
             createEnrolledTransport,
         });
-        this.browserSettings = new BrowserSettingsStore(transport, storage);
+        this.browserSettings = new BrowserSettingsStore(transport, storage, { forcedDisabled: this.cloudOnly });
         this.ui = new UiStore(
             storage,
             initialUi,
@@ -1062,7 +1084,7 @@ export class RootStore {
             connectionId?: string;
             machineId?: string;
             backendId?: string;
-        }> = [{ daemonId: LOCAL_DAEMON_ID, name: thisComputerName(), isLocal: true }];
+        }> = this.cloudOnly ? [] : [{ daemonId: LOCAL_DAEMON_ID, name: thisComputerName(), isLocal: true }];
         if (!this.#backends) return choices;
         const seenMachineIds = new Set<string>();
         const ordered = [
@@ -1252,6 +1274,30 @@ export class RootStore {
 
     /** Fetches the project list and follows the event feed. Called at start and by the retry button. */
     async load(): Promise<void> {
+        if (this.cloudOnly) {
+            runInAction(() => {
+                this.projects = [];
+                this.phase = 'ready';
+                this.loadError = '';
+                this.agentsStatus = 'ready';
+                this.agents = [];
+            });
+            const stored = readSelectedProject(this.#storage);
+            if (stored && stored.daemonId !== LOCAL_DAEMON_ID && stored.daemonId !== this.daemons.primaryId) {
+                runInAction(() => {
+                    this.#pendingSelection = stored;
+                    this.selectedProjectId = stored.projectId;
+                });
+                void this.#restorePendingEnrolledSelection(stored);
+                return;
+            }
+            const first =
+                (stored && this.navigationProjects.find(project => project.id === stored.projectId)) ??
+                this.navigationProjects[0];
+            if (first) this.selectProject(first.id);
+            return;
+        }
+
         this.phase = 'loading';
         // In step with the snapshot: the Browser tab shows or not by the time the screen is drawn.
         void this.browserSettings.load();
@@ -1446,6 +1492,12 @@ export class RootStore {
      * `agentsError`, and the list keeps what it had.
      */
     async refreshAgents(): Promise<void> {
+        if (this.cloudOnly) {
+            runInAction(() => {
+                this.agentsStatus = 'ready';
+            });
+            return;
+        }
         const fetched = this.#fetchAgents(++this.#agentsSeq);
         let waited = fetched;
 
