@@ -74,7 +74,7 @@ describe('notification settings', () => {
         });
         notificationPreferences.setIndicator('menu-bar');
         await draw();
-        await press(trigger(supported ? nativeLabel : 'In the app (header)'));
+        await press(trigger(supported ? nativeLabel : 'App header'));
         expect(!!row(nativeLabel)).toBe(supported);
         await press(row('Hidden'));
         expect(notificationPreferences.indicator).toBe('hidden');
@@ -100,7 +100,7 @@ describe('notification settings', () => {
         expect(row('Island notification')).toBeUndefined();
         await press(row('In-app toast'));
 
-        await press(trigger('In the app (header)'));
+        await press(trigger('App header'));
         expect(row('Notch island (legacy)')).toBeDefined();
         expect(row('Dynamic Island')).toBeUndefined();
         await press(row('Notch island (legacy)'));
