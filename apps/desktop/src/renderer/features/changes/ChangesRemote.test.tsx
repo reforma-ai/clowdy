@@ -2243,28 +2243,88 @@ describe('Create PR in the sidebar', () => {
         expect(document.activeElement).toBe(outside);
     });
 
-    it('does not create while the pull request read is stale', async () => {
+    it('keeps Generate PR available during a background refresh and checks the branch on demand', async () => {
         await start({ tweak: noPullRequest, gitWrites: { clean: true, remote: 'level' } });
+        const original = transport.getGitPullRequest.bind(transport);
+        const gate = Promise.withResolvers<void>();
+        vi.spyOn(transport, 'getGitPullRequest').mockImplementationOnce(async (...args) => {
+            await gate.promise;
+            return original(...args);
+        });
         const create = vi.spyOn(transport, 'createGitPullRequest');
         act(() =>
             runInAction(() => {
-                model.facts.pullRequest.stale = true;
+                model.facts.status.loading = true;
+                model.facts.pullRequest.loading = true;
             })
         );
-        expect(createPRButton()?.disabled).toBe(true);
+        expect(createPRButton()?.disabled).toBe(false);
+        await press(createPRButton()!);
+        expect(buttonOf('Stop generating PR')?.textContent).toBe('Checking branch…');
         expect(create).not.toHaveBeenCalled();
+        await act(async () => gate.resolve());
+        await settle();
+        expect(create).toHaveBeenCalledTimes(1);
     });
 
-    it('does not create from a stale comparison', async () => {
-        await start({ tweak: noPullRequest, gitWrites: { clean: true, remote: 'level' } });
+    it('rechecks a stale comparison and stops before push if the base changed', async () => {
+        await start({ tweak: noPullRequest, gitWrites: { clean: true, remote: 'ahead' } });
+        markPushVerified();
+        const originalStatus = transport.getGitStatus.bind(transport);
+        vi.spyOn(transport, 'getGitStatus').mockImplementation(async (...args) => {
+            const current = await originalStatus(...args);
+            return current.isRepository && current.base.state === 'ready'
+                ? { ...current, base: { ...current.base, commit: 'a'.repeat(40) } }
+                : current;
+        });
+        const push = vi.spyOn(transport, 'pushGit');
         const create = vi.spyOn(transport, 'createGitPullRequest');
         act(() =>
             runInAction(() => {
                 model.facts.status.stale = true;
             })
         );
-        expect(createPRButton()?.disabled).toBe(true);
+        expect(createPRButton()?.disabled).toBe(false);
+        await press(createPRButton()!);
+        await settle();
+        expect(push).not.toHaveBeenCalled();
         expect(create).not.toHaveBeenCalled();
+        expect(alert()?.textContent).toContain('The branch, comparison base, or destination changed');
+    });
+
+    it.each([
+        ['switching', 'The branch is being changed'],
+        ['changingBase', 'Changing base'],
+    ] as const)('shows why generation is disabled while %s', async (operation, reason) => {
+        await start({ tweak: noPullRequest, gitWrites: { clean: true, remote: 'level' } });
+        act(() =>
+            runInAction(() => {
+                model.facts[operation] = true;
+            })
+        );
+        const button = createPRButton();
+        expect(button?.disabled).toBe(true);
+        expect(document.getElementById(button?.getAttribute('aria-describedby') ?? '')?.textContent).toBe(reason);
+    });
+
+    it('shows Fetch as the reason generation is disabled and clears it when Fetch ends', async () => {
+        await start({ tweak: noPullRequest, gitWrites: { clean: true, remote: 'level' } });
+        const pending = Promise.withResolvers<GitRemoteResult>();
+        vi.spyOn(transport, 'fetchGit').mockReturnValueOnce(pending.promise);
+
+        await openMenu();
+        await press(item('Fetch origin'));
+        const button = createPRButton();
+        expect(button?.disabled).toBe(true);
+        expect(document.getElementById(button?.getAttribute('aria-describedby') ?? '')?.textContent).toBe(
+            'Fetching origin'
+        );
+
+        await act(async () => pending.resolve({ state: 'done', action: 'fetch' }));
+        await settle();
+        expect(createPRButton()).toBe(button);
+        expect(button?.disabled).toBe(false);
+        expect(button?.getAttribute('aria-describedby')).toBeNull();
     });
 
     it('does not offer creation without a resolved comparison base', async () => {
@@ -2705,7 +2765,7 @@ describe('Create PR in the sidebar', () => {
         expect(alert()?.textContent).toContain('Fetch first');
     });
 
-    it('pushes, then stops when a pull request already exists', async () => {
+    it('stops before pushing when a pull request already exists', async () => {
         await start({ tweak: noPullRequest });
         markPushVerified();
         const original = transport.getGitPullRequest.bind(transport);
@@ -2732,7 +2792,7 @@ describe('Create PR in the sidebar', () => {
         const create = vi.spyOn(transport, 'createGitPullRequest');
         await press(createPRButton()!);
         await settle();
-        expect(push).toHaveBeenCalledTimes(1);
+        expect(push).not.toHaveBeenCalled();
         expect(create).not.toHaveBeenCalled();
         expect(opened).toEqual([]);
         expect(container.querySelector('[role="row"][aria-label^="Open PR 9"]')).not.toBeNull();

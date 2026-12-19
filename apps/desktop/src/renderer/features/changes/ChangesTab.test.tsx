@@ -808,13 +808,16 @@ describe('comparison base', () => {
         expect(badge()).toBeNull();
     });
 
-    it('hides the redundant comparison base line when the current branch matches its base', async () => {
+    it('can change the comparison base while it matches the current branch', async () => {
         await start({ chat: null });
         await draw();
 
         expect(button('Current branch: main')).toBeTruthy();
         expect(button('Current branch: main').textContent).toBe('main');
-        expect(container.querySelector('button[aria-label^="Comparison base:"]')).toBeNull();
+        await press(button('Comparison base: main'));
+        await vi.waitFor(() => expect(document.querySelector('[role="option"][data-key="dev"]')).toBeTruthy());
+        await press(document.querySelector('[role="option"][data-key="dev"]')!);
+        await vi.waitFor(() => expect(button('Comparison base: dev')).toBeTruthy());
     });
 });
 

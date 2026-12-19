@@ -21,7 +21,7 @@ import { BranchPicker } from './BranchPicker';
 import branchStyles from './BranchPicker.module.css';
 import { BranchPullRequestList, pullRequestRows } from './BranchPullRequestList';
 import { BranchStashEntry } from './BranchStash';
-import { baseDisplayName, comparisonBaseLabel } from './baseName';
+import { comparisonBaseLabel } from './baseName';
 import { branchPullRequestsOf, useBranchPullRequests } from './branchPullRequests';
 import styles from './ChangesSidebar.module.css';
 import { CommitBox } from './CommitBox';
@@ -186,10 +186,6 @@ const NativeChangesSidebar = observer(function NativeChangesSidebar({
         : status?.isRepository === true && status.head.kind !== 'detached'
           ? status.head.name
           : undefined;
-    const base = facts.base;
-    const selectedBase = base && 'name' in base ? base.name : undefined;
-    const showBase =
-        branchName === undefined || selectedBase === undefined || baseDisplayName(selectedBase) !== branchName;
     const canPickBranch =
         !git?.gone && branch !== undefined && status?.isRepository === true && status.head.kind !== 'unborn';
     const workspaceId = place.workspace?.id;
@@ -316,9 +312,7 @@ const NativeChangesSidebar = observer(function NativeChangesSidebar({
                                 )}
                             </div>
                         )}
-                        {canPickBranch && showBase && (
-                            <ComparisonBaseControl facts={facts} current={branchName ?? branch} />
-                        )}
+                        {canPickBranch && <ComparisonBaseControl facts={facts} current={branchName ?? branch} />}
                     </div>
                 )}
 

@@ -9,6 +9,7 @@ import { ArrowUpRight } from '@clowdy/icons/14';
 import { Github, Gitlab } from '@clowdy/icons/logo';
 import { errorMessage } from '@clowdy/lib';
 import { observable, runInAction } from 'mobx';
+import { useId } from 'react';
 
 import { TransportError } from '../../daemon/transport';
 import { usePlaceTransport } from '../../daemon/usePlaceTransport';
@@ -19,6 +20,8 @@ import {
     gitHubPullRequestLink,
     gitLabMergeRequestLink,
     pullRequestPushState,
+    RUNNING_WORDS,
+    SYNC_WORDS,
 } from './changesActions';
 import { forgeWords } from './forgeWords';
 import { showGitFailure } from './GitFailureDialog';
@@ -58,7 +61,11 @@ function openPullRequest(state: string | undefined): boolean {
     return state === 'open' || state === 'draft';
 }
 
-type Creation = { phase: 'push' | 'create' | undefined; request: AbortController | undefined; stopping: boolean };
+type Creation = {
+    phase: 'check' | 'push' | 'create' | undefined;
+    request: AbortController | undefined;
+    stopping: boolean;
+};
 const creations = new WeakMap<PlaceFacts, Creation>();
 
 function creationOf(facts: PlaceFacts): Creation {
@@ -79,31 +86,30 @@ function creationOf(facts: PlaceFacts): Creation {
  * Generate MR, whose request the daemon sends through `glab`, and Create MR on GitLab, which opens GitLab's form.
  */
 export function CreatePullRequest({ facts }: { facts: PlaceFacts }) {
+    const reasonId = useId();
     const creation = creationOf(facts);
     const { phase } = creation;
     const transport = usePlaceTransport();
     const remote = useRemoteActions(facts);
     const status = facts.status.value;
+    const repo = facts.repo;
     const provider = facts.github?.provider;
     const gitlab = provider === 'gitlab';
     const words = forgeWords(provider);
     const gitLabLink = gitLabMergeRequestLink(status, facts.repo, provider);
+    const verifyingFacts =
+        facts.status.stale || facts.status.loading || facts.pullRequest.stale || facts.pullRequest.loading;
 
     const execute = async (kind: Kind, link?: string) => {
-        const initial = facts.status.value;
-        const needsPush = pullRequestPushState(initial) === 'push';
+        const initial = kind === 'generated' ? status : facts.status.value;
+        const pushState = pullRequestPushState(initial);
         if (
             remote.busy ||
-            facts.creatingPullRequest ||
-            facts.status.stale ||
-            facts.status.loading ||
-            facts.pullRequest.stale ||
-            facts.pullRequest.loading ||
+            (kind !== 'generated' && verifyingFacts) ||
             !initial?.isRepository ||
             initial.head.kind !== 'branch' ||
-            !pullRequestPushState(initial) ||
+            !pushState ||
             initial !== status ||
-            (needsPush && !mayPush(facts.github, kind)) ||
             (kind === 'github' &&
                 (facts.github?.gitHubCreate !== true || gitHubPullRequestLink(initial, facts.repo) !== link)) ||
             (kind === 'gitlab' &&
@@ -113,7 +119,7 @@ export function CreatePullRequest({ facts }: { facts: PlaceFacts }) {
         const { name: branch, commit } = initial.head;
         const base =
             initial.base.state === 'ready' ? { name: initial.base.name, commit: initial.base.commit } : undefined;
-        const repo = facts.repo;
+        if (kind === 'generated' && !base) return;
         const place = placeRef(facts.key);
         // Keep the place alive if its sidebar is unmounted while the request is running.
         const gitFacts = gitFactsOf(transport);
@@ -131,41 +137,32 @@ export function CreatePullRequest({ facts }: { facts: PlaceFacts }) {
             facts.creatingPullRequest = true;
             creation.request = request;
             creation.stopping = false;
-            creation.phase = needsPush ? 'push' : 'create';
+            creation.phase = 'check';
         });
-        try {
-            if (needsPush) {
-                const destination = await transport.getGitPullRequest(facts.key.projectId, place);
-                if (request?.signal.aborted) return;
-                if (!destination.isRepository || !sameRepository(destination.repo, repo)) {
-                    throw new Error(m.desktop_git_push_destination_unverified());
-                }
-                if (!mayPush(destination, kind)) {
-                    throw new Error(pushFirst());
-                }
-                await transport.pushGit(facts.key.projectId, place, { branch, commit });
-            }
-            if (request?.signal.aborted) return;
-            runInAction(() => {
-                creation.phase = 'create';
-            });
+        const changed = new Error(m.desktop_git_request_target_changed());
+        const checkTarget = async (afterPush = false) => {
             const [current, destination] = await Promise.all([
                 transport.getGitStatus(facts.key.projectId, place),
                 transport.getGitPullRequest(facts.key.projectId, place),
             ]);
             if (request?.signal.aborted) return;
-            const changed = new Error('Branch or destination changed. Refresh and try again');
+            const nextPushState = pullRequestPushState(current);
             if (
                 !current.isRepository ||
                 current.head.kind !== 'branch' ||
                 current.head.name !== branch ||
                 current.head.commit !== commit ||
-                pullRequestPushState(current) !== 'ready'
+                !nextPushState ||
+                (afterPush && nextPushState !== 'ready') ||
+                (kind === 'generated' && !canCreatePullRequest(current))
             ) {
                 throw changed;
             }
             if (!destination.isRepository || !sameRepository(destination.repo, repo)) {
                 throw new Error(m.desktop_git_push_destination_unverified());
+            }
+            if (kind === 'generated' && destination.access !== 'ready') {
+                throw new Error(m.desktop_git_request_status_unavailable({ site: words.site, request: words.request }));
             }
             if (openPullRequest(destination.pullRequest?.state)) {
                 throw new Error(m.desktop_git_request_existing({ request: words.request }));
@@ -181,15 +178,31 @@ export function CreatePullRequest({ facts }: { facts: PlaceFacts }) {
             if (
                 (kind === 'github' &&
                     (destination.gitHubCreate !== true || gitHubPullRequestLink(current, destination.repo) !== link)) ||
-                (kind === 'generated' && needsPush && !mayPush(destination, 'generated')) ||
+                (kind === 'generated' && afterPush && !mayPush(destination, 'generated')) ||
                 (kind === 'gitlab' &&
                     (destination.gitLabCreate !== true ||
                         gitLabMergeRequestLink(current, destination.repo, destination.provider) !== link))
             ) {
                 throw changed;
             }
-            if (kind === 'generated') {
-                if (!base) throw changed;
+            if (nextPushState === 'push' && !mayPush(destination, kind)) throw new Error(pushFirst());
+            return nextPushState;
+        };
+
+        try {
+            const target = await checkTarget();
+            if (!target || request?.signal.aborted) return;
+            if (target === 'push') {
+                runInAction(() => {
+                    creation.phase = 'push';
+                });
+                await transport.pushGit(facts.key.projectId, place, { branch, commit });
+                if (request?.signal.aborted || !(await checkTarget(true))) return;
+            }
+            runInAction(() => {
+                creation.phase = 'create';
+            });
+            if (kind === 'generated' && base) {
                 const attribution = await currentPullRequestAttribution(transport);
                 if (request?.signal.aborted) return;
                 const { url } = await transport.createGitPullRequest(
@@ -250,12 +263,7 @@ export function CreatePullRequest({ facts }: { facts: PlaceFacts }) {
         facts.github?.gitLabCreate === true &&
         (facts.access === 'unsupported' || (gitlab && facts.access !== 'ready'))
     ) {
-        const disabled =
-            remote.busy ||
-            facts.status.stale ||
-            facts.status.loading ||
-            facts.pullRequest.stale ||
-            facts.pullRequest.loading;
+        const disabled = remote.busy || verifyingFacts;
         return (
             <>
                 <Button
@@ -287,13 +295,7 @@ export function CreatePullRequest({ facts }: { facts: PlaceFacts }) {
     const browserLabel = m.desktop_git_request_create_at({ request: words.short, site: words.site });
     const browserLink = gitlab ? gitLabLink : gitHubPullRequestLink(status, facts.repo);
     const browserAvailable = !!browserLink && mayPush(facts.github, browserKind) && facts.pullRequest.settled;
-    const browserDisabled =
-        remote.busy ||
-        facts.creatingPullRequest ||
-        facts.status.stale ||
-        facts.status.loading ||
-        facts.pullRequest.stale ||
-        facts.pullRequest.loading;
+    const browserDisabled = remote.busy || verifyingFacts;
     const openBrowser = () => void execute(browserKind, browserLink);
     const browserButton = browserAvailable && (
         <Button
@@ -330,22 +332,30 @@ export function CreatePullRequest({ facts }: { facts: PlaceFacts }) {
         return browserButton ? <>{browserButton}</> : null;
     }
 
-    const held =
-        remote.busy ||
-        facts.status.stale ||
-        facts.status.loading ||
-        facts.pullRequest.stale ||
-        facts.pullRequest.loading;
-    const pushUnverified = pullRequestPushState(status) === 'push' && !mayPush(facts.github, 'generated');
+    const pushUnverified =
+        !verifyingFacts && pullRequestPushState(status) === 'push' && !mayPush(facts.github, 'generated');
     const generating = !!creation.request;
+    const reason = facts.switching
+        ? m.desktop_workspace_the_branch_is_being_changed_text()
+        : facts.changingBase
+          ? m.desktop_conversation_changing_base()
+          : remote.syncPhase
+            ? SYNC_WORDS[remote.syncPhase]
+            : remote.running
+              ? RUNNING_WORDS[remote.running]
+              : pushUnverified && !facts.creatingPullRequest
+                ? pushFirst()
+                : undefined;
     const label = facts.creatingPullRequest
         ? creation.stopping
             ? m.desktop_workspace_stopping()
-            : phase === 'push'
-              ? m.desktop_workspace_pushing_origin()
-              : generating
-                ? m.desktop_git_request_creating({ request: words.short })
-                : `Opening ${words.site}`
+            : phase === 'check' && generating
+              ? m.desktop_git_request_checking_branch()
+              : phase === 'push'
+                ? m.desktop_workspace_pushing_origin()
+                : generating
+                  ? m.desktop_git_request_creating({ request: words.short })
+                  : `Opening ${words.site}`
         : m.desktop_git_request_generate({ request: words.short });
     const content = (
         <>
@@ -366,8 +376,8 @@ export function CreatePullRequest({ facts }: { facts: PlaceFacts }) {
         color: 'secondary' as const,
         size: 'sm' as const,
         isPending: facts.creatingPullRequest && !generating,
-        isDisabled: generating ? creation.stopping : facts.creatingPullRequest || held || pushUnverified,
-        disabledReason: pushUnverified && !facts.creatingPullRequest && !held ? pushFirst() : undefined,
+        isDisabled: generating ? creation.stopping : remote.busy || pushUnverified,
+        'aria-describedby': reason ? reasonId : undefined,
         'aria-label': generating
             ? m.desktop_git_request_stop_generation({ request: words.request })
             : m.desktop_git_request_generate({ request: words.short }),
@@ -386,24 +396,31 @@ export function CreatePullRequest({ facts }: { facts: PlaceFacts }) {
     };
 
     return (
-        <SplitButton
-            {...main}
-            fullWidth
-            showMenu={browserAvailable}
-            isMenuDisabled={browserDisabled}
-            menuLabel={m.desktop_git_request_more({ request: words.request })}
-            menuWidth={220}
-            menu={
-                <Menu
-                    aria-label={m.desktop_git_request_actions({ request: words.Request })}
-                    size="sm"
-                    onAction={openBrowser}
-                >
-                    <MenuItem id="browser" text={browserLabel} />
-                </Menu>
-            }
-        >
-            {content}
-        </SplitButton>
+        <div className={styles.generation}>
+            <SplitButton
+                {...main}
+                fullWidth
+                showMenu={browserAvailable}
+                isMenuDisabled={browserDisabled}
+                menuLabel={m.desktop_git_request_more({ request: words.request })}
+                menuWidth={220}
+                menu={
+                    <Menu
+                        aria-label={m.desktop_git_request_actions({ request: words.Request })}
+                        size="sm"
+                        onAction={openBrowser}
+                    >
+                        <MenuItem id="browser" text={browserLabel} />
+                    </Menu>
+                }
+            >
+                {content}
+            </SplitButton>
+            {reason && (
+                <Text id={reasonId} variant="xs" color="secondary">
+                    {reason}
+                </Text>
+            )}
+        </div>
     );
 }
