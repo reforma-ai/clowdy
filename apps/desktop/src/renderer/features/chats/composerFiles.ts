@@ -8,6 +8,7 @@ import { saveDraftStorage } from './draftStorage';
 import { existingChatKey, existingState, updateExisting } from './existingChatJournal';
 import { readNewChatFiles, writeNewChatFiles } from './newChatFileStore';
 
+import type { LightboxImage } from '@clowdy/components/Lightbox';
 import type { Attachment } from '@clowdy/protocol';
 
 /** One file in the message box: picked, uploading, or uploaded and waiting for the message. */
@@ -172,6 +173,15 @@ export function draftFileOf(file: File): DraftFile {
         status: 'uploading',
         source: file,
     };
+}
+
+/** Gallery entries for ready, previewable image attachments in a draft list. */
+export function draftImageGallery(files: readonly DraftFile[]): LightboxImage[] {
+    return files.flatMap(file =>
+        file.preview && file.status === 'ready' && isPicture(file.mediaType)
+            ? [{ src: file.preview, alt: file.name }]
+            : []
+    );
 }
 
 const sameFile = (draft: Pick<DraftFile, 'name' | 'size'>, file: File) =>

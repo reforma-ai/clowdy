@@ -7,6 +7,7 @@ import { type RefObject, useEffect, useRef } from 'react';
 
 import styles from './AnswerField.module.css';
 import { draftOf, messageOf, saveDraft, useDraftDoc } from './composerDrafts';
+import { draftImageGallery } from './composerFiles';
 import { serializeMention } from './composerMentions';
 import { MentionChip } from './MentionChip';
 import { useMentionTriggers } from './useMentionTriggers';
@@ -41,6 +42,7 @@ export function AnswerField({ draftKey, chatId, place, field, attach, paste, con
     const doc = useDraftDoc(draftKey);
     const isNote = controls.variant === 'note';
     const held = attach.files.length;
+    const gallery = draftImageGallery(attach.files);
 
     // A file put in the answer (dropped on the chat, say) makes it the answer that is given: the files go with the person's own words only.
     useEffect(() => {
@@ -55,6 +57,7 @@ export function AnswerField({ draftKey, chatId, place, field, attach, paste, con
                     {attach.files.map(file => (
                         <PreviewableAttachment
                             key={file.key}
+                            gallery={gallery}
                             data={{
                                 id: file.key,
                                 filename: file.name,

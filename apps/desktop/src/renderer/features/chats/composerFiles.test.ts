@@ -5,6 +5,7 @@ import {
     admitFiles,
     type DraftFile,
     draftFileOf,
+    draftImageGallery,
     filesOf,
     patchFile,
     restoreFiles,
@@ -69,5 +70,22 @@ describe('the stored files of a message box', () => {
         expect(filesOf('chat-1')[0]).toMatchObject({ status: 'error', error: 'no' });
         expect(patchFile('chat-1', 'gone', { status: 'ready' })).toBe(false);
         expect(filesOf('chat-2')).toEqual([]);
+    });
+});
+
+describe('draftImageGallery', () => {
+    it('keeps only ready image attachments with a preview', () => {
+        const files: DraftFile[] = [
+            { ...draftFileOf(file('a.png', 10, 'image/png')), preview: 'blob:a', status: 'ready' },
+            { ...draftFileOf(file('b.png', 10, 'image/png')), preview: 'blob:b', status: 'uploading' },
+            { ...draftFileOf(file('c.png', 10, 'image/png')), preview: 'blob:c', status: 'error' },
+            { ...draftFileOf(file('notes.txt', 10, 'text/plain')), status: 'ready' },
+            { ...draftFileOf(file('d.jpg', 10, 'image/jpeg')), preview: 'blob:d', status: 'ready' },
+        ];
+
+        expect(draftImageGallery(files)).toEqual([
+            { src: 'blob:a', alt: 'a.png' },
+            { src: 'blob:d', alt: 'd.jpg' },
+        ]);
     });
 });
