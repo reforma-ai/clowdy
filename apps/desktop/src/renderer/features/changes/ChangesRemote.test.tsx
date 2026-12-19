@@ -455,8 +455,8 @@ describe('the sync button in the sidebar', () => {
     });
 
     it.each([
-        ['ahead', 'Push origin', 2, 0, '2 commits to push'],
-        ['behind', 'Pull origin', 0, 2, '2 commits to pull'],
+        ['ahead', 'Push 2 commits', 2, 0, 'Last fetched 3 minutes ago'],
+        ['behind', 'Pull 2 commits', 0, 2, 'Last fetched 3 minutes ago'],
         ['diverged', 'Sync', 1, 2, '2 commits to pull and 1 commit to push'],
     ] as const)(
         'recommends the upstream action before updating the base for a branch that is %s',
@@ -466,7 +466,10 @@ describe('the sync button in the sidebar', () => {
             const pull = vi.spyOn(transport, 'pullGit');
             const pr = vi.spyOn(transport, 'getGitPullRequest');
 
-            expect(syncCopy()).toBe(`${label}Last fetched 3 minutes ago`);
+            const subtitle = remote === 'diverged' ? 'Pull 2, push 1' : 'Last fetched 3 minutes ago';
+            expect(syncCopy()).toBe(`${label}${subtitle}`);
+            expect(syncButton().getAttribute('aria-label')).toBe(label);
+            expect(syncButton().querySelector('svg')).toBeNull();
             expect(syncDetail()).toBe(detail);
             expect(buttonOf(updateLabel)).toBeUndefined();
 
@@ -533,7 +536,7 @@ describe('the sync button in the sidebar', () => {
         await settle();
         expect(alert()?.textContent).toContain('Push rejected');
         expect(alert()?.textContent).toContain('Fetch first');
-        expect(syncButton().getAttribute('aria-label')).toBe('Push origin');
+        expect(syncButton().getAttribute('aria-label')).toBe('Push 2 commits');
         expect(sync).not.toHaveBeenCalled();
     });
 
@@ -780,7 +783,7 @@ describe('the sync button in the sidebar', () => {
         const update = vi.spyOn(transport, 'updateGit');
         const primary = syncButton();
 
-        expect(primary.getAttribute('aria-label')).toBe('Push origin');
+        expect(primary.getAttribute('aria-label')).toBe('Push 2 commits');
         expect(buttonOf('Update from dev')).toBeUndefined();
         await press(primary);
         await settle();
@@ -844,7 +847,7 @@ describe('the sync button in the sidebar', () => {
         await settle();
 
         expect(sync).not.toHaveBeenCalled();
-        expect(syncButton().getAttribute('aria-label')).toBe('Push origin');
+        expect(syncButton().getAttribute('aria-label')).toBe('Push 1 commit');
     });
 
     it('keeps the local update and recommends Push when its sync fails', async () => {
@@ -855,7 +858,7 @@ describe('the sync button in the sidebar', () => {
         await settle();
 
         expect(await read()).toMatchObject({ upstream: { ahead: 1 }, base: { behind: 0 } });
-        expect(syncButton().getAttribute('aria-label')).toBe('Push origin');
+        expect(syncButton().getAttribute('aria-label')).toBe('Push 1 commit');
         expect(alert()?.textContent).toContain('Updated locally, sync failed: Network is offline');
     });
 

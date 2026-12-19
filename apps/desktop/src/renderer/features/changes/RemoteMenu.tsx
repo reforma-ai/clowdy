@@ -3,7 +3,6 @@ import { Spinner } from '@clowdy/components/Spinner';
 import { SplitButton } from '@clowdy/components/SplitButton';
 import { Text } from '@clowdy/components/Text';
 import * as m from '@clowdy/i18n/messages';
-import { ArrowDown as ArrowDown8, ArrowUp as ArrowUp8 } from '@clowdy/icons/8';
 import { ArrowDown, ArrowDownRight, ArrowUp, ArrowUpRight, Refresh } from '@clowdy/icons/14';
 import { useEffect, useId, useRef, useState } from 'react';
 
@@ -18,6 +17,7 @@ import {
     githubBaseName,
     isFetchFirst,
     isProtectedBranch,
+    lastFetchedWords,
     remoteActions,
     type SyncView,
     syncButton,
@@ -40,28 +40,6 @@ const ICONS: Record<'fetch' | 'pull' | 'push', ReactNode> = {
     pull: <ArrowDown />,
     push: <ArrowUp />,
 };
-
-/** How many commits each way, as the arrows GitHub Desktop draws beside its button: up for what the branch has, down for what origin has. */
-function Counts({ ahead, behind }: Pick<SyncView, 'ahead' | 'behind'>) {
-    if (!ahead && !behind) return null;
-
-    return (
-        <span className={styles.counts} aria-hidden="true">
-            {ahead ? (
-                <span className={styles.count}>
-                    <ArrowUp8 size={8} />
-                    {ahead}
-                </span>
-            ) : null}
-            {behind ? (
-                <span className={styles.count}>
-                    <ArrowDown8 size={8} />
-                    {behind}
-                </span>
-            ) : null}
-        </span>
-    );
-}
 
 type SyncCopy = Pick<SyncView, 'label' | 'line' | 'tone'>;
 
@@ -218,7 +196,12 @@ export function RemoteMenu({
           ? m.desktop_workspace_the_branch_is_being_changed_text()
           : view.title;
     const tip = off || running !== undefined ? undefined : view.title;
-    const detail = off ? undefined : (tip ?? view.line);
+    const detail = off ? undefined : view.kind === 'push' || view.kind === 'pull' ? view.line : (tip ?? view.line);
+    const diverged = view.kind === 'sync';
+    const tooltip =
+        diverged && status?.isRepository
+            ? `${view.line}. ${lastFetchedWords(status.lastFetchedAt, now)}`
+            : (tip ?? view.label);
     const base = model.base;
     const sync = () => {
         if (current !== undefined) void remote.sync({ branch: current });
@@ -276,8 +259,8 @@ export function RemoteMenu({
                 aria-label={view.label}
                 aria-describedby={detail ? detailId : undefined}
                 // Keep the tooltip wrapper mounted so changing the action does not drop button focus.
-                tooltip={tip ?? view.label}
-                tooltipDisabled={!mergePrimary || facts.changingBase || running !== undefined}
+                tooltip={tooltip}
+                tooltipDisabled={(!mergePrimary && !diverged) || facts.changingBase || running !== undefined}
                 tooltipPlacement="bottom"
                 onPress={() => {
                     if (creating || facts.switching || facts.changingBase) return;
@@ -347,7 +330,6 @@ export function RemoteMenu({
                 }
             >
                 <SyncWords label={view.label} line={view.line} tone={view.tone} />
-                {view.kind !== 'update' && <Counts ahead={view.ahead} behind={view.behind} />}
                 {(running !== undefined || initializing || facts.changingBase) && (
                     <Spinner size="xxs" className={styles.spinner} aria-hidden />
                 )}

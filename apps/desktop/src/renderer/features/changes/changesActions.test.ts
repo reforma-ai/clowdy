@@ -265,12 +265,14 @@ describe('syncButton', () => {
         });
         expect(sync(status({ base }, { ahead: 3 }))).toMatchObject({
             kind: 'push',
+            label: 'Push 3 commits',
             action: 'sync',
             ahead: 3,
             title: '3 commits to push',
         });
         expect(sync(status({ base }, { behind: 2 }))).toMatchObject({
             kind: 'pull',
+            label: 'Pull 2 commits',
             action: 'sync',
             behind: 2,
             title: '2 commits to pull',
@@ -279,7 +281,7 @@ describe('syncButton', () => {
             kind: 'sync',
             label: 'Sync',
             action: 'sync',
-            line: 'Last fetched 3 minutes ago',
+            line: 'Pull 2, push 1',
             ahead: 1,
             behind: 2,
             title: '2 commits to pull and 1 commit to push',

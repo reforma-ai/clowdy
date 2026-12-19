@@ -78,32 +78,3 @@
     min-width: 0;
     font-weight: 400;
 }
-
-.counts {
-    display: inline-flex;
-    flex-shrink: 0;
-    gap: var(--spacing-4);
-    color: var(--color-secondary-muted-text);
-    white-space: nowrap;
-}
-
-.count {
-    display: inline-flex;
-    align-items: center;
-    gap: var(--spacing-2);
-    font-size: var(--text-xs);
-    line-height: var(--leading-xs);
-    font-weight: 500;
-}
-
-/* Stack the counts at narrow widths to leave room for the label. The tooltip carries the fetch detail. */
-@container (max-width: 12rem) {
-    .counts {
-        flex-direction: column;
-        gap: 0;
-    }
-
-    .line {
-        display: none;
-    }
-}

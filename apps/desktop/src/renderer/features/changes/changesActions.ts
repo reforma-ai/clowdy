@@ -357,15 +357,15 @@ export function syncButton(
             kind === 'sync'
                 ? m.desktop_workspace_sync()
                 : kind === 'push'
-                  ? m.desktop_workspace_push_origin_text()
-                  : m.desktop_workspace_pull_origin_text();
+                  ? m.desktop_workspace_push_commits({ commits: commitsWords(ahead) })
+                  : m.desktop_workspace_pull_commits({ commits: commitsWords(behind) });
         const details = [behind > 0 && `${commitsWords(behind)} to pull`, ahead > 0 && `${commitsWords(ahead)} to push`]
             .filter(Boolean)
             .join(' and ');
         return {
             kind,
             label,
-            line: fetched,
+            line: kind === 'sync' ? m.desktop_workspace_sync_commits({ pull: behind, push: ahead }) : fetched,
             action: 'sync',
             ...(ahead > 0 && { ahead }),
             ...(behind > 0 && { behind }),
