@@ -74,32 +74,39 @@ private func allIndicators(for state: ClowdyActivityAttributes.ContentState) -> 
     return candidates.compactMap { $0.1 > 0 ? IndicatorItem(kind: $0.0, count: $0.1) : nil }
 }
 
-/// Vector Clowdy mark (C + rotated rounded square) matching `assets/icon-light.svg`.
+/// Vector Clowdy mark (C + orange diamond) cropped to its glyph box from `assets/icon-light.svg`.
 private struct ClowdyMark: View {
     var size: CGFloat = 13
     var cColor: Color = .primary
+
+    private var aspectRatio: CGFloat { 532.48 / 552.96 }
 
     var body: some View {
         ZStack {
             CShape()
                 .fill(cColor)
-            RoundedRectangle(cornerRadius: size * 0.12, style: .continuous)
+            DiamondShape()
                 .fill(Tone.brandAccent)
-                .frame(width: size * 0.28, height: size * 0.28)
-                .rotationEffect(.degrees(45))
-                .offset(x: size * 0.14)
         }
-        .frame(width: size, height: size)
+        .frame(width: size * aspectRatio, height: size)
     }
+}
+
+private func markPoint(_ x: CGFloat, _ y: CGFloat, in rect: CGRect) -> CGPoint {
+    let boxX: CGFloat = 221.867
+    let boxY: CGFloat = 235.52
+    let boxW: CGFloat = 532.48
+    let boxH: CGFloat = 552.96
+    let s = min(rect.width / boxW, rect.height / boxH)
+    let ox = rect.midX - (boxX + boxW / 2.0) * s
+    let oy = rect.midY - (boxY + boxH / 2.0) * s
+    return CGPoint(x: ox + x * s, y: oy + y * s)
 }
 
 private struct CShape: Shape {
     func path(in rect: CGRect) -> Path {
-        let s = min(rect.width, rect.height) / 1024.0
-        let ox = rect.midX - 512.0 * s
-        let oy = rect.midY - 512.0 * s
         func pt(_ x: CGFloat, _ y: CGFloat) -> CGPoint {
-            CGPoint(x: ox + x * s, y: oy + y * s)
+            markPoint(x, y, in: rect)
         }
 
         var path = Path()
@@ -125,22 +132,43 @@ private struct CShape: Shape {
     }
 }
 
+private struct DiamondShape: Shape {
+    func path(in rect: CGRect) -> Path {
+        func pt(_ x: CGFloat, _ y: CGFloat) -> CGPoint {
+            markPoint(x, y, in: rect)
+        }
+
+        var path = Path()
+        path.move(to: pt(714.114, 483.037))
+        path.addLine(to: pt(670.67, 439.592))
+        path.addCurve(to: pt(612.743, 439.592), control1: pt(654.674, 423.596), control2: pt(628.739, 423.596))
+        path.addLine(to: pt(569.299, 483.037))
+        path.addCurve(to: pt(569.299, 540.963), control1: pt(553.303, 499.033), control2: pt(553.303, 524.967))
+        path.addLine(to: pt(612.743, 584.408))
+        path.addCurve(to: pt(670.67, 584.408), control1: pt(628.739, 600.404), control2: pt(654.674, 600.404))
+        path.addLine(to: pt(714.114, 540.963))
+        path.addCurve(to: pt(714.114, 483.037), control1: pt(730.11, 524.967), control2: pt(730.11, 499.033))
+        path.closeSubpath()
+        return path
+    }
+}
+
 private struct CounterPill: View {
     let item: IndicatorItem
 
     var body: some View {
-        HStack(spacing: 3) {
+        HStack(spacing: 4) {
             if let systemIcon = item.kind.systemIcon {
                 Image(systemName: systemIcon)
-                    .font(.system(size: 10, weight: .semibold))
+                    .font(.system(size: 11, weight: .medium))
                     .foregroundStyle(.secondary)
             } else if let color = item.kind.color {
                 Circle()
                     .fill(color)
-                    .frame(width: 7, height: 7)
+                    .frame(width: 8, height: 8)
             }
             Text(item.count > 99 ? "99+" : "\(item.count)")
-                .font(.system(size: 11, weight: .semibold, design: .rounded))
+                .font(.system(size: 13, weight: .medium))
                 .monospacedDigit()
         }
     }
@@ -290,14 +318,19 @@ struct ClowdyLiveActivityWidget: Widget {
                 ClowdyMark(size: 13, cColor: .white)
             } compactTrailing: {
                 let items = compactIndicators(for: context.state)
-                if items.isEmpty {
-                    Text("0")
-                        .font(.system(size: 11, weight: .medium, design: .rounded))
-                        .foregroundStyle(.secondary)
-                } else {
-                    HStack(spacing: 5) {
-                        ForEach(items, id: \.kind) { item in
-                            CounterPill(item: item)
+                HStack(spacing: 7) {
+                    // macOS 27.3 menu bar compatibility mode renders only compactTrailing, so include the mark here too.
+                    ClowdyMark(size: 13, cColor: .white)
+                    if items.isEmpty {
+                        Text("0")
+                            .font(.system(size: 13, weight: .medium))
+                            .monospacedDigit()
+                            .foregroundStyle(.secondary)
+                    } else {
+                        HStack(spacing: 8) {
+                            ForEach(items, id: \.kind) { item in
+                                CounterPill(item: item)
+                            }
                         }
                     }
                 }

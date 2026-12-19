@@ -13,9 +13,9 @@ static constexpr CGFloat kMarkBoxX = 221.867;
 static constexpr CGFloat kMarkBoxY = 235.52;
 static constexpr CGFloat kMarkBoxW = 532.48;
 static constexpr CGFloat kMarkBoxH = 552.96;
-static constexpr CGFloat kItemGap = 7.0;
-static constexpr CGFloat kDotSize = 7.0;
-static constexpr CGFloat kDotTextGap = 3.5;
+static constexpr CGFloat kItemGap = 8.0;
+static constexpr CGFloat kDotSize = 8.0;
+static constexpr CGFloat kDotTextGap = 4.0;
 static constexpr CGFloat kPenSize = 11.0;
 
 static constexpr CGFloat kExpandedSideExtend = 86.0;
@@ -157,7 +157,7 @@ static NSColor *colorForNotification(ClowdyNotificationKind kind) {
 }
 
 static NSFont *counterFont(void) {
-    return [NSFont monospacedDigitSystemFontOfSize:11.5 weight:NSFontWeightSemibold];
+    return [NSFont monospacedDigitSystemFontOfSize:13.0 weight:NSFontWeightMedium];
 }
 
 static NSDictionary<NSAttributedStringKey, id> *counterAttributes(CGFloat alpha) {
