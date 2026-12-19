@@ -746,11 +746,15 @@ describe('comparison base', () => {
         const baseButton = () => container.querySelector<HTMLButtonElement>('button[aria-label^="Comparison base:"]')!;
         expect(baseButton().textContent).toBe('main');
         expect(baseButton().getAttribute('aria-label')).toBe('Comparison base: main');
-        expect(container.querySelector('[data-base-count="behind"]')?.textContent).toBe('1');
-        expect(container.querySelector('[data-base-count="ahead"]')?.textContent).toBe('2');
-        expect(
-            container.querySelector('[data-base-count="behind"]')?.closest('[aria-label]')?.getAttribute('aria-label')
-        ).toBe('Comparison branch: clowdy/ab12cd34 is 1 commit behind and 2 commits ahead of main');
+        const badge = baseButton().nextElementSibling;
+        const behind = badge?.querySelector('[data-commit-count="down"]');
+        const ahead = badge?.querySelector('[data-commit-count="up"]');
+        expect(behind?.textContent).toBe('1');
+        expect(ahead?.textContent).toBe('2');
+        expect(behind?.parentElement).toBe(ahead?.parentElement);
+        expect(badge?.getAttribute('aria-label')).toBe(
+            'Comparison branch: clowdy/ab12cd34 is 1 commit behind and 2 commits ahead of main'
+        );
         await press(baseButton());
         await vi.waitFor(() => expect(document.querySelector('[role="option"][data-key="dev"]')).toBeTruthy());
         await press(document.querySelector('[role="option"][data-key="dev"]')!);

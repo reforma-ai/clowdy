@@ -6,7 +6,7 @@ import { Scrollable } from '@clowdy/components/Scrollable';
 import { Text } from '@clowdy/components/Text';
 import { Tooltip } from '@clowdy/components/Tooltip';
 import * as m from '@clowdy/i18n/messages';
-import { ArrowDown, ArrowUp, ChevronDown } from '@clowdy/icons/8';
+import { ChevronDown } from '@clowdy/icons/8';
 import { Globe } from '@clowdy/icons/14';
 import { Github, Gitlab } from '@clowdy/icons/logo';
 import { cn } from '@clowdy/lib';
@@ -25,6 +25,7 @@ import { baseDisplayName, comparisonBaseLabel } from './baseName';
 import { branchPullRequestsOf, useBranchPullRequests } from './branchPullRequests';
 import styles from './ChangesSidebar.module.css';
 import { CommitBox } from './CommitBox';
+import { CommitCountBadge } from './CommitCountBadge';
 import { ComparisonBaseContent } from './ComparisonBasePicker';
 import { CreatePullRequest } from './CreatePullRequest';
 import { changeComparisonBase } from './changeComparisonBase';
@@ -66,7 +67,13 @@ type ChangesSidebarProps = {
     floating?: boolean;
 };
 
-const ComparisonBaseControl = observer(function ComparisonBaseControl({ facts }: { facts: PlaceFacts }) {
+const ComparisonBaseControl = observer(function ComparisonBaseControl({
+    facts,
+    current,
+}: {
+    facts: PlaceFacts;
+    current: string;
+}) {
     const root = useRootStore();
     const [isOpen, setIsOpen] = useState(false);
 
@@ -74,44 +81,74 @@ const ComparisonBaseControl = observer(function ComparisonBaseControl({ facts }:
     const selectedBase = base && 'name' in base ? base.name : undefined;
     const baseLabel = comparisonBaseLabel(base, facts.status.loading);
     const label = `${m.desktop_workspace_comparison_base()}: ${baseLabel}`;
+    const ahead = base?.state === 'ready' ? base.ahead : 0;
+    const behind = base?.state === 'ready' ? base.behind : 0;
+    const comparison =
+        ahead > 0 && behind > 0
+            ? m.desktop_workspace_comparison_base_diverged({
+                  current,
+                  base: baseLabel,
+                  ahead: commitsWords(ahead),
+                  behind: commitsWords(behind),
+              })
+            : behind > 0
+              ? m.desktop_workspace_comparison_base_behind({ current, base: baseLabel, behind: commitsWords(behind) })
+              : ahead > 0
+                ? m.desktop_workspace_comparison_base_ahead({ current, base: baseLabel, ahead: commitsWords(ahead) })
+                : undefined;
 
     return (
-        <PopoverTrigger isOpen={isOpen} onOpenChange={setIsOpen}>
-            <Button
-                variant="filling"
-                color="secondary"
-                size="xs"
-                className={branchStyles.trigger}
-                contentClassName={branchStyles.content}
-                isPending={facts.changingBase}
-                isDisabled={facts.switching || facts.creatingPullRequest}
-                spinnerPlacement="start"
-                aria-label={label}
-                tooltip={label}
-                tooltipPlacement="bottom"
-                tooltipDisabled={isOpen}
-            >
-                <Text weight="medium" truncate className={branchStyles.label}>
-                    {baseLabel}
-                </Text>
-                <ChevronDown size={8} aria-hidden="true" className={branchStyles.chevron} />
-            </Button>
-            <Popover
-                placement="bottom start"
-                width={288}
-                spacing="xs"
-                aria-label={m.desktop_workspace_comparison_base()}
-            >
-                <ComparisonBaseContent
-                    facts={facts}
-                    selected={selectedBase}
-                    onPick={nextBase => {
-                        setIsOpen(false);
-                        void changeComparisonBase(root, facts, nextBase);
-                    }}
-                />
-            </Popover>
-        </PopoverTrigger>
+        <div className={styles.baseRow}>
+            <PopoverTrigger isOpen={isOpen} onOpenChange={setIsOpen}>
+                <Button
+                    variant="filling"
+                    color="secondary"
+                    size="xs"
+                    className={branchStyles.trigger}
+                    contentClassName={branchStyles.content}
+                    isPending={facts.changingBase}
+                    isDisabled={facts.switching || facts.creatingPullRequest}
+                    spinnerPlacement="start"
+                    aria-label={label}
+                    tooltip={label}
+                    tooltipPlacement="bottom"
+                    tooltipDisabled={isOpen}
+                >
+                    <Text weight="medium" truncate className={branchStyles.label}>
+                        {baseLabel}
+                    </Text>
+                    <ChevronDown size={8} aria-hidden="true" className={branchStyles.chevron} />
+                </Button>
+                <Popover
+                    placement="bottom start"
+                    width={288}
+                    spacing="xs"
+                    aria-label={m.desktop_workspace_comparison_base()}
+                >
+                    <ComparisonBaseContent
+                        facts={facts}
+                        selected={selectedBase}
+                        onPick={nextBase => {
+                            setIsOpen(false);
+                            void changeComparisonBase(root, facts, nextBase);
+                        }}
+                    />
+                </Popover>
+            </PopoverTrigger>
+            {comparison && (
+                <Tooltip content={comparison} placement="bottom" nonInteractiveTrigger>
+                    <span
+                        className={styles.baseBadge}
+                        role="group"
+                        // biome-ignore lint/a11y/noNoninteractiveTabindex: Keep the tooltip reachable while the picker is disabled.
+                        tabIndex={0}
+                        aria-label={comparison}
+                    >
+                        <CommitCountBadge ahead={ahead} behind={behind} />
+                    </span>
+                </Tooltip>
+            )}
+        </div>
     );
 });
 
@@ -145,31 +182,6 @@ const NativeChangesSidebar = observer(function NativeChangesSidebar({
           : undefined;
     const base = facts.base;
     const selectedBase = base && 'name' in base ? base.name : undefined;
-    const baseLabel = comparisonBaseLabel(base, facts.status.loading);
-    const ahead = base?.state === 'ready' ? base.ahead : 0;
-    const behind = base?.state === 'ready' ? base.behind : 0;
-    const currentDisplay = branchName ?? branch ?? '';
-    const baseTooltip =
-        ahead > 0 && behind > 0
-            ? m.desktop_workspace_comparison_base_diverged({
-                  current: currentDisplay,
-                  base: baseLabel,
-                  ahead: commitsWords(ahead),
-                  behind: commitsWords(behind),
-              })
-            : behind > 0
-              ? m.desktop_workspace_comparison_base_behind({
-                    current: currentDisplay,
-                    base: baseLabel,
-                    behind: commitsWords(behind),
-                })
-              : ahead > 0
-                ? m.desktop_workspace_comparison_base_ahead({
-                      current: currentDisplay,
-                      base: baseLabel,
-                      ahead: commitsWords(ahead),
-                  })
-                : m.desktop_workspace_comparison_base();
     const showBase =
         branchName === undefined || selectedBase === undefined || baseDisplayName(selectedBase) !== branchName;
     const canPickBranch =
@@ -240,102 +252,66 @@ const NativeChangesSidebar = observer(function NativeChangesSidebar({
             <Scrollable className={styles.body} contentClass={styles.bodyContent}>
                 {branch !== undefined && (
                     <div className={styles.branchRows}>
-                        <div className={styles.branchField}>
-                            <Text variant="sm" color="secondary" className={styles.fieldLabel}>
-                                {m.desktop_branch_label()}
-                            </Text>
-                            {canPickBranch ? (
-                                <BranchPicker
-                                    facts={facts}
-                                    label={branch}
-                                    repository={repository ? { url: repository, provider } : undefined}
-                                />
-                            ) : (
-                                <div className={styles.fallbackBranchRow}>
-                                    <Text
-                                        variant="sm"
-                                        weight="medium"
-                                        truncate
-                                        title={branch}
-                                        className={styles.branchName}
+                        {canPickBranch ? (
+                            <BranchPicker
+                                facts={facts}
+                                label={branch}
+                                repository={repository ? { url: repository, provider } : undefined}
+                            />
+                        ) : (
+                            <div className={styles.fallbackBranchRow}>
+                                <Text
+                                    variant="sm"
+                                    weight="medium"
+                                    truncate
+                                    title={branch}
+                                    className={styles.branchName}
+                                >
+                                    {branch}
+                                </Text>
+                                {branchName !== undefined && (
+                                    <CopyButton
+                                        value={branchName}
+                                        size="xs"
+                                        variant="filling"
+                                        color="secondary"
+                                        aria-label={m.desktop_workspace_copy_branch_name()}
+                                        tooltip={m.desktop_workspace_copy_branch_name()}
+                                        tooltipPlacement="bottom"
+                                    />
+                                )}
+                                {repository && (
+                                    <Button
+                                        size="xs"
+                                        variant="filling"
+                                        color="secondary"
+                                        iconOnly
+                                        aria-label={
+                                            provider
+                                                ? m.desktop_git_open_repository_provider({ provider })
+                                                : m.desktop_connections_open_repository_in_browser()
+                                        }
+                                        tooltip={
+                                            provider
+                                                ? m.desktop_git_open_on_provider({ provider })
+                                                : m.desktop_connections_open_repository_in_browser()
+                                        }
+                                        tooltipPlacement="bottom"
+                                        onPress={() => openEffects.openUrl(repository)}
                                     >
-                                        {branch}
-                                    </Text>
-                                    {branchName !== undefined && (
-                                        <CopyButton
-                                            value={branchName}
-                                            size="xs"
-                                            variant="filling"
-                                            color="secondary"
-                                            aria-label={m.desktop_workspace_copy_branch_name()}
-                                            tooltip={m.desktop_workspace_copy_branch_name()}
-                                            tooltipPlacement="bottom"
-                                        />
-                                    )}
-                                    {repository && (
-                                        <Button
-                                            size="xs"
-                                            variant="filling"
-                                            color="secondary"
-                                            iconOnly
-                                            aria-label={
-                                                provider
-                                                    ? m.desktop_git_open_repository_provider({ provider })
-                                                    : m.desktop_connections_open_repository_in_browser()
-                                            }
-                                            tooltip={
-                                                provider
-                                                    ? m.desktop_git_open_on_provider({ provider })
-                                                    : m.desktop_connections_open_repository_in_browser()
-                                            }
-                                            tooltipPlacement="bottom"
-                                            onPress={() => openEffects.openUrl(repository)}
-                                        >
-                                            {provider === 'GitHub' ? (
-                                                <Github size={14} aria-hidden="true" />
-                                            ) : provider === 'GitLab' ? (
-                                                <Gitlab size={14} aria-hidden="true" />
-                                            ) : (
-                                                <Globe size={14} aria-hidden="true" />
-                                            )}
-                                        </Button>
-                                    )}
-                                </div>
-                            )}
-                        </div>
-                        {canPickBranch && showBase && (
-                            <div className={styles.branchField}>
-                                <Tooltip content={baseTooltip} placement="bottom" nonInteractiveTrigger>
-                                    <span
-                                        className={styles.baseLabelGroup}
-                                        role="group"
-                                        // biome-ignore lint/a11y/noNoninteractiveTabindex: The label group has a keyboard-accessible tooltip.
-                                        tabIndex={0}
-                                        aria-label={baseTooltip}
-                                    >
-                                        <Text variant="sm" color="secondary" className={styles.fieldLabel}>
-                                            {m.desktop_workspace_base_label()}
-                                        </Text>
-                                        {(behind > 0 || ahead > 0) && (
-                                            <span className={styles.baseCounts} aria-hidden="true">
-                                                {behind > 0 && (
-                                                    <span className={styles.baseCount} data-base-count="behind">
-                                                        <ArrowDown size={8} />
-                                                        {behind}
-                                                    </span>
-                                                )}
-                                                {ahead > 0 && (
-                                                    <span className={styles.baseCount} data-base-count="ahead">
-                                                        <ArrowUp size={8} />
-                                                        {ahead}
-                                                    </span>
-                                                )}
-                                            </span>
+                                        {provider === 'GitHub' ? (
+                                            <Github size={14} aria-hidden="true" />
+                                        ) : provider === 'GitLab' ? (
+                                            <Gitlab size={14} aria-hidden="true" />
+                                        ) : (
+                                            <Globe size={14} aria-hidden="true" />
                                         )}
-                                    </span>
-                                </Tooltip>
-                                <ComparisonBaseControl facts={facts} />
+                                    </Button>
+                                )}
                             </div>
+                        )}
+                        {canPickBranch && showBase && (
+                            <ComparisonBaseControl facts={facts} current={branchName ?? branch} />
                         )}
                     </div>
                 )}

@@ -367,7 +367,7 @@ export function CreatePullRequest({ facts }: { facts: PlaceFacts }) {
                 )
             ) : null}
             <Text truncate>{label}</Text>
-            {!facts.creatingPullRequest && ahead > 0 && <CommitCountBadge direction="up" count={ahead} />}
+            {!facts.creatingPullRequest && <CommitCountBadge ahead={ahead} />}
         </>
     );
     const main = {

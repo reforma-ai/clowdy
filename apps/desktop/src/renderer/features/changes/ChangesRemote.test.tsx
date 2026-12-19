@@ -787,7 +787,10 @@ describe('the sync button in the sidebar', () => {
         expect(syncButton()).toBe(primary);
         expect(primary.getAttribute('aria-label')).toBe('Update from dev');
         expect(primary.querySelector('svg')).toBeNull();
-        expect(container.querySelector('[data-base-count="behind"]')?.textContent).toBe('1');
+        expect(
+            container.querySelector('button[aria-label="Comparison base: dev"] + span [data-commit-count="down"]')
+                ?.textContent
+        ).toBe('1');
         expect(syncDetail()).toBe('1 commit to merge from dev');
 
         const release = Promise.withResolvers<void>();

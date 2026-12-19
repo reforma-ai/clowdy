@@ -12,47 +12,11 @@
 .branchRows {
     display: flex;
     flex-direction: column;
-    gap: 0;
+    align-items: flex-start;
     flex-shrink: 0;
     min-width: 0;
     padding: var(--spacing-8) var(--spacing-12);
     border-bottom: 1px solid var(--color-surface-border);
-}
-
-.branchField {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: var(--spacing-8);
-    min-width: 0;
-}
-
-.fieldLabel {
-    flex-shrink: 0;
-}
-
-.baseLabelGroup {
-    display: inline-flex;
-    align-items: center;
-    gap: var(--spacing-6);
-    flex-shrink: 0;
-}
-
-.baseCounts {
-    display: inline-flex;
-    align-items: center;
-    gap: var(--spacing-4);
-    color: var(--color-secondary-muted-text);
-    white-space: nowrap;
-}
-
-.baseCount {
-    display: inline-flex;
-    align-items: center;
-    gap: var(--spacing-2);
-    font-size: var(--text-xs);
-    line-height: var(--leading-xs);
-    font-weight: 500;
 }
 
 .floating {
@@ -65,13 +29,24 @@
     min-width: 0;
 }
 
+.baseRow {
+    display: flex;
+    align-items: center;
+    max-width: 100%;
+}
+
+.baseBadge {
+    display: inline-flex;
+    flex: none;
+}
+
 .fallbackBranchRow {
     display: flex;
     align-items: center;
-    justify-content: flex-end;
     gap: var(--spacing-2);
-    flex: 1;
     min-width: 0;
+    max-width: 100%;
+    padding-inline-start: var(--spacing-6);
 }
 
 /* The branch facts and commit box sit below the header. */
