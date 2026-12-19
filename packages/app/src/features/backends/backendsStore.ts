@@ -134,13 +134,16 @@ export class Backends {
         });
         const loaded = bridge.list().then(
             connections => {
+                if (this.bridge !== bridge) return;
                 // A change that came while the first read was on its way is newer than the read.
                 if (!changed) this.apply(connections);
             },
-            () =>
+            () => {
+                if (this.bridge !== bridge) return;
                 runInAction(() => {
                     this.readFailed = true;
-                })
+                });
+            }
         );
 
         return { stop: stopListening, loaded };

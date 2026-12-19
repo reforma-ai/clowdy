@@ -3,6 +3,7 @@ import { Text } from '@clowdy/components/Text';
 import * as m from '@clowdy/i18n/messages';
 import { useAppLocale } from '@clowdy/i18n/react';
 import { cn } from '@clowdy/lib';
+import { observer } from 'mobx-react-lite';
 import { useEffect } from 'react';
 
 import { Screen as AgentsScreen } from '../features/agents';
@@ -32,7 +33,7 @@ import { Unreachable } from './Unreachable';
  * of the window beside it: the title band across the top and under it the Agents screen (the list of chats and the chat beside it) with the side panel beside it while a
  * project's panel is open. Settings is a window over all this.
  */
-export function Shell() {
+export const Shell = observer(function Shell() {
     useAppLocale();
     const root = useRootStore();
     const panel = useSidePanel();
@@ -93,9 +94,9 @@ export function Shell() {
             <SettingsDialog />
         </div>
     );
-}
+});
 
-function Outlet() {
+const Outlet = observer(function Outlet() {
     const root = useRootStore();
     const project = root.selectedProject;
 
@@ -131,7 +132,7 @@ function Outlet() {
     const hasAgentBindings =
         root.projectBindings(project.id).length > 0 || root.spaceMachineChoices(project.id).length > 0;
     return !root.cloudOnly && project.backendOnly && !hasAgentBindings ? <TasksScreen /> : <AgentsScreen />;
-}
+});
 
 function Loading() {
     return (

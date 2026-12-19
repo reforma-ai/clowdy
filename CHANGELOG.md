@@ -2,6 +2,10 @@
 
 Major product additions by date, newest first. Dates describe implementation milestones rather than desktop shell releases. Features awaiting integration are marked accordingly. Preview features may have platform or deployment limitations; availability in the latest installer can differ. Routine fixes, styling changes and internal refactors are omitted.
 
+## 2026-12-19
+
+- Added the Clowdy workspace shell to `apps/web` over shared `@clowdy/app` UI, in-memory browser session tokens for `/v1/*` and tunneled machine WebSockets, embedded Account, Organization, People and Cloud Space settings, and a disabled new-chat composer prompting to connect a device until an execution machine is online for the Space (preview, awaiting integration).
+
 ## 2026-12-18
 
 - Added syntax highlighting for the CodeMirror language catalog in Files, Changes and the Markdown editor. Languages are detected from filenames or fence labels and loaded on demand (awaiting integration).

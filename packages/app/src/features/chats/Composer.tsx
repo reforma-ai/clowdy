@@ -882,7 +882,7 @@ export function Composer({
         const message = sentAttachmentMessage(from, held, model.choice?.engine);
         // Nothing to send, or Send is off for a reason the box shows (the Send tooltip): a disabled draft, a file still uploading or failed, no provider, the folder not read yet.
         if (
-            draftLocked ||
+            start?.disabled ||
             (!message && held.length === 0 && (editMode || annotationsOf(key).length === 0) && !pending) ||
             held.some(file => file.status !== 'ready') ||
             (model.noProvider && !pending) ||

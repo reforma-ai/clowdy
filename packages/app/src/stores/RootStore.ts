@@ -1284,6 +1284,7 @@ export class RootStore {
         if (this.cloudOnly) {
             runInAction(() => {
                 this.projects = [];
+                this.activity.applySnapshot({ chatCompletions: true, chats: [], runs: [] }, [], 0);
                 this.phase = 'ready';
                 this.loadError = '';
                 this.agentsStatus = 'ready';

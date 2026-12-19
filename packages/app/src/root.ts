@@ -4,6 +4,7 @@ import { reaction } from 'mobx';
 import { type BackendsBridge, CLOUD_BACKEND_CONNECTION_ID } from './bridge/backends';
 import { TEST_NOTIFICATION_ID } from './bridge/bridge';
 import { createTransport, createUnavailableTransport, resolveDaemonConfig } from './daemon/config';
+import { HttpTransport } from './daemon/httpTransport';
 import { backends, desktopBackends } from './features/backends';
 import { dictation } from './features/chats/dictation/dictationStore';
 import { watchNativeActivity } from './features/native-activity/nativeActivity';
@@ -171,6 +172,13 @@ export function createWebRoot({
         initialUi,
         backends,
         ensureWorkspace: backendsBridge.ensureWorkspace,
+        createEnrolledTransport: binding =>
+            new HttpTransport({
+                url: binding.url,
+                token: binding.token,
+                isLocal: false,
+                ...(binding.backendTunnel && { backendTunnel: true }),
+            }),
         cloudOnly: true,
         webAuth,
     });

@@ -51,6 +51,7 @@ describe('Embedded Account, Organization, People & Cloud Space settings', () => 
     let onAccountChange: () => void;
     let orgRole: 'admin' | 'member';
     let authUserMismatch: boolean;
+    let identitiesFixture: { password: boolean; identities: Array<{ provider: string; email: string | null }> };
 
     function createFixture(withWebAuth = true) {
         requests = [];
@@ -58,6 +59,7 @@ describe('Embedded Account, Organization, People & Cloud Space settings', () => 
         onAccountChange = vi.fn<() => void>();
         orgRole = 'admin';
         authUserMismatch = false;
+        identitiesFixture = { password: true, identities: [{ provider: 'github', email: 'ada@github.test' }] };
         let profileName = 'Ada Lovelace';
         let aiMembers: Array<{ id: string; name: string; role: string; instructions: string; archived?: boolean }> = [];
         spacesState = [{ id: 'spc_1', teamId: 'org_1', name: 'Core Cloud', createdAt: 1 }];
@@ -117,7 +119,7 @@ describe('Embedded Account, Organization, People & Cloud Space settings', () => 
                           return { id: returnedUserId, login: 'ada', email: 'ada@example.com', name: profileName };
                       }
                       if (path === 'social/identities') {
-                          return { password: true, identities: [{ provider: 'github', email: 'ada@github.test' }] };
+                          return identitiesFixture;
                       }
                       if (path === 'sessions') {
                           return [{ id: 'sess_1', current: true, expiresAt: Date.now() + 3600_000 }];
@@ -470,5 +472,33 @@ describe('Embedded Account, Organization, People & Cloud Space settings', () => 
         });
         expect(document.body.textContent).toContain('Only Organization administrators can create Spaces');
         expect(document.body.textContent).not.toContain('can change them.');
+    });
+
+    it('prevents disconnecting the last usable provider when no password is set', async () => {
+        await createFixture(true);
+        identitiesFixture = {
+            password: false,
+            identities: [
+                { provider: 'google', email: 'ada@example.test' },
+                { provider: 'github', email: null },
+            ],
+        };
+        // Only google is configured in capabilities (`providers: ['github', 'google']` above, test google-only).
+        root.webAuth!.capabilities.providers = ['google'];
+
+        await act(async () => {
+            root.ui.openSettings('account');
+            reactRoot.render(
+                <RootStoreProvider value={root}>
+                    <SettingsWindow />
+                </RootStoreProvider>
+            );
+            await flush();
+        });
+
+        const buttons = Array.from(
+            container.querySelectorAll<HTMLButtonElement>('[aria-label="Connected accounts"] button')
+        );
+        expect(buttons.map(button => button.disabled)).toEqual([true, false]);
     });
 });

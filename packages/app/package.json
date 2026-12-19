@@ -32,6 +32,7 @@
         "./features/browser/BrowserAnnotations": "./src/features/browser/BrowserAnnotations.tsx",
         "./features/browser/browserAnnotationDock": "./src/features/browser/browserAnnotationDock.ts",
         "./features/backends": "./src/features/backends/index.ts",
+        "./features/backends/UserAvatar": "./src/features/backends/UserAvatar.tsx",
         "./features/backends/*": "./src/features/backends/*.ts",
         "./*": "./src/*"
     },

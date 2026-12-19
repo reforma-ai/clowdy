@@ -294,7 +294,7 @@ function PeopleTeamContent({
                                     <TableCell>
                                         <div className={styles.inlineActions}>
                                             <UserAvatar userId={member.userId} avatar={user?.avatar} size="sm" />
-                                            <div>
+                                            <div className={styles.memberIdentity}>
                                                 <Text weight="medium">{name}</Text>
                                                 {member.userId === webAuth.session.userId && (
                                                     <Text variant="xs" color="secondary">

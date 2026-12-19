@@ -345,7 +345,12 @@ function SecuritySection({ webAuth, onOpenSessions }: { webAuth: WebAuthBridge; 
         setError('');
         void Promise.all([
             webAuth.request<BackendBrowserAccount>('account'),
-            webAuth.request<BackendAccountSignIn>('social/identities'),
+            providers.length > 0
+                ? webAuth.request<BackendAccountSignIn>('social/identities').catch(cause => {
+                      if (webAuth.statusOfError?.(cause) === 404) return { password: true, identities: [] };
+                      throw cause;
+                  })
+                : Promise.resolve({ password: true, identities: [] } satisfies BackendAccountSignIn),
         ])
             .then(([loadedAccount, loadedMethods]) => {
                 if (!active) return;
@@ -472,113 +477,117 @@ function SecuritySection({ webAuth, onOpenSessions }: { webAuth: WebAuthBridge; 
                 </SettingsLayout.Row>
             </SettingsLayout.Card>
 
-            <SettingsLayout.Card>
-                <SettingsLayout.Block className={styles.stack}>
-                    <Text variant="heading-5">{m.web_linked_accounts()}</Text>
-                    <Text variant="xs" color="secondary">
-                        {m.web_choose_how_you_sign_in_to_clowdy()}
-                    </Text>
-                    {!signInMethods ? (
-                        <Text role="status" color="secondary">
-                            {m.web_loading_sign_in_methods()}
+            {(providers.length > 0 || (signInMethods && signInMethods.identities.length > 0)) && (
+                <SettingsLayout.Card>
+                    <SettingsLayout.Block className={styles.stack}>
+                        <Text variant="heading-5">{m.web_linked_accounts()}</Text>
+                        <Text variant="xs" color="secondary">
+                            {m.web_choose_how_you_sign_in_to_clowdy()}
                         </Text>
-                    ) : (
-                        <div className={styles.list}>
-                            <GridList
-                                aria-label={m.web_connected_accounts()}
-                                selectionMode="none"
-                                keyboardNavigationBehavior="tab"
-                            >
-                                {signInMethods.identities.map(identity => (
-                                    <GridListItem
-                                        id={identity.provider}
-                                        textValue={PROVIDER_NAMES[identity.provider]}
-                                        key={identity.provider}
-                                    >
-                                        <div className={styles.rowContent}>
-                                            <Text>
-                                                {PROVIDER_NAMES[identity.provider]}
-                                                {identity.email ? ` (${identity.email})` : ''}
-                                            </Text>
-                                            <ConfirmButton
-                                                size="sm"
-                                                variant="bordered"
-                                                confirmLabel={m.web_disconnect()}
-                                                isDisabled={
-                                                    pending ||
-                                                    (!signInMethods.password &&
-                                                        !signInMethods.identities.some(
-                                                            other =>
-                                                                other.provider !== identity.provider &&
-                                                                providers.includes(other.provider)
-                                                        ))
-                                                }
-                                                onConfirm={() =>
-                                                    run(async () => {
-                                                        await webAuth.request('social/unlink', {
-                                                            provider: identity.provider,
-                                                        });
-                                                        await refreshProviders();
-                                                    })
-                                                }
-                                            >
-                                                {m.web_disconnect()}
-                                            </ConfirmButton>
-                                        </div>
-                                    </GridListItem>
-                                ))}
-                            </GridList>
-                        </div>
-                    )}
-                    {signInMethods &&
-                        providers.some(
-                            provider => !signInMethods.identities.some(identity => identity.provider === provider)
-                        ) && (
-                            <div>
-                                <MenuTrigger>
-                                    <Button size="sm" isDisabled={pending}>
-                                        {m.web_add_account()}
-                                    </Button>
-                                    <Popover placement="bottom end">
-                                        <Menu aria-label={m.web_add_account()}>
-                                            {providers
-                                                .filter(
-                                                    provider =>
-                                                        !signInMethods.identities.some(
-                                                            identity => identity.provider === provider
-                                                        )
-                                                )
-                                                .map(provider => (
-                                                    <MenuItem
-                                                        key={provider}
-                                                        id={provider}
-                                                        text={PROVIDER_NAMES[provider]}
-                                                        onAction={() =>
-                                                            void run(async () => {
-                                                                const result = await webAuth.request<{ url: string }>(
-                                                                    'social/start',
-                                                                    { provider, intent: 'link' }
-                                                                );
-                                                                if (webAuth.onSocialRedirect) {
-                                                                    webAuth.onSocialRedirect(result.url, '/account');
-                                                                } else {
-                                                                    window.sessionStorage.setItem(
-                                                                        'clowdy-auth-return',
-                                                                        '/account'
-                                                                    );
-                                                                    window.location.assign(result.url);
-                                                                }
-                                                            })
-                                                        }
-                                                    />
-                                                ))}
-                                        </Menu>
-                                    </Popover>
-                                </MenuTrigger>
+                        {!signInMethods ? (
+                            <Text role="status" color="secondary">
+                                {m.web_loading_sign_in_methods()}
+                            </Text>
+                        ) : (
+                            <div className={styles.list}>
+                                <GridList
+                                    aria-label={m.web_connected_accounts()}
+                                    selectionMode="none"
+                                    keyboardNavigationBehavior="tab"
+                                >
+                                    {signInMethods.identities.map(identity => (
+                                        <GridListItem
+                                            id={identity.provider}
+                                            textValue={PROVIDER_NAMES[identity.provider]}
+                                            key={identity.provider}
+                                        >
+                                            <div className={styles.rowContent}>
+                                                <Text>
+                                                    {PROVIDER_NAMES[identity.provider]}
+                                                    {identity.email ? ` (${identity.email})` : ''}
+                                                </Text>
+                                                <ConfirmButton
+                                                    size="sm"
+                                                    variant="bordered"
+                                                    confirmLabel={m.web_disconnect()}
+                                                    isDisabled={
+                                                        pending ||
+                                                        (!signInMethods.password &&
+                                                            !signInMethods.identities.some(
+                                                                other =>
+                                                                    other.provider !== identity.provider &&
+                                                                    providers.includes(other.provider)
+                                                            ))
+                                                    }
+                                                    onConfirm={() =>
+                                                        run(async () => {
+                                                            await webAuth.request('social/unlink', {
+                                                                provider: identity.provider,
+                                                            });
+                                                            await refreshProviders();
+                                                        })
+                                                    }
+                                                >
+                                                    {m.web_disconnect()}
+                                                </ConfirmButton>
+                                            </div>
+                                        </GridListItem>
+                                    ))}
+                                </GridList>
                             </div>
                         )}
-                </SettingsLayout.Block>
-            </SettingsLayout.Card>
+                        {signInMethods &&
+                            providers.some(
+                                provider => !signInMethods.identities.some(identity => identity.provider === provider)
+                            ) && (
+                                <div>
+                                    <MenuTrigger>
+                                        <Button size="sm" isDisabled={pending}>
+                                            {m.web_add_account()}
+                                        </Button>
+                                        <Popover placement="bottom end">
+                                            <Menu aria-label={m.web_add_account()}>
+                                                {providers
+                                                    .filter(
+                                                        provider =>
+                                                            !signInMethods.identities.some(
+                                                                identity => identity.provider === provider
+                                                            )
+                                                    )
+                                                    .map(provider => (
+                                                        <MenuItem
+                                                            key={provider}
+                                                            id={provider}
+                                                            text={PROVIDER_NAMES[provider]}
+                                                            onAction={() =>
+                                                                void run(async () => {
+                                                                    const result = await webAuth.request<{
+                                                                        url: string;
+                                                                    }>('social/start', { provider, intent: 'link' });
+                                                                    if (webAuth.onSocialRedirect) {
+                                                                        webAuth.onSocialRedirect(
+                                                                            result.url,
+                                                                            '/account'
+                                                                        );
+                                                                    } else {
+                                                                        window.sessionStorage.setItem(
+                                                                            'clowdy-auth-return',
+                                                                            '/account'
+                                                                        );
+                                                                        window.location.assign(result.url);
+                                                                    }
+                                                                })
+                                                            }
+                                                        />
+                                                    ))}
+                                            </Menu>
+                                        </Popover>
+                                    </MenuTrigger>
+                                </div>
+                            )}
+                    </SettingsLayout.Block>
+                </SettingsLayout.Card>
+            )}
 
             <SettingsLayout.Card>
                 <SettingsLayout.Row title={m.web_sign_out()}>

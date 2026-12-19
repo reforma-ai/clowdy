@@ -29,7 +29,7 @@ const SAFE_SEGMENT = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 /** SPA navigation segments never include dots, keeping dotfiles, traversal, and missing asset extensions out of fallback. */
 const SPA_SEGMENT = /^[A-Za-z0-9][A-Za-z0-9_-]*$/;
 const RESERVED_PREFIXES = new Set(['auth', 'v1', 'assets']);
-const MAX_FILES = 2000;
+const MAX_FILES = 4000;
 const MAX_BYTES = 128 * 1024 * 1024;
 const MAX_SPA_SEGMENTS = 16;
 const MAX_SPA_PATH_LENGTH = 2048;

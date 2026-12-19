@@ -370,16 +370,20 @@ it.each(['social-linked=google', 'social=single-use-code'])('opens account metho
                 ? { backendId: 'b', userId: 'u', csrf: 'c', expiresAt: 1, proof: 'p' }
                 : path === '/auth/directory'
                   ? { account: { id: 'u', name: 'Person' }, organizations: [], spaces: [] }
-                  : path === '/auth/social/identities'
-                    ? {
-                          password: false,
-                          identities: [{ provider: 'google', email: null, linkedAt: 1, lastUsedAt: null }],
-                      }
-                    : path === '/auth/preferences'
-                      ? { values: {}, revision: 1 }
-                      : path === '/auth/capabilities'
-                        ? { publicOrigin: window.location.origin, providers: ['google'], socialRegistration: true }
-                        : []
+                  : path === '/auth/account'
+                    ? { id: 'u', login: 'person', email: 'person@example.com', name: 'Person' }
+                    : path === '/auth/profile'
+                      ? { id: 'u', name: 'Person', email: 'person@example.com', avatar: { kind: 'gaze' } }
+                      : path === '/auth/social/identities'
+                        ? {
+                              password: false,
+                              identities: [{ provider: 'google', email: null, linkedAt: 1, lastUsedAt: null }],
+                          }
+                        : path === '/auth/preferences'
+                          ? { values: {}, revision: 1 }
+                          : path === '/auth/capabilities'
+                            ? { publicOrigin: window.location.origin, providers: ['google'], socialRegistration: true }
+                            : []
         );
     });
     const { App } = await import('./App');
@@ -653,16 +657,20 @@ it.each([
                 ? { backendId: 'b', userId: 'u', csrf: 'c', expiresAt: 1, proof: 'p' }
                 : path === '/auth/directory'
                   ? { account: { id: 'u', name: 'Person' }, organizations: [], spaces: [] }
-                  : path === '/auth/social/identities'
-                    ? {
-                          password: false,
-                          identities: [{ provider: 'google', email: null, linkedAt: 1, lastUsedAt: null }],
-                      }
-                    : path === '/auth/preferences'
-                      ? { values: {}, revision: 1 }
-                      : path === '/auth/capabilities'
-                        ? { publicOrigin: window.location.origin, providers: ['google'], socialRegistration: true }
-                        : []
+                  : path === '/auth/account'
+                    ? { id: 'u', login: 'person', email: 'person@example.com', name: 'Person' }
+                    : path === '/auth/profile'
+                      ? { id: 'u', name: 'Person', email: 'person@example.com', avatar: { kind: 'gaze' } }
+                      : path === '/auth/social/identities'
+                        ? {
+                              password: false,
+                              identities: [{ provider: 'google', email: null, linkedAt: 1, lastUsedAt: null }],
+                          }
+                        : path === '/auth/preferences'
+                          ? { values: {}, revision: 1 }
+                          : path === '/auth/capabilities'
+                            ? { publicOrigin: window.location.origin, providers: ['google'], socialRegistration: true }
+                            : []
         );
     });
     const { App } = await import('./App');

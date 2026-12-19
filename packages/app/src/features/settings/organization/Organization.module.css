@@ -52,6 +52,13 @@
     width: 100%;
 }
 
+.memberIdentity {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+}
+
 .state {
     display: flex;
     flex-direction: column;
