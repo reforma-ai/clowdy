@@ -61,6 +61,14 @@ describe('Markdown', () => {
             expect(out).not.toContain('::');
         });
 
+        it('renders checklist items written without leading list bullets and holds partial streaming markers', () => {
+            const out = reply(':::recap\n[x] Build\n* [~] Review\n[ ] Deploy\n[x', true);
+            const steps = [...out.matchAll(/<li[^>]*>.*?<span[^>]*>([^<]+)<\/span>.*?<\/li>/gs)].map(step => step[1]);
+
+            expect(steps).toEqual(['Done', 'In progress', 'Pending']);
+            expect(out).not.toContain('[x');
+        });
+
         it('keeps literal recap syntax in a fenced code example', () => {
             const out = reply('```markdown\n:::recap\nExample\n:::');
 

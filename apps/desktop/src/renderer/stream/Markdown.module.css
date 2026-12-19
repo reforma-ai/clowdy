@@ -32,6 +32,10 @@
     margin-block-start: var(--spacing-lg);
 }
 
+.recap [data-streamdown='p'] {
+    white-space: pre-line;
+}
+
 .steps {
     display: grid;
     gap: var(--spacing-xs);

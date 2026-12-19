@@ -51,14 +51,15 @@ export type RecapStatus = ' ' | '~' | 'x';
 export function recapSteps(recap: string, streaming: boolean) {
     const lines = recap
         .trimEnd()
-        .split('\n')
+        .split(/\r?\n/)
         .filter(line => line.trim());
     // Avoid flashing the Markdown for a new row before its marker and text finish arriving.
-    if (streaming && /^-(?:[ \t]*\[?(?:[ ~x]\]?)?)?[ \t]*$/i.test(lines.at(-1) ?? '')) lines.pop();
+    if (streaming && /^[ \t]*(?:[-+*](?:[ \t]*\[?(?:[ ~x]\]?)?)?|\[(?:[ ~x]\]?)?)[ \t]*$/i.test(lines.at(-1) ?? ''))
+        lines.pop();
 
     const steps = [];
     for (const line of lines) {
-        const step = /^-[ \t]*\[([ ~x])\][ \t]+(\S.*)$/i.exec(line);
+        const step = /^[ \t]*(?:[-+*][ \t]*)?\[([ ~x])\][ \t]+(\S.*)$/i.exec(line);
         if (!step) return undefined;
         steps.push({ status: step[1].toLowerCase() as RecapStatus, text: step[2] });
     }
