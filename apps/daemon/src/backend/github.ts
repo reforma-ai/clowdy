@@ -1,9 +1,11 @@
 import { randomBytes } from 'node:crypto';
 
+import { databaseNumber } from './database';
 import { BackendMachines } from './machines';
 import { BackendError, digest } from './store';
 
 import type { BackendGitHubGrant, BackendGitHubOperation, BackendPrincipal } from '@clowdy/protocol';
+import type { BackendTransaction } from './database';
 import type { BackendStore } from './store';
 
 const OPERATIONS = ['clone', 'fetch', 'push', 'create_pull_request'] as const;
@@ -55,54 +57,55 @@ export class BackendGitHub {
     constructor(
         private readonly store: BackendStore,
         private readonly now = Date.now
-    ) {
-        store.db.exec(`CREATE TABLE IF NOT EXISTS github_installations (
-            installationId INTEGER PRIMARY KEY, teamId TEXT NOT NULL REFERENCES teams(id));
-            CREATE TABLE IF NOT EXISTS github_grants (
-            spaceId TEXT NOT NULL REFERENCES spaces(id), repository TEXT NOT NULL,
-            value TEXT NOT NULL, revision INTEGER NOT NULL, PRIMARY KEY(spaceId,repository));
-            CREATE TABLE IF NOT EXISTS github_authorizations (hash TEXT PRIMARY KEY, value TEXT NOT NULL);`);
-    }
+    ) {}
     /** Local administrative hook: external installation approval must precede this binding. Null revokes all its grants. */
-    bindInstallation(actor: BackendPrincipal, installationId: number, teamId: string | null): void {
+    async bindInstallation(
+        tx: BackendTransaction,
+        actor: BackendPrincipal,
+        installationId: number,
+        teamId: string | null
+    ): Promise<void> {
         this.store.assertAdmin(actor);
         if (!Number.isSafeInteger(installationId) || installationId <= 0) throw new BackendError('invalid');
-        this.store.db
-            .transaction(() => {
-                if (teamId !== null && !this.store.db.query('SELECT id FROM teams WHERE id=?').get(teamId))
-                    throw new BackendError('not_found');
-                // Rebinding or revoking cannot resurrect old operation authorizations.
-                this.store.db.run(
-                    "DELETE FROM github_authorizations WHERE EXISTS (SELECT 1 FROM github_grants WHERE github_grants.spaceId=json_extract(github_authorizations.value,'$.spaceId') AND github_grants.repository=json_extract(github_authorizations.value,'$.repository') AND json_extract(github_grants.value,'$.installationId')=?)",
-                    [installationId]
-                );
-                this.store.db.run("DELETE FROM github_grants WHERE json_extract(value,'$.installationId')=?", [
-                    installationId,
-                ]);
-                this.store.db.run('DELETE FROM github_installations WHERE installationId=?', [installationId]);
-                if (teamId !== null)
-                    this.store.db.run('INSERT INTO github_installations VALUES (?,?)', [installationId, teamId]);
-            })
-            .immediate();
+        if (teamId !== null && !(await tx.one('SELECT id FROM teams WHERE id=$1', [teamId])))
+            throw new BackendError('not_found');
+        // Rebinding or revoking cannot resurrect old operation authorizations.
+        await tx.execute(
+            `DELETE FROM github_authorizations WHERE EXISTS (SELECT 1 FROM github_grants WHERE github_grants."spaceId"=${tx.dialect === 'postgres' ? "github_authorizations.value::jsonb->>'spaceId'" : "json_extract(github_authorizations.value,'$.spaceId')"} AND github_grants.repository=${tx.dialect === 'postgres' ? "github_authorizations.value::jsonb->>'repository'" : "json_extract(github_authorizations.value,'$.repository')"} AND ${tx.dialect === 'postgres' ? "(github_grants.value::jsonb->>'installationId')::bigint" : "json_extract(github_grants.value,'$.installationId')"}=$1)`,
+            [installationId]
+        );
+        await tx.execute(
+            `DELETE FROM github_grants WHERE ${tx.dialect === 'postgres' ? "(value::jsonb->>'installationId')::bigint" : "json_extract(value,'$.installationId')"}=$1`,
+            [installationId]
+        );
+        await tx.execute(`DELETE FROM github_installations WHERE "installationId"=$1`, [installationId]);
+        if (teamId !== null)
+            await tx.execute(`INSERT INTO github_installations VALUES ($1,$2)`, [installationId, teamId]);
     }
-    private assertInstallation(installationId: number, teamId: string): void {
+    private async assertInstallation(tx: BackendTransaction, installationId: number, teamId: string): Promise<void> {
         if (
-            !this.store.db
-                .query('SELECT 1 FROM github_installations WHERE installationId=? AND teamId=?')
-                .get(installationId, teamId)
+            !(await tx.one(`SELECT 1 FROM github_installations WHERE "installationId"=$1 AND "teamId"=$2`, [
+                installationId,
+                teamId,
+            ]))
         )
             throw new BackendError('forbidden');
     }
-    get(actor: BackendPrincipal, spaceId: string): BackendGitHubGrant[] {
-        this.store.spaceFor(actor, spaceId);
+    async get(tx: BackendTransaction, actor: BackendPrincipal, spaceId: string): Promise<BackendGitHubGrant[]> {
+        await this.store.spaceFor(tx, actor, spaceId);
         return (
-            this.store.db.query('SELECT value FROM github_grants WHERE spaceId=?').all(spaceId) as { value: string }[]
+            (await tx.all(`SELECT value FROM github_grants WHERE "spaceId"=$1`, [spaceId])) as { value: string }[]
         ).map(row => JSON.parse(row.value));
     }
-    put(actor: BackendPrincipal, spaceId: string, body: Record<string, unknown>): BackendGitHubGrant {
-        const { space } = this.store.spaceFor(actor, spaceId);
-        this.store.assertSpaceWritable(spaceId);
-        if (actor.kind !== 'client' || !this.store.access.isAdmin(space.teamId, actor.userId))
+    async put(
+        tx: BackendTransaction,
+        actor: BackendPrincipal,
+        spaceId: string,
+        body: Record<string, unknown>
+    ): Promise<BackendGitHubGrant> {
+        const { space } = await this.store.spaceFor(tx, actor, spaceId);
+        await this.store.assertSpaceWritable(tx, spaceId);
+        if (actor.kind !== 'client' || !(await this.store.access.isAdmin(tx, space.teamId, actor.userId)))
             throw new BackendError('forbidden');
         const repository = repositoryOf(body.repository);
         if (
@@ -118,36 +121,38 @@ export class BackendGitHub {
             new Set(body.operations).size !== body.operations.length
         )
             throw new BackendError('invalid');
-        this.assertInstallation(body.installationId as number, space.teamId);
-        return this.store.db
-            .transaction(() => {
-                const row = this.store.db
-                    .query('SELECT revision FROM github_grants WHERE spaceId=? AND repository=?')
-                    .get(spaceId, repository) as { revision: number } | null;
-                if (body.revision !== (row?.revision ?? 0)) throw new BackendError('conflict');
-                const grant: BackendGitHubGrant = {
-                    spaceId,
-                    repository,
-                    installationId: body.installationId as number,
-                    repositoryId: body.repositoryId as number,
-                    operations: body.operations as BackendGitHubOperation[],
-                    revision: (row?.revision ?? 0) + 1,
-                };
-                this.store.db.run(
-                    'INSERT INTO github_grants VALUES (?,?,?,?) ON CONFLICT(spaceId,repository) DO UPDATE SET value=excluded.value, revision=excluded.revision',
-                    [spaceId, repository, JSON.stringify(grant), grant.revision]
-                );
-                return grant;
-            })
-            .immediate();
+        await this.assertInstallation(tx, body.installationId as number, space.teamId);
+        {
+            const row = (await tx.one(`SELECT revision FROM github_grants WHERE "spaceId"=$1 AND repository=$2`, [
+                spaceId,
+                repository,
+            ])) as { revision: number } | null;
+            if (body.revision !== (row ? databaseNumber(row.revision) : 0)) throw new BackendError('conflict');
+            const grant: BackendGitHubGrant = {
+                spaceId,
+                repository,
+                installationId: body.installationId as number,
+                repositoryId: body.repositoryId as number,
+                operations: body.operations as BackendGitHubOperation[],
+                revision: databaseNumber(BigInt(row?.revision ?? 0) + 1n),
+            };
+            await tx.execute(
+                `INSERT INTO github_grants VALUES ($1,$2,$3,$4) ON CONFLICT("spaceId",repository) DO UPDATE SET value=excluded.value, revision=excluded.revision`,
+                [spaceId, repository, JSON.stringify(grant), grant.revision]
+            );
+            return grant;
+        }
     }
-    private allowed(lease: Lease): BackendGitHubGrant {
+    private async allowed(tx: BackendTransaction, lease: Lease): Promise<BackendGitHubGrant> {
         if (lease.actor.kind !== 'client') throw new BackendError('forbidden');
-        const grant = this.get(lease.actor, lease.spaceId).find(grant => grant.repository === lease.repository);
+        const grant = (await this.get(tx, lease.actor, lease.spaceId)).find(
+            grant => grant.repository === lease.repository
+        );
         const backendMachines = new BackendMachines(this.store);
-        backendMachines.get(lease.actor, lease.machineId, false);
-        backendMachines.authorizeWorkspace(lease.actor, lease.machineId);
-        this.store.spaceFor(
+        await backendMachines.get(tx, lease.actor, lease.machineId, false);
+        await backendMachines.authorizeWorkspace(tx, lease.actor, lease.machineId);
+        await this.store.spaceFor(
+            tx,
             { backendId: this.store.backendId, kind: 'worker', machineId: lease.machineId },
             lease.spaceId
         );
@@ -157,12 +162,12 @@ export class BackendGitHub {
             (lease.revision !== 0 && grant.revision !== lease.revision)
         )
             throw new BackendError('forbidden');
-        const { space } = this.store.spaceFor(lease.actor, lease.spaceId);
-        this.assertInstallation(grant.installationId, space.teamId);
-        this.store.assertSpaceWritable(lease.spaceId);
+        const { space } = await this.store.spaceFor(tx, lease.actor, lease.spaceId);
+        await this.assertInstallation(tx, grant.installationId, space.teamId);
+        await this.store.assertSpaceWritable(tx, lease.spaceId);
         return grant;
     }
-    authorize(actor: BackendPrincipal, spaceId: string, body: Record<string, unknown>) {
+    async authorize(tx: BackendTransaction, actor: BackendPrincipal, spaceId: string, body: Record<string, unknown>) {
         if (
             body.identity !== 'team' ||
             typeof body.machineId !== 'string' ||
@@ -179,10 +184,13 @@ export class BackendGitHub {
             revision: 0,
             expiresAt: this.now() + 60_000,
         };
-        lease.revision = this.allowed(lease).revision;
+        lease.revision = (await this.allowed(tx, lease)).revision;
         const authorization = randomBytes(32).toString('base64url');
-        this.store.db.run("DELETE FROM github_authorizations WHERE json_extract(value,'$.expiresAt')<=?", [this.now()]);
-        this.store.db.run('INSERT INTO github_authorizations VALUES (?,?)', [
+        await tx.execute(
+            `DELETE FROM github_authorizations WHERE ${tx.dialect === 'postgres' ? "(value::jsonb->>'expiresAt')::bigint" : "json_extract(value,'$.expiresAt')"}<=$1`,
+            [this.now()]
+        );
+        await tx.execute(`INSERT INTO github_authorizations VALUES ($1,$2)`, [
             digest(authorization),
             JSON.stringify(lease),
         ]);
@@ -195,20 +203,29 @@ export class BackendGitHub {
         };
     }
     /** Read-only authority check for an opaque removal preview; no credential or executable lease is returned. */
-    removalOriginAuthority(actor: BackendPrincipal, spaceId: string, machineId: string, repository: string): number {
-        return this.allowed({
-            actor,
-            spaceId,
-            machineId,
-            repository: repositoryOf(repository),
-            operation: 'delete_branch',
-            revision: 0,
-            expiresAt: this.now() + 60_000,
-        }).revision;
+    async removalOriginAuthority(
+        tx: BackendTransaction,
+        actor: BackendPrincipal,
+        spaceId: string,
+        machineId: string,
+        repository: string
+    ): Promise<number> {
+        return (
+            await this.allowed(tx, {
+                actor,
+                spaceId,
+                machineId,
+                repository: repositoryOf(repository),
+                operation: 'delete_branch',
+                revision: 0,
+                expiresAt: this.now() + 60_000,
+            })
+        ).revision;
     }
 
     /** Internal removal-only lease. The public authorizer deliberately cannot mint delete_branch. */
-    authorizeRemovalOrigin(
+    async authorizeRemovalOrigin(
+        tx: BackendTransaction,
         actor: BackendPrincipal,
         spaceId: string,
         machineId: string,
@@ -216,21 +233,21 @@ export class BackendGitHub {
         revision: number,
         removal: RemovalGitScope
     ) {
-        const authorization = this.authorize(actor, spaceId, {
+        const authorization = await this.authorize(tx, actor, spaceId, {
             identity: 'team',
             machineId,
             repository,
             operation: 'push',
         });
-        const row = this.store.db
-            .query('SELECT value FROM github_authorizations WHERE hash=?')
-            .get(digest(authorization.authorization)) as { value: string };
+        const row = (await tx.one(`SELECT value FROM github_authorizations WHERE hash=$1`, [
+            digest(authorization.authorization),
+        ])) as { value: string };
         const lease: Lease = { ...JSON.parse(row.value), operation: 'delete_branch', removal };
         if (lease.revision !== revision) {
-            this.store.db.run('DELETE FROM github_authorizations WHERE hash=?', [digest(authorization.authorization)]);
+            await tx.execute(`DELETE FROM github_authorizations WHERE hash=$1`, [digest(authorization.authorization)]);
             throw new BackendError('forbidden');
         }
-        this.store.db.run('UPDATE github_authorizations SET value=? WHERE hash=?', [
+        await tx.execute(`UPDATE github_authorizations SET value=$1 WHERE hash=$2`, [
             JSON.stringify(lease),
             digest(authorization.authorization),
         ]);
@@ -250,26 +267,27 @@ export class BackendGitHub {
             }
         ) => Promise<T>
     ): Promise<T> {
-        const lease = this.store.db
-            .transaction(() => {
-                const row = this.store.db
-                    .query('SELECT value FROM github_authorizations WHERE hash=?')
-                    .get(digest(authorization)) as { value: string } | null;
-                if (!row) throw new BackendError('forbidden');
-                const lease: Lease = JSON.parse(row.value);
-                if (
-                    worker.backendId !== this.store.backendId ||
-                    worker.kind !== 'worker' ||
-                    worker.machineId !== lease.machineId ||
-                    lease.expiresAt <= this.now()
-                )
-                    throw new BackendError('forbidden');
-                this.allowed(lease);
-                this.store.db.run('DELETE FROM github_authorizations WHERE hash=?', [digest(authorization)]);
-                return lease;
-            })
-            .immediate();
-        const grant = this.allowed(lease);
+        const lease = await this.store.db.write(async tx => {
+            const row = (await tx.one(`SELECT value FROM github_authorizations WHERE hash=$1`, [
+                digest(authorization),
+            ])) as { value: string } | null;
+            if (!row) throw new BackendError('forbidden');
+            const lease: Lease = JSON.parse(row.value);
+            if (
+                worker.backendId !== this.store.backendId ||
+                worker.kind !== 'worker' ||
+                worker.machineId !== lease.machineId ||
+                lease.expiresAt <= this.now()
+            )
+                throw new BackendError('forbidden');
+            await this.allowed(tx, lease);
+            await tx.execute(`DELETE FROM github_authorizations WHERE hash=$1`, [digest(authorization)]);
+            return lease;
+        });
+        const { grant, teamId } = await this.store.db.write(async tx => ({
+            grant: await this.allowed(tx, lease),
+            teamId: (await this.store.spaceFor(tx, lease.actor, lease.spaceId)).space.teamId,
+        }));
         const permissions =
             lease.operation === 'create_pull_request'
                 ? { pull_requests: 'write' as const }
@@ -283,7 +301,7 @@ export class BackendGitHub {
             return await issuer.withToken(
                 {
                     backendId: this.store.backendId,
-                    teamId: this.store.spaceFor(lease.actor, lease.spaceId).space.teamId,
+                    teamId,
                     spaceId: lease.spaceId,
                     repository: lease.repository,
                     installationId: grant.installationId,
@@ -291,7 +309,7 @@ export class BackendGitHub {
                     permissions,
                 },
                 async token => {
-                    this.allowed(lease);
+                    await this.store.db.write(tx => this.allowed(tx, lease));
                     if (lease.expiresAt <= this.now()) throw new BackendError('forbidden');
                     return use(token, {
                         repository: lease.repository,

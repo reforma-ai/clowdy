@@ -1,3 +1,4 @@
+import { Database } from 'bun:sqlite';
 import { afterEach, expect, test } from 'bun:test';
 import { createHash } from 'node:crypto';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
@@ -15,13 +16,24 @@ import type { BackendAuthCapabilities } from '@clowdy/protocol';
 import type { BackendPublicAuthConfig } from '../src/backend/publicAuthConfig';
 
 const cleanup: (() => unknown)[] = [];
-afterEach(() => {
-    for (const close of cleanup.splice(0).reverse()) close();
+afterEach(async () => {
+    for (const close of cleanup.splice(0).reverse()) await close();
 });
 const temporary = (prefix: string) => {
     const dir = mkdtempSync(join(tmpdir(), prefix));
     cleanup.push(() => rmSync(dir, { recursive: true, force: true }));
     return dir;
+};
+const fixtureDatabases = new WeakMap<BackendStore, Database>();
+const raw = (store: BackendStore) => {
+    let db = fixtureDatabases.get(store);
+    if (!db) {
+        db = new Database(join(store.directory, 'backend.sqlite'));
+        fixtureDatabases.set(store, db);
+        const opened = db;
+        cleanup.push(() => opened.close());
+    }
+    return db;
 };
 const PASSWORD = 'a long synthetic password';
 const GOOGLE = { clientId: 'google-test-client', clientSecret: 'google-test-secret' };
@@ -139,9 +151,9 @@ async function fakeProviders() {
 
 /** A backend whose public origin is its own loopback address, with both providers configured and no mail. */
 async function backend(options: { registration?: boolean; providers?: ('google' | 'github')[] } = {}) {
-    const store = new BackendStore(temporary('backend-social-'));
+    const store = await BackendStore.openSqlite(temporary('backend-social-'));
     cleanup.push(() => store.close());
-    const local = store.bootstrap()!;
+    const local = (await store.db.write(tx => store.bootstrap(tx)))!;
     const providers = await fakeProviders();
     const social: BackendPublicAuthConfig['social'] = {};
     for (const id of options.providers ?? ['google', 'github']) social[id] = id === 'google' ? GOOGLE : GITHUB;
@@ -227,15 +239,15 @@ async function backend(options: { registration?: boolean; providers?: ('google' 
     /** An existing password account with a verified address, as an emailed registration leaves it. */
     const passwordAccount = async (name: string, email: string) => {
         const userId = crypto.randomUUID();
-        store.db.run('INSERT INTO users (id,name) VALUES (?,?)', [userId, name]);
-        store.db.run('INSERT INTO account_passwords VALUES (?,?,?)', [userId, email, await hashPassword(PASSWORD)]);
-        store.db.run('INSERT INTO account_emails VALUES (?,?,?)', [userId, email, Date.now()]);
+        raw(store).run('INSERT INTO users (id,name) VALUES (?,?)', [userId, name]);
+        raw(store).run('INSERT INTO account_passwords VALUES (?,?,?)', [userId, email, await hashPassword(PASSWORD)]);
+        raw(store).run('INSERT INTO account_emails VALUES (?,?,?)', [userId, email, Date.now()]);
         return userId;
     };
     return { store, local, config, origin, port: server.port, browser, passwordAccount, providers };
 }
 const identities = (store: BackendStore) =>
-    store.db.query('SELECT provider,subject,userId FROM account_identities ORDER BY provider').all();
+    raw(store).query('SELECT provider,subject,userId FROM account_identities ORDER BY provider').all();
 
 // Break: turn a provider on from half a configuration, read a secret from the environment, or require mail for
 // social-only signup.
@@ -359,14 +371,16 @@ test('Google registers a verified account, signs it in again and creates only it
         spaces: [],
     });
     expect((await page.call('/auth/directory')).body).toEqual(directory);
-    expect(store.access.membership(local.team.id, account.id as string)).toBeNull();
+    expect(await store.db.read(tx => store.access.membership(tx, local.team.id, account.id as string))).toBeNull();
     const created = await page.call('/auth/organizations', { name: 'Ada Labs' });
     expect(created.status).toBe(200);
-    expect(store.access.membership(created.body.id as string, account.id as string)).toMatchObject({ role: 'admin' });
+    expect(
+        await store.db.read(tx => store.access.membership(tx, created.body.id as string, account.id as string))
+    ).toMatchObject({ role: 'admin' });
     // Registering again with the same provider account only signs in.
     const twice = await page.roundTrip('google', 'register', ada);
     expect(twice.fragment.get('social')).toBeTruthy();
-    expect(store.db.query('SELECT count(*) AS n FROM account_identities').get()).toEqual({ n: 1 });
+    expect(raw(store).query('SELECT count(*) AS n FROM account_identities').get()).toEqual({ n: 1 });
     // Only the fixed provider endpoints were called.
     expect(new Set(providers.requests)).toEqual(new Set([GOOGLE_ENDPOINTS.token, GOOGLE_ENDPOINTS.jwks]));
 });
@@ -388,7 +402,7 @@ test('Google callbacks are verified before any account rule applies', async () =
     expect(await errorOf('register', { ...person, email_verified: false })).toBe('email_unverified');
     expect(await errorOf('register', { ...person, email_verified: 'false' })).toBe('email_unverified');
     expect(await errorOf('sign-in', { ...person, email_verified: false })).toBe('email_unverified');
-    expect(store.db.query('SELECT count(*) AS n FROM users').get()).toEqual({ n: 1 });
+    expect(raw(store).query('SELECT count(*) AS n FROM users').get()).toEqual({ n: 1 });
 
     // Closed servers do not auto-register on sign-in, while existing linked accounts can still sign in.
     const closed = await backend({ registration: false });
@@ -415,8 +429,8 @@ test('Google callbacks are verified before any account rule applies', async () =
         state: authorization.searchParams.get('state')!,
     });
     expect(new URLSearchParams(carried.hash.slice(1)).get('social-error')).toBe('failed');
-    expect(store.db.query('SELECT count(*) AS n FROM account_identities').get()).toEqual({ n: 0 });
-    expect(store.db.query('SELECT count(*) AS n FROM social_handoffs').get()).toEqual({ n: 0 });
+    expect(raw(store).query('SELECT count(*) AS n FROM account_identities').get()).toEqual({ n: 0 });
+    expect(raw(store).query('SELECT count(*) AS n FROM social_handoffs').get()).toEqual({ n: 0 });
 });
 
 // Break: merge into an account that owns the address, link an identity to two accounts, or link without the session.
@@ -564,13 +578,13 @@ test('a Desktop sign-in comes back to its consent and disabled accounts stay out
             (await page.call('/auth/social/start', { provider: 'google', intent: 'sign-in', desktop: bad })).status
         ).toBe(400);
 
-    store.db.run('UPDATE users SET disabledAt=? WHERE id=?', [Date.now(), session.body.userId as string]);
+    raw(store).run('UPDATE users SET disabledAt=? WHERE id=?', [Date.now(), session.body.userId as string]);
     expect((await browser().roundTrip('google', 'sign-in', person)).fragment.get('social-error')).toBe('denied');
     // A handoff issued before the account was disabled no longer opens a session.
-    store.db.run('UPDATE users SET disabledAt=NULL WHERE id=?', [session.body.userId as string]);
+    raw(store).run('UPDATE users SET disabledAt=NULL WHERE id=?', [session.body.userId as string]);
     const fresh = browser();
     const pending = await fresh.roundTrip('google', 'sign-in', person);
-    store.db.run('UPDATE users SET disabledAt=? WHERE id=?', [Date.now(), session.body.userId as string]);
+    raw(store).run('UPDATE users SET disabledAt=? WHERE id=?', [Date.now(), session.body.userId as string]);
     expect((await fresh.exchange(pending.fragment.get('social')!)).status).toBe(409);
 });
 
@@ -605,9 +619,11 @@ test('unlinking keeps at least one way to sign in', async () => {
     await zoe.signIn('zoe@example.com');
     await zoe.roundTrip('google', 'link', { sub: 'google-sub-zoe', email: 'zoe@example.com', email_verified: true });
     expect((await zoe.call('/auth/social/unlink', { provider: 'google' })).status).toBe(200);
-    expect(store.db.query('SELECT count(*) AS n FROM account_identities WHERE userId=?').get(zoeId)).toEqual({ n: 0 });
+    expect(raw(store).query('SELECT count(*) AS n FROM account_identities WHERE userId=?').get(zoeId)).toEqual({
+        n: 0,
+    });
     expect(
-        store.db.query("SELECT count(*) AS n FROM audit_events WHERE action='account.identity-unlinked'").get()
+        raw(store).query("SELECT count(*) AS n FROM audit_events WHERE action='account.identity-unlinked'").get()
     ).toEqual({ n: 2 });
 });
 
@@ -643,7 +659,7 @@ test('a newer round trip replaces the older one, starts are limited per peer, re
         (await page.roundTrip('google', 'sign-in', { ...person, email_verified: false })).fragment.get('social-error')
     ).toBe('email_unverified');
     expect(
-        store.db
+        raw(store)
             .query("SELECT detail FROM audit_events WHERE action='account.login-denied' ORDER BY seq")
             .all()
             .map(row => JSON.parse((row as { detail: string }).detail))

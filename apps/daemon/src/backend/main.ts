@@ -10,11 +10,14 @@ import {
     writeFileSync,
 } from 'node:fs';
 import { join, resolve } from 'node:path';
+import { SQL } from 'bun';
 
 import { acquireLock } from '../instance';
+import { PostgresBackendDatabase } from './database';
 import { configuredGitHubIssuer } from './githubExecution';
 import { createBackendMailer } from './mail';
 import { readBackendTLS, readLocalBackendNetwork } from './network';
+import { migratePostgres } from './postgres/schema';
 import { readBackendPublicAuth } from './publicAuthConfig';
 import { startBackend } from './server';
 import { BackendStore } from './store';
@@ -24,15 +27,43 @@ import { loadBackendWeb } from './web';
 declare const __CLOWDY_BUNDLE_VERSION__: string | undefined;
 const bundleVersion = typeof __CLOWDY_BUNDLE_VERSION__ === 'string' ? __CLOWDY_BUNDLE_VERSION__ : undefined;
 
+async function openPostgresStore(url: string, directory: string): Promise<BackendStore> {
+    const protocol = URL.parse(url)?.protocol;
+    if (protocol !== 'postgres:' && protocol !== 'postgresql:')
+        throw new Error('CLOWDY_BACKEND_POSTGRES_URL must be a PostgreSQL URL');
+
+    try {
+        const migration = new SQL({ url, bigint: true, max: 1 });
+        try {
+            await migratePostgres(migration);
+        } finally {
+            await migration.close();
+        }
+
+        const database = new PostgresBackendDatabase(url);
+        try {
+            return await BackendStore.open(database, { directory });
+        } catch (error) {
+            await database.close();
+            throw error;
+        }
+    } catch {
+        // Driver errors can contain connection details and database values.
+        throw new Error('Could not open the PostgreSQL backend database. Check its configuration and schema');
+    }
+}
+
 const configuredDirectory = process.env.CLOWDY_BACKEND_DATA_DIR;
 if (!configuredDirectory) throw new Error('CLOWDY_BACKEND_DATA_DIR is required');
 const directory = resolve(configuredDirectory);
+const local = process.env.CLOWDY_BACKEND_LOCAL === '1';
+const postgresUrl = local ? undefined : process.env.CLOWDY_BACKEND_POSTGRES_URL;
 // New SQLite sidecars and credentials must be private from creation.
 process.umask(0o077);
 mkdirSync(directory, { recursive: true, mode: 0o700 });
 chmodSync(directory, 0o700);
 const database = join(directory, 'backend.sqlite');
-closeSync(openSync(database, 'a', 0o600));
+if (postgresUrl === undefined) closeSync(openSync(database, 'a', 0o600));
 for (const path of [
     database,
     `${database}-wal`,
@@ -46,26 +77,31 @@ let store: BackendStore | undefined;
 let server: ReturnType<typeof startBackend> | undefined;
 const endpoint = join(directory, 'endpoint.json');
 try {
-    const local = process.env.CLOWDY_BACKEND_LOCAL === '1';
     const network = local ? readLocalBackendNetwork(directory) : undefined;
-    store = new BackendStore(directory, { journalActivity: local });
-    store.bootstrap(bootstrap => {
-        // This runs inside the bootstrap transaction: a failed file write rolls it back.
-        const path = join(directory, 'local-credentials.json');
-        const temporary = `${path}.${process.pid}.tmp`;
-        try {
-            writeFileSync(temporary, JSON.stringify(bootstrap), { mode: 0o600, flag: 'wx' });
-            const fd = openSync(temporary, 'r');
+    const opened =
+        postgresUrl === undefined
+            ? await BackendStore.openSqlite(directory, { journalActivity: local })
+            : await openPostgresStore(postgresUrl, directory);
+    store = opened;
+    await opened.db.write(tx =>
+        opened.bootstrap(tx, bootstrap => {
+            // This runs inside the bootstrap transaction: a failed file write rolls it back.
+            const path = join(directory, 'local-credentials.json');
+            const temporary = `${path}.${process.pid}.tmp`;
             try {
-                fsyncSync(fd);
+                writeFileSync(temporary, JSON.stringify(bootstrap), { mode: 0o600, flag: 'wx' });
+                const fd = openSync(temporary, 'r');
+                try {
+                    fsyncSync(fd);
+                } finally {
+                    closeSync(fd);
+                }
+                renameSync(temporary, path);
             } finally {
-                closeSync(fd);
+                rmSync(temporary, { force: true });
             }
-            renameSync(temporary, path);
-        } finally {
-            rmSync(temporary, { force: true });
-        }
-    });
+        })
+    );
     const port = Number(process.env.CLOWDY_BACKEND_PORT ?? 0);
     if (!Number.isInteger(port) || port < 0 || port > 65535) throw new Error('Invalid backend port');
     // Beyond loopback only with TLS: CLOWDY_BACKEND_HOST, CLOWDY_BACKEND_TLS_CERT and CLOWDY_BACKEND_TLS_KEY (PEM files), and
@@ -149,16 +185,25 @@ try {
     );
     console.log(JSON.stringify({ backendId: store.backendId, port: server.port, url }));
 } catch (error) {
-    server?.stop(true);
-    store?.close();
-    releaseLock();
+    try {
+        server?.stop(true);
+        await store?.close();
+    } finally {
+        releaseLock();
+    }
     throw error;
 }
+let stopping = false;
 for (const signal of ['SIGINT', 'SIGTERM'] as const)
-    process.on(signal, () => {
-        server?.stop(true);
-        store?.close();
-        rmSync(endpoint, { force: true });
-        releaseLock();
+    process.on(signal, async () => {
+        if (stopping) return;
+        stopping = true;
+        try {
+            server?.stop(true);
+            await store?.close();
+        } finally {
+            rmSync(endpoint, { force: true });
+            releaseLock();
+        }
         process.exit(0);
     });

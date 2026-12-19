@@ -1,5 +1,6 @@
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 
+import { databaseNumber } from './database';
 import { backendAuthMode, SOCIAL_PROVIDERS } from './publicAuthConfig';
 import { socialProvider } from './socialProviders';
 import { BackendError, digest } from './store';
@@ -12,6 +13,7 @@ import type {
     BackendSocialProviderId,
 } from '@clowdy/protocol';
 import type { BackendAuth } from './auth';
+import type { BackendTransaction } from './database';
 import type { BackendPublicAuthConfig } from './publicAuthConfig';
 import type { SocialFetch, SocialProfile, SocialProvider } from './socialProviders';
 
@@ -89,10 +91,10 @@ export class BackendSocialAuth {
     private redirectUri(id: BackendSocialProviderId) {
         return `${this.config.publicOrigin}/auth/social/${id}/callback`;
     }
-    private purge(): void {
+    private async purge(tx: BackendTransaction): Promise<void> {
         const now = Date.now();
-        this.db.run('DELETE FROM social_flows WHERE expiresAt<=?', [now]);
-        this.db.run('DELETE FROM social_handoffs WHERE expiresAt<=?', [now]);
+        await tx.execute(`DELETE FROM social_flows WHERE "expiresAt"<=$1`, [now]);
+        await tx.execute(`DELETE FROM social_handoffs WHERE "expiresAt"<=$1`, [now]);
     }
     private actor(userId: string) {
         return { kind: 'client' as const, backendId: this.auth.store.backendId, userId };
@@ -102,16 +104,27 @@ export class BackendSocialAuth {
      * Starts a round trip and answers where to send the browser, with the binder for its cookie. `session` is the signed-in
      * session for `link`, checked by the caller with its CSRF token; the other intents ignore it.
      */
-    start(
+    async start(
+        tx: BackendTransaction,
         origin: string,
         input: { provider: unknown; intent: unknown; desktop?: unknown },
         session?: { userId: string; sessionId: string }
-    ): { url: string; binder: string } {
+    ): Promise<{ url: string; binder: string }> {
         const provider = this.provider(origin, input.provider);
         const intent = input.intent as BackendSocialIntent;
         if (!INTENTS.includes(intent)) throw new BackendError('invalid');
         if (intent === 'register' && backendAuthMode(this.config) !== 'public') throw new BackendError('not_found');
         if (intent === 'link' && !session) throw new BackendError('unauthorized');
+        if (
+            intent === 'link' &&
+            (!(await this.auth.store.isActiveUser(tx, session!.userId)) ||
+                !(await tx.one('SELECT 1 FROM browser_sessions WHERE id=$1 AND "userId"=$2 AND "expiresAt">$3', [
+                    session!.sessionId,
+                    session!.userId,
+                    Date.now(),
+                ])))
+        )
+            throw new BackendError('unauthorized');
         let desktop: BackendSocialDesktopReturn | undefined;
         if (input.desktop !== undefined) {
             const value = input.desktop as Partial<BackendSocialDesktopReturn> | null;
@@ -133,30 +146,26 @@ export class BackendSocialAuth {
         const binder = secret();
         const nonce = provider.usesNonce ? secret() : null;
         const now = Date.now();
-        this.db
-            .transaction(() => {
-                this.purge();
-                const count = this.db.query('SELECT count(*) AS n FROM social_flows').get() as { n: number };
-                if (count.n >= MAX_FLOWS) throw new BackendError('rate_limited');
-                this.db.run(
-                    'INSERT INTO social_flows (hash,provider,intent,binder,verifier,nonce,userId,sessionId,desktopId,desktopState,createdAt,expiresAt) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)',
-                    [
-                        digest(state),
-                        provider.id,
-                        intent,
-                        digest(binder),
-                        verifier,
-                        nonce,
-                        intent === 'link' ? session!.userId : null,
-                        intent === 'link' ? session!.sessionId : null,
-                        desktop?.id ?? null,
-                        desktop?.state ?? null,
-                        now,
-                        now + SOCIAL_FLOW_LIFETIME_MS,
-                    ]
-                );
-            })
-            .immediate();
+        await this.purge(tx);
+        const count = (await tx.one(`SELECT count(*) AS n FROM social_flows`, [])) as { n: number };
+        if (databaseNumber(count.n) >= MAX_FLOWS) throw new BackendError('rate_limited');
+        await tx.execute(
+            `INSERT INTO social_flows (hash,provider,intent,binder,verifier,nonce,"userId","sessionId","desktopId","desktopState","createdAt","expiresAt") VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`,
+            [
+                digest(state),
+                provider.id,
+                intent,
+                digest(binder),
+                verifier,
+                nonce,
+                intent === 'link' ? session!.userId : null,
+                intent === 'link' ? session!.sessionId : null,
+                desktop?.id ?? null,
+                desktop?.state ?? null,
+                now,
+                now + SOCIAL_FLOW_LIFETIME_MS,
+            ]
+        );
         const url = provider.authorizationUrl({
             state,
             challenge: createHash('sha256').update(verifier).digest('base64url'),
@@ -177,15 +186,14 @@ export class BackendSocialAuth {
         const state = query.get('state');
         let flow: Flow | null = null;
         if (state && TOKEN.test(state))
-            flow = this.db
-                .transaction(() => {
-                    this.purge();
-                    // Used once, whatever happens next.
-                    return this.db
-                        .query('DELETE FROM social_flows WHERE hash=? AND provider=? RETURNING *')
-                        .get(digest(state), provider.id) as Flow | null;
-                })
-                .immediate();
+            flow = await this.db.write(async tx => {
+                await this.purge(tx);
+                // Used once, whatever happens next.
+                return (await tx.one(`DELETE FROM social_flows WHERE hash=$1 AND provider=$2 RETURNING *`, [
+                    digest(state),
+                    provider.id,
+                ])) as Flow | null;
+            });
         const outcome = await this.finish(provider, flow, query, binder);
         const path =
             flow?.desktopId && flow.desktopState ? '/desktop-authorize' : flow?.intent === 'link' ? '/' : '/login';
@@ -211,7 +219,7 @@ export class BackendSocialAuth {
         if (!flow || flow.expiresAt <= Date.now()) return { error: 'expired' };
         // Another browser holding this callback URL (a forwarded link, a login-CSRF attempt) has no binder cookie.
         if (!binder || !sameDigest(digest(binder), flow.binder)) {
-            this.denied(provider.id, 'browser');
+            await this.db.write(tx => this.denied(tx, provider.id, 'browser'));
             return { error: 'failed' };
         }
         if (query.has('error')) return { error: 'cancelled' };
@@ -232,16 +240,16 @@ export class BackendSocialAuth {
                 provider.id,
                 error instanceof Error ? `${error.name}: ${error.message}` : 'unknown'
             );
-            this.denied(provider.id, 'provider');
+            await this.db.write(tx => this.denied(tx, provider.id, 'provider'));
             return { error: 'failed' };
         }
-        const outcome = this.db.transaction(() => this.apply(provider.id, flow, profile)).immediate();
-        if ('error' in outcome) this.denied(provider.id, outcome.error);
+        const outcome = await this.db.write(tx => this.apply(tx, provider.id, flow, profile));
+        if ('error' in outcome) await this.db.write(tx => this.denied(tx, provider.id, outcome.error));
         return outcome;
     }
     /** Refused provider sign-ins are audited like refused passwords, with the provider and the reason only. */
-    private denied(provider: BackendSocialProviderId, reason: string): void {
-        this.db.run('INSERT INTO audit_events (at,actor,action,detail) VALUES (?,?,?,?)', [
+    private async denied(tx: BackendTransaction, provider: BackendSocialProviderId, reason: string): Promise<void> {
+        await tx.execute(`INSERT INTO audit_events (at,actor,action,detail) VALUES ($1,$2,$3,$4)`, [
             Date.now(),
             JSON.stringify({ kind: 'system' }),
             'account.login-denied',
@@ -249,32 +257,38 @@ export class BackendSocialAuth {
         ]);
     }
     /** The account rules, in one write transaction after the provider answered. */
-    private apply(provider: BackendSocialProviderId, flow: Flow, profile: SocialProfile): Outcome {
+    private async apply(
+        tx: BackendTransaction,
+        provider: BackendSocialProviderId,
+        flow: Flow,
+        profile: SocialProfile
+    ): Promise<Outcome> {
         const now = Date.now();
-        const identity = this.db
-            .query('SELECT userId FROM account_identities WHERE provider=? AND subject=?')
-            .get(provider, profile.subject) as { userId: string } | null;
-        const touch = () =>
-            this.db.run('UPDATE account_identities SET email=?,lastUsedAt=? WHERE provider=? AND subject=?', [
-                profile.email ?? null,
-                now,
-                provider,
-                profile.subject,
-            ]);
+        if (flow.expiresAt <= now) return { error: 'expired' };
+        const identity = (await tx.one(`SELECT "userId" FROM account_identities WHERE provider=$1 AND subject=$2`, [
+            provider,
+            profile.subject,
+        ])) as { userId: string } | null;
+        const touch = async () =>
+            await tx.execute(
+                `UPDATE account_identities SET email=$1,"lastUsedAt"=$2 WHERE provider=$3 AND subject=$4`,
+                [profile.email ?? null, now, provider, profile.subject]
+            );
         if (flow.intent === 'link') {
             const userId = flow.userId!;
-            const session = this.db
-                .query('SELECT 1 FROM browser_sessions WHERE id=? AND userId=? AND expiresAt>?')
-                .get(flow.sessionId, userId, now);
-            if (!session || !this.auth.store.isActiveUser(userId)) return { error: 'session_ended' };
+            const session = await tx.one(
+                `SELECT 1 FROM browser_sessions WHERE id=$1 AND "userId"=$2 AND "expiresAt">$3`,
+                [flow.sessionId, userId, now]
+            );
+            if (!session || !(await this.auth.store.isActiveUser(tx, userId))) return { error: 'session_ended' };
             if (identity) {
                 if (identity.userId !== userId) return { error: 'identity_taken' };
-                touch();
+                await touch();
                 return { linked: true };
             }
-            if (this.db.query('SELECT 1 FROM account_identities WHERE provider=? AND userId=?').get(provider, userId))
+            if (await tx.one(`SELECT 1 FROM account_identities WHERE provider=$1 AND "userId"=$2`, [provider, userId]))
                 return { error: 'already_linked' };
-            this.db.run('INSERT INTO account_identities VALUES (?,?,?,?,?,?)', [
+            await tx.execute(`INSERT INTO account_identities VALUES ($1,$2,$3,$4,$5,$6)`, [
                 provider,
                 profile.subject,
                 userId,
@@ -282,13 +296,13 @@ export class BackendSocialAuth {
                 now,
                 now,
             ]);
-            this.auth.store.audit(this.actor(userId), 'account.identity-linked', null, userId, { provider });
+            await this.auth.store.audit(tx, this.actor(userId), 'account.identity-linked', null, userId, { provider });
             return { linked: true };
         }
         let userId: string;
         if (identity) {
-            if (!this.auth.store.isActiveUser(identity.userId)) return { error: 'denied' };
-            touch();
+            if (!(await this.auth.store.isActiveUser(tx, identity.userId))) return { error: 'denied' };
+            await touch();
             userId = identity.userId;
         } else {
             // Public servers auto-register on `sign-in` too, so "Continue with Google/GitHub" works for first-time users without a detour through `/signup`.
@@ -298,14 +312,17 @@ export class BackendSocialAuth {
             if (!email) return { error: 'email_unverified' };
             // Never merged: an address with an account, verified or as its login, stays with that account.
             if (
-                this.db.query('SELECT 1 FROM account_emails WHERE email=?').get(email) ||
-                this.db.query('SELECT 1 FROM account_passwords WHERE login=?').get(email)
+                (await tx.one(`SELECT 1 FROM account_emails WHERE email=$1`, [email])) ||
+                (await tx.one(`SELECT 1 FROM account_passwords WHERE login=$1`, [email]))
             )
                 return { error: 'email_taken' };
             userId = crypto.randomUUID();
-            this.db.run('INSERT INTO users (id,name) VALUES (?,?)', [userId, profile.name ?? email.split('@')[0]!]);
-            this.db.run('INSERT INTO account_emails VALUES (?,?,?)', [userId, email, now]);
-            this.db.run('INSERT INTO account_identities VALUES (?,?,?,?,?,?)', [
+            await tx.execute(`INSERT INTO users (id,name) VALUES ($1,$2)`, [
+                userId,
+                profile.name ?? email.split('@')[0]!,
+            ]);
+            await tx.execute(`INSERT INTO account_emails VALUES ($1,$2,$3)`, [userId, email, now]);
+            await tx.execute(`INSERT INTO account_identities VALUES ($1,$2,$3,$4,$5,$6)`, [
                 provider,
                 profile.subject,
                 userId,
@@ -313,15 +330,15 @@ export class BackendSocialAuth {
                 now,
                 now,
             ]);
-            this.auth.store.ensurePersonalOrganization(userId);
+            await this.auth.store.ensurePersonalOrganization(tx, userId);
             // Pending emailed registrations for the address end: it has an account now.
-            this.db.run("DELETE FROM email_links WHERE email=? AND purpose='register'", [email]);
-            this.auth.store.audit(this.actor(userId), 'user.created', null, userId, { provider });
-            this.auth.store.audit(this.actor(userId), 'account.email-verified', null, userId, { provider });
-            this.auth.store.audit(this.actor(userId), 'account.identity-linked', null, userId, { provider });
+            await tx.execute(`DELETE FROM email_links WHERE email=$1 AND purpose='register'`, [email]);
+            await this.auth.store.audit(tx, this.actor(userId), 'user.created', null, userId, { provider });
+            await this.auth.store.audit(tx, this.actor(userId), 'account.email-verified', null, userId, { provider });
+            await this.auth.store.audit(tx, this.actor(userId), 'account.identity-linked', null, userId, { provider });
         }
         const handoff = secret();
-        this.db.run('INSERT INTO social_handoffs VALUES (?,?,?,?)', [
+        await tx.execute(`INSERT INTO social_handoffs VALUES ($1,$2,$3,$4)`, [
             digest(handoff),
             userId,
             flow.binder,
@@ -331,69 +348,73 @@ export class BackendSocialAuth {
     }
 
     /** The page exchanges the callback's code for a session, from the browser that started the round trip. */
-    exchange(origin: string, code: unknown, binder: string | undefined) {
+    async exchange(origin: string, code: unknown, binder: string | undefined) {
         if (!this.enabled(origin).length) throw new BackendError('not_found');
         if (typeof code !== 'string' || !TOKEN.test(code)) throw new BackendError('invalid');
-        return this.db
-            .transaction(() => {
-                this.purge();
-                const row = this.db
-                    .query('DELETE FROM social_handoffs WHERE hash=? RETURNING userId,binder,expiresAt')
-                    .get(digest(code)) as { userId: string; binder: string; expiresAt: number } | null;
-                if (
-                    !row ||
-                    row.expiresAt <= Date.now() ||
-                    !binder ||
-                    !sameDigest(digest(binder), row.binder) ||
-                    !this.auth.store.isActiveUser(row.userId)
-                )
-                    throw new BackendError('conflict', 'This sign-in expired. Try again');
-                return this.auth.openSession(row.userId, origin);
-            })
-            .immediate();
+        return this.db.write(async tx => {
+            await this.purge(tx);
+            const row = (await tx.one(
+                `DELETE FROM social_handoffs WHERE hash=$1 RETURNING "userId",binder,"expiresAt"`,
+                [digest(code)]
+            )) as { userId: string; binder: string; expiresAt: number } | null;
+            if (
+                !row ||
+                row.expiresAt <= Date.now() ||
+                !binder ||
+                !sameDigest(digest(binder), row.binder) ||
+                !(await this.auth.store.isActiveUser(tx, row.userId))
+            )
+                throw new BackendError('conflict', 'This sign-in expired. Try again');
+            return this.auth.openSession(tx, row.userId, origin);
+        });
     }
 
-    signIn(userId: string): BackendAccountSignIn {
-        const password = !!this.db.query('SELECT 1 FROM account_passwords WHERE userId=?').get(userId);
-        const identities = this.db
-            .query('SELECT provider,email,linkedAt,lastUsedAt FROM account_identities WHERE userId=? ORDER BY linkedAt')
-            .all(userId) as BackendAccountSignIn['identities'];
-        return { password, identities };
+    async signIn(tx: BackendTransaction, userId: string): Promise<BackendAccountSignIn> {
+        const password = !!(await tx.one(`SELECT 1 FROM account_passwords WHERE "userId"=$1`, [userId]));
+        const identities = (await tx.all(
+            `SELECT provider,email,"linkedAt","lastUsedAt" FROM account_identities WHERE "userId"=$1 ORDER BY "linkedAt"`,
+            [userId]
+        )) as BackendAccountSignIn['identities'];
+        return {
+            password,
+            identities: identities.map(row => ({
+                ...row,
+                linkedAt: databaseNumber(row.linkedAt),
+                lastUsedAt: row.lastUsedAt === null ? null : databaseNumber(row.lastUsedAt),
+            })),
+        };
     }
     /**
      * Disconnects a provider account, but never the last way in: a password or another provider account this backend
      * still offers must remain.
      */
-    unlink(origin: string, userId: string, provider: unknown): { ok: true } {
+    async unlink(tx: BackendTransaction, origin: string, userId: string, provider: unknown): Promise<{ ok: true }> {
         if (!SOCIAL_PROVIDERS.includes(provider as BackendSocialProviderId)) throw new BackendError('invalid');
         const enabled = this.enabled(origin);
-        return this.db
-            .transaction(() => {
-                if (!this.auth.store.isActiveUser(userId)) throw new BackendError('unauthorized');
-                const others = (
-                    this.db
-                        .query('SELECT provider FROM account_identities WHERE userId=? AND provider<>?')
-                        .all(userId, provider as string) as { provider: BackendSocialProviderId }[]
-                ).filter(row => enabled.includes(row.provider));
-                const password = this.db.query('SELECT 1 FROM account_passwords WHERE userId=?').get(userId);
-                if (
-                    !this.db
-                        .query('SELECT 1 FROM account_identities WHERE userId=? AND provider=?')
-                        .get(userId, provider as string)
-                )
-                    throw new BackendError('not_found');
-                if (!password && !others.length)
-                    throw new BackendError(
-                        'conflict',
-                        'Keep another way to sign in before you disconnect this account'
-                    );
-                this.db.run('DELETE FROM account_identities WHERE userId=? AND provider=?', [
-                    userId,
-                    provider as string,
-                ]);
-                this.auth.store.audit(this.actor(userId), 'account.identity-unlinked', null, userId, { provider });
-                return { ok: true as const };
-            })
-            .immediate();
+        if (!(await this.auth.store.isActiveUser(tx, userId))) throw new BackendError('unauthorized');
+        const others = (
+            (await tx.all(`SELECT provider FROM account_identities WHERE "userId"=$1 AND provider<>$2`, [
+                userId,
+                provider as string,
+            ])) as { provider: BackendSocialProviderId }[]
+        ).filter(row => enabled.includes(row.provider));
+        const password = await tx.one(`SELECT 1 FROM account_passwords WHERE "userId"=$1`, [userId]);
+        if (
+            !(await tx.one(`SELECT 1 FROM account_identities WHERE "userId"=$1 AND provider=$2`, [
+                userId,
+                provider as string,
+            ]))
+        )
+            throw new BackendError('not_found');
+        if (!password && !others.length)
+            throw new BackendError('conflict', 'Keep another way to sign in before you disconnect this account');
+        await tx.execute(`DELETE FROM account_identities WHERE "userId"=$1 AND provider=$2`, [
+            userId,
+            provider as string,
+        ]);
+        await this.auth.store.audit(tx, this.actor(userId), 'account.identity-unlinked', null, userId, {
+            provider,
+        });
+        return { ok: true as const };
     }
 }

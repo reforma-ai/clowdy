@@ -1,8 +1,10 @@
-import { afterAll, afterEach, expect, test } from 'bun:test';
+import { afterAll, afterEach, expect, spyOn, test } from 'bun:test';
 import { mkdirSync, realpathSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { BACKEND_WORKSPACE_CONFIRMATION, INTERACTIVE_SUBPROTOCOL, INTERACTIVE_VERSION } from '@clowdy/protocol';
 
+import { BackendMachines } from '../src/backend/machines';
+import { BackendStore } from '../src/backend/store';
 import { BackendDaemonTunnel } from '../src/backend/workspace/tunnel';
 import { closeFixtures, fixture } from './backend-workspace-fixture';
 import { openFolder } from './fs-helpers';
@@ -12,11 +14,11 @@ afterAll(cleanTempDirs);
 afterEach(closeFixtures);
 
 async function setupSharedMember(f: Awaited<ReturnType<typeof fixture>>) {
-    const bob = f.store.createUser(f.admin.principal, 'Bob');
-    const carol = f.store.createUser(f.admin.principal, 'Carol');
-    f.store.setMembership(f.admin.principal, f.team.id, bob.user.id, 'member');
-    f.store.setMembership(f.admin.principal, f.team.id, carol.user.id, 'member');
-    f.machines.update(f.client.principal, f.machine.id, { teamId: f.team.id }, false);
+    const bob = await f.store.db.write(tx => f.store.createUser(tx, f.admin.principal, 'Bob'));
+    const carol = await f.store.db.write(tx => f.store.createUser(tx, f.admin.principal, 'Carol'));
+    await f.store.db.write(tx => f.store.setMembership(tx, f.admin.principal, f.team.id, bob.user.id, 'member'));
+    await f.store.db.write(tx => f.store.setMembership(tx, f.admin.principal, f.team.id, carol.user.id, 'member'));
+    await f.store.db.write(tx => f.machines.update(tx, f.client.principal, f.machine.id, { teamId: f.team.id }, false));
     const grantPath = `/v1/machines/${f.machine.id}/workspace-grants/${bob.user.id}`;
     expect(
         (
@@ -281,8 +283,12 @@ test('Stage B3: POST /v1/machines/:id/spaces/:spaceId/ensure provisions folders 
     const { bob, carol } = await setupSharedMember(f);
 
     // Selected-space restriction excludes Bob from another Space even with a machine workspace grant.
-    const privateSpace = f.store.createSpace(f.client.principal, f.team.id, 'Leadership');
-    const ungrantedSpace = f.store.createSpace(f.client.principal, f.team.id, 'Ungranted');
+    const privateSpace = await f.store.db.write(tx =>
+        f.store.createSpace(tx, f.client.principal, f.team.id, 'Leadership')
+    );
+    const ungrantedSpace = await f.store.db.write(tx =>
+        f.store.createSpace(tx, f.client.principal, f.team.id, 'Ungranted')
+    );
     const localRepo = join(f.h.daemon.services.config.projectsDir, 'repo-plain');
     mkdirSync(localRepo, { recursive: true });
     writeFileSync(join(localRepo, 'README.md'), '# Eng');
@@ -291,7 +297,7 @@ test('Stage B3: POST /v1/machines/:id/spaces/:spaceId/ensure provisions folders 
     expect(
         (await f.call(f.client.token, `/v1/machines/${f.machine.id}/spaces/${f.space.id}/ensure`, 'POST')).status
     ).toBe(403);
-    f.machines.setSpaceGrant(f.client.principal, f.machine.id, f.space.id, true);
+    await f.store.db.write(tx => f.machines.setSpaceGrant(tx, f.client.principal, f.machine.id, f.space.id, true));
     // An ungranted Space visible to Bob still fails with 403!
     expect(
         (await f.call(bob.credential.token, `/v1/machines/${f.machine.id}/spaces/${ungrantedSpace.id}/ensure`, 'POST'))
@@ -315,13 +321,15 @@ test('Stage B3: POST /v1/machines/:id/spaces/:spaceId/ensure provisions folders 
         ).status
     ).toBe(403);
 
-    f.store.db.run('INSERT INTO space_folders VALUES (?,?,?,?,?)', [
-        'fld_space_1',
-        f.space.id,
-        'eng',
-        null,
-        Date.now(),
-    ]);
+    await f.store.db.write(tx =>
+        tx.execute('INSERT INTO space_folders VALUES ($1,$2,$3,$4,$5)', [
+            'fld_space_1',
+            f.space.id,
+            'eng',
+            null,
+            Date.now(),
+        ])
+    );
     // Map folder link on worker to an existing directory so WorkspaceProvisioner reuses it without a remote URL.
     const engPath = join(f.h.daemon.services.config.projectsDir, 'eng-checkout');
     mkdirSync(engPath, { recursive: true });
@@ -330,11 +338,13 @@ test('Stage B3: POST /v1/machines/:id/spaces/:spaceId/ensure provisions folders 
     workerStoreFor(f.h.daemon.services.config.dataDir).mapFolder(f.backendId, f.space.id, 'fld_space_1', engPath);
 
     // Selected-space member check: restrict Bob away from privateSpace.
-    f.store.setMembership(f.admin.principal, f.team.id, bob.user.id, {
-        role: 'member',
-        spaceAccess: 'selected',
-        spaceIds: [f.space.id],
-    });
+    await f.store.db.write(tx =>
+        f.store.setMembership(tx, f.admin.principal, f.team.id, bob.user.id, {
+            role: 'member',
+            spaceAccess: 'selected',
+            spaceIds: [f.space.id],
+        })
+    );
     expect(
         (await f.call(bob.credential.token, `/v1/machines/${f.machine.id}/spaces/${privateSpace.id}/ensure`, 'POST'))
             .status
@@ -365,13 +375,15 @@ test('Stage B3: POST /v1/machines/:id/spaces/:spaceId/ensure provisions folders 
     // Adding a second folder to space_folders and calling ensure updates the same linked project.
     const docsPath = join(f.h.daemon.services.config.projectsDir, 'docs-checkout');
     mkdirSync(docsPath, { recursive: true });
-    f.store.db.run('INSERT INTO space_folders VALUES (?,?,?,?,?)', [
-        'fld_space_2',
-        f.space.id,
-        'docs',
-        null,
-        Date.now(),
-    ]);
+    await f.store.db.write(tx =>
+        tx.execute('INSERT INTO space_folders VALUES ($1,$2,$3,$4,$5)', [
+            'fld_space_2',
+            f.space.id,
+            'docs',
+            null,
+            Date.now(),
+        ])
+    );
     workerStoreFor(f.h.daemon.services.config.dataDir).mapFolder(f.backendId, f.space.id, 'fld_space_2', docsPath);
     const r3 = await f.call(bob.credential.token, `/v1/machines/${f.machine.id}/spaces/${f.space.id}/ensure`, 'POST');
     expect(r3.status).toBe(200);
@@ -522,7 +534,7 @@ test('interactive tunnel enforces parseBackendWorkspaceBody for owner and member
     });
     expect(bigEnsure.status).toBe(200);
 
-    // Interactive WS rejects excluded commands & forbidden flags even for the machine owner.
+    // Interactive WS permits owner administration, denies it to members, and rejects forbidden flags.
     const aliceWs = await openInteractive(f, f.client.token);
     const bobWs = await openInteractive(f, bob.credential.token);
     try {
@@ -557,7 +569,7 @@ test('interactive tunnel enforces parseBackendWorkspaceBody for owner and member
             };
         };
 
-        const badCmd1 = await sendReq(aliceWs, 'bad-1', 'POST', '/v1/commands', {
+        const ownerAgent = await sendReq(aliceWs, 'owner-agent', 'POST', '/v1/commands', {
             requestId: 'r-agent-add',
             type: 'agent.add',
             id: 'evil',
@@ -565,7 +577,16 @@ test('interactive tunnel enforces parseBackendWorkspaceBody for owner and member
             command: 'sh',
             args: [],
         });
-        expect(badCmd1.status).toBe(400);
+        expect(ownerAgent.status).toBe(200);
+        const memberAgent = await sendReq(bobWs, 'member-agent', 'POST', '/v1/commands', {
+            requestId: 'r-member-agent-add',
+            type: 'agent.add',
+            id: 'member-agent',
+            name: 'Member agent',
+            command: 'sh',
+            args: [],
+        });
+        expect(memberAgent.status).toBe(403);
 
         const badCmd2 = await sendReq(aliceWs, 'bad-2', 'POST', '/v1/commands', {
             requestId: 'r-del-ws',
@@ -596,7 +617,9 @@ test('interactive tunnel enforces parseBackendWorkspaceBody for owner and member
         expect(followUp.status).toBe(200);
 
         // Archiving the Space changes tunnel epochs and closes Bob's held interactive socket.
-        f.store.updateSpace(f.client.principal, f.team.id, f.space.id, { archived: true });
+        await f.store.db.write(tx =>
+            f.store.updateSpace(tx, f.client.principal, f.team.id, f.space.id, { archived: true })
+        );
         await waitFor(() => bobWs.socket.readyState === WebSocket.CLOSED, 'bob socket closed on Space archive');
     } finally {
         aliceWs.socket.close();
@@ -606,7 +629,7 @@ test('interactive tunnel enforces parseBackendWorkspaceBody for owner and member
 
 test('space-ensure supports >16 KiB control payloads without tripping 4002 and records folder_links', async () => {
     const f = await fixture();
-    f.machines.setSpaceGrant(f.client.principal, f.machine.id, f.space.id, true);
+    await f.store.db.write(tx => f.machines.setSpaceGrant(tx, f.client.principal, f.machine.id, f.space.id, true));
     const { workerStoreFor } = await import('../src/backend/client');
     const ws = workerStoreFor(f.h.daemon.services.config.dataDir);
 
@@ -616,13 +639,15 @@ test('space-ensure supports >16 KiB control payloads without tripping 4002 and r
         const folderId = `fld_many_${i}`;
         const folderPath = join(f.h.daemon.services.config.projectsDir, `many-${i}`);
         mkdirSync(folderPath, { recursive: true });
-        f.store.db.run('INSERT INTO space_folders VALUES (?,?,?,?,?)', [
-            folderId,
-            f.space.id,
-            `${longPrefix}${i}`,
-            null,
-            Date.now(),
-        ]);
+        await f.store.db.write(tx =>
+            tx.execute('INSERT INTO space_folders VALUES ($1,$2,$3,$4,$5)', [
+                folderId,
+                f.space.id,
+                `${longPrefix}${i}`,
+                null,
+                Date.now(),
+            ])
+        );
         ws.mapFolder(f.backendId, f.space.id, folderId, folderPath);
     }
 
@@ -636,15 +661,19 @@ test('space-ensure supports >16 KiB control payloads without tripping 4002 and r
 
 test('POST /v1/machines/:id/spaces/:space/ensure filters provisioning to requested folderIds', async () => {
     const f = await fixture();
-    f.machines.setSpaceGrant(f.client.principal, f.machine.id, f.space.id, true);
+    await f.store.db.write(tx => f.machines.setSpaceGrant(tx, f.client.principal, f.machine.id, f.space.id, true));
     const { workerStoreFor } = await import('../src/backend/client');
     const ws = workerStoreFor(f.h.daemon.services.config.dataDir);
     const dirA = join(f.h.daemon.services.config.projectsDir, 'only-a');
     const dirB = join(f.h.daemon.services.config.projectsDir, 'only-b');
     mkdirSync(dirA, { recursive: true });
     mkdirSync(dirB, { recursive: true });
-    f.store.db.run('INSERT INTO space_folders VALUES (?,?,?,?,?)', ['fld_a', f.space.id, 'A', null, Date.now()]);
-    f.store.db.run('INSERT INTO space_folders VALUES (?,?,?,?,?)', ['fld_b', f.space.id, 'B', null, Date.now()]);
+    await f.store.db.write(tx =>
+        tx.execute('INSERT INTO space_folders VALUES ($1,$2,$3,$4,$5)', ['fld_a', f.space.id, 'A', null, Date.now()])
+    );
+    await f.store.db.write(tx =>
+        tx.execute('INSERT INTO space_folders VALUES ($1,$2,$3,$4,$5)', ['fld_b', f.space.id, 'B', null, Date.now()])
+    );
     ws.mapFolder(f.backendId, f.space.id, 'fld_a', dirA);
     ws.mapFolder(f.backendId, f.space.id, 'fld_b', dirB);
 
@@ -695,6 +724,7 @@ test('BackendDaemonTunnel errors response stream on mid-stream worker error inst
                 operations: ['health'],
             })
         );
+        await waitFor(() => peer.data.ready, 'tunnel ready');
         const reqPromise = tunnel.request(
             f.client.token,
             f.machine.id,
@@ -718,7 +748,67 @@ test('BackendDaemonTunnel errors response stream on mid-stream worker error inst
         tunnel.message(peer, JSON.stringify({ type: 'error', id: reqMsg.id }));
         await expect(response.text()).rejects.toThrow();
     } finally {
+        await tunnel.stop();
+    }
+});
+
+test.each([
+    { limit: 'frame count', count: 1200, padding: 0 },
+    { limit: 'queued bytes', count: 48, padding: 1024 * 1024 },
+])('a stalled workspace authorization has a bounded inbox ($limit)', async ({ count, padding }) => {
+    const f = await fixture();
+    const { workerStoreFor } = await import('../src/backend/client');
+    const workerToken = workerStoreFor(f.h.daemon.services.config.dataDir).membership(f.backendId)!.token;
+    const store = await BackendStore.openSqlite(f.store.directory);
+    const tunnel = new BackendDaemonTunnel(store, new BackendMachines(store));
+    const authorizationStarted = Promise.withResolvers<void>();
+    const databaseReady = Promise.withResolvers<void>();
+    const authenticate = store.authenticate.bind(store);
+    const authorization = spyOn(store, 'authenticate').mockImplementationOnce(async (tx, token) => {
+        authorizationStarted.resolve();
+        await databaseReady.promise;
+        return await authenticate(tx, token);
+    });
+    const closed: number[] = [];
+    const openPeer = () => {
+        const peer = {
+            data: { workspaceToken: workerToken, machineId: f.machine.id, ready: false },
+            send: () => 1,
+            close: (code: number) => closed.push(code),
+        } as unknown as Parameters<BackendDaemonTunnel['open']>[0];
+        tunnel.open(peer);
+        tunnel.message(
+            peer,
+            JSON.stringify({
+                type: 'ready',
+                backendId: f.backendId,
+                machineId: f.machine.id,
+                operations: ['health'],
+            })
+        );
+        return peer;
+    };
+    try {
+        const stalled = openPeer();
+        await authorizationStarted.promise;
+        const frame = JSON.stringify({
+            type: 'space-ensure-result',
+            id: crypto.randomUUID(),
+            result: ' '.repeat(padding),
+        });
+        for (let index = 0; index < count; index++) tunnel.message(stalled, frame);
+        expect(closed).toEqual([1013]);
+
+        const replacement = openPeer();
+        databaseReady.resolve();
+        await waitFor(() => replacement.data.ready, 'replacement workspace peer ready');
+        expect(stalled.data.ready).toBe(false);
+        expect(closed).toEqual([1013]);
+    } finally {
+        databaseReady.resolve();
         tunnel.stop();
+        authorization.mockRestore();
+        await store.close();
     }
 });
 

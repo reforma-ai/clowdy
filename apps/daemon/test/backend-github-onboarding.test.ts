@@ -1,3 +1,4 @@
+import { Database } from 'bun:sqlite';
 import { afterAll, expect, test } from 'bun:test';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -20,10 +21,11 @@ afterAll(cleanTempDirs);
 
 test('team repository onboarding through space ensure uses scoped clone lease cleanly', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'github-onboarding-'));
-    const store = new BackendStore(join(dir, 'backend'));
+    const store = await BackendStore.openSqlite(join(dir, 'backend'));
+    const raw = new Database(join(dir, 'backend', 'backend.sqlite'));
     const local = new WorkerStore(join(dir, 'worker'));
-    const b = store.bootstrap()!;
-    const space = store.createSpace(b.client.principal, b.team.id, 'Space');
+    const b = (await store.db.write(tx => store.bootstrap(tx)))!;
+    const space = await store.db.write(tx => store.createSpace(tx, b.client.principal, b.team.id, 'Space'));
     const events: string[] = [];
     const server = startBackend(store, {
         githubIssuer: {
@@ -43,7 +45,7 @@ test('team repository onboarding through space ensure uses scoped clone lease cl
         async input => {
             expect(input.operation).toBe('clone');
             expect(input.token).toBe('fixture-secret');
-            expect(store.db.query('SELECT COUNT(*) AS count FROM machine_requests').get()).toEqual({ count: 0 });
+            expect(raw.query('SELECT COUNT(*) AS count FROM machine_requests').get()).toEqual({ count: 0 });
             expect(Bun.spawnSync(['git', 'clone', '--', origin, input.mapping.cloneDestination!]).exitCode).toBe(0);
             expect(
                 Bun.spawnSync(['git', 'remote', 'set-url', 'origin', 'https://github.com/org/repo.git'], {
@@ -65,24 +67,30 @@ test('team repository onboarding through space ensure uses scoped clone lease cl
         const machines = new BackendMachines(store);
         const paired = await pairWithBackend(local, {
             url: `http://127.0.0.1:${server.port}`,
-            code: machines.createPairing(b.client.principal).code,
+            code: (await store.db.write(tx => machines.createPairing(tx, b.client.principal))).code,
         });
-        machines.setSpaceGrant(b.client.principal, paired.machine.id, space.id, true);
-        machines.update(b.client.principal, paired.machine.id, { teamId: b.team.id }, false);
+        await store.db.write(tx => machines.setSpaceGrant(tx, b.client.principal, paired.machine.id, space.id, true));
+        await store.db.write(tx =>
+            machines.update(tx, b.client.principal, paired.machine.id, { teamId: b.team.id }, false)
+        );
         const tasks = new BackendTasks(store);
-        const folder = tasks.createFolder(b.client.principal, space.id, {
-            name: 'Repo',
-            gitUrl: 'https://github.com/org/repo.git',
-        });
+        const folder = await store.db.write(tx =>
+            tasks.createFolder(tx, b.client.principal, space.id, {
+                name: 'Repo',
+                gitUrl: 'https://github.com/org/repo.git',
+            })
+        );
         const github = new BackendGitHub(store);
-        github.bindInstallation(b.admin.principal, 1, b.team.id);
-        github.put(b.client.principal, space.id, {
-            repository: 'org/repo',
-            installationId: 1,
-            repositoryId: 2,
-            operations: [],
-            revision: 0,
-        });
+        await store.db.write(tx => github.bindInstallation(tx, b.admin.principal, 1, b.team.id));
+        await store.db.write(tx =>
+            github.put(tx, b.client.principal, space.id, {
+                repository: 'org/repo',
+                installationId: 1,
+                repositoryId: 2,
+                operations: [],
+                revision: 0,
+            })
+        );
         const invoke = (token: string, identities?: Record<string, 'team' | 'personal'>) =>
             fetch(`http://127.0.0.1:${server.port}/v1/machines/${paired.machine.id}/spaces/${space.id}/ensure`, {
                 method: 'POST',
@@ -103,13 +111,15 @@ test('team repository onboarding through space ensure uses scoped clone lease cl
         expect((await invoke(b.client.token, { [folder.id]: 'team' })).status).toBe(403);
         expect(events).toEqual([]);
 
-        github.put(b.client.principal, space.id, {
-            repository: 'org/repo',
-            installationId: 1,
-            repositoryId: 2,
-            operations: ['clone'],
-            revision: 1,
-        });
+        await store.db.write(tx =>
+            github.put(tx, b.client.principal, space.id, {
+                repository: 'org/repo',
+                installationId: 1,
+                repositoryId: 2,
+                operations: ['clone'],
+                revision: 1,
+            })
+        );
         const [first, second] = await Promise.all([
             invoke(b.client.token, { [folder.id]: 'team' }),
             invoke(b.client.token, { [folder.id]: 'team' }),
@@ -127,7 +137,8 @@ test('team repository onboarding through space ensure uses scoped clone lease cl
         await h.stop();
         server.stop(true);
         local.close();
-        store.close();
+        raw.close();
+        await store.close();
         rmSync(dir, { recursive: true, force: true });
     }
 });

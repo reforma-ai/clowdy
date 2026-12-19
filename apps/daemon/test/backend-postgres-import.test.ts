@@ -1,0 +1,333 @@
+import { Database } from 'bun:sqlite';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from 'bun:test';
+import { randomBytes } from 'node:crypto';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { SQL } from 'bun';
+
+import { importSqliteSnapshot } from '../src/backend/postgres/importSqlite';
+import { migratePostgres } from '../src/backend/postgres/schema';
+import { openBackendSqlite } from '../src/backend/sqlite';
+
+// Require an explicit local PostgreSQL instance. Each case owns a scratch database.
+const testUrl = process.env.CLOWDY_TEST_POSTGRES_URL;
+if (testUrl && !['127.0.0.1', 'localhost', '[::1]'].includes(new URL(testUrl).hostname)) {
+    throw new Error('PostgreSQL import tests require a disposable local database');
+}
+
+const postgres = testUrl ? describe : describe.skip;
+postgres('PostgreSQL snapshot import', () => {
+    let administrator: SQL;
+    let sql: SQL;
+    let databaseName: string | undefined;
+    let databaseUrl: string;
+    let directory: string;
+    let snapshot: string;
+
+    beforeAll(() => {
+        administrator = new SQL({ url: testUrl!, max: 1 });
+    });
+    afterAll(async () => {
+        await administrator.close();
+    });
+    beforeEach(async () => {
+        directory = mkdtempSync(join(tmpdir(), 'clowdy-postgres-import-'));
+        snapshot = join(directory, 'snapshot.sqlite');
+        const name = `clowdy_import_${crypto.randomUUID().replaceAll('-', '')}`;
+        await administrator.unsafe(`CREATE DATABASE "${name}" TEMPLATE template0`);
+        databaseName = name;
+        const url = new URL(testUrl!);
+        url.pathname = name;
+        databaseUrl = url.href;
+        sql = new SQL({ url: databaseUrl, bigint: true, max: 1 });
+    });
+    afterEach(async () => {
+        try {
+            if (databaseName) {
+                await sql?.close();
+                await administrator.unsafe(`DROP DATABASE "${databaseName}"`);
+                databaseName = undefined;
+            }
+        } finally {
+            rmSync(directory, { recursive: true, force: true });
+        }
+    });
+
+    function fixture(prepare?: (db: Database) => void, evolved = false) {
+        const source = join(directory, 'source');
+        let { db } = openBackendSqlite(source);
+        if (evolved) {
+            db.exec('DROP TABLE task_attachments; PRAGMA user_version=28');
+            db.close();
+            ({ db } = openBackendSqlite(source));
+        }
+        db.run("INSERT INTO identity (id) VALUES ('backend-preserved')");
+        db.exec(`
+            INSERT INTO users (id,name) VALUES ('user','Ada');
+            INSERT INTO teams VALUES ('team','Cloud');
+            INSERT INTO memberships VALUES ('team','user','admin','all');
+            INSERT INTO spaces (id,teamId,name) VALUES ('space','team','Project');
+            INSERT INTO task_statuses VALUES ('status','space','To do','todo',0);
+            INSERT INTO tasks (id,spaceId,number,title,description,statusId,parentId,assigneeUserId,createdBy,createdAt,updatedAt,closedAt,revision) VALUES ('task','space',1,'Preserved','Description','status',NULL,'user','{}',123,456,NULL,7);
+            INSERT INTO task_labels VALUES ('label','space','Blocked','#eb5757');
+            INSERT INTO task_attachments VALUES ('attachment','task','image.png','image/png',4,123,'{}',NULL);
+            INSERT INTO user_profiles VALUES ('user','data:image/png;base64,AP+AQQ==');
+            INSERT INTO scoped_settings VALUES ('user','user','{"theme":"dark"}',9007199254740993);
+            INSERT INTO audit_events VALUES (9007199254740993,123,'{}','retained',NULL,NULL,'{}');
+            INSERT INTO audit_events VALUES (9007199254740999,124,'{}','deleted',NULL,NULL,'{}');
+            DELETE FROM audit_events WHERE action='deleted';
+        `);
+        prepare?.(db);
+        db.run('VACUUM INTO ?', [snapshot]);
+        db.close();
+    }
+
+    async function applicationTables() {
+        return await sql`SELECT tablename FROM pg_tables WHERE schemaname='public' ORDER BY tablename`;
+    }
+
+    test.each([false, true])(
+        'imports exact values and deleted sequence high-water marks (evolved=%s)',
+        async evolved => {
+            fixture(undefined, evolved);
+            const before = readFileSync(snapshot);
+            await importSqliteSnapshot(sql, snapshot);
+            await migratePostgres(sql);
+            expect(Array.from(await sql`SELECT * FROM identity`)).toEqual([{ id: 'backend-preserved' }]);
+            expect(Array.from(await sql`SELECT "createdAt", "updatedAt", revision FROM tasks`)).toEqual([
+                { createdAt: 123n, updatedAt: 456n, revision: 7n },
+            ]);
+            expect(Array.from(await sql`SELECT revision FROM scoped_settings`)).toEqual([
+                { revision: 9007199254740993n },
+            ]);
+            expect(Array.from(await sql`SELECT avatar FROM user_profiles`)).toEqual([
+                { avatar: 'data:image/png;base64,AP+AQQ==' },
+            ]);
+            expect(Array.from(await sql`SELECT name,"mediaType",size FROM task_attachments`)).toEqual([
+                { name: 'image.png', mediaType: 'image/png', size: 4n },
+            ]);
+            expect(
+                Array.from(
+                    await sql`INSERT INTO audit_events (at,actor,action,detail) VALUES (125,'{}','new','{}') RETURNING seq`
+                )
+            ).toEqual([{ seq: 9007199254741000n }]);
+            expect(readFileSync(snapshot)).toEqual(before);
+        }
+    );
+
+    test('preserves rowid order independently of keys and continues after imported rows', async () => {
+        fixture();
+        // Edit the exported snapshot so its explicit rowids are the source of truth.
+        const db = new Database(snapshot);
+        db.exec(`
+            INSERT INTO machines (id,machineKey,name,ownerUserId,platform,arch,createdAt)
+                VALUES ('machine','key','Machine','user','linux','x64',1);
+            INSERT INTO tasks (id,spaceId,number,title,description,statusId,createdBy,createdAt,updatedAt,revision)
+                VALUES ('z','space',2,'Z','','status','{}',123,123,1),
+                       ('a','space',3,'A','','status','{}',123,123,1),
+                       ('new','space',4,'New','','status','{}',123,123,1);
+            INSERT INTO task_deps (rowid,taskId,dependsOnId)
+                VALUES (-9,'task','z'),(9007199254740993,'task','a'),(-8,'z','task'),(9007199254740994,'a','task');
+            INSERT INTO task_comments (rowid,id,taskId,author,body,createdAt)
+                VALUES (-9,'z','task','{}','First',123),(9007199254740993,'a','task','{}','Second',123);
+            INSERT INTO task_locations (rowid,id,taskId,machineId,chatId,path)
+                VALUES (-9,'z','task','machine','z','/z'),(-8,'a','task','machine','a','/a');
+            DELETE FROM task_attachments;
+            INSERT INTO task_attachments (rowid,id,taskId,name,mediaType,size,createdAt,createdBy,detachedAt)
+                VALUES (-9,'z','task','z','text/plain',1,123,'{}',NULL),
+                       (9007199254740993,'a','task','a','text/plain',1,123,'{}',NULL);
+        `);
+        db.close();
+        await importSqliteSnapshot(sql, snapshot);
+        await sql`INSERT INTO task_deps ("taskId","dependsOnId") VALUES ('task','new'),('new','task')`;
+        await sql`INSERT INTO task_comments (id,"taskId",author,body,"createdAt") VALUES ('new','task','{}','Last',123)`;
+        await sql`INSERT INTO task_locations (id,"taskId","machineId","chatId",path) VALUES ('new','task','machine','new','/new')`;
+        await sql`INSERT INTO task_attachments (id,"taskId",name,"mediaType",size,"createdAt","createdBy") VALUES ('new','task','new','text/plain',1,123,'{}')`;
+        expect(
+            Array.from(await sql`SELECT "dependsOnId" FROM task_deps WHERE "taskId"='task' ORDER BY "insertionOrder"`)
+        ).toEqual([{ dependsOnId: 'z' }, { dependsOnId: 'a' }, { dependsOnId: 'new' }]);
+        expect(
+            Array.from(await sql`SELECT "taskId" FROM task_deps WHERE "dependsOnId"='task' ORDER BY "insertionOrder"`)
+        ).toEqual([{ taskId: 'z' }, { taskId: 'a' }, { taskId: 'new' }]);
+        expect(
+            Array.from(await sql`SELECT id,"insertionOrder" FROM task_comments ORDER BY "createdAt","insertionOrder"`)
+        ).toEqual([
+            { id: 'z', insertionOrder: -9n },
+            { id: 'a', insertionOrder: 9007199254740993n },
+            { id: 'new', insertionOrder: 9007199254740994n },
+        ]);
+        expect(Array.from(await sql`SELECT id,"insertionOrder" FROM task_locations ORDER BY "insertionOrder"`)).toEqual(
+            [
+                { id: 'z', insertionOrder: -9n },
+                { id: 'a', insertionOrder: -8n },
+                { id: 'new', insertionOrder: 1n },
+            ]
+        );
+        expect(
+            Array.from(
+                await sql`SELECT id,"insertionOrder" FROM task_attachments ORDER BY "createdAt","insertionOrder"`
+            )
+        ).toEqual([
+            { id: 'z', insertionOrder: -9n },
+            { id: 'a', insertionOrder: 9007199254740993n },
+            { id: 'new', insertionOrder: 9007199254740994n },
+        ]);
+    });
+
+    test('retains ASCII-only case-insensitive label uniqueness', async () => {
+        fixture();
+        await importSqliteSnapshot(sql, snapshot);
+        await expect(sql`INSERT INTO task_labels VALUES ('duplicate','space','bLOCKED','#fff')`).rejects.toThrow();
+        await sql`INSERT INTO task_labels VALUES ('upper','space','Ä','#fff'),('lower','space','ä','#fff')`;
+        expect(Array.from(await sql`SELECT count(*) AS count FROM task_labels`)).toEqual([{ count: 3n }]);
+    });
+
+    test('retains authorization epoch triggers after import', async () => {
+        fixture();
+        await importSqliteSnapshot(sql, snapshot);
+        await sql`UPDATE users SET "disabledAt"=123 WHERE id='user'`;
+        await sql`UPDATE users SET "disabledAt"=456 WHERE id='user'`;
+        expect(Array.from(await sql`SELECT * FROM workspace_user_epochs`)).toEqual([{ userId: 'user', epoch: 1n }]);
+    });
+
+    test('workspace grant deletion advances its authorization epoch', async () => {
+        fixture(db =>
+            db.exec(`
+            INSERT INTO machines (id,machineKey,name,ownerUserId,platform,arch,createdAt)
+                VALUES ('machine','key','Machine','user','linux','x64',1);
+            INSERT INTO machine_workspace_grants VALUES ('machine','user','team','user',1,'confirmed');
+        `)
+        );
+        await importSqliteSnapshot(sql, snapshot);
+        await sql`DELETE FROM machine_workspace_grants`;
+        expect(Array.from(await sql`SELECT * FROM workspace_grant_epochs`)).toEqual([
+            { machineId: 'machine', userId: 'user', epoch: 1n },
+        ]);
+    });
+
+    test.each(['revoke', 'delete'])('controller %s advances its authorization epoch', async operation => {
+        fixture(db =>
+            db.exec(`
+            INSERT INTO machines (id,machineKey,name,ownerUserId,platform,arch,createdAt)
+                VALUES ('machine','key','Machine','user','linux','x64',1);
+            INSERT INTO credentials VALUES ('hash','{}');
+            INSERT INTO credential_lifecycle VALUES ('hash','credential','user',NULL);
+            INSERT INTO machine_controllers (id,machineId,credentialId,userId,name,platform,createdAt)
+                VALUES ('controller','machine','credential','user','Controller','linux',1);
+        `)
+        );
+        await importSqliteSnapshot(sql, snapshot);
+        if (operation === 'revoke') await sql`UPDATE machine_controllers SET "revokedAt"=123`;
+        else await sql`DELETE FROM machine_controllers`;
+        expect(Array.from(await sql`SELECT * FROM controller_epochs`)).toEqual([
+            { machineId: 'machine', credentialId: 'credential', epoch: 1n },
+        ]);
+    });
+
+    test.each([
+        ['unknown version', (db: Database) => db.exec('PRAGMA user_version=30')],
+        [
+            'literal schema drift',
+            (db: Database) =>
+                db.exec(`
+            DROP INDEX task_claims_live;
+            CREATE UNIQUE INDEX task_claims_live ON task_claims(taskId) WHERE state IN ('Pending','accepted');
+        `),
+        ],
+        ['invalid UTF-8', (db: Database) => db.exec("UPDATE users SET name=CAST(x'ff' AS TEXT)")],
+        [
+            'exhausted sequence',
+            (db: Database) => db.exec("UPDATE sqlite_sequence SET seq=9223372036854775807 WHERE name='audit_events'"),
+        ],
+        ['extra column', (db: Database) => db.exec('ALTER TABLE users ADD COLUMN surprise TEXT')],
+        ['missing index', (db: Database) => db.exec('DROP INDEX task_claims_live')],
+        ['missing trigger', (db: Database) => db.exec('DROP TRIGGER workspace_user_disabled')],
+        [
+            'foreign key violation',
+            (db: Database) => {
+                db.exec(
+                    "PRAGMA foreign_keys=OFF; INSERT INTO spaces (id,teamId,name) VALUES ('orphan','absent','Orphan')"
+                );
+            },
+        ],
+        ['unsupported numeric value', (db: Database) => db.exec('UPDATE scoped_settings SET revision=1.5')],
+        ['unsupported text value', (db: Database) => db.run('UPDATE users SET name=?', ['secret\0suffix'])],
+    ] as const)('rejects %s without destination changes or snapshot writes', async (_name, mutate) => {
+        fixture(mutate);
+        const before = readFileSync(snapshot);
+        await expect(importSqliteSnapshot(sql, snapshot)).rejects.toThrow();
+        expect(await applicationTables()).toEqual([]);
+        expect(readFileSync(snapshot)).toEqual(before);
+    });
+
+    test('refuses an existing destination without changing its rows', async () => {
+        fixture();
+        await sql.unsafe("CREATE TABLE sentinel (value TEXT); INSERT INTO sentinel VALUES ('retained')");
+        await expect(importSqliteSnapshot(sql, snapshot)).rejects.toThrow();
+        expect(await applicationTables()).toEqual([{ tablename: 'sentinel' }]);
+        expect(Array.from(await sql`SELECT * FROM sentinel`)).toEqual([{ value: 'retained' }]);
+    });
+
+    test('rolls back rows, sequences, and schema after a destination index failure', async () => {
+        fixture(db => {
+            // SQLite accepts the name, but it cannot fit in the PostgreSQL label index.
+            db.run('INSERT INTO task_labels VALUES (?, ?, ?, ?)', [
+                'large-label',
+                'space',
+                randomBytes(8192).toString('hex'),
+                '#fff',
+            ]);
+        });
+        const before = readFileSync(snapshot);
+        await expect(importSqliteSnapshot(sql, snapshot)).rejects.toThrow(
+            'Import failed while copying table task_labels'
+        );
+        expect(await applicationTables()).toEqual([]);
+        expect((await sql`SELECT 1 FROM pg_sequences WHERE schemaname='public'`).length).toBe(0);
+        expect(readFileSync(snapshot)).toEqual(before);
+    });
+
+    test('refuses a live destination even when empty', async () => {
+        fixture();
+        const live = new SQL({ url: databaseUrl, max: 1 });
+        try {
+            await live`SELECT 1`;
+            await expect(importSqliteSnapshot(sql, snapshot)).rejects.toThrow();
+            expect(await applicationTables()).toEqual([]);
+        } finally {
+            await live.close();
+        }
+    });
+
+    test('rejects a driver configured without lossless bigint results and rolls back its schema', async () => {
+        fixture();
+        await sql.close();
+        sql = new SQL({ url: databaseUrl, bigint: false, max: 1 });
+        await expect(importSqliteSnapshot(sql, snapshot)).rejects.toThrow();
+        expect(await applicationTables()).toEqual([]);
+    });
+
+    test('initializes the baseline transactionally and preserves foreign keys', async () => {
+        await migratePostgres(sql);
+        await expect(sql`INSERT INTO spaces (id,"teamId",name) VALUES ('orphan','absent','Orphan')`).rejects.toThrow();
+        expect(Array.from(await sql`SELECT * FROM spaces`)).toEqual([]);
+    });
+
+    test('refuses an initialized database with a missing application table', async () => {
+        await migratePostgres(sql);
+        await sql`ALTER TABLE task_attachments RENAME TO missing_attachments`;
+        await expect(migratePostgres(sql)).rejects.toThrow('Clowdy PostgreSQL schema is incomplete');
+    });
+
+    test('checks foreign keys at the statement inside a transaction', async () => {
+        await migratePostgres(sql);
+        await expect(
+            sql.begin(async tx => {
+                await tx`INSERT INTO spaces (id,"teamId",name) VALUES ('orphan','absent','Orphan')`;
+                await tx`INSERT INTO teams (id,name) VALUES ('absent','Late parent')`;
+            })
+        ).rejects.toThrow();
+        expect(Array.from(await sql`SELECT * FROM teams`)).toEqual([]);
+    });
+});

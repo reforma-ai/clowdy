@@ -154,6 +154,13 @@ load_env_file() {
     done <"$file"
 }
 
+backend_uses_postgres() (
+    # These commands operate on the managed service, which reads backend.env.
+    unset CLOWDY_BACKEND_LOCAL CLOWDY_BACKEND_POSTGRES_URL
+    load_env_file "$BACKEND_ENV_FILE"
+    [ "${CLOWDY_BACKEND_LOCAL:-}" != 1 ] && [ "${CLOWDY_BACKEND_POSTGRES_URL+x}" = x ]
+)
+
 # ---- roles ------------------------------------------------------------------------------------------------------------------------------------
 
 # The roles of this host, `daemon` first, one line: what the roles file says, or `daemon` for an installation made before roles existed.
@@ -1180,6 +1187,7 @@ cmd_backend() {
         ;;
     backup)
         [ $# -le 1 ] || usage_error 'backend backup takes one file name at most'
+        ! backend_uses_postgres || die 'Use a PostgreSQL database backup for this backend'
         dir=$(backend_data_dir)
         dest=${1:-$dir/backups/manual-$(cat "$RELEASE_DIR/VERSION")-$(date -u +%Y%m%dT%H%M%SZ).db}
         ctl backup "$dir" "$dest" --file backend.sqlite || exit 1
@@ -1400,7 +1408,7 @@ abort_upgrade() {
 # The upgrade proper, from an unpacked package: backup, switch, restart, and back again when the new daemon does not come up.
 upgrade_from_dir() {
     local src="$1" force="$2" new_ver old_ver old_pid=0 was_active=0 backup_file='' unit_changed=0 data placed
-    local daemon_role=0 backend_role=0 backend_data backend_pid='' backend_backup=''
+    local daemon_role=0 backend_role=0 postgres_backend=0 backend_data backend_pid='' backend_backup=''
     check_release_dir "$src"
     new_ver=$(cat "$src/VERSION")
     old_ver=$(current_version)
@@ -1410,15 +1418,22 @@ upgrade_from_dir() {
     fi
     has_role daemon && daemon_role=1
     has_role backend && backend_role=1
+    if [ "$backend_role" = 1 ] && backend_uses_postgres; then
+        postgres_backend=1
+        if [ "$(ctl compare-versions "$old_ver" "$new_ver" 2>/dev/null || true)" = 1 ]; then
+            die 'Choose a release compatible with the PostgreSQL backend and restore it through the database recovery procedure'
+        fi
+        say 'backend:   PostgreSQL backups are managed by the database operator'
+    fi
     data=$(data_dir)
     backend_data=$(backend_data_dir)
     # A newer backend may have migrated its database, which an older one refuses: going back is `rollback`, which knows the copy to put back.
     # --force tries anyway; an older backend that refuses the database fails its health check and the upgrade is rolled back, database untouched.
-    if [ "$backend_role" = 1 ] && [ "$force" != 1 ] && [ -f "$backend_data/backend.sqlite" ] &&
+    if [ "$backend_role" = 1 ] && [ "$postgres_backend" = 0 ] && [ "$force" != 1 ] && [ -f "$backend_data/backend.sqlite" ] &&
         [ "$(ctl compare-versions "$old_ver" "$new_ver" 2>/dev/null || true)" = 1 ]; then
         die "$new_ver is older than the installed $old_ver, and an older backend may not open the database $old_ver upgraded: go back with \`$PROG rollback\` (\`rollback --restore-backup\` puts back the copy taken before the upgrade), or run this again with --force to try it, which goes back to $old_ver when the backend refuses the database"
     fi
-    if [ "$backend_role" = 1 ] && [ "$force" = 1 ] && [ -f "$backend_data/backend.sqlite" ] && ! backend_wanted &&
+    if [ "$backend_role" = 1 ] && [ "$postgres_backend" = 0 ] && [ "$force" = 1 ] && [ -f "$backend_data/backend.sqlite" ] && ! backend_wanted &&
         [ "$(ctl compare-versions "$old_ver" "$new_ver" 2>/dev/null || true)" = 1 ]; then
         warn "the backend is stopped, so nothing checks that $new_ver opens its database: if it refuses it at its next start, go back with \`$PROG rollback\`"
     fi
@@ -1461,7 +1476,7 @@ upgrade_from_dir() {
     if [ "$backend_role" = 1 ]; then
         backend_wanted && BACKEND_WAS_ACTIVE=1
         read_backend_health && backend_pid=$(backend_value pid)
-        if [ -f "$backend_data/backend.sqlite" ]; then
+        if [ "$postgres_backend" = 0 ] && [ -f "$backend_data/backend.sqlite" ]; then
             if [ "$BACKEND_WAS_ACTIVE" = 1 ]; then
                 BACKEND_STOPPED=1
                 BACKEND_HELD=$old_ver
@@ -1676,6 +1691,9 @@ cmd_rollback() {
         shift
     done
     [ -d "$SERVER_DIR" ] || die 'nothing is installed'
+    if has_role backend && backend_uses_postgres; then
+        die 'Use the PostgreSQL backend recovery procedure to roll back this release'
+    fi
     acquire_lock
     current=$(current_version || true)
     previous=$(state_get previous)

@@ -32,47 +32,57 @@ test('descriptors accept primitive values and preserve unknown-key fallback', ()
     expect(translateMessage('English', { key: 'future' }, () => undefined)).toBe('English');
 });
 
-test('existing accounts gain a nullable preference and keep a private v27 backup', () => {
+test('existing accounts gain a nullable preference and keep a private v27 backup', async () => {
     const directory = mkdtempSync(join(tmpdir(), 'clowdy-locale-'));
-    let store = new BackendStore(directory);
+    let store = await BackendStore.openSqlite(directory);
     try {
-        const user = store.bootstrap()!.user;
-        store.db.exec('ALTER TABLE users DROP COLUMN preferred_locale');
-        store.db.exec('ALTER TABLE pending_signups DROP COLUMN preferred_locale');
-        store.db.exec('PRAGMA user_version=27');
-        store.close();
-        store = new BackendStore(directory);
+        const user = (await store.db.write(tx => store.bootstrap(tx)))!.user;
+        let raw = new Database(join(directory, 'backend.sqlite'));
+        raw.exec('ALTER TABLE users DROP COLUMN preferred_locale');
+        raw.exec('ALTER TABLE pending_signups DROP COLUMN preferred_locale');
+        raw.exec('PRAGMA user_version=27');
+        raw.close();
+        await store.close();
+        store = await BackendStore.openSqlite(directory);
         const backup = store.upgradeBackup!;
         expect(statSync(backup).mode & 0o777).toBe(0o600);
         using earlier = new Database(backup, { readonly: true });
         expect(earlier.query('PRAGMA user_version').get()).toEqual({ user_version: 27 });
         expect(earlier.query('SELECT * FROM users WHERE id=?').get(user.id)).not.toHaveProperty('preferred_locale');
-        expect(store.db.query('SELECT preferred_locale FROM users WHERE id=?').get(user.id)).toEqual({
+        using migrated = new Database(join(directory, 'backend.sqlite'), { readonly: true });
+        expect(migrated.query('SELECT preferred_locale FROM users WHERE id=?').get(user.id)).toEqual({
             preferred_locale: null,
         });
-        expect(new BackendProfiles(store).update(user.id, { preferredLocale: 'ru' }).preferredLocale).toBe('ru');
-        expect(() => new BackendProfiles(store).update(user.id, { preferredLocale: 'invalid' })).toThrow();
-        store.close();
-        store = new BackendStore(directory);
-        expect(new BackendProfiles(store).get(user.id).preferredLocale).toBe('ru');
+        expect(
+            (await store.db.write(tx => new BackendProfiles(store).update(tx, user.id, { preferredLocale: 'ru' })))
+                .preferredLocale
+        ).toBe('ru');
+        await expect(
+            store.db.write(tx => new BackendProfiles(store).update(tx, user.id, { preferredLocale: 'invalid' }))
+        ).rejects.toThrow();
+        await store.close();
+        store = await BackendStore.openSqlite(directory);
+        expect((await store.db.read(tx => new BackendProfiles(store).get(tx, user.id))).preferredLocale).toBe('ru');
     } finally {
-        store.close();
+        await store.close();
         rmSync(directory, { recursive: true, force: true });
     }
 });
 
-test('a failed locale migration leaves the v27 schema unchanged', () => {
+test('a failed locale migration leaves the v27 schema unchanged', async () => {
     const directory = mkdtempSync(join(tmpdir(), 'clowdy-locale-rollback-'));
     try {
-        const store = new BackendStore(directory);
+        const store = await BackendStore.openSqlite(directory);
+        const raw = new Database(join(directory, 'backend.sqlite'));
         try {
-            store.db.exec('ALTER TABLE users DROP COLUMN preferred_locale');
-            store.db.exec('DROP TABLE pending_signups');
-            store.db.exec('PRAGMA user_version=27');
+            raw.exec('ALTER TABLE users DROP COLUMN preferred_locale');
+            raw.exec('DROP TABLE pending_signups');
+            raw.exec('PRAGMA user_version=27');
         } finally {
-            store.close();
+            raw.close();
+            await store.close();
         }
-        expect(() => new BackendStore(directory)).toThrow(/no such table/);
+        await expect(BackendStore.openSqlite(directory)).rejects.toThrow(/no such table/);
         using unchanged = new Database(join(directory, 'backend.sqlite'), { readonly: true });
         expect(unchanged.query('PRAGMA user_version').get()).toEqual({ user_version: 27 });
         expect(

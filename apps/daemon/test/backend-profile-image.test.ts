@@ -1,3 +1,4 @@
+import { Database } from 'bun:sqlite';
 import { afterEach, expect, test } from 'bun:test';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -7,16 +8,23 @@ import { deflateSync } from 'node:zlib';
 import { BackendProfiles } from '../src/backend/profiles';
 import { BackendStore } from '../src/backend/store';
 
-const cleanups: (() => void)[] = [];
-afterEach(() => {
-    for (const cleanup of cleanups.splice(0).reverse()) cleanup();
+const cleanups: (() => unknown)[] = [];
+afterEach(async () => {
+    for (const db of rawDatabases.values()) db.close();
+    rawDatabases.clear();
+    for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
 });
-function fixture() {
+async function fixture() {
     const directory = mkdtempSync(join(tmpdir(), 'backend-profile-image-'));
     cleanups.push(() => rmSync(directory, { recursive: true, force: true }));
-    const store = new BackendStore(directory);
+    const store = await BackendStore.openSqlite(directory);
     cleanups.push(() => store.close());
-    return { directory, store, userId: store.bootstrap()!.user.id, profiles: new BackendProfiles(store) };
+    return {
+        directory,
+        store,
+        userId: (await store.db.write(tx => store.bootstrap(tx)))!.user.id,
+        profiles: new BackendProfiles(store),
+    };
 }
 function chunk(type: string, payload: Buffer) {
     const bytes = Buffer.alloc(12 + payload.length);
@@ -46,25 +54,32 @@ function png(width = 1, height = 1, raw = Buffer.from([0, 255, 0, 0, 255])) {
 }
 const data = (bytes: Buffer, type = 'png') => `data:image/${type};base64,${bytes.toString('base64')}`;
 
-test('uploaded PNG survives reopen and removal returns the offline avatar', () => {
-    const { directory, profiles, userId } = fixture();
+test('uploaded PNG survives reopen and removal returns the offline avatar', async () => {
+    const { directory, profiles, store, userId } = await fixture();
     const dataUrl = data(png());
-    expect(profiles.update(userId, { avatar: { kind: 'upload', dataUrl } }).avatar).toEqual({
+    expect(
+        (await store.db.write(tx => profiles.update(tx, userId, { avatar: { kind: 'upload', dataUrl } }))).avatar
+    ).toEqual({
         kind: 'upload',
         dataUrl,
     });
-    const reopened = new BackendStore(directory);
+    const reopened = await BackendStore.openSqlite(directory);
     try {
-        expect(new BackendProfiles(reopened).get(userId).avatar).toEqual({ kind: 'upload', dataUrl });
+        expect((await reopened.db.read(tx => new BackendProfiles(reopened).get(tx, userId))).avatar).toEqual({
+            kind: 'upload',
+            dataUrl,
+        });
     } finally {
-        reopened.close();
+        await reopened.close();
     }
-    expect(profiles.update(userId, { avatar: { kind: 'gaze' } }).avatar).toEqual({ kind: 'gaze' });
+    expect((await store.db.write(tx => profiles.update(tx, userId, { avatar: { kind: 'gaze' } }))).avatar).toEqual({
+        kind: 'gaze',
+    });
 });
 
-test('upload rejects corrupt, malformed, huge and spoofed image data atomically', () => {
-    const { profiles, userId } = fixture();
-    const name = profiles.get(userId).name;
+test('upload rejects corrupt, malformed, huge and spoofed image data atomically', async () => {
+    const { profiles, store, userId } = await fixture();
+    const name = (await store.db.read(tx => profiles.get(tx, userId))).name;
     const corrupted = png();
     corrupted[corrupted.length - 1] ^= 1;
     const fakeJpeg = Buffer.from('ffd8ffc0000b080001000101011100ffd9', 'hex');
@@ -81,36 +96,59 @@ test('upload rejects corrupt, malformed, huge and spoofed image data atomically'
         'https://example.com/avatar.png',
         'data:image/png;base64,AAAAA',
     ]) {
-        expect(() =>
-            profiles.update(userId, { name: 'Should not persist', avatar: { kind: 'upload', dataUrl } })
-        ).toThrow();
-        expect(profiles.get(userId).name).toBe(name);
-        expect(profiles.get(userId).avatar).toEqual({ kind: 'gaze' });
+        await expect(
+            (async () =>
+                await store.db.write(tx =>
+                    profiles.update(tx, userId, { name: 'Should not persist', avatar: { kind: 'upload', dataUrl } })
+                ))()
+        ).rejects.toThrow();
+        expect((await store.db.read(tx => profiles.get(tx, userId))).name).toBe(name);
+        expect((await store.db.read(tx => profiles.get(tx, userId))).avatar).toEqual({ kind: 'gaze' });
     }
 });
 
-test('uploaded JPEG accepts the real fixture and rejects a truncated scan', () => {
-    const { profiles, userId } = fixture();
+test('uploaded JPEG accepts the real fixture and rejects a truncated scan', async () => {
+    const { profiles, store, userId } = await fixture();
     const bytes = readFileSync(new URL('./fixtures/tool-image-dimensions.jpg', import.meta.url));
     const dataUrl = data(bytes, 'jpeg');
-    expect(profiles.update(userId, { avatar: { kind: 'upload', dataUrl } }).avatar).toEqual({
+    expect(
+        (await store.db.write(tx => profiles.update(tx, userId, { avatar: { kind: 'upload', dataUrl } }))).avatar
+    ).toEqual({
         kind: 'upload',
         dataUrl,
     });
-    expect(() =>
-        profiles.update(userId, { avatar: { kind: 'upload', dataUrl: data(bytes.subarray(0, -4), 'jpeg') } })
-    ).toThrow();
+    await expect(
+        (async () =>
+            await store.db.write(tx =>
+                profiles.update(tx, userId, {
+                    avatar: { kind: 'upload', dataUrl: data(bytes.subarray(0, -4), 'jpeg') },
+                })
+            ))()
+    ).rejects.toThrow();
 });
 
-test('Gravatar remains opt-in, hashes normalized verified email and falls back when email disappears', () => {
-    const { profiles, store, userId } = fixture();
-    expect(() => profiles.update(userId, { avatar: { kind: 'gravatar' } })).toThrow();
-    store.db.run('INSERT INTO account_emails VALUES (?,?,?)', [userId, ' Example@Example.COM ', Date.now()]);
-    expect(profiles.get(userId).avatar).toEqual({ kind: 'gaze' });
-    const avatar = profiles.update(userId, { avatar: { kind: 'gravatar' } }).avatar;
+test('Gravatar remains opt-in, hashes normalized verified email and falls back when email disappears', async () => {
+    const { profiles, store, userId } = await fixture();
+    await expect(
+        (async () => await store.db.write(tx => profiles.update(tx, userId, { avatar: { kind: 'gravatar' } })))()
+    ).rejects.toThrow();
+    rawDb(store).run('INSERT INTO account_emails VALUES (?,?,?)', [userId, ' Example@Example.COM ', Date.now()]);
+    expect((await store.db.read(tx => profiles.get(tx, userId))).avatar).toEqual({ kind: 'gaze' });
+    const avatar = (await store.db.write(tx => profiles.update(tx, userId, { avatar: { kind: 'gravatar' } }))).avatar;
     const hash = new Bun.CryptoHasher('sha256').update('example@example.com').digest('hex');
     expect(avatar).toEqual({ kind: 'gravatar', url: `https://gravatar.com/avatar/${hash}?d=404` });
     expect(JSON.stringify(avatar)).not.toContain('example@');
-    store.db.run('DELETE FROM account_emails WHERE userId=?', [userId]);
-    expect(profiles.get(userId).avatar).toEqual({ kind: 'gaze' });
+    rawDb(store).run('DELETE FROM account_emails WHERE userId=?', [userId]);
+    expect((await store.db.read(tx => profiles.get(tx, userId))).avatar).toEqual({ kind: 'gaze' });
 });
+
+const rawDatabases = new Map<BackendStore, Database>();
+function rawDb(store: BackendStore): Database {
+    let db = rawDatabases.get(store);
+    if (!db) {
+        db = new Database(join(store.directory, 'backend.sqlite'));
+        db.exec('PRAGMA foreign_keys=ON');
+        rawDatabases.set(store, db);
+    }
+    return db;
+}

@@ -11,6 +11,7 @@ import { SOCIAL_FLOW_LIFETIME_MS } from './social';
 import { BackendError, digest } from './store';
 import { BackendTasks } from './tasks';
 
+import type { BackendTransaction } from './database';
 import type { BackendSocialAuth } from './social';
 
 export const AUTH_RATE_WINDOW_MS = 60_000;
@@ -170,11 +171,36 @@ export class BackendAuthHttp {
             if (typeof value !== 'string' || value.length > 1024) throw new BackendError('invalid');
             return value;
         };
+        let authenticated = false;
+        const validateSession = async (tx: BackendTransaction) => {
+            for (const cookie of cookies) {
+                try {
+                    const current = await this.auth.session(tx, cookie, proof, origin);
+                    if (
+                        request.method === 'POST' &&
+                        digest(request.headers.get('x-clowdy-csrf') ?? '') !== current.csrf
+                    )
+                        throw new BackendError('forbidden');
+                    return current;
+                } catch (error) {
+                    if (!(error instanceof BackendError) || error.code !== 'unauthorized') throw error;
+                }
+            }
+            throw new BackendError('unauthorized');
+        };
+        const write = <T>(work: (tx: BackendTransaction) => Promise<T>) =>
+            this.auth.store.db.write(async tx => {
+                if (authenticated) await validateSession(tx);
+                return work(tx);
+            });
+        // Session validation can expire a session, so authenticated reads also use a short write scope.
+        const read = <T>(work: (tx: BackendTransaction) => Promise<T>) =>
+            authenticated ? write(work) : this.auth.store.db.read(work);
         const path = url.pathname;
-        const messageLocale = (userId?: string) =>
+        const messageLocale = async (userId?: string) =>
             explicitLocale(body.locale) ??
             headerLocale(request.headers.get('accept-language')) ??
-            (userId ? this.auth.store.preferredLocale(userId) : undefined);
+            (userId ? await read(tx => this.auth.store.preferredLocale(tx, userId)) : undefined);
         if (request.method === 'POST') {
             // Hash identifiers so rate-limit memory retains neither login names nor one-time secrets.
             const identifier =
@@ -194,18 +220,23 @@ export class BackendAuthHttp {
         }
         const invitations = new BackendInvitations(this.auth.store);
         if (request.method === 'POST') {
-            if (path === '/auth/desktop/start') return reply(this.auth.start(string('state')));
+            if (path === '/auth/desktop/start')
+                return reply(await write(async tx => this.auth.start(tx, string('state'))));
             if (path === '/auth/desktop/poll' || path === '/auth/desktop/cancel')
                 return reply(
-                    this.auth.poll(
-                        string('id'),
-                        string('pollSecret'),
-                        string('state'),
-                        path.endsWith('/cancel'),
-                        path.endsWith('/poll') ? body.grant : undefined
+                    await write(async tx =>
+                        this.auth.poll(
+                            tx,
+                            string('id'),
+                            string('pollSecret'),
+                            string('state'),
+                            path.endsWith('/cancel'),
+                            path.endsWith('/poll') ? body.grant : undefined
+                        )
                     )
                 );
-            if (path === '/auth/invitations/inspect') return reply(invitations.inspect(string('token')));
+            if (path === '/auth/invitations/inspect')
+                return reply(await write(async tx => invitations.inspect(tx, string('token'))));
             if (path === '/auth/invitations/register')
                 return reply(
                     await invitations.register(string('token'), string('name'), string('login'), string('password'))
@@ -220,7 +251,7 @@ export class BackendAuthHttp {
                     body.email,
                     body.name,
                     body.password,
-                    messageLocale()
+                    await messageLocale()
                 );
                 headers.append('set-cookie', signupCookie(started.binder, 900));
                 return reply({ ok: true });
@@ -230,8 +261,13 @@ export class BackendAuthHttp {
                 const binders = cookiesNamed(request, signupName);
                 if (binders.length !== 1) throw new BackendError('conflict');
                 if (path.endsWith('/resend'))
-                    return reply(this.accounts.resendSignup(origin, binders[0]!, messageLocale()));
-                const session = this.accounts.verifySignup(origin, binders[0]!, body.code, explicitLocale(body.locale));
+                    return reply(await this.accounts.resendSignup(origin, binders[0]!, await messageLocale()));
+                const session = await this.accounts.verifySignup(
+                    origin,
+                    binders[0]!,
+                    body.code,
+                    explicitLocale(body.locale)
+                );
                 setCookie(session.token, 604800);
                 headers.append('set-cookie', signupCookie('', 0));
                 return reply({
@@ -244,11 +280,11 @@ export class BackendAuthHttp {
             }
             if (path === '/auth/register') {
                 only('email', 'locale');
-                return reply(this.accounts.register(origin, body.email, messageLocale()));
+                return reply(await this.accounts.register(origin, body.email, await messageLocale()));
             }
             if (path === '/auth/register/inspect') {
                 only('token');
-                return reply(this.accounts.inspectRegistration(origin, body.token));
+                return reply(await read(async tx => this.accounts.inspectRegistration(tx, origin, body.token)));
             }
             if (path === '/auth/register/complete') {
                 only('token', 'name', 'password', 'locale');
@@ -264,7 +300,7 @@ export class BackendAuthHttp {
             }
             if (path === '/auth/recover') {
                 only('email', 'locale');
-                return reply(this.accounts.recover(origin, body.email, messageLocale()));
+                return reply(await this.accounts.recover(origin, body.email, await messageLocale()));
             }
             if (path === '/auth/reset') {
                 only('token', 'password', 'locale');
@@ -280,16 +316,20 @@ export class BackendAuthHttp {
                 // Connecting a provider acts for the signed-in account, so it needs the session and its CSRF token.
                 let session: { userId: string; sessionId: string } | undefined;
                 if (body.intent === 'link') {
-                    const current = this.sessionOf(cookies, proof, origin);
+                    const current = await this.sessionOf(cookies, proof, origin);
+                    authenticated = true;
                     if (digest(request.headers.get('x-clowdy-csrf') ?? '') !== current.csrf)
                         throw new BackendError('forbidden');
                     this.limiter.consume(`user:${current.userId}`, AUTH_RATE_ACCOUNT_LIMIT);
                     session = { userId: current.userId, sessionId: current.id };
                 }
-                const started = this.social.start(
-                    origin,
-                    { provider: body.provider, intent: body.intent, desktop: body.desktop },
-                    session
+                const started = await write(async tx =>
+                    this.social!.start(
+                        tx,
+                        origin,
+                        { provider: body.provider, intent: body.intent, desktop: body.desktop },
+                        session
+                    )
                 );
                 headers.append('set-cookie', binderCookie(started.binder, SOCIAL_FLOW_LIFETIME_MS / 1000));
                 return reply({ url: started.url });
@@ -298,7 +338,11 @@ export class BackendAuthHttp {
                 only('code');
                 if (!this.social) throw new BackendError('not_found');
                 const binders = cookiesNamed(request, binderName);
-                const session = this.social.exchange(origin, body.code, binders.length === 1 ? binders[0] : undefined);
+                const session = await this.social.exchange(
+                    origin,
+                    body.code,
+                    binders.length === 1 ? binders[0] : undefined
+                );
                 setCookie(session.token, 604800);
                 headers.append('set-cookie', binderCookie('', 0));
                 return reply({
@@ -313,7 +357,9 @@ export class BackendAuthHttp {
                 const locale = explicitLocale(body.locale);
                 const session = await this.auth.login(string('login'), string('password'), origin);
                 if (locale)
-                    this.auth.store.db.run('UPDATE users SET preferred_locale=? WHERE id=?', [locale, session.userId]);
+                    await write(tx =>
+                        tx.execute('UPDATE users SET preferred_locale=$1 WHERE id=$2', [locale, session.userId])
+                    );
                 setCookie(session.token, 604800);
                 return reply({
                     backendId: this.auth.store.backendId,
@@ -325,19 +371,31 @@ export class BackendAuthHttp {
             }
         }
         if (request.method === 'GET' && path === '/auth/capabilities') return reply(this.accounts.capabilities(origin));
-        const session = this.sessionOf(cookies, proof, origin);
+        const session = await this.sessionOf(cookies, proof, origin);
+        authenticated = true;
         const actor = { kind: 'client' as const, backendId: this.auth.store.backendId, userId: session.userId };
         if (request.method === 'POST') this.limiter.consume(`user:${session.userId}`, AUTH_RATE_ACCOUNT_LIMIT);
         if (request.method === 'GET') {
             if (path === '/auth/ai-members')
-                return reply(new BackendTasks(this.auth.store).aiMembers(actor, url.searchParams.get('spaceId') ?? ''));
-            if (path === '/auth/profile') return reply(new BackendProfiles(this.auth.store).get(session.userId));
+                return reply(
+                    await read(async tx =>
+                        new BackendTasks(this.auth.store).aiMembers(tx, actor, url.searchParams.get('spaceId') ?? '')
+                    )
+                );
+            if (path === '/auth/profile')
+                return reply(await read(async tx => new BackendProfiles(this.auth.store).get(tx, session.userId)));
             if (path === '/auth/directory') {
-                const account = new BackendProfiles(this.auth.store).get(session.userId);
-                const personalOrganizationId = this.accounts.personalOrganization(session.userId);
-                const organizations = this.auth.store
-                    .teams(actor)
-                    .map(team => this.auth.store.browserOrganization(team));
+                const account = await read(async tx => new BackendProfiles(this.auth.store).get(tx, session.userId));
+                const personalOrganizationId = await write(async tx =>
+                    this.accounts.personalOrganization(tx, session.userId)
+                );
+                const organizations = await read(async tx =>
+                    Promise.all(
+                        (await this.auth.store.teams(tx, actor)).map(team =>
+                            this.auth.store.browserOrganization(tx, team)
+                        )
+                    )
+                );
                 organizations.sort(
                     (a, b) => Number(b.id === personalOrganizationId) - Number(a.id === personalOrganizationId)
                 );
@@ -345,34 +403,59 @@ export class BackendAuthHttp {
                     account,
                     personalOrganizationId,
                     organizations,
-                    spaces: this.auth.store.spaces(actor, true),
+                    spaces: await read(async tx => this.auth.store.spaces(tx, actor, true)),
                 });
             }
             if (path === '/auth/preferences')
-                return reply(new BackendSettingsService(this.auth.store).get(actor, 'user'));
+                return reply(
+                    await read(async tx => new BackendSettingsService(this.auth.store).get(tx, actor, 'user'))
+                );
             if (path === '/auth/space-settings')
                 return reply(
-                    new BackendSettingsService(this.auth.store).resolved(actor, url.searchParams.get('spaceId') ?? '')
+                    await read(async tx =>
+                        new BackendSettingsService(this.auth.store).resolved(
+                            tx,
+                            actor,
+                            url.searchParams.get('spaceId') ?? ''
+                        )
+                    )
                 );
             if (path === '/auth/policy')
                 return reply(
-                    new BackendSettingsService(this.auth.store).get(actor, 'team', url.searchParams.get('teamId') ?? '')
+                    await read(async tx =>
+                        new BackendSettingsService(this.auth.store).get(
+                            tx,
+                            actor,
+                            'team',
+                            url.searchParams.get('teamId') ?? ''
+                        )
+                    )
                 );
             if (path === '/auth/invitations')
-                return reply(invitations.list(actor, url.searchParams.get('teamId') ?? ''));
+                return reply(
+                    await write(async tx => invitations.list(tx, actor, url.searchParams.get('teamId') ?? ''))
+                );
             if (path === '/auth/members') {
                 const teamId = url.searchParams.get('teamId') ?? '';
-                const memberships = this.auth.store.memberships(actor, teamId);
+                const memberships = await read(async tx => this.auth.store.memberships(tx, actor, teamId));
                 return reply({
                     memberships,
-                    users: this.auth.store
-                        .users(actor, teamId)
-                        .map(user => ({ ...user, avatar: new BackendProfiles(this.auth.store).avatar(user.id) })),
+                    users: await read(async tx => {
+                        const profiles = new BackendProfiles(this.auth.store);
+                        return Promise.all(
+                            (await this.auth.store.users(tx, actor, teamId)).map(async user => ({
+                                ...user,
+                                avatar: await profiles.avatar(tx, user.id),
+                            }))
+                        );
+                    }),
                 });
             }
             if (path === '/auth/session') {
                 const csrf = randomBytes(32).toString('base64url');
-                this.auth.store.db.run('UPDATE browser_sessions SET csrf=? WHERE id=?', [digest(csrf), session.id]);
+                await write(tx =>
+                    tx.execute('UPDATE browser_sessions SET csrf=$1 WHERE id=$2', [digest(csrf), session.id])
+                );
                 return reply({
                     backendId: this.auth.store.backendId,
                     userId: session.userId,
@@ -383,33 +466,53 @@ export class BackendAuthHttp {
             // `current` marks the session this request came with, so the page can name it; no other detail is kept.
             if (path === '/auth/sessions')
                 return reply(
-                    (this.auth.sessions(session.userId) as { id: string; expiresAt: number }[]).map(row => ({
+                    (
+                        (await read(async tx => this.auth.sessions(tx, session.userId))) as {
+                            id: string;
+                            expiresAt: number;
+                        }[]
+                    ).map(row => ({
                         ...row,
                         current: row.id === session.id,
                     }))
                 );
-            if (path === '/auth/credentials') return reply(this.auth.credentials(session.userId));
-            if (path === '/auth/account') return reply(this.accounts.account(session.userId));
-            if (path === '/auth/social/identities' && this.social) return reply(this.social.signIn(session.userId));
+            if (path === '/auth/credentials')
+                return reply(await read(async tx => this.auth.credentials(tx, session.userId)));
+            if (path === '/auth/account')
+                return reply(await read(async tx => this.accounts.account(tx, session.userId)));
+            if (path === '/auth/social/identities' && this.social)
+                return reply(await read(async tx => this.social!.signIn(tx, session.userId)));
         } else {
             if (digest(request.headers.get('x-clowdy-csrf') ?? '') !== session.csrf)
                 throw new BackendError('forbidden');
             if (path === '/auth/profile') {
                 only('name', 'avatar', 'preferredLocale');
-                return reply(new BackendProfiles(this.auth.store).update(session.userId, body));
+                return reply(
+                    await write(async tx => new BackendProfiles(this.auth.store).update(tx, session.userId, body))
+                );
             }
             if (path === '/auth/ai-members') {
                 if (Object.keys(body).some(key => !['spaceId', 'profile'].includes(key)))
                     throw new BackendError('invalid');
-                return reply(new BackendTasks(this.auth.store).saveAiMember(actor, string('spaceId'), body.profile));
+                return reply(
+                    await write(async tx =>
+                        new BackendTasks(this.auth.store).saveAiMember(tx, actor, string('spaceId'), body.profile)
+                    )
+                );
             }
             if (path === '/auth/spaces') {
                 if (Object.keys(body).some(key => !['teamId', 'name'].includes(key))) throw new BackendError('invalid');
-                return reply(this.auth.store.createSpace(actor, string('teamId'), string('name')));
+                return reply(
+                    await write(async tx => this.auth.store.createSpace(tx, actor, string('teamId'), string('name')))
+                );
             }
             if (path === '/auth/spaces/update') {
                 const { teamId, spaceId, ...changes } = body;
-                return reply(this.auth.store.updateSpace(actor, string('teamId'), string('spaceId'), changes));
+                return reply(
+                    await write(async tx =>
+                        this.auth.store.updateSpace(tx, actor, string('teamId'), string('spaceId'), changes)
+                    )
+                );
             }
             if (path === '/auth/preferences' || path === '/auth/space-settings') {
                 const isSpace = path === '/auth/space-settings';
@@ -420,11 +523,14 @@ export class BackendAuthHttp {
                 )
                     throw new BackendError('invalid');
                 return reply(
-                    new BackendSettingsService(this.auth.store).put(
-                        actor,
-                        isSpace ? 'space' : 'user',
-                        isSpace ? string('spaceId') : undefined,
-                        { values: body.values, revision: body.revision }
+                    await write(async tx =>
+                        new BackendSettingsService(this.auth.store).put(
+                            tx,
+                            actor,
+                            isSpace ? 'space' : 'user',
+                            isSpace ? string('spaceId') : undefined,
+                            { values: body.values, revision: body.revision }
+                        )
                     )
                 );
             }
@@ -432,10 +538,12 @@ export class BackendAuthHttp {
                 if (Object.keys(body).some(key => !['teamId', 'values', 'revision'].includes(key)))
                     throw new BackendError('invalid');
                 return reply(
-                    new BackendSettingsService(this.auth.store).put(actor, 'team', string('teamId'), {
-                        values: body.values,
-                        revision: body.revision,
-                    })
+                    await write(async tx =>
+                        new BackendSettingsService(this.auth.store).put(tx, actor, 'team', string('teamId'), {
+                            values: body.values,
+                            revision: body.revision,
+                        })
+                    )
                 );
             }
             if (path === '/auth/email') {
@@ -446,66 +554,108 @@ export class BackendAuthHttp {
                         session.userId,
                         body.email,
                         body.password,
-                        messageLocale(session.userId)
+                        await messageLocale(session.userId),
+                        validateSession
                     )
                 );
             }
             if (path === '/auth/email/confirm') {
                 only('token', 'locale');
                 return reply(
-                    this.accounts.confirmEmail(origin, session.userId, body.token, messageLocale(session.userId))
+                    await this.accounts.confirmEmail(
+                        origin,
+                        session.userId,
+                        body.token,
+                        await messageLocale(session.userId),
+                        validateSession
+                    )
                 );
             }
             if (path === '/auth/social/unlink') {
                 only('provider');
                 if (!this.social) throw new BackendError('not_found');
-                return reply(this.social.unlink(origin, session.userId, body.provider));
+                return reply(await write(async tx => this.social!.unlink(tx, origin, session.userId, body.provider)));
             }
             if (path === '/auth/organizations') {
                 only('name');
-                return reply(this.accounts.createOrganization(origin, session.userId, body.name));
+                return reply(
+                    await this.accounts.createOrganization(origin, session.userId, body.name, validateSession)
+                );
             }
-            if (path === '/auth/invitations/accept') return reply(invitations.accept(session.userId, string('token')));
+            if (path === '/auth/invitations/accept')
+                return reply(await write(async tx => invitations.accept(tx, session.userId, string('token'))));
             if (path === '/auth/invitations')
                 return reply(
-                    invitations.issue(actor, body as unknown as import('@clowdy/protocol').BackendInvitationInput)
+                    await write(async tx =>
+                        invitations.issue(
+                            tx,
+                            actor,
+                            body as unknown as import('@clowdy/protocol').BackendInvitationInput
+                        )
+                    )
                 );
             if (path === '/auth/invitations/revoke') {
-                invitations.revoke(actor, string('teamId'), string('id'));
+                await write(async tx => invitations.revoke(tx, actor, string('teamId'), string('id')));
                 return reply({ ok: true });
             }
             if (path === '/auth/members') {
-                this.auth.store.setMembership(
-                    actor,
-                    string('teamId'),
-                    string('userId'),
-                    body.membership as Parameters<typeof this.auth.store.setMembership>[3]
+                await write(async tx =>
+                    this.auth.store.setMembership(
+                        tx,
+                        actor,
+                        string('teamId'),
+                        string('userId'),
+                        body.membership as Parameters<typeof this.auth.store.setMembership>[4]
+                    )
                 );
                 return reply({ ok: true });
             }
             if (path === '/auth/logout') {
-                this.auth.revoke(session.userId, session.id);
+                await write(async tx => this.auth.revoke(tx, session.userId, session.id));
                 setCookie('', 0);
-            } else if (path === '/auth/revoke') this.auth.revoke(session.userId, string('id'));
+            } else if (path === '/auth/revoke')
+                await write(async tx => this.auth.revoke(tx, session.userId, string('id')));
             else if (path === '/auth/revoke-all') {
-                this.auth.revokeAll(session.userId);
+                await write(async tx => this.auth.revokeAll(tx, session.userId));
                 setCookie('', 0);
-            } else if (path === '/auth/credential-revoke') this.auth.revokeCredential(session.userId, string('id'));
-            else if (path === '/auth/desktop/authorize')
-                this.auth.authorize(session.userId, string('id'), string('state'), body.consent === true, body.code);
-            else if (path === '/auth/desktop/grant') {
+            } else if (path === '/auth/credential-revoke')
+                await write(async tx => this.auth.revokeCredential(tx, session.userId, string('id')));
+            else if (path === '/auth/desktop/authorize') {
+                const authorized = await write(tx =>
+                    this.auth.authorize(
+                        tx,
+                        session.userId,
+                        string('id'),
+                        string('state'),
+                        body.consent === true,
+                        body.code
+                    )
+                );
+                if (!authorized) throw new BackendError('conflict');
+            } else if (path === '/auth/desktop/grant') {
                 only('id', 'state');
-                return reply(this.auth.grant(session.userId, string('id'), string('state')));
+                return reply(
+                    await write(async tx => this.auth.grant(tx, session.userId, string('id'), string('state')))
+                );
             } else throw new BackendError('not_found');
             return reply({ ok: true });
         }
         throw new BackendError('not_found');
     }
-    private sessionOf(cookies: string[], proof: string, origin: string) {
+    private async sessionOf(cookies: string[], proof: string, origin: string) {
         for (const cookie of cookies)
             try {
-                return this.auth.session(cookie, proof, origin);
-            } catch {
+                const session = await this.auth.store.db.write(async tx => {
+                    try {
+                        return await this.auth.session(tx, cookie, proof, origin);
+                    } catch (error) {
+                        if (!(error instanceof BackendError) || error.code !== 'unauthorized') throw error;
+                        return null;
+                    }
+                });
+                if (session) return session;
+            } catch (error) {
+                if (!(error instanceof BackendError) || error.code !== 'unauthorized') throw error;
                 // Try the next candidate.
             }
         throw new BackendError('unauthorized');

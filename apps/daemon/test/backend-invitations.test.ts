@@ -1,3 +1,4 @@
+import { Database } from 'bun:sqlite';
 import { afterEach, expect, spyOn, test } from 'bun:test';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -8,21 +9,24 @@ import { BackendInvitations } from '../src/backend/invitations';
 import { BackendStore } from '../src/backend/store';
 
 const cleanup: (() => unknown)[] = [];
-afterEach(() => {
-    for (const close of cleanup.splice(0).reverse()) close();
+afterEach(async () => {
+    for (const close of cleanup.splice(0).reverse()) await close();
 });
-function fixture() {
+async function fixture() {
     const dir = mkdtempSync(join(tmpdir(), 'backend-invitations-'));
     cleanup.push(() => rmSync(dir, { recursive: true, force: true }));
-    const store = new BackendStore(dir);
+    const store = await BackendStore.openSqlite(dir);
+    const raw = new Database(join(dir, 'backend.sqlite'));
+    cleanup.push(() => raw.close());
     cleanup.push(() => store.close());
-    const local = store.bootstrap()!;
+    const local = (await store.db.write(tx => store.bootstrap(tx)))!;
     const owner = local.client.principal;
-    const other = store.createTeam(local.admin.principal, 'Other', local.user.id);
-    const space = store.createSpace(owner, local.team.id, 'Allowed');
-    const hidden = store.createSpace(owner, local.team.id, 'Hidden');
+    const other = await store.db.write(tx => store.createTeam(tx, local.admin.principal, 'Other', local.user.id));
+    const space = await store.db.write(tx => store.createSpace(tx, owner, local.team.id, 'Allowed'));
+    const hidden = await store.db.write(tx => store.createSpace(tx, owner, local.team.id, 'Hidden'));
     return {
         store,
+        raw,
         local,
         owner,
         other,
@@ -32,86 +36,106 @@ function fixture() {
         auth: new BackendAuth(store),
     };
 }
-test('one backend account accepts scoped invitations to multiple Organizations and removal preserves unrelated access', () => {
-    const { store, local, owner, other, space, hidden, invites } = fixture();
-    const member = store.createUser(local.admin.principal, 'Member');
-    const first = invites.issue(owner, {
-        teamId: local.team.id,
-        role: 'member',
-        spaceAccess: 'selected',
-        spaceIds: [space.id],
+test('one backend account accepts scoped invitations to multiple Organizations and removal preserves unrelated access', async () => {
+    const { store, local, owner, other, space, hidden, invites } = await fixture();
+    const member = await store.db.write(tx => store.createUser(tx, local.admin.principal, 'Member'));
+    const first = await store.db.write(tx =>
+        invites.issue(tx, owner, {
+            teamId: local.team.id,
+            role: 'member',
+            spaceAccess: 'selected',
+            spaceIds: [space.id],
+        })
+    );
+    await store.db.write(tx => invites.accept(tx, member.user.id, first.token));
+    const second = await store.db.write(tx =>
+        invites.issue(tx, owner, { teamId: other.id, role: 'member', spaceAccess: 'all' })
+    );
+    await store.db.write(tx => invites.accept(tx, member.user.id, second.token));
+    const later = await store.db.write(tx => store.createSpace(tx, owner, other.id, 'Future'));
+    expect((await store.db.write(tx => store.spaces(tx, member.credential.principal))).map(s => s.id).sort()).toEqual(
+        [space.id, later.id].sort()
+    );
+    expect(await store.db.write(tx => store.access.canUseSpace(tx, hidden.id, member.user.id))).toBe(false);
+    await store.db.write(tx => store.setMembership(tx, owner, local.team.id, member.user.id, null));
+    expect((await store.db.write(tx => store.spaces(tx, member.credential.principal))).map(s => s.id)).toEqual([
+        later.id,
+    ]);
+    expect((await store.db.write(tx => store.authenticate(tx, member.credential.token))).kind).toBe('client');
+    expect((await store.db.write(tx => invites.list(tx, owner, local.team.id)))[0]).toMatchObject({
+        state: 'accepted',
+        acceptedUserId: member.user.id,
     });
-    invites.accept(member.user.id, first.token);
-    const second = invites.issue(owner, { teamId: other.id, role: 'member', spaceAccess: 'all' });
-    invites.accept(member.user.id, second.token);
-    const later = store.createSpace(owner, other.id, 'Future');
-    expect(
-        store
-            .spaces(member.credential.principal)
-            .map(s => s.id)
-            .sort()
-    ).toEqual([space.id, later.id].sort());
-    expect(store.access.canUseSpace(hidden.id, member.user.id)).toBe(false);
-    store.setMembership(owner, local.team.id, member.user.id, null);
-    expect(store.spaces(member.credential.principal).map(s => s.id)).toEqual([later.id]);
-    expect(store.authenticate(member.credential.token).kind).toBe('client');
-    expect(invites.list(owner, local.team.id)[0]).toMatchObject({ state: 'accepted', acceptedUserId: member.user.id });
-    expect(JSON.stringify(invites.list(owner, local.team.id))).not.toContain(first.token);
+    expect(JSON.stringify(await store.db.write(tx => invites.list(tx, owner, local.team.id)))).not.toContain(
+        first.token
+    );
 });
 test('invitation-only registration races have one winner and reuse cannot create another account', async () => {
-    const { store, local, owner, invites, auth } = fixture();
-    const invite = invites.issue(owner, { teamId: local.team.id, role: 'member', spaceAccess: 'all' });
+    const { store, local, owner, invites, auth } = await fixture();
+    const invite = await store.db.write(tx =>
+        invites.issue(tx, owner, { teamId: local.team.id, role: 'member', spaceAccess: 'all' })
+    );
     const results = await Promise.allSettled([
         invites.register(invite.token, 'One', 'one', 'synthetic password 123'),
         invites.register(invite.token, 'Two', 'two', 'synthetic password 123'),
     ]);
     expect(results.filter(result => result.status === 'fulfilled')).toHaveLength(1);
-    expect(store.users(owner, local.team.id)).toHaveLength(2);
+    expect(await store.db.write(tx => store.users(tx, owner, local.team.id))).toHaveLength(2);
     const login = results[0]!.status === 'fulfilled' ? 'one' : 'two';
     const session = await auth.login(login, 'synthetic password 123', 'http://localhost:1234');
-    expect(store.access.isMember(local.team.id, session.userId)).toBe(true);
-    expect(() => invites.accept(session.userId, invite.token)).toThrow();
+    expect(await store.db.write(tx => store.access.isMember(tx, local.team.id, session.userId))).toBe(true);
+    await expect(store.db.write(tx => invites.accept(tx, session.userId, invite.token))).rejects.toThrow();
     await expect(invites.register('invalid', 'Three', 'three', 'synthetic password 123')).rejects.toThrow();
 });
-test('expiry revocation Organization authority and existing membership protect account scope', () => {
-    const { store, local, owner, other, space, invites } = fixture();
-    const member = store.createUser(local.admin.principal, 'Member');
+test('expiry revocation Organization authority and existing membership protect account scope', async () => {
+    const { store, local, owner, other, space, invites } = await fixture();
+    const member = await store.db.write(tx => store.createUser(tx, local.admin.principal, 'Member'));
     const input = { teamId: local.team.id, role: 'member' as const, spaceAccess: 'all' as const };
-    const revoked = invites.issue(owner, input);
-    expect(() => invites.revoke(owner, other.id, revoked.id)).toThrow();
-    invites.revoke(owner, local.team.id, revoked.id);
-    expect(() => invites.accept(member.user.id, revoked.token)).toThrow();
-    const expired = invites.issue(owner, { ...input, expiresIn: 60000 });
+    const revoked = await store.db.write(tx => invites.issue(tx, owner, input));
+    await expect(store.db.write(tx => invites.revoke(tx, owner, other.id, revoked.id))).rejects.toThrow();
+    await store.db.write(tx => invites.revoke(tx, owner, local.team.id, revoked.id));
+    await expect(store.db.write(tx => invites.accept(tx, member.user.id, revoked.token))).rejects.toThrow();
+    const expired = await store.db.write(tx => invites.issue(tx, owner, { ...input, expiresIn: 60000 }));
     const now = Date.now();
     const clock = spyOn(Date, 'now').mockReturnValue(now + 61000);
     try {
-        expect(() => invites.inspect(expired.token)).toThrow();
-        expect(() => invites.accept(member.user.id, expired.token)).toThrow();
-        expect(invites.list(owner, local.team.id).find(i => i.id === expired.id)?.state).toBe('expired');
+        await expect(store.db.write(tx => invites.inspect(tx, expired.token))).rejects.toThrow();
+        await expect(store.db.write(tx => invites.accept(tx, member.user.id, expired.token))).rejects.toThrow();
+        expect(
+            (await store.db.write(tx => invites.list(tx, owner, local.team.id))).find(i => i.id === expired.id)?.state
+        ).toBe('expired');
     } finally {
         clock.mockRestore();
     }
-    expect(() => invites.issue(member.credential.principal, input)).toThrow();
-    expect(() => invites.list(member.credential.principal, local.team.id)).toThrow();
-    expect(() =>
-        invites.issue(owner, { ...input, teamId: other.id, spaceAccess: 'selected', spaceIds: [space.id] })
-    ).toThrow();
-    const duplicate = invites.issue(owner, { ...input, role: 'admin' });
-    store.setMembership(local.admin.principal, local.team.id, member.user.id, 'member');
-    expect(() => invites.accept(member.user.id, duplicate.token)).toThrow();
-    expect(store.access.membership(local.team.id, member.user.id)?.role).toBe('member');
-    expect(store.auditEvents(owner, { teamId: local.team.id }).events.map(e => e.action)).toContain(
-        'invitation.expired'
+    await expect(store.db.write(tx => invites.issue(tx, member.credential.principal, input))).rejects.toThrow();
+    await expect(store.db.write(tx => invites.list(tx, member.credential.principal, local.team.id))).rejects.toThrow();
+    await expect(
+        store.db.write(tx =>
+            invites.issue(tx, owner, { ...input, teamId: other.id, spaceAccess: 'selected', spaceIds: [space.id] })
+        )
+    ).rejects.toThrow();
+    const duplicate = await store.db.write(tx => invites.issue(tx, owner, { ...input, role: 'admin' }));
+    await store.db.write(tx => store.setMembership(tx, local.admin.principal, local.team.id, member.user.id, 'member'));
+    await expect(store.db.write(tx => invites.accept(tx, member.user.id, duplicate.token))).rejects.toThrow();
+    expect((await store.db.write(tx => store.access.membership(tx, local.team.id, member.user.id)))?.role).toBe(
+        'member'
     );
+    expect(
+        (await store.db.write(tx => store.auditEvents(tx, owner, { teamId: local.team.id }))).events.map(e => e.action)
+    ).toContain('invitation.expired');
 });
 
 test('browser invitation management retains proof CSRF and same-origin boundaries', async () => {
-    const { store, local, auth, invites, owner, other, space, hidden } = fixture();
+    const { store, local, auth, invites, owner, other, space, hidden } = await fixture();
     const { startBackend } = await import('../src/backend/server');
     const server = startBackend(store, { web: { respond: () => undefined } });
     cleanup.push(() => server.stop(true));
     const origin = `http://127.0.0.1:${server.port}`;
-    await auth.setup(auth.setupLink(local.admin.principal, local.user.id), 'owner', 'synthetic password 123');
+    await auth.setup(
+        await store.db.write(tx => auth.setupLink(tx, local.admin.principal, local.user.id)),
+        'owner',
+        'synthetic password 123'
+    );
     const post = (path: string, body: unknown, headers: Record<string, string> = {}) =>
         fetch(origin + path, {
             method: 'POST',
@@ -124,8 +148,12 @@ test('browser invitation management retains proof CSRF and same-origin boundarie
     const headers = { cookie, 'x-clowdy-proof': session.proof, 'x-clowdy-csrf': session.csrf };
 
     const person = async (login: string) => {
-        const account = store.createUser(local.admin.principal, login);
-        await auth.setup(auth.setupLink(local.admin.principal, account.user.id), login, 'synthetic password 123');
+        const account = await store.db.write(tx => store.createUser(tx, local.admin.principal, login));
+        await auth.setup(
+            await store.db.write(tx => auth.setupLink(tx, local.admin.principal, account.user.id)),
+            login,
+            'synthetic password 123'
+        );
         const response = await post('/auth/login', { login, password: 'synthetic password 123' });
         const session = (await response.json()) as { proof: string; csrf: string };
         return {
@@ -161,12 +189,14 @@ test('browser invitation management retains proof CSRF and same-origin boundarie
     expect([unrelated.status, unknown.status]).toEqual([403, 403]);
     expect(await unrelated.json()).toEqual(await unknown.json());
 
-    const race = invites.issue(owner, {
-        teamId: local.team.id,
-        role: 'member',
-        spaceAccess: 'selected',
-        spaceIds: [space.id],
-    });
+    const race = await store.db.write(tx =>
+        invites.issue(tx, owner, {
+            teamId: local.team.id,
+            role: 'member',
+            spaceAccess: 'selected',
+            spaceIds: [space.id],
+        })
+    );
     const results = await Promise.all([
         post('/auth/invitations/accept', { token: race.token }, alice.headers),
         post('/auth/invitations/accept', { token: race.token }, bob.headers),
@@ -175,25 +205,27 @@ test('browser invitation management retains proof CSRF and same-origin boundarie
     const winner = results[0]!.status === 200 ? alice : bob;
     const userId = winner.account.user.id;
     const principal = { backendId: store.backendId, kind: 'client' as const, userId };
-    expect(store.spaces(principal).map(s => s.id)).toEqual([space.id]);
-    expect(store.access.canUseSpace(hidden.id, userId)).toBe(false);
-    const second = invites.issue(owner, { teamId: other.id, role: 'member', spaceAccess: 'all' });
+    expect((await store.db.write(tx => store.spaces(tx, principal))).map(s => s.id)).toEqual([space.id]);
+    expect(await store.db.write(tx => store.access.canUseSpace(tx, hidden.id, userId))).toBe(false);
+    const second = await store.db.write(tx =>
+        invites.issue(tx, owner, { teamId: other.id, role: 'member', spaceAccess: 'all' })
+    );
     expect((await post('/auth/invitations/accept', { token: second.token }, winner.headers)).status).toBe(200);
     const change = (membership: unknown) =>
         post('/auth/members', { teamId: local.team.id, userId, membership }, headers);
     expect((await change({ role: 'admin', spaceAccess: 'all' })).status).toBe(200);
-    expect(store.access.isAdmin(local.team.id, userId)).toBe(true);
+    expect(await store.db.write(tx => store.access.isAdmin(tx, local.team.id, userId))).toBe(true);
     expect((await change({ role: 'member', spaceAccess: 'selected', spaceIds: [space.id] })).status).toBe(200);
     expect(
         (await post('/auth/invitations', { teamId: local.team.id, role: 'member', spaceAccess: 'all' }, winner.headers))
             .status
     ).toBe(403);
     expect((await change(null)).status).toBe(200);
-    expect(store.access.canUseSpace(space.id, userId)).toBe(false);
-    expect(store.access.isMember(other.id, userId)).toBe(true);
-    expect(() => store.users(principal, local.team.id)).toThrow();
+    expect(await store.db.write(tx => store.access.canUseSpace(tx, space.id, userId))).toBe(false);
+    expect(await store.db.write(tx => store.access.isMember(tx, other.id, userId))).toBe(true);
+    await expect(store.db.write(tx => store.users(tx, principal, local.team.id))).rejects.toThrow();
     const { BackendTasks } = await import('../src/backend/tasks');
-    expect(() => new BackendTasks(store).board(principal, space.id)).toThrow();
+    await expect(store.db.read(tx => new BackendTasks(store).board(tx, principal, space.id))).rejects.toThrow();
     const input = { teamId: local.team.id, role: 'member', spaceAccess: 'all' };
     expect((await post('/auth/invitations', input, { cookie })).status).toBe(401);
     expect((await post('/auth/invitations', input, { ...headers, 'x-clowdy-csrf': 'wrong' })).status).toBe(403);
@@ -228,22 +260,29 @@ test('browser invitation management retains proof CSRF and same-origin boundarie
     ).toBe(409);
 });
 
-test('invitation expiry and its lifecycle audit commit together after a failed write', () => {
-    const { store, local, owner, invites } = fixture();
-    const invitation = invites.issue(owner, {
-        teamId: local.team.id,
-        role: 'member',
-        spaceAccess: 'all',
-        expiresIn: 60000,
-    });
+test('invitation expiry and its lifecycle audit commit together after a failed write', async () => {
+    const { store, raw, local, owner, invites } = await fixture();
+    const invitation = await store.db.write(tx =>
+        invites.issue(tx, owner, {
+            teamId: local.team.id,
+            role: 'member',
+            spaceAccess: 'all',
+            expiresIn: 60000,
+        })
+    );
     const clock = spyOn(Date, 'now').mockReturnValue(Date.now() + 61000);
     try {
-        store.db.exec(`CREATE TRIGGER reject_expiry_audit BEFORE INSERT ON audit_events
+        raw.exec(`CREATE TRIGGER reject_expiry_audit BEFORE INSERT ON audit_events
             WHEN NEW.action='invitation.expired' BEGIN SELECT RAISE(ABORT, 'synthetic disk failure'); END`);
-        expect(() => invites.list(owner, local.team.id)).toThrow('synthetic disk failure');
-        store.db.exec('DROP TRIGGER reject_expiry_audit');
-        expect(invites.list(owner, local.team.id).find(row => row.id === invitation.id)?.state).toBe('expired');
-        const events = store.auditEvents(owner, { teamId: local.team.id }).events;
+        await expect(store.db.write(tx => invites.list(tx, owner, local.team.id))).rejects.toThrow(
+            'synthetic disk failure'
+        );
+        raw.exec('DROP TRIGGER reject_expiry_audit');
+        expect(
+            (await store.db.write(tx => invites.list(tx, owner, local.team.id))).find(row => row.id === invitation.id)
+                ?.state
+        ).toBe('expired');
+        const events = (await store.db.write(tx => store.auditEvents(tx, owner, { teamId: local.team.id }))).events;
         expect(events.filter(event => event.action === 'invitation.expired')).toHaveLength(1);
     } finally {
         clock.mockRestore();
@@ -252,51 +291,66 @@ test('invitation expiry and its lifecycle audit commit together after a failed w
 
 test.each(['demoted', 'removed', 'disabled'] as const)(
     'pending invitation requires current issuer authority: %s',
-    state => {
-        const { store, local, invites } = fixture();
-        const issuer = store.createUser(local.admin.principal, 'Issuer');
-        const recipient = store.createUser(local.admin.principal, 'Recipient');
-        store.setMembership(local.admin.principal, local.team.id, issuer.user.id, 'admin');
-        const invitation = invites.issue(issuer.credential.principal, {
-            teamId: local.team.id,
-            role: 'member',
-            spaceAccess: 'all',
-        });
-        if (state === 'disabled') store.setUserDisabled(local.admin.principal, issuer.user.id, true);
-        else
-            store.setMembership(
-                local.admin.principal,
-                local.team.id,
-                issuer.user.id,
-                state === 'removed' ? null : 'member'
-            );
-        expect(() => invites.accept(recipient.user.id, invitation.token)).toThrow();
-        expect(store.access.membership(local.team.id, recipient.user.id)).toBeNull();
-        expect(invites.list(local.admin.principal, local.team.id).find(row => row.id === invitation.id)?.state).toBe(
-            'pending'
+    async state => {
+        const { store, local, invites } = await fixture();
+        const issuer = await store.db.write(tx => store.createUser(tx, local.admin.principal, 'Issuer'));
+        const recipient = await store.db.write(tx => store.createUser(tx, local.admin.principal, 'Recipient'));
+        await store.db.write(tx =>
+            store.setMembership(tx, local.admin.principal, local.team.id, issuer.user.id, 'admin')
         );
+        const invitation = await store.db.write(tx =>
+            invites.issue(tx, issuer.credential.principal, {
+                teamId: local.team.id,
+                role: 'member',
+                spaceAccess: 'all',
+            })
+        );
+        if (state === 'disabled')
+            await store.db.write(tx => store.setUserDisabled(tx, local.admin.principal, issuer.user.id, true));
+        else
+            await store.db.write(tx =>
+                store.setMembership(
+                    tx,
+                    local.admin.principal,
+                    local.team.id,
+                    issuer.user.id,
+                    state === 'removed' ? null : 'member'
+                )
+            );
+        await expect(store.db.write(tx => invites.accept(tx, recipient.user.id, invitation.token))).rejects.toThrow();
+        expect(await store.db.write(tx => store.access.membership(tx, local.team.id, recipient.user.id))).toBeNull();
+        expect(
+            (await store.db.write(tx => invites.list(tx, local.admin.principal, local.team.id))).find(
+                row => row.id === invitation.id
+            )?.state
+        ).toBe('pending');
     }
 );
 
-test('v13 upgrade recovers invitation authority without changing accepted memberships or records', () => {
-    const { store, local, owner, invites } = fixture();
-    const member = store.createUser(local.admin.principal, 'Member');
+test('v13 upgrade recovers invitation authority without changing accepted memberships or records', async () => {
+    const { store, raw, local, owner, invites } = await fixture();
+    const member = await store.db.write(tx => store.createUser(tx, local.admin.principal, 'Member'));
     const input = { teamId: local.team.id, role: 'member' as const, spaceAccess: 'all' as const };
-    const accepted = invites.issue(owner, input);
-    invites.accept(member.user.id, accepted.token);
-    const pending = invites.issue(owner, input);
-    const directory = dirname(store.db.filename);
-    store.db.exec(
+    const accepted = await store.db.write(tx => invites.issue(tx, owner, input));
+    await store.db.write(tx => invites.accept(tx, member.user.id, accepted.token));
+    const pending = await store.db.write(tx => invites.issue(tx, owner, input));
+    const directory = dirname(raw.filename);
+    raw.exec(
         'DROP TRIGGER IF EXISTS workspace_user_disabled; DROP TRIGGER IF EXISTS workspace_membership_deleted; DROP TABLE workspace_grant_epochs; DROP TABLE workspace_user_epochs; DROP TABLE machine_workspace_grants; DROP TABLE organization_routes; DROP TABLE user_profiles; DROP TABLE personal_organizations; DROP TABLE pending_signups; DROP TABLE social_handoffs; DROP TABLE social_flows; DROP TABLE account_identities; DROP TABLE organization_creators; DROP TABLE email_links; DROP TABLE account_emails; ALTER TABLE invitations DROP COLUMN issuer; PRAGMA user_version=13'
     );
-    store.close();
-    const upgraded = new BackendStore(directory);
+    await store.close();
+    raw.close();
+    const upgraded = await BackendStore.openSqlite(directory);
     cleanup.push(() => upgraded.close());
     const recovered = new BackendInvitations(upgraded);
-    expect(recovered.inspect(pending.token).role).toBe('member');
-    expect(recovered.list(owner, local.team.id).find(row => row.id === accepted.id)).toMatchObject({
+    expect((await upgraded.db.write(tx => recovered.inspect(tx, pending.token))).role).toBe('member');
+    expect(
+        (await upgraded.db.write(tx => recovered.list(tx, owner, local.team.id))).find(row => row.id === accepted.id)
+    ).toMatchObject({
         state: 'accepted',
         acceptedUserId: member.user.id,
     });
-    expect(upgraded.access.membership(local.team.id, member.user.id)?.role).toBe('member');
+    expect((await upgraded.db.write(tx => upgraded.access.membership(tx, local.team.id, member.user.id)))?.role).toBe(
+        'member'
+    );
 });

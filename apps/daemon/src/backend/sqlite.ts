@@ -1,0 +1,573 @@
+import { Database } from 'bun:sqlite';
+import { randomBytes } from 'node:crypto';
+import { chmodSync, mkdirSync, rmSync } from 'node:fs';
+import { basename, join } from 'node:path';
+
+import {
+    ACCOUNT_EMAIL_SCHEMA,
+    AUTH_SCHEMA,
+    PERSONAL_ORGANIZATION_SCHEMA,
+    SIGNUP_SCHEMA,
+    SOCIAL_SCHEMA,
+} from './authSchema';
+import { INVITATION_SCHEMA } from './invitationsSchema';
+import {
+    MACHINE_CONTROLLER_SCHEMA,
+    MACHINE_SCHEMA,
+    MACHINE_WORKSPACE_EPOCH_SCHEMA,
+    MACHINE_WORKSPACE_SCHEMA,
+} from './machineSchema';
+import { TASK_SCHEMA } from './taskSchema';
+
+export const SCHEMA_VERSION = 29;
+const PROFILE_SCHEMA = `CREATE TABLE user_profiles (userId TEXT PRIMARY KEY REFERENCES users(id), avatar TEXT NOT NULL)`;
+
+/** Identity, Organization and access tables at v10. `teams` are Organizations; their IDs stay stable across the rename. */
+const CORE_SCHEMA = `
+    CREATE TABLE IF NOT EXISTS identity (id TEXT PRIMARY KEY);
+    CREATE TABLE IF NOT EXISTS users (id TEXT PRIMARY KEY, name TEXT NOT NULL, disabledAt INTEGER);
+    CREATE TABLE IF NOT EXISTS teams (id TEXT PRIMARY KEY, name TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS memberships (teamId TEXT REFERENCES teams(id), userId TEXT REFERENCES users(id), role TEXT NOT NULL CHECK(role IN ('admin','member')), spaceAccess TEXT NOT NULL DEFAULT 'all' CHECK(spaceAccess IN ('all','selected')), PRIMARY KEY(teamId,userId));
+    CREATE TABLE IF NOT EXISTS spaces (id TEXT PRIMARY KEY, teamId TEXT NOT NULL REFERENCES teams(id), name TEXT NOT NULL, archivedAt INTEGER);
+    CREATE TABLE IF NOT EXISTS credentials (hash TEXT PRIMARY KEY, principal TEXT NOT NULL);
+`;
+const ORGANIZATION_ROUTE_SCHEMA = `
+    CREATE TABLE organization_routes (
+        teamId TEXT PRIMARY KEY REFERENCES teams(id),
+        shortId TEXT NOT NULL UNIQUE CHECK(length(shortId)=6 AND shortId NOT GLOB '*[^a-z0-9]*')
+    );
+`;
+
+/** The unique index arbitrates collisions; rejection sampling keeps all 36 characters equally likely. */
+export function allocateOrganizationRoute(db: Database, teamId: string): void {
+    const alphabet = 'abcdefghijklmnopqrstuvwxyz0123456789';
+    for (let attempt = 0; attempt < 100; attempt++) {
+        let shortId = '';
+        while (shortId.length < 6) {
+            for (const byte of randomBytes(12)) {
+                if (byte < 252) shortId += alphabet[byte % 36];
+                if (shortId.length === 6) break;
+            }
+        }
+        const result = db.run(
+            'INSERT INTO organization_routes (teamId,shortId) VALUES (?,?) ON CONFLICT(shortId) DO NOTHING',
+            [teamId, shortId]
+        );
+        if (result.changes === 1) return;
+    }
+    throw new Error('Could not allocate a unique organization route');
+}
+
+/** Tables v10 added; the v9 upgrade creates them without IF NOT EXISTS, so a clash fails the upgrade instead of mixing layouts. */
+const V10_TABLES = `
+    CREATE TABLE membership_spaces (teamId TEXT NOT NULL, userId TEXT NOT NULL, spaceId TEXT NOT NULL REFERENCES spaces(id), PRIMARY KEY(teamId,userId,spaceId), FOREIGN KEY(teamId,userId) REFERENCES memberships(teamId,userId) ON DELETE CASCADE);
+    CREATE TABLE audit_events (seq INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER NOT NULL, actor TEXT NOT NULL, action TEXT NOT NULL, teamId TEXT, userId TEXT, detail TEXT NOT NULL);
+`;
+
+/**
+ * Upgrades a v9 database in place. A copy of the v9 file is written first (`backend.v9-<time>.sqlite`, 0600, readable by a v9
+ * binary); the change is one transaction, so a failure leaves the v9 database as it was. Existing memberships keep All Spaces.
+ */
+function upgradeFromV9(db: Database, directory: string): string | undefined {
+    const backup = join(directory, `backend.v9-${Date.now()}-${randomBytes(4).toString('hex')}.sqlite`);
+    db.run('VACUUM INTO ?', [backup]);
+    chmodSync(backup, 0o600);
+    const upgraded = db
+        .transaction(() => {
+            // Another process may have upgraded meanwhile; the write lock makes this check final.
+            if ((db.query('PRAGMA user_version').get() as { user_version: number }).user_version !== 9) return false;
+            db.exec(`
+            ALTER TABLE users ADD COLUMN disabledAt INTEGER;
+            ALTER TABLE memberships ADD COLUMN spaceAccess TEXT NOT NULL DEFAULT 'all' CHECK(spaceAccess IN ('all','selected'));
+            ${V10_TABLES}
+        `);
+            db.run('INSERT INTO audit_events (at, actor, action, teamId, userId, detail) VALUES (?,?,?,NULL,NULL,?)', [
+                Date.now(),
+                JSON.stringify({ kind: 'system' }),
+                'backend.upgraded',
+                JSON.stringify({ from: 9, to: 10, backup: basename(backup) }),
+            ]);
+            db.exec(`PRAGMA user_version=10`);
+            return true;
+        })
+        .immediate();
+    if (upgraded) return backup;
+    // Another process upgraded first and keeps its own backup; this copy is not needed.
+    rmSync(backup, { force: true });
+    return undefined;
+}
+
+/** Existing accounts and in-flight signups can start without a saved language. */
+function addAccountLocales(db: Database): void {
+    for (const table of ['users', 'pending_signups']) {
+        const columns = db.query(`PRAGMA table_info(${table})`).all() as { name: string }[];
+        if (!columns.some(column => column.name === 'preferred_locale'))
+            db.exec(
+                `ALTER TABLE ${table} ADD COLUMN preferred_locale TEXT CHECK(preferred_locale IN ('en','es','ru'))`
+            );
+    }
+}
+
+export function openBackendSqlite(directory: string): { db: Database; upgradeBackup?: string } {
+    let upgradeBackup: string | undefined;
+    mkdirSync(directory, { recursive: true, mode: 0o700 });
+    chmodSync(directory, 0o700);
+    const db = new Database(join(directory, 'backend.sqlite'), { create: true });
+    db.exec('PRAGMA foreign_keys=ON; PRAGMA journal_mode=WAL; PRAGMA busy_timeout=5000;');
+    const version = (db.query('PRAGMA user_version').get() as { user_version: number }).user_version;
+    const existing = db.query("SELECT 1 FROM sqlite_master WHERE name='identity'").get();
+    if (existing && version === 9) upgradeBackup = upgradeFromV9(db, directory);
+    if (existing && (version === 9 || version === 10)) {
+        const backup = join(directory, `backend.v10-${Date.now()}-${randomBytes(4).toString('hex')}.sqlite`);
+        db.run('VACUUM INTO ?', [backup]);
+        chmodSync(backup, 0o600);
+        db.transaction(() => {
+            const current = (db.query('PRAGMA user_version').get() as { user_version: number }).user_version;
+            if (current === 10) {
+                db.exec(AUTH_SCHEMA);
+                db.exec(
+                    "INSERT INTO credential_lifecycle SELECT hash, lower(hex(randomblob(16))), json_extract(principal,'$.userId'), NULL FROM credentials WHERE json_extract(principal,'$.kind')='client'"
+                );
+                db.run('INSERT INTO audit_events (at,actor,action,detail) VALUES (?,?,?,?)', [
+                    Date.now(),
+                    JSON.stringify({ kind: 'system' }),
+                    'backend.upgraded',
+                    JSON.stringify({ from: 10, to: 11, backup: basename(backup) }),
+                ]);
+                db.exec('PRAGMA user_version=11');
+            }
+        }).immediate();
+        upgradeBackup ??= backup;
+    } else if (existing && version > SCHEMA_VERSION)
+        throw new Error('The backend database was made by a newer version; run that version or restore its backup');
+    else if (
+        existing &&
+        version !== SCHEMA_VERSION &&
+        version !== 28 &&
+        version !== 27 &&
+        version !== 26 &&
+        version !== 25 &&
+        version !== 24 &&
+        version !== 23 &&
+        version !== 22 &&
+        version !== 21 &&
+        version !== 20 &&
+        version !== 19 &&
+        version !== 18 &&
+        version !== 11 &&
+        version !== 12 &&
+        version !== 13 &&
+        version !== 14 &&
+        version !== 15 &&
+        version !== 16 &&
+        version !== 17
+    )
+        throw new Error('The backend database was made by an earlier version; start the backend on an empty directory');
+    if (existing && (db.query('PRAGMA user_version').get() as { user_version: number }).user_version === 11) {
+        const backup = join(directory, `backend.v11-${Date.now()}-${randomBytes(4).toString('hex')}.sqlite`);
+        db.run('VACUUM INTO ?', [backup]);
+        chmodSync(backup, 0o600);
+        db.transaction(() => {
+            if ((db.query('PRAGMA user_version').get() as { user_version: number }).user_version !== 11) return;
+            db.exec(INVITATION_SCHEMA);
+            db.run('INSERT INTO audit_events (at,actor,action,detail) VALUES (?,?,?,?)', [
+                Date.now(),
+                JSON.stringify({ kind: 'system' }),
+                'backend.upgraded',
+                JSON.stringify({ from: 11, to: 12, backup: basename(backup) }),
+            ]);
+            db.exec('PRAGMA user_version=12');
+        }).immediate();
+        upgradeBackup ??= backup;
+    }
+    if (existing && (db.query('PRAGMA user_version').get() as { user_version: number }).user_version === 12) {
+        const backup = join(directory, `backend.v12-${Date.now()}-${randomBytes(4).toString('hex')}.sqlite`);
+        db.run('VACUUM INTO ?', [backup]);
+        chmodSync(backup, 0o600);
+        db.transaction(() => {
+            if ((db.query('PRAGMA user_version').get() as { user_version: number }).user_version !== 12) return;
+            db.exec('ALTER TABLE spaces ADD COLUMN archivedAt INTEGER');
+            db.run('INSERT INTO audit_events (at,actor,action,detail) VALUES (?,?,?,?)', [
+                Date.now(),
+                JSON.stringify({ kind: 'system' }),
+                'backend.upgraded',
+                JSON.stringify({ from: 12, to: 13, backup: basename(backup) }),
+            ]);
+            db.exec('PRAGMA user_version=13');
+        }).immediate();
+        upgradeBackup ??= backup;
+    }
+    if (existing && (db.query('PRAGMA user_version').get() as { user_version: number }).user_version === 13) {
+        const backup = join(directory, `backend.v13-${Date.now()}-${randomBytes(4).toString('hex')}.sqlite`);
+        db.run('VACUUM INTO ?', [backup]);
+        chmodSync(backup, 0o600);
+        db.transaction(() => {
+            if ((db.query('PRAGMA user_version').get() as { user_version: number }).user_version !== 13) return;
+            if (
+                !(db.query('PRAGMA table_info(invitations)').all() as { name: string }[]).some(
+                    column => column.name === 'issuer'
+                )
+            )
+                db.exec('ALTER TABLE invitations ADD COLUMN issuer TEXT');
+            // Recover issuing authority from the transactional audit; unknown provenance stays unusable.
+            db.exec(`UPDATE invitations SET issuer=(SELECT actor FROM audit_events
+                    WHERE action='invitation.issued' AND teamId=invitations.teamId
+                    AND json_extract(detail,'$.id')=invitations.id ORDER BY seq LIMIT 1)`);
+            db.exec('PRAGMA user_version=14');
+        }).immediate();
+        upgradeBackup ??= backup;
+    }
+    if (existing && (db.query('PRAGMA user_version').get() as { user_version: number }).user_version === 14) {
+        const backup = join(directory, `backend.v14-${Date.now()}-${randomBytes(4).toString('hex')}.sqlite`);
+        db.run('VACUUM INTO ?', [backup]);
+        chmodSync(backup, 0o600);
+        db.transaction(() => {
+            if ((db.query('PRAGMA user_version').get() as { user_version: number }).user_version !== 14) return;
+            // Existing accounts keep their usernames and IDs; none has a verified email yet.
+            db.exec(ACCOUNT_EMAIL_SCHEMA);
+            db.run('INSERT INTO audit_events (at,actor,action,detail) VALUES (?,?,?,?)', [
+                Date.now(),
+                JSON.stringify({ kind: 'system' }),
+                'backend.upgraded',
+                JSON.stringify({ from: 14, to: 15, backup: basename(backup) }),
+            ]);
+            db.exec('PRAGMA user_version=15');
+        }).immediate();
+        upgradeBackup ??= backup;
+    }
+    if (existing && (db.query('PRAGMA user_version').get() as { user_version: number }).user_version === 15) {
+        const backup = join(directory, `backend.v15-${Date.now()}-${randomBytes(4).toString('hex')}.sqlite`);
+        db.run('VACUUM INTO ?', [backup]);
+        chmodSync(backup, 0o600);
+        db.transaction(() => {
+            if ((db.query('PRAGMA user_version').get() as { user_version: number }).user_version !== 15) return;
+            // Only new tables: no existing account gets a provider identity without connecting one itself.
+            db.exec(SOCIAL_SCHEMA);
+            db.run('INSERT INTO audit_events (at,actor,action,detail) VALUES (?,?,?,?)', [
+                Date.now(),
+                JSON.stringify({ kind: 'system' }),
+                'backend.upgraded',
+                JSON.stringify({ from: 15, to: 16, backup: basename(backup) }),
+            ]);
+            db.exec('PRAGMA user_version=16');
+        }).immediate();
+        upgradeBackup ??= backup;
+    }
+    if (existing && (db.query('PRAGMA user_version').get() as { user_version: number }).user_version === 16) {
+        const backup = join(directory, `backend.v16-${Date.now()}-${randomBytes(4).toString('hex')}.sqlite`);
+        db.run('VACUUM INTO ?', [backup]);
+        chmodSync(backup, 0o600);
+        db.transaction(() => {
+            db.exec(SIGNUP_SCHEMA);
+            db.run('INSERT INTO audit_events (at,actor,action,detail) VALUES (?,?,?,?)', [
+                Date.now(),
+                JSON.stringify({ kind: 'system' }),
+                'backend.upgraded',
+                JSON.stringify({ from: 16, to: 17, backup: basename(backup) }),
+            ]);
+            db.exec('PRAGMA user_version=17');
+        }).immediate();
+        upgradeBackup ??= backup;
+    }
+    if (existing && (db.query('PRAGMA user_version').get() as { user_version: number }).user_version === 17) {
+        const backup = join(directory, `backend.v17-${Date.now()}-${randomBytes(4).toString('hex')}.sqlite`);
+        db.run('VACUUM INTO ?', [backup]);
+        chmodSync(backup, 0o600);
+        db.transaction(() => {
+            db.exec(PERSONAL_ORGANIZATION_SCHEMA);
+            db.run('INSERT INTO audit_events (at,actor,action,detail) VALUES (?,?,?,?)', [
+                Date.now(),
+                JSON.stringify({ kind: 'system' }),
+                'backend.upgraded',
+                JSON.stringify({ from: 17, to: 18, backup: basename(backup) }),
+            ]);
+            db.exec('PRAGMA user_version=18');
+        }).immediate();
+        upgradeBackup ??= backup;
+    }
+    if (existing && (db.query('PRAGMA user_version').get() as { user_version: number }).user_version === 18) {
+        const backup = join(directory, `backend.v18-${Date.now()}-${randomBytes(4).toString('hex')}.sqlite`);
+        db.run('VACUUM INTO ?', [backup]);
+        chmodSync(backup, 0o600);
+        db.transaction(() => {
+            db.exec(PROFILE_SCHEMA);
+            db.run('INSERT INTO audit_events (at,actor,action,detail) VALUES (?,?,?,?)', [
+                Date.now(),
+                JSON.stringify({ kind: 'system' }),
+                'backend.upgraded',
+                JSON.stringify({ from: 18, to: 19, backup: basename(backup) }),
+            ]);
+            db.exec('PRAGMA user_version=19');
+        }).immediate();
+        upgradeBackup ??= backup;
+    }
+    if (existing && (db.query('PRAGMA user_version').get() as { user_version: number }).user_version === 19) {
+        const backup = join(directory, `backend.v19-${Date.now()}-${randomBytes(4).toString('hex')}.sqlite`);
+        db.run('VACUUM INTO ?', [backup]);
+        chmodSync(backup, 0o600);
+        db.transaction(() => {
+            if ((db.query('PRAGMA user_version').get() as { user_version: number }).user_version !== 19) return;
+            db.exec(ORGANIZATION_ROUTE_SCHEMA);
+            for (const team of db.query('SELECT id FROM teams').all() as { id: string }[])
+                allocateOrganizationRoute(db, team.id);
+            db.run('INSERT INTO audit_events (at,actor,action,detail) VALUES (?,?,?,?)', [
+                Date.now(),
+                JSON.stringify({ kind: 'system' }),
+                'backend.upgraded',
+                JSON.stringify({ from: 19, to: 20, backup: basename(backup) }),
+            ]);
+            db.exec('PRAGMA user_version=20');
+        }).immediate();
+        upgradeBackup ??= backup;
+    }
+    if (existing && (db.query('PRAGMA user_version').get() as { user_version: number }).user_version === 20) {
+        const backup = join(directory, `backend.v20-${Date.now()}-${randomBytes(4).toString('hex')}.sqlite`);
+        db.run('VACUUM INTO ?', [backup]);
+        chmodSync(backup, 0o600);
+        db.transaction(() => {
+            if ((db.query('PRAGMA user_version').get() as { user_version: number }).user_version !== 20) return;
+            // Only a new, empty table: existing shares, restrictions and Space grants keep their scoped meaning, and
+            // nobody gains full workspace access. Earlier binaries refuse v21, so none of them can bypass its revocations.
+            db.exec(MACHINE_SCHEMA);
+            db.exec(MACHINE_WORKSPACE_SCHEMA);
+            db.run('INSERT INTO audit_events (at,actor,action,detail) VALUES (?,?,?,?)', [
+                Date.now(),
+                JSON.stringify({ kind: 'system' }),
+                'backend.upgraded',
+                JSON.stringify({ from: 20, to: 21, backup: basename(backup) }),
+            ]);
+            db.exec('PRAGMA user_version=21');
+        }).immediate();
+        upgradeBackup ??= backup;
+    }
+    if (existing && (db.query('PRAGMA user_version').get() as { user_version: number }).user_version === 21) {
+        const backup = join(directory, `backend.v21-${Date.now()}-${randomBytes(4).toString('hex')}.sqlite`);
+        db.run('VACUUM INTO ?', [backup]);
+        chmodSync(backup, 0o600);
+        db.transaction(() => {
+            if ((db.query('PRAGMA user_version').get() as { user_version: number }).user_version !== 21) return;
+            db.exec(MACHINE_WORKSPACE_EPOCH_SCHEMA);
+            db.run('INSERT INTO audit_events (at,actor,action,detail) VALUES (?,?,?,?)', [
+                Date.now(),
+                JSON.stringify({ kind: 'system' }),
+                'backend.upgraded',
+                JSON.stringify({ from: 21, to: 22, backup: basename(backup) }),
+            ]);
+            db.exec('PRAGMA user_version=22');
+        }).immediate();
+        upgradeBackup ??= backup;
+    }
+    if (existing && (db.query('PRAGMA user_version').get() as { user_version: number }).user_version === 22) {
+        const backup = join(directory, `backend.v22-${Date.now()}-${randomBytes(4).toString('hex')}.sqlite`);
+        db.run('VACUUM INTO ?', [backup]);
+        chmodSync(backup, 0o600);
+        db.transaction(() => {
+            if ((db.query('PRAGMA user_version').get() as { user_version: number }).user_version !== 22) return;
+            db.exec(`
+                        CREATE TABLE IF NOT EXISTS worktree_removal_operations (
+                            id TEXT PRIMARY KEY, backendId TEXT NOT NULL, machineId TEXT NOT NULL REFERENCES machines(id),
+                            actorUserId TEXT NOT NULL REFERENCES users(id), disposition TEXT NOT NULL CHECK(disposition IN ('archive','delete')),
+                            state TEXT NOT NULL CHECK(state IN ('reserved','started','finalized','refused')), participants TEXT NOT NULL,
+                            fingerprint TEXT NOT NULL, scope TEXT NOT NULL, outcome TEXT, createdAt INTEGER NOT NULL, updatedAt INTEGER NOT NULL);
+                        CREATE TABLE IF NOT EXISTS worktree_removal_reservations (
+                            chatId TEXT PRIMARY KEY REFERENCES chats(id), operationId TEXT NOT NULL REFERENCES worktree_removal_operations(id));
+                        CREATE TABLE IF NOT EXISTS backend_chat_dispositions (
+                            chatId TEXT PRIMARY KEY REFERENCES chats(id), operationId TEXT NOT NULL REFERENCES worktree_removal_operations(id),
+                            archivedAt INTEGER, deletedAt INTEGER, CHECK((archivedAt IS NOT NULL) != (deletedAt IS NOT NULL)));
+                    `);
+            db.run('INSERT INTO audit_events (at,actor,action,detail) VALUES (?,?,?,?)', [
+                Date.now(),
+                JSON.stringify({ kind: 'system' }),
+                'backend.upgraded',
+                JSON.stringify({ from: 22, to: 23, backup: basename(backup) }),
+            ]);
+            db.exec('PRAGMA user_version=23');
+        }).immediate();
+        upgradeBackup ??= backup;
+    }
+    if (existing && (db.query('PRAGMA user_version').get() as { user_version: number }).user_version === 23) {
+        const backup = join(directory, `backend.v23-${Date.now()}-${randomBytes(4).toString('hex')}.sqlite`);
+        db.run('VACUUM INTO ?', [backup]);
+        chmodSync(backup, 0o600);
+        db.transaction(() => {
+            if ((db.query('PRAGMA user_version').get() as { user_version: number }).user_version !== 23) return;
+            db.exec(TASK_SCHEMA);
+            backfillMachineChats(db);
+            db.run('INSERT INTO audit_events (at,actor,action,detail) VALUES (?,?,?,?)', [
+                Date.now(),
+                JSON.stringify({ kind: 'system' }),
+                'backend.upgraded',
+                JSON.stringify({ from: 23, to: 24, backup: basename(backup) }),
+            ]);
+            db.exec('PRAGMA user_version=24');
+        }).immediate();
+        upgradeBackup ??= backup;
+    }
+    if (existing && (db.query('PRAGMA user_version').get() as { user_version: number }).user_version === 24) {
+        const backup = join(directory, `backend.v24-${Date.now()}-${randomBytes(4).toString('hex')}.sqlite`);
+        db.run('VACUUM INTO ?', [backup]);
+        chmodSync(backup, 0o600);
+        db.transaction(() => {
+            if ((db.query('PRAGMA user_version').get() as { user_version: number }).user_version !== 24) return;
+            db.exec(TASK_SCHEMA);
+            backfillMachineChats(db);
+            for (const table of [
+                'backend_chat_dispositions',
+                'worktree_removal_reservations',
+                'worktree_removal_operations',
+                'chat_fork_senders',
+                'chat_items',
+                'chat_commands',
+                'chat_tasks',
+                'chats',
+            ])
+                db.exec(`DROP TABLE IF EXISTS ${table}`);
+            db.run('INSERT INTO audit_events (at,actor,action,detail) VALUES (?,?,?,?)', [
+                Date.now(),
+                JSON.stringify({ kind: 'system' }),
+                'backend.upgraded',
+                JSON.stringify({ from: 24, to: 25, backup: basename(backup) }),
+            ]);
+            db.exec('PRAGMA user_version=25');
+        }).immediate();
+        upgradeBackup ??= backup;
+    }
+    if (existing && (db.query('PRAGMA user_version').get() as { user_version: number }).user_version === 25) {
+        const backup = join(directory, `backend.v25-${Date.now()}-${randomBytes(4).toString('hex')}.sqlite`);
+        db.run('VACUUM INTO ?', [backup]);
+        chmodSync(backup, 0o600);
+        db.transaction(() => {
+            if ((db.query('PRAGMA user_version').get() as { user_version: number }).user_version !== 25) return;
+            const machineColumns = db.query('PRAGMA table_info(machines)').all() as { name: string }[];
+            if (!machineColumns.some(column => column.name === 'controllerRequired'))
+                db.exec('ALTER TABLE machines ADD COLUMN controllerRequired INTEGER NOT NULL DEFAULT 0');
+            db.exec(MACHINE_CONTROLLER_SCHEMA);
+            db.run('INSERT INTO audit_events (at,actor,action,detail) VALUES (?,?,?,?)', [
+                Date.now(),
+                JSON.stringify({ kind: 'system' }),
+                'backend.upgraded',
+                JSON.stringify({ from: 25, to: 26, backup: basename(backup) }),
+            ]);
+            db.exec('PRAGMA user_version=26');
+        }).immediate();
+        upgradeBackup ??= backup;
+    }
+    if (existing && (db.query('PRAGMA user_version').get() as { user_version: number }).user_version === 26) {
+        const backup = join(directory, `backend.v26-${Date.now()}-${randomBytes(4).toString('hex')}.sqlite`);
+        db.run('VACUUM INTO ?', [backup]);
+        chmodSync(backup, 0o600);
+        db.transaction(() => {
+            if ((db.query('PRAGMA user_version').get() as { user_version: number }).user_version !== 26) return;
+            const authColumns = db.query('PRAGMA table_info(desktop_authorizations)').all() as {
+                name: string;
+            }[];
+            if (!authColumns.some(column => column.name === 'grantHash'))
+                db.exec('ALTER TABLE desktop_authorizations ADD COLUMN grantHash TEXT');
+            if (!authColumns.some(column => column.name === 'grantUserId'))
+                db.exec('ALTER TABLE desktop_authorizations ADD COLUMN grantUserId TEXT REFERENCES users(id)');
+            db.run('INSERT INTO audit_events (at,actor,action,detail) VALUES (?,?,?,?)', [
+                Date.now(),
+                JSON.stringify({ kind: 'system' }),
+                'backend.upgraded',
+                JSON.stringify({ from: 26, to: 27, backup: basename(backup) }),
+            ]);
+            db.exec('PRAGMA user_version=27');
+        }).immediate();
+        upgradeBackup ??= backup;
+    }
+    if (existing && (db.query('PRAGMA user_version').get() as { user_version: number }).user_version === 27) {
+        const backup = join(directory, `backend.v27-${Date.now()}-${randomBytes(4).toString('hex')}.sqlite`);
+        db.run('VACUUM INTO ?', [backup]);
+        chmodSync(backup, 0o600);
+        db.transaction(() => {
+            if ((db.query('PRAGMA user_version').get() as { user_version: number }).user_version !== 27) return;
+            addAccountLocales(db);
+            db.run('INSERT INTO audit_events (at,actor,action,detail) VALUES (?,?,?,?)', [
+                Date.now(),
+                JSON.stringify({ kind: 'system' }),
+                'backend.upgraded',
+                JSON.stringify({ from: 27, to: 28, backup: basename(backup) }),
+            ]);
+            db.exec('PRAGMA user_version=28');
+        }).immediate();
+        upgradeBackup ??= backup;
+    }
+    if (existing && (db.query('PRAGMA user_version').get() as { user_version: number }).user_version === 28) {
+        const backup = join(directory, `backend.v28-${Date.now()}-${randomBytes(4).toString('hex')}.sqlite`);
+        db.run('VACUUM INTO ?', [backup]);
+        chmodSync(backup, 0o600);
+        db.transaction(() => {
+            if ((db.query('PRAGMA user_version').get() as { user_version: number }).user_version !== 28) return;
+            db.exec(TASK_SCHEMA);
+            db.run('INSERT INTO audit_events (at,actor,action,detail) VALUES (?,?,?,?)', [
+                Date.now(),
+                JSON.stringify({ kind: 'system' }),
+                'backend.upgraded',
+                JSON.stringify({ from: 28, to: 29, backup: basename(backup) }),
+            ]);
+            db.exec('PRAGMA user_version=29');
+        }).immediate();
+        upgradeBackup ??= backup;
+    }
+    db.exec(CORE_SCHEMA);
+    if (!existing) {
+        db.exec(V10_TABLES);
+        db.exec(ORGANIZATION_ROUTE_SCHEMA);
+        db.exec(AUTH_SCHEMA);
+        db.exec(INVITATION_SCHEMA);
+        db.exec(ACCOUNT_EMAIL_SCHEMA);
+        db.exec(SOCIAL_SCHEMA);
+        db.exec(SIGNUP_SCHEMA);
+        db.exec(PERSONAL_ORGANIZATION_SCHEMA);
+        db.exec(PROFILE_SCHEMA);
+        addAccountLocales(db);
+    }
+    db.exec(MACHINE_SCHEMA);
+    if (!existing) {
+        db.exec(MACHINE_WORKSPACE_SCHEMA);
+        db.exec(MACHINE_WORKSPACE_EPOCH_SCHEMA);
+        db.exec(MACHINE_CONTROLLER_SCHEMA);
+    }
+    db.exec(TASK_SCHEMA);
+    const taskColumns = db.query('PRAGMA table_info(tasks)').all() as { name: string }[];
+    if (!taskColumns.some(column => column.name === 'priority'))
+        db.exec("ALTER TABLE tasks ADD COLUMN priority TEXT CHECK(priority IN ('urgent','high','medium','low'))");
+    if (!taskColumns.some(column => column.name === 'estimate'))
+        db.exec("ALTER TABLE tasks ADD COLUMN estimate TEXT CHECK(estimate IN ('xs','s','m','l','xl'))");
+    db.exec(
+        'CREATE TABLE IF NOT EXISTS scoped_settings (scope TEXT NOT NULL, subjectId TEXT NOT NULL, value TEXT NOT NULL, revision INTEGER NOT NULL, PRIMARY KEY(scope, subjectId))'
+    );
+    db.exec(`
+        CREATE TABLE IF NOT EXISTS github_installations (installationId INTEGER PRIMARY KEY, teamId TEXT NOT NULL REFERENCES teams(id));
+        CREATE TABLE IF NOT EXISTS github_grants (spaceId TEXT NOT NULL REFERENCES spaces(id), repository TEXT NOT NULL, value TEXT NOT NULL, revision INTEGER NOT NULL, PRIMARY KEY(spaceId,repository));
+        CREATE TABLE IF NOT EXISTS github_authorizations (hash TEXT PRIMARY KEY, value TEXT NOT NULL);
+    `);
+    db.exec(`PRAGMA user_version=${SCHEMA_VERSION}`);
+    return { db, upgradeBackup };
+}
+
+function backfillMachineChats(db: Database): void {
+    const hasLegacyChats = db.query("SELECT 1 FROM sqlite_master WHERE type='table' AND name='chats'").get();
+    if (hasLegacyChats) {
+        db.run(`
+            INSERT OR IGNORE INTO machine_chats (id, spaceId, machineId, projectId, ownerUserId, runStatus, createdAt, updatedAt)
+            SELECT c.id, c.spaceId, c.machineId, '', c.creatorUserId, c.runStatus, c.createdAt, c.updatedAt
+            FROM chats c
+            WHERE NOT EXISTS (SELECT 1 FROM backend_chat_dispositions d WHERE d.chatId = c.id AND d.deletedAt IS NOT NULL)
+        `);
+        db.run(`
+            INSERT OR IGNORE INTO machine_chat_tasks (chatId, taskId)
+            SELECT ct.chatId, ct.taskId FROM chat_tasks ct JOIN machine_chats mc ON mc.id = ct.chatId
+        `);
+    }
+    db.run(`
+        INSERT OR IGNORE INTO machine_chats (id, spaceId, machineId, projectId, ownerUserId, runStatus, createdAt, updatedAt)
+        SELECT l.localChatId, l.spaceId, l.machineId, '', l.ownerUserId, l.runStatus, l.createdAt, l.updatedAt
+        FROM task_local_chats l
+    `);
+    db.run(`
+        INSERT OR IGNORE INTO machine_chat_tasks (chatId, taskId)
+        SELECT l.localChatId, l.taskId FROM task_local_chats l JOIN machine_chats mc ON mc.id = l.localChatId
+    `);
+    db.run('DELETE FROM task_local_chats');
+}

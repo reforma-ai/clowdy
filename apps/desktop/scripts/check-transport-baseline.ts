@@ -690,19 +690,22 @@ async function runBackend() {
     );
     const cert = await Bun.file(certPath).text();
     const key = await Bun.file(keyPath).text();
-    const store = new BackendStore(directory);
-    const boot = store.bootstrap();
+    const store = await BackendStore.openSqlite(directory);
+    const boot = await store.db.write(tx => store.bootstrap(tx));
     if (!boot) throw new Error('The disposable backend was already bootstrapped');
-    const spaceA = store.createSpace(boot.client.principal, boot.team.id, 'Foreground');
-    const spaceB = store.createSpace(boot.client.principal, boot.team.id, 'Background');
     const tasks = new BackendTasks(store);
     const random = createRandom(SEED);
-    for (const space of [spaceA, spaceB])
-        for (let index = 0; index < 300; index++)
-            tasks.create(boot.client.principal, space.id, {
-                title: `Synthetic task ${index}`,
-                description: Array.from({ length: 40 + Math.floor(random() * 160) }, () => 'word').join(' '),
-            });
+    const [spaceA, spaceB] = await store.db.write(async tx => {
+        const spaceA = await store.createSpace(tx, boot.client.principal, boot.team.id, 'Foreground');
+        const spaceB = await store.createSpace(tx, boot.client.principal, boot.team.id, 'Background');
+        for (const space of [spaceA, spaceB])
+            for (let index = 0; index < 300; index++)
+                await tasks.create(tx, boot.client.principal, space.id, {
+                    title: `Synthetic task ${index}`,
+                    description: Array.from({ length: 40 + Math.floor(random() * 160) }, () => 'word').join(' '),
+                });
+        return [spaceA, spaceB] as const;
+    });
     const plain = startBackend(store, { port: 0 });
     const secure = startBackend(store, { port: 0, tls: { cert, key } });
     const plainProxy = await startLatencyProxy(plain.port as number, { rttMs: 0 }, SEED);
@@ -784,9 +787,8 @@ async function runBackend() {
     } finally {
         await plainProxy.close();
         await secureProxy.close();
-        plain.stop(true);
-        secure.stop(true);
-        store.close();
+        await Promise.all([plain.stop(true), secure.stop(true)]);
+        await store.close();
     }
     report.backend = backendResults;
 }

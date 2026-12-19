@@ -6,21 +6,21 @@ import { join } from 'node:path';
 import { startBackend } from '../src/backend/server';
 import { BackendStore } from '../src/backend/store';
 
-const cleanup: (() => void)[] = [];
-afterEach(() => {
-    for (const close of cleanup.splice(0).reverse()) close();
+const cleanup: (() => unknown)[] = [];
+afterEach(async () => {
+    for (const close of cleanup.splice(0).reverse()) await close();
 });
-function fixture() {
+async function fixture() {
     const directory = mkdtempSync(join(tmpdir(), 'clowdy-folders-'));
-    const store = new BackendStore(directory);
-    const { admin, client, user, team } = store.bootstrap()!;
-    const member = store.createUser(admin.principal, 'Member');
-    store.setMembership(admin.principal, team.id, member.user.id, 'member');
-    const space = store.createSpace(client.principal, team.id, 'Space');
+    const store = await BackendStore.openSqlite(directory);
+    const { admin, client, user, team } = (await store.db.write(async tx => store.bootstrap(tx)))!;
+    const member = await store.db.write(async tx => store.createUser(tx, admin.principal, 'Member'));
+    await store.db.write(async tx => store.setMembership(tx, admin.principal, team.id, member.user.id, 'member'));
+    const space = await store.db.write(async tx => store.createSpace(tx, client.principal, team.id, 'Space'));
     const server = startBackend(store);
-    cleanup.push(() => {
+    cleanup.push(async () => {
         server.stop(true);
-        store.close();
+        await store.close();
         rmSync(directory, { recursive: true, force: true });
     });
     const request = (method: string, path: string, body?: unknown, token = client.token) =>
@@ -43,13 +43,13 @@ test.each([
     'ssh://example.test/owner/repo',
     'git@example.test:owner/repo.git',
 ])('Organization administrator can add remote %s', async url => {
-    const f = fixture();
+    const f = await fixture();
     const response = await f.create(url);
     expect(response.status).toBe(200);
     expect(await response.json()).toMatchObject({ git: { url } });
 });
 test('ordinary member cannot add a folder', async () => {
-    const f = fixture();
+    const f = await fixture();
     const response = await f.create('https://example.test/owner/repo', f.member.credential.token);
     expect(response.status).toBe(403);
 });
@@ -65,12 +65,14 @@ test.each([
     'ssh://user@example.test/repo',
     'git@-host:owner/repo',
 ])('backend rejects unsupported source %s', async url => {
-    const f = fixture();
+    const f = await fixture();
     expect((await f.create(url)).status).toBe(400);
 });
 test('Organization administrator can update and delete Space folders while members cannot', async () => {
-    const f = fixture();
-    const created = (await (await f.create('https://example.test/owner/repo.git')).json()) as { id: string };
+    const f = await fixture();
+    const created = (await (await f.create('https://example.test/owner/repo.git')).json()) as {
+        id: string;
+    };
     expect(
         (
             await f.request(

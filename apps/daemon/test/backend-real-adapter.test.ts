@@ -33,9 +33,13 @@ test.each(['owner', 'granted member'])(
         let grantPath = '';
         let spaceId = f.space.id;
         if (role === 'granted member') {
-            const member = f.store.createUser(f.admin.principal, 'Adapter member');
-            f.store.setMembership(f.admin.principal, f.team.id, member.user.id, 'member');
-            f.machines.update(f.client.principal, f.machine.id, { teamId: f.team.id }, false);
+            const member = await f.store.db.write(tx => f.store.createUser(tx, f.admin.principal, 'Adapter member'));
+            await f.store.db.write(tx =>
+                f.store.setMembership(tx, f.admin.principal, f.team.id, member.user.id, 'member')
+            );
+            await f.store.db.write(tx =>
+                f.machines.update(tx, f.client.principal, f.machine.id, { teamId: f.team.id }, false)
+            );
             grantPath = `/v1/machines/${f.machine.id}/workspace-grants/${member.user.id}`;
             expect(
                 (

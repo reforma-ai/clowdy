@@ -1,3 +1,4 @@
+import { Database } from 'bun:sqlite';
 import { afterEach, expect, test } from 'bun:test';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -8,15 +9,17 @@ import { startBackend } from '../src/backend/server';
 import { BackendStore } from '../src/backend/store';
 
 const cleanup: (() => unknown)[] = [];
-afterEach(() => {
-    for (const close of cleanup.splice(0).reverse()) close();
+afterEach(async () => {
+    for (const db of rawDatabases.values()) db.close();
+    rawDatabases.clear();
+    for (const close of cleanup.splice(0).reverse()) await close();
 });
 async function fixture() {
     const dir = mkdtempSync(join(tmpdir(), 'backend-browser-admin-'));
     cleanup.push(() => rmSync(dir, { recursive: true, force: true }));
-    const store = new BackendStore(dir);
+    const store = await BackendStore.openSqlite(dir);
     cleanup.push(() => store.close());
-    const local = store.bootstrap()!;
+    const local = (await store.db.write(tx => store.bootstrap(tx)))!;
     const auth = new BackendAuth(store);
     const server = startBackend(store, { web: { respond: () => undefined } });
     cleanup.push(() => server.stop(true));
@@ -28,7 +31,11 @@ async function fixture() {
             body: body ? JSON.stringify(body) : undefined,
         });
     const login = async (userId: string, login: string) => {
-        await auth.setup(auth.setupLink(local.admin.principal, userId), login, 'synthetic password 123');
+        await auth.setup(
+            await store.db.write(tx => auth.setupLink(tx, local.admin.principal, userId)),
+            login,
+            'synthetic password 123'
+        );
         const response = await request('/auth/login', {}, { login, password: 'synthetic password 123' });
         const session = (await response.json()) as { proof: string; csrf: string };
         return {
@@ -41,7 +48,7 @@ async function fixture() {
 }
 
 test('profile requires proof and CSRF, persists own name and avatar, and never shares email', async () => {
-    const { store, local, request, login } = await fixture();
+    const { store, local, request, login } = await await fixture();
     const headers = await login(local.user.id, 'profile');
     expect((await request('/auth/profile', {})).status).toBe(401);
     expect((await request('/auth/profile', headers)).status).toBe(200);
@@ -58,7 +65,7 @@ test('profile requires proof and CSRF, persists own name and avatar, and never s
     ]) {
         expect((await request('/auth/profile', headers, body)).status).toBe(400);
     }
-    store.db.run('INSERT INTO account_emails VALUES (?,?,?)', [local.user.id, 'profile@example.test', Date.now()]);
+    rawDb(store).run('INSERT INTO account_emails VALUES (?,?,?)', [local.user.id, 'profile@example.test', Date.now()]);
     const gravatar = await request('/auth/profile', headers, { avatar: { kind: 'gravatar' } });
     expect((await gravatar.json()).avatar.url).toMatch(/^https:\/\/gravatar.com\/avatar\/[a-f0-9]{64}\?d=404$/);
     const directory = await (await request('/auth/directory', headers)).json();
@@ -66,7 +73,7 @@ test('profile requires proof and CSRF, persists own name and avatar, and never s
     const members = await (await request(`/auth/members?teamId=${local.team.id}`, headers)).json();
     expect(members.users[0].avatar.kind).toBe('gravatar');
     expect(JSON.stringify(members)).not.toContain('profile@example.test');
-    const outsider = store.createUser(local.admin.principal, 'Outside');
+    const outsider = await store.db.write(tx => store.createUser(tx, local.admin.principal, 'Outside'));
     const outsiderHeaders = await login(outsider.user.id, 'outside');
     expect((await request(`/auth/members?teamId=${local.team.id}`, outsiderHeaders)).status).toBe(403);
     expect(
@@ -77,3 +84,14 @@ test('profile requires proof and CSRF, persists own name and avatar, and never s
         ).status
     ).toBe(400);
 });
+
+const rawDatabases = new Map<BackendStore, Database>();
+function rawDb(store: BackendStore): Database {
+    let db = rawDatabases.get(store);
+    if (!db) {
+        db = new Database(join(store.directory, 'backend.sqlite'));
+        db.exec('PRAGMA foreign_keys=ON');
+        rawDatabases.set(store, db);
+    }
+    return db;
+}

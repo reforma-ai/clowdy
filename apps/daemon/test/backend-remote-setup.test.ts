@@ -10,10 +10,10 @@ import { BackendStore } from '../src/backend/store';
 import { type RemotePrompt, setupRemoteAccess } from '../src/backend/worker/remoteSetup';
 import { WorkerStore } from '../src/backend/worker/store';
 
-const cleanup: (() => void)[] = [];
+const cleanup: (() => unknown)[] = [];
 
-afterEach(() => {
-    for (const close of cleanup.splice(0).reverse()) close();
+afterEach(async () => {
+    for (const close of cleanup.splice(0).reverse()) await close();
 });
 
 async function setupServerAndUser() {
@@ -24,11 +24,15 @@ async function setupServerAndUser() {
         () => rmSync(workerDir, { recursive: true, force: true })
     );
 
-    const store = new BackendStore(backendDir);
+    const store = await BackendStore.openSqlite(backendDir);
     cleanup.push(() => store.close());
-    const local = store.bootstrap()!;
+    const local = (await store.db.write(tx => store.bootstrap(tx)))!;
     const auth = new BackendAuth(store);
-    await auth.setup(auth.setupLink(local.admin.principal, local.user.id), 'alice', 'a long synthetic password');
+    await auth.setup(
+        await store.db.write(tx => auth.setupLink(tx, local.admin.principal, local.user.id)),
+        'alice',
+        'a long synthetic password'
+    );
 
     const server = startBackend(store, { web: { respond: () => undefined } });
     cleanup.push(() => server.stop(true));
@@ -56,7 +60,7 @@ async function setupServerAndUser() {
 }
 
 test('headless remote setup authorizes without loopback, pairs machine, enables remote access, revokes setup token, and issues redeemable controller code', async () => {
-    const { store, origin, browserHeaders, workerStore } = await setupServerAndUser();
+    const { store, local, origin, browserHeaders, workerStore } = await setupServerAndUser();
     let seenPrompt: RemotePrompt | undefined;
 
     const approval = new Promise<void>(resolve => {
@@ -99,16 +103,19 @@ test('headless remote setup authorizes without loopback, pairs machine, enables 
     expect(membership?.url).toBe(origin);
 
     // No orphaned client credential from the temporary CLI sign-in remains active.
-    const remainingCreds = store.db.query('SELECT count(*) AS n FROM credential_lifecycle').get() as { n: number };
-    expect(remainingCreds.n).toBe(0);
+    const remainingCreds = await store.db.read(tx =>
+        tx.one<{ n: bigint }>('SELECT count(*) AS n FROM credential_lifecycle')
+    );
+    expect(Number(remainingCreds!.n)).toBe(0);
 
     // Another client device on the account can redeem the printed XXXX-XXXX controller code.
-    const secondDevice = store.issue({
-        backendId: store.backendId,
-        kind: 'client',
-        userId:
-            store.bootstrap()?.user.id ?? (store.db.query('SELECT id FROM users LIMIT 1').get() as { id: string }).id,
-    });
+    const secondDevice = await store.db.write(tx =>
+        store.issue(tx, {
+            backendId: store.backendId,
+            kind: 'client',
+            userId: local.user.id,
+        })
+    );
     const redeemRes = await fetch(`${origin}/v1/controller-pairings/redeem`, {
         method: 'POST',
         headers: {

@@ -11,29 +11,33 @@ import { BackendStore } from '../src/backend/store';
 import type { BackendGitHubOperation } from '@clowdy/protocol';
 import type { TeamGitHubIssuer } from '../src/backend/github';
 
-const cleanup: (() => void)[] = [];
-afterEach(() => {
-    for (const close of cleanup.splice(0).reverse()) close();
+const cleanup: (() => unknown | Promise<unknown>)[] = [];
+afterEach(async () => {
+    for (const close of cleanup.splice(0).reverse()) await close();
 });
-function fixture() {
+async function fixture() {
     const dir = mkdtempSync(join(tmpdir(), 'team-github-'));
     cleanup.push(() => rmSync(dir, { recursive: true, force: true }));
-    const store = new BackendStore(dir);
+    const store = await BackendStore.openSqlite(dir);
     cleanup.push(() => store.close());
-    const b = store.bootstrap()!;
+    const b = (await store.db.write(tx => store.bootstrap(tx)))!;
     const actor = b.client.principal;
-    const space = store.createSpace(actor, b.team.id, 'Space');
+    const space = await store.db.write(tx => store.createSpace(tx, actor, b.team.id, 'Space'));
     const machines = new BackendMachines(store);
-    const pair = () =>
-        machines.pair({
-            code: machines.createPairing(actor).code,
-            machineKey: crypto.randomUUID(),
-            name: 'Worker',
-            platform: 'linux',
-            arch: 'x64',
-        });
-    const worker = pair();
-    machines.setSpaceGrant(actor, worker.machine.id, space.id, true);
+    const pair = async () => {
+        const pairing = await store.db.write(tx => machines.createPairing(tx, actor));
+        return store.db.write(tx =>
+            machines.pair(tx, {
+                code: pairing.code,
+                machineKey: crypto.randomUUID(),
+                name: 'Worker',
+                platform: 'linux',
+                arch: 'x64',
+            })
+        );
+    };
+    const worker = await pair();
+    await store.db.write(tx => machines.setSpaceGrant(tx, actor, worker.machine.id, space.id, true));
     let now = 100;
     const github = new BackendGitHub(store, () => now);
     const config = {
@@ -43,15 +47,17 @@ function fixture() {
         operations: ['clone', 'push', 'create_pull_request'],
         revision: 0,
     };
-    github.bindInstallation(b.admin.principal, 1, b.team.id);
-    github.put(actor, space.id, config);
-    const authorize = (operation: BackendGitHubOperation = 'push') =>
-        github.authorize(actor, space.id, {
-            identity: 'team',
-            repository: 'org/repo',
-            machineId: worker.machine.id,
-            operation,
-        });
+    await store.db.write(tx => github.bindInstallation(tx, b.admin.principal, 1, b.team.id));
+    await store.db.write(tx => github.put(tx, actor, space.id, config));
+    const authorize = async (operation: BackendGitHubOperation = 'push') =>
+        await store.db.write(tx =>
+            github.authorize(tx, actor, space.id, {
+                identity: 'team',
+                repository: 'org/repo',
+                machineId: worker.machine.id,
+                operation,
+            })
+        );
     const requests: unknown[] = [];
     const issuer: TeamGitHubIssuer = {
         async withToken(request, use) {
@@ -78,12 +84,12 @@ function fixture() {
     };
 }
 test('operation is bound to worker, repository and least privilege; authorization is consumed once', async () => {
-    const f = fixture();
+    const f = await fixture();
     for (const operation of ['clone', 'push', 'create_pull_request'] as const) {
-        const lease = f.authorize(operation);
+        const lease = await f.authorize(operation);
         expect(JSON.stringify(lease)).not.toContain('secret');
         await expect(
-            f.github.execute(f.pair().credential.principal, lease.authorization, f.issuer, async () => null)
+            f.github.execute((await f.pair()).credential.principal, lease.authorization, f.issuer, async () => null)
         ).rejects.toMatchObject({ code: 'forbidden' });
         expect(
             await f.github.execute(
@@ -106,17 +112,25 @@ test('operation is bound to worker, repository and least privilege; authorizatio
 });
 test('expiry, grant replacement, membership and machine grant removal prevent execution', async () => {
     for (const revoke of ['expire', 'repository', 'member', 'machine']) {
-        const f = fixture();
-        const lease = f.authorize();
+        const f = await fixture();
+        const lease = await f.authorize();
         if (revoke === 'expire') f.expire();
-        if (revoke === 'repository') f.github.put(f.actor, f.space.id, { ...f.config, operations: [], revision: 1 });
+        if (revoke === 'repository')
+            await f.store.db.write(tx =>
+                f.github.put(tx, f.actor, f.space.id, { ...f.config, operations: [], revision: 1 })
+            );
         if (revoke === 'member') {
             // The Organization keeps an administrator, so the member leaves after a successor is in place.
-            const successor = f.store.createUser(f.b.admin.principal, 'Successor');
-            f.store.setMembership(f.b.admin.principal, f.b.team.id, successor.user.id, 'admin');
-            f.store.setMembership(f.b.admin.principal, f.b.team.id, f.b.user.id, null);
+            const successor = await f.store.db.write(tx => f.store.createUser(tx, f.b.admin.principal, 'Successor'));
+            await f.store.db.write(tx =>
+                f.store.setMembership(tx, f.b.admin.principal, f.b.team.id, successor.user.id, 'admin')
+            );
+            await f.store.db.write(tx =>
+                f.store.setMembership(tx, f.b.admin.principal, f.b.team.id, f.b.user.id, null)
+            );
         }
-        if (revoke === 'machine') f.machines.setSpaceGrant(f.actor, f.worker.machine.id, f.space.id, false);
+        if (revoke === 'machine')
+            await f.store.db.write(tx => f.machines.setSpaceGrant(tx, f.actor, f.worker.machine.id, f.space.id, false));
         await expect(
             f.github.execute(f.worker.credential.principal, lease.authorization, f.issuer, async () => null)
         ).rejects.toMatchObject({ code: 'forbidden' });
@@ -130,25 +144,27 @@ test('expiry, grant replacement, membership and machine grant removal prevent ex
     }
 });
 test('revocation while minting prevents callback and provider errors never expose secrets', async () => {
-    const f = fixture();
+    const f = await fixture();
     const issuer: TeamGitHubIssuer = {
         async withToken(_, use) {
-            f.github.put(f.actor, f.space.id, { ...f.config, operations: [], revision: 1 });
+            await f.store.db.write(tx =>
+                f.github.put(tx, f.actor, f.space.id, { ...f.config, operations: [], revision: 1 })
+            );
             return use('secret');
         },
     };
     let ran = false;
     await expect(
-        f.github.execute(f.worker.credential.principal, f.authorize().authorization, issuer, async () => {
+        f.github.execute(f.worker.credential.principal, (await f.authorize()).authorization, issuer, async () => {
             ran = true;
         })
     ).rejects.toMatchObject({ code: 'forbidden' });
     expect(ran).toBe(false);
 });
 test('HTTP configuration is admin-only and personal selection has no team fallback', async () => {
-    const f = fixture();
-    const member = f.store.createUser(f.b.admin.principal, 'Other');
-    f.store.setMembership(f.b.admin.principal, f.b.team.id, member.user.id, 'member');
+    const f = await fixture();
+    const member = await f.store.db.write(tx => f.store.createUser(tx, f.b.admin.principal, 'Other'));
+    await f.store.db.write(tx => f.store.setMembership(tx, f.b.admin.principal, f.b.team.id, member.user.id, 'member'));
     const server = startBackend(f.store);
     cleanup.push(() => server.stop(true));
     const call = (token: string, method: string, suffix: string, body?: unknown) =>
@@ -184,17 +200,19 @@ test('HTTP configuration is admin-only and personal selection has no team fallba
     ).toBe(404);
     const response = await call(f.b.client.token, 'GET', '');
     expect(response.status).toBe(200);
-    expect(await response.json()).toEqual(f.github.get(f.actor, f.space.id));
+    expect(await response.json()).toEqual(await f.store.db.read(tx => f.github.get(tx, f.actor, f.space.id)));
 });
 
 test('team administrators cannot claim another team installation; backend revocation invalidates leases', async () => {
-    const f = fixture();
-    const other = f.store.createTeam(f.b.admin.principal, 'Other');
-    f.github.bindInstallation(f.b.admin.principal, 3, other.id);
-    expect(() => f.github.bindInstallation(f.actor, 3, f.b.team.id)).toThrow();
-    expect(() => f.github.put(f.actor, f.space.id, { ...f.config, installationId: 3, revision: 1 })).toThrow();
-    const lease = f.authorize();
-    f.github.bindInstallation(f.b.admin.principal, 1, null);
+    const f = await fixture();
+    const other = await f.store.db.write(tx => f.store.createTeam(tx, f.b.admin.principal, 'Other'));
+    await f.store.db.write(tx => f.github.bindInstallation(tx, f.b.admin.principal, 3, other.id));
+    await expect(f.store.db.write(tx => f.github.bindInstallation(tx, f.actor, 3, f.b.team.id))).rejects.toThrow();
+    await expect(
+        f.store.db.write(tx => f.github.put(tx, f.actor, f.space.id, { ...f.config, installationId: 3, revision: 1 }))
+    ).rejects.toThrow();
+    const lease = await f.authorize();
+    await f.store.db.write(tx => f.github.bindInstallation(tx, f.b.admin.principal, 1, null));
     await expect(
         f.github.execute(f.worker.credential.principal, lease.authorization, f.issuer, async () => null)
     ).rejects.toMatchObject({ code: 'forbidden' });
@@ -202,14 +220,14 @@ test('team administrators cannot claim another team installation; backend revoca
 });
 
 test('issuer failures do not expose provider credentials', async () => {
-    const f = fixture();
+    const f = await fixture();
     const issuer: TeamGitHubIssuer = {
         async withToken() {
             throw new Error('secret');
         },
     };
     const error = await f.github
-        .execute(f.worker.credential.principal, f.authorize().authorization, issuer, async () => null)
+        .execute(f.worker.credential.principal, (await f.authorize()).authorization, issuer, async () => null)
         .catch(error => error);
     expect(error).toMatchObject({ code: 'forbidden', detail: 'Team GitHub operation failed' });
     expect(String(error)).not.toContain('secret');

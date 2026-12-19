@@ -11,9 +11,9 @@ import { loadBackendWeb } from '../src/backend/web';
 const LAYERS = '@layer reset,base;';
 const INDEX = `<!doctype html><html><head><style>${LAYERS}</style><script type="module" src="/assets/index-a1.js"></script></head><body></body></html>`;
 
-const cleanup: (() => void)[] = [];
-afterEach(() => {
-    for (const close of cleanup.splice(0).reverse()) close();
+const cleanup: (() => unknown | Promise<unknown>)[] = [];
+afterEach(async () => {
+    for (const close of cleanup.splice(0).reverse()) await close();
 });
 
 function temporary(prefix: string): string {
@@ -36,10 +36,10 @@ function pages(): string {
     return folder;
 }
 
-function backend(web: ReturnType<typeof loadBackendWeb>) {
-    const store = new BackendStore(temporary('clowdy-backend-'));
+async function backend(web: ReturnType<typeof loadBackendWeb>) {
+    const store = await BackendStore.openSqlite(temporary('clowdy-backend-'));
     cleanup.push(() => store.close());
-    const bootstrap = store.bootstrap()!;
+    const bootstrap = (await store.db.write(tx => store.bootstrap(tx)))!;
     const server = startBackend(store, { web });
     cleanup.push(() => server.stop(true));
     const get = (path: string, init: RequestInit = {}) => fetch(`http://127.0.0.1:${server.port}${path}`, init);
@@ -47,7 +47,7 @@ function backend(web: ReturnType<typeof loadBackendWeb>) {
 }
 
 test('the backend serves its web pages to a browser without credentials and with a strict policy', async () => {
-    const { get } = backend(loadBackendWeb(pages()));
+    const { get } = await backend(loadBackendWeb(pages()));
     const page = await get('/');
     expect(page.status).toBe(200);
     expect(page.headers.get('content-type')).toBe('text/html; charset=utf-8');
@@ -100,7 +100,7 @@ test('the backend serves its web pages to a browser without credentials and with
 });
 
 test('only the files of a build are pages; everything else meets the API guards unchanged', async () => {
-    const { bootstrap, get } = backend(loadBackendWeb(pages()));
+    const { bootstrap, get } = await backend(loadBackendWeb(pages()));
     for (const path of [
         '/assets/notes.txt',
         '/.env',
@@ -144,7 +144,7 @@ test('only the files of a build are pages; everything else meets the API guards 
 
 test('a backend without a web folder serves no page', async () => {
     expect(loadBackendWeb(temporary('clowdy-web-empty-'))).toBeUndefined();
-    const { get } = backend(undefined);
+    const { get } = await backend(undefined);
     expect((await get('/')).status).toBe(426);
     expect((await get('/', { headers: { origin: 'http://127.0.0.1' } })).status).toBe(403);
 });

@@ -1,5 +1,6 @@
 import { inflateSync } from 'node:zlib';
 
+import { databaseNumber } from './database';
 import { explicitLocale } from './locale';
 import { BackendError, digest, nameOf } from './store';
 
@@ -9,6 +10,7 @@ import type {
     BackendProfileAvatarUpdate,
     BackendUser,
 } from '@clowdy/protocol';
+import type { BackendTransaction, DatabaseBinding } from './database';
 import type { BackendStore } from './store';
 
 function upload(dataUrl: unknown): string {
@@ -146,13 +148,13 @@ function upload(dataUrl: unknown): string {
 
 export class BackendProfiles {
     constructor(private readonly store: BackendStore) {}
-    avatar(userId: string): BackendProfileAvatar {
-        const row = this.store.db.query('SELECT avatar FROM user_profiles WHERE userId=?').get(userId) as {
+    async avatar(tx: BackendTransaction, userId: string): Promise<BackendProfileAvatar> {
+        const row = (await one(tx, 'SELECT avatar FROM user_profiles WHERE "userId"=$1', [userId])) as {
             avatar: string;
         } | null;
         const value = row ? (JSON.parse(row.avatar) as BackendProfileAvatarUpdate) : { kind: 'gaze' as const };
         if (value.kind === 'gravatar') {
-            const email = this.store.db.query('SELECT email FROM account_emails WHERE userId=?').get(userId) as {
+            const email = (await one(tx, 'SELECT email FROM account_emails WHERE "userId"=$1', [userId])) as {
                 email: string;
             } | null;
             return email
@@ -164,21 +166,27 @@ export class BackendProfiles {
         }
         return value as BackendProfileAvatar;
     }
-    get(userId: string): BackendBrowserProfile {
-        const profile = this.identityUser(userId);
+    async get(tx: BackendTransaction, userId: string): Promise<BackendBrowserProfile> {
+        const profile = await this.identityUser(tx, userId);
         if (!profile) throw new BackendError('unauthorized');
-        const locale = this.store.preferredLocale(userId);
+        const locale = await this.store.preferredLocale(tx, userId);
         return { ...(profile as BackendBrowserProfile), ...(locale && { preferredLocale: locale }) };
     }
     /** Safe user summary for `/v1/identity`: returns `undefined` if no matching user row exists. */
-    identityUser(userId: string): BackendUser | undefined {
-        const row = this.store.db
-            .query('SELECT u.id,u.name,e.email FROM users u LEFT JOIN account_emails e ON e.userId=u.id WHERE u.id=?')
-            .get(userId) as Omit<BackendBrowserProfile, 'avatar'> | null;
+    async identityUser(tx: BackendTransaction, userId: string): Promise<BackendUser | undefined> {
+        const row = (await one(
+            tx,
+            'SELECT u.id,u.name,e.email FROM users u LEFT JOIN account_emails e ON e."userId"=u.id WHERE u.id=$1',
+            [userId]
+        )) as Omit<BackendBrowserProfile, 'avatar'> | null;
         if (!row) return undefined;
-        return { id: row.id, name: row.name, email: row.email, avatar: this.avatar(userId) };
+        return { id: row.id, name: row.name, email: row.email, avatar: await this.avatar(tx, userId) };
     }
-    update(userId: string, body: Record<string, unknown>): BackendBrowserProfile {
+    async update(
+        tx: BackendTransaction,
+        userId: string,
+        body: Record<string, unknown>
+    ): Promise<BackendBrowserProfile> {
         const locale = explicitLocale(body.preferredLocale);
         const name = body.name === undefined ? undefined : nameOf(body.name as string);
         let avatar: BackendProfileAvatarUpdate | undefined;
@@ -190,20 +198,32 @@ export class BackendProfiles {
             else if ((value.kind === 'gaze' || value.kind === 'gravatar') && Object.keys(value).length === 1)
                 avatar = { kind: value.kind };
             else throw new BackendError('invalid');
-            if (avatar.kind === 'gravatar' && !this.get(userId).email) throw new BackendError('invalid');
+            if (avatar.kind === 'gravatar' && !(await this.get(tx, userId)).email) throw new BackendError('invalid');
         }
-        this.store.db
-            .transaction(() => {
-                if (locale !== undefined)
-                    this.store.db.run('UPDATE users SET preferred_locale=? WHERE id=?', [locale, userId]);
-                if (name !== undefined) this.store.db.run('UPDATE users SET name=? WHERE id=?', [name, userId]);
-                if (avatar)
-                    this.store.db.run(
-                        'INSERT INTO user_profiles VALUES (?,?) ON CONFLICT(userId) DO UPDATE SET avatar=excluded.avatar',
-                        [userId, JSON.stringify(avatar)]
-                    );
-            })
-            .immediate();
-        return this.get(userId);
+        if (locale !== undefined)
+            await tx.execute('UPDATE users SET preferred_locale=$1 WHERE id=$2', [locale, userId]);
+        if (name !== undefined) await tx.execute('UPDATE users SET name=$1 WHERE id=$2', [name, userId]);
+        if (avatar)
+            await tx.execute(
+                'INSERT INTO user_profiles VALUES ($1,$2) ON CONFLICT("userId") DO UPDATE SET avatar=excluded.avatar',
+                [userId, JSON.stringify(avatar)]
+            );
+        return await this.get(tx, userId);
     }
+}
+
+async function one<Row = Record<string, unknown>>(
+    tx: BackendTransaction,
+    query: string,
+    bindings: readonly DatabaseBinding[] = []
+): Promise<Row | null> {
+    const row = await tx.one<Row>(query, bindings);
+    return row === null
+        ? null
+        : (Object.fromEntries(
+              Object.entries(row as Record<string, unknown>).map(([key, value]) => [
+                  key,
+                  typeof value === 'bigint' ? databaseNumber(value) : value,
+              ])
+          ) as Row);
 }

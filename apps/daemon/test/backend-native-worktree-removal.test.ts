@@ -18,33 +18,38 @@ afterEach(async () => {
     for (const fn of cleanup.splice(0).reverse()) await fn();
 });
 afterAll(cleanTempDirs);
-
 test('Stage C2: native worktree removal works on Space-linked projects, isolates members, and deletes origin via Team GitHub or owner personal Git', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'c2-native-removal-'));
     cleanup.push(() => rmSync(dir, { recursive: true, force: true }));
-
-    const backendStore = new BackendStore(join(dir, 'backend'));
+    const backendStore = await BackendStore.openSqlite(join(dir, 'backend'));
     cleanup.push(() => backendStore.close());
-    const b = backendStore.bootstrap()!;
-    const bob = backendStore.createUser(b.admin.principal, 'Bob');
-    backendStore.setMembership(b.admin.principal, b.team.id, bob.user.id, 'member');
-    const space = backendStore.createSpace(b.client.principal, b.team.id, 'Engineering');
+    const b = (await backendStore.db.write(async tx => backendStore.bootstrap(tx)))!;
+    const bob = await backendStore.db.write(async tx => backendStore.createUser(tx, b.admin.principal, 'Bob'));
+    await backendStore.db.write(async tx =>
+        backendStore.setMembership(tx, b.admin.principal, b.team.id, bob.user.id, 'member')
+    );
+    const space = await backendStore.db.write(async tx =>
+        backendStore.createSpace(tx, b.client.principal, b.team.id, 'Engineering')
+    );
     const tasks = new BackendTasks(backendStore);
-    const folder = tasks.createFolder(b.client.principal, space.id, {
-        name: 'repo',
-        gitUrl: 'https://github.com/org/repo.git',
-    });
-
+    const folder = await backendStore.db.write(async tx =>
+        tasks.createFolder(tx, b.client.principal, space.id, {
+            name: 'repo',
+            gitUrl: 'https://github.com/org/repo.git',
+        })
+    );
     const deletedOrigins: string[] = [];
     const github = new BackendGitHub(backendStore);
-    github.bindInstallation(b.admin.principal, 1, b.team.id);
-    github.put(b.client.principal, space.id, {
-        repository: 'org/repo',
-        installationId: 1,
-        repositoryId: 2,
-        operations: ['push'],
-        revision: 0,
-    });
+    await backendStore.db.write(async tx => github.bindInstallation(tx, b.admin.principal, 1, b.team.id));
+    await backendStore.db.write(async tx =>
+        github.put(tx, b.client.principal, space.id, {
+            repository: 'org/repo',
+            installationId: 1,
+            repositoryId: 2,
+            operations: ['push'],
+            revision: 0,
+        })
+    );
     const server = startBackend(backendStore, {
         githubIssuer: {
             async withToken(_, use) {
@@ -53,7 +58,6 @@ test('Stage C2: native worktree removal works on Space-linked projects, isolates
         },
     });
     cleanup.push(() => server.stop(true));
-
     const h = await startHarness(
         {},
         {
@@ -64,7 +68,7 @@ test('Stage C2: native worktree removal works on Space-linked projects, isolates
                 githubExecute: async input => {
                     expect(input.operation).toBe('delete_branch');
                     expect(input.token).toBe('fixture-team-token');
-                    input.mapping.beforeEffect?.();
+                    await input.mapping.beforeEffect?.();
                     deletedOrigins.push(input.mapping.deleteOrigin!.branch);
                 },
             },
@@ -73,38 +77,47 @@ test('Stage C2: native worktree removal works on Space-linked projects, isolates
     cleanup.push(() => h.stop());
     const workerStore = new WorkerStore(h.config.dataDir);
     cleanup.push(() => workerStore.close());
-
     // Seed bare bare/remote repo + main repo pointing origin to remote and github.com/org/repo.git
     const remoteRepo = join(dir, 'origin.git');
     mkdirSync(remoteRepo, { recursive: true });
     expect(Bun.spawnSync(['git', 'init', '--bare', remoteRepo]).exitCode).toBe(0);
-
     const repoDir = makeRepo(tempDir('linked-repo'), 'repo');
     git(repoDir, 'remote', 'add', 'origin', 'https://github.com/org/repo.git');
-
     const added = h.ok('project.add', {
         name: 'Engineering',
         paths: [repoDir],
-    }) as { project: { id: string; folders: { id: string; path: string }[] } };
+    }) as {
+        project: {
+            id: string;
+            folders: {
+                id: string;
+                path: string;
+            }[];
+        };
+    };
     const projectId = added.project.id;
     const folderId = added.project.folders[0]!.id;
     const folderPath = added.project.folders[0]!.path;
     git(folderPath, 'remote', 'add', 'origin', 'https://github.com/org/repo.git');
     const originUrl = git(folderPath, 'remote', 'get-url', '--push', '--all', 'origin').split('\n')[0]!;
-
     const machines = new BackendMachines(backendStore);
     const paired = await pairWithBackend(workerStore, {
         url: `http://127.0.0.1:${server.port}`,
-        code: machines.createPairing(b.client.principal).code,
+        code: (await backendStore.db.write(async tx => machines.createPairing(tx, b.client.principal))).code,
     });
-    machines.update(b.client.principal, paired.machine.id, { teamId: b.team.id }, false);
-    machines.setSpaceGrant(b.client.principal, paired.machine.id, space.id, true);
-    machines.grantWorkspace(b.client.principal, paired.machine.id, bob.user.id, {
-        confirmation: BACKEND_WORKSPACE_CONFIRMATION,
-    });
+    await backendStore.db.write(async tx =>
+        machines.update(tx, b.client.principal, paired.machine.id, { teamId: b.team.id }, false)
+    );
+    await backendStore.db.write(async tx =>
+        machines.setSpaceGrant(tx, b.client.principal, paired.machine.id, space.id, true)
+    );
+    await backendStore.db.write(async tx =>
+        machines.grantWorkspace(tx, b.client.principal, paired.machine.id, bob.user.id, {
+            confirmation: BACKEND_WORKSPACE_CONFIRMATION,
+        })
+    );
     workerStore.link(projectId, backendStore.backendId, space.id);
     workerStore.mapFolder(backendStore.backendId, space.id, folder.id, folderPath);
-
     const deadline = Date.now() + 4000;
     for (;;) {
         const listRes = await fetch(`http://127.0.0.1:${server.port}/v1/machines`, {
@@ -113,7 +126,10 @@ test('Stage C2: native worktree removal works on Space-linked projects, isolates
                 'x-clowdy-backend-protocol': String(BACKEND_PROTOCOL_VERSION),
             },
         });
-        const listJson = (await listRes.json()) as { id: string; online: boolean }[];
+        const listJson = (await listRes.json()) as {
+            id: string;
+            online: boolean;
+        }[];
         const healthRes = await fetch(
             `http://127.0.0.1:${server.port}/v1/machines/${paired.machine.id}/daemon/v1/health`,
             {
@@ -127,7 +143,6 @@ test('Stage C2: native worktree removal works on Space-linked projects, isolates
         if (Date.now() > deadline) throw new Error('Timed out waiting for backend worker control and tunnel connected');
         await Bun.sleep(10);
     }
-
     // Create a native worktree in repoDir via workspace.create and push its branch to remote
     const wsRes = await fetch(`http://127.0.0.1:${h.daemon.info.port}/v1/commands`, {
         method: 'POST',
@@ -147,13 +162,21 @@ test('Stage C2: native worktree removal works on Space-linked projects, isolates
     expect(wsRes.status).toBe(200);
     const wsPayload = (await wsRes.json()) as {
         ok: true;
-        data: { path: string; branch: string };
+        data: {
+            path: string;
+            branch: string;
+        };
     };
     const opened = h.ok('workspace.open', {
         projectId,
         folderId,
         path: wsPayload.data.path,
-    }) as { workspace: { id: string; path: string } };
+    }) as {
+        workspace: {
+            id: string;
+            path: string;
+        };
+    };
     const wsDir = opened.workspace.path;
     const aliceBranch = wsPayload.data.branch;
     writeFileSync(join(wsDir, 'team.txt'), 'team');
@@ -167,8 +190,11 @@ test('Stage C2: native worktree removal works on Space-linked projects, isolates
         folderId,
         workspaceId: opened.workspace.id,
         title: 'Alice worktree',
-    }) as { chat: { id: string } };
-
+    }) as {
+        chat: {
+            id: string;
+        };
+    };
     // Bob cannot discover or preview removal of Alice's isolated worktree (native actor isolation via tunnel)
     const bobOptions = await fetch(
         `http://127.0.0.1:${server.port}/v1/machines/${paired.machine.id}/daemon/v1/projects/${projectId}/worktree-removal-options?folderId=${folderId}&workspaceId=${opened.workspace.id}`,
@@ -180,7 +206,6 @@ test('Stage C2: native worktree removal works on Space-linked projects, isolates
         }
     );
     expect(bobOptions.status).toBe(404);
-
     const ownerOptions = await fetch(
         `http://127.0.0.1:${h.daemon.info.port}/v1/projects/${projectId}/worktree-removal-options?folderId=${folderId}&workspaceId=${opened.workspace.id}`,
         { headers: { authorization: `Bearer ${h.daemon.info.token}` } }
@@ -190,11 +215,13 @@ test('Stage C2: native worktree removal works on Space-linked projects, isolates
         removable: boolean;
         confirmation: {
             contentPin: string;
-            branch: { name: string; commit: string };
+            branch: {
+                name: string;
+                commit: string;
+            };
         };
     };
     expect(preview.removable).toBe(true);
-
     // Execute workspace.remove with expectedOrigin: deletes origin via Team GitHub lease cleanly!
     const removed = await fetch(`http://127.0.0.1:${h.daemon.info.port}/v1/commands`, {
         method: 'POST',
@@ -223,7 +250,12 @@ test('Stage C2: native worktree removal works on Space-linked projects, isolates
     expect(removed.status).toBe(200);
     const removedBody = (await removed.json()) as {
         ok: boolean;
-        data?: { phase: string; branchOutcome: string; originOutcome: string; originDeleted?: boolean };
+        data?: {
+            phase: string;
+            branchOutcome: string;
+            originOutcome: string;
+            originDeleted?: boolean;
+        };
     };
     expect(removedBody.ok).toBe(true);
     expect(removedBody.data).toMatchObject({
@@ -234,15 +266,16 @@ test('Stage C2: native worktree removal works on Space-linked projects, isolates
     });
     expect(deletedOrigins).toEqual([aliceBranch]);
     expect(existsSync(wsDir)).toBe(false);
-
     // Granted non-owner member cannot delete remote origin when Team GitHub push grant is absent (no fallback to owner personal Git!)
-    github.put(b.client.principal, space.id, {
-        repository: 'org/repo',
-        installationId: 1,
-        repositoryId: 2,
-        operations: [],
-        revision: 1,
-    });
+    await backendStore.db.write(async tx =>
+        github.put(tx, b.client.principal, space.id, {
+            repository: 'org/repo',
+            installationId: 1,
+            repositoryId: 2,
+            operations: [],
+            revision: 1,
+        })
+    );
     const bobWsRes = await fetch(
         `http://127.0.0.1:${server.port}/v1/machines/${paired.machine.id}/daemon/v1/commands`,
         {
@@ -262,7 +295,15 @@ test('Stage C2: native worktree removal works on Space-linked projects, isolates
         }
     );
     expect(bobWsRes.status).toBe(200);
-    const bobCreated = ((await bobWsRes.json()) as { ok: true; data: { path: string; branch: string } }).data;
+    const bobCreated = (
+        (await bobWsRes.json()) as {
+            ok: true;
+            data: {
+                path: string;
+                branch: string;
+            };
+        }
+    ).data;
     const bobOpenRes = await fetch(
         `http://127.0.0.1:${server.port}/v1/machines/${paired.machine.id}/daemon/v1/commands`,
         {
@@ -282,8 +323,17 @@ test('Stage C2: native worktree removal works on Space-linked projects, isolates
         }
     );
     expect(bobOpenRes.status).toBe(200);
-    const bobWs = ((await bobOpenRes.json()) as { ok: true; data: { workspace: { id: string; path: string } } }).data
-        .workspace;
+    const bobWs = (
+        (await bobOpenRes.json()) as {
+            ok: true;
+            data: {
+                workspace: {
+                    id: string;
+                    path: string;
+                };
+            };
+        }
+    ).data.workspace;
     git(bobWs.path, 'push', remoteRepo, `HEAD:refs/heads/${bobCreated.branch}`);
     git(folderPath, 'fetch', remoteRepo, `refs/heads/${bobCreated.branch}:refs/remotes/origin/${bobCreated.branch}`);
     const bobOpt = await fetch(
@@ -298,7 +348,13 @@ test('Stage C2: native worktree removal works on Space-linked projects, isolates
     const bobPreview = (await bobOpt.json()) as {
         removable?: boolean;
         reason?: string;
-        confirmation?: { contentPin: string; branch: { name: string; commit: string } };
+        confirmation?: {
+            contentPin: string;
+            branch: {
+                name: string;
+                commit: string;
+            };
+        };
     };
     expect(bobOpt.status).toBe(200);
     expect(bobPreview.confirmation).toBeDefined();
@@ -331,8 +387,15 @@ test('Stage C2: native worktree removal works on Space-linked projects, isolates
     );
     const bobRemoveJson = (await bobRemove.json()) as {
         ok?: boolean;
-        error?: { code?: string; message?: string };
-        data?: { phase: string; originOutcome: string; error?: string };
+        error?: {
+            code?: string;
+            message?: string;
+        };
+        data?: {
+            phase: string;
+            originOutcome: string;
+            error?: string;
+        };
     };
     // Team GitHub refusal leaves originOutcome failed (never falls back to machine owner's personal Git)
     expect(bobRemoveJson).toMatchObject({

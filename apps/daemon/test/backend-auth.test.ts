@@ -1,3 +1,4 @@
+import { Database } from 'bun:sqlite';
 import { afterEach, expect, spyOn, test } from 'bun:test';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -6,78 +7,112 @@ import { join } from 'node:path';
 import { BackendAuth } from '../src/backend/auth';
 import { BackendStore, digest } from '../src/backend/store';
 
-const cleanup: (() => void)[] = [];
-afterEach(() => {
-    for (const close of cleanup.splice(0).reverse()) close();
+const cleanup: (() => unknown)[] = [];
+afterEach(async () => {
+    for (const close of cleanup.splice(0).reverse()) await close();
 });
-function fixture() {
+async function fixture() {
     const dir = mkdtempSync(join(tmpdir(), 'backend-auth-'));
     cleanup.push(() => rmSync(dir, { recursive: true, force: true }));
-    const store = new BackendStore(dir);
+    const store = await BackendStore.openSqlite(dir);
+    const raw = new Database(join(dir, 'backend.sqlite'));
+    cleanup.push(() => raw.close());
     cleanup.push(() => store.close());
-    const local = store.bootstrap()!;
-    return { store, local, auth: new BackendAuth(store) };
+    const local = (await store.db.write(tx => store.bootstrap(tx)))!;
+    return { store, raw, local, auth: new BackendAuth(store) };
 }
 // Break: let setup links remain reusable or retain the old member credential.
 test('token-only account setup consumes its link and revokes previous credentials', async () => {
-    const { store, local, auth } = fixture();
-    const token = auth.setupLink(local.admin.principal, local.user.id);
+    const { store, local, auth } = await fixture();
+    const token = await store.db.write(tx => auth.setupLink(tx, local.admin.principal, local.user.id));
     await auth.setup(token, 'alice', 'a long synthetic password');
-    expect(() => store.authenticate(local.client.token)).toThrow();
+    await expect(store.db.write(tx => store.authenticate(tx, local.client.token))).rejects.toThrow();
     await expect(auth.setup(token, 'alice', 'another synthetic password')).rejects.toThrow();
     const session = await auth.login('ALICE', 'a long synthetic password', 'http://localhost:1234');
-    expect(auth.session(session.token, session.proof, 'http://localhost:1234').userId).toBe(local.user.id);
-    expect(() => auth.session(session.token, session.proof, 'http://localhost:4321')).toThrow();
+    expect(
+        (await store.db.write(tx => auth.session(tx, session.token, session.proof, 'http://localhost:1234'))).userId
+    ).toBe(local.user.id);
+    await expect(
+        store.db.write(tx => auth.session(tx, session.token, session.proof, 'http://localhost:4321'))
+    ).rejects.toThrow();
 });
 
 // Break: issue a credential before consent, or allow a completed/cancelled transaction again.
 test('desktop authorization requires independent proof and consent and can only complete once', async () => {
-    const { store, local, auth } = fixture();
-    await auth.setup(auth.setupLink(local.admin.principal, local.user.id), 'alice', 'a long synthetic password');
+    const { store, local, auth } = await fixture();
+    await auth.setup(
+        await store.db.write(tx => auth.setupLink(tx, local.admin.principal, local.user.id)),
+        'alice',
+        'a long synthetic password'
+    );
     const state = 'a'.repeat(43);
-    const flow = auth.start(state);
-    expect(auth.poll(flow.id, flow.pollSecret, state)).toEqual({ status: 'pending' });
-    expect(() => auth.poll(flow.id, 'incorrect', state)).toThrow();
-    expect(() => auth.authorize(local.user.id, flow.id, state, false, flow.verificationCode)).toThrow();
-    auth.authorize(local.user.id, flow.id, state, true, flow.verificationCode);
-    const result = auth.poll(flow.id, flow.pollSecret, state);
+    const flow = await store.db.write(tx => auth.start(tx, state));
+    expect(await store.db.write(tx => auth.poll(tx, flow.id, flow.pollSecret, state))).toEqual({ status: 'pending' });
+    await expect(store.db.write(tx => auth.poll(tx, flow.id, 'incorrect', state))).rejects.toThrow();
+    await expect(
+        store.db.write(tx => auth.authorize(tx, local.user.id, flow.id, state, false, flow.verificationCode))
+    ).rejects.toThrow();
+    await store.db.write(tx => auth.authorize(tx, local.user.id, flow.id, state, true, flow.verificationCode));
+    const result = await store.db.write(tx => auth.poll(tx, flow.id, flow.pollSecret, state));
     expect(result.status).toBe('complete');
     if (result.status !== 'complete') throw new Error('Expected completed authorization');
-    expect(store.authenticate(result.credential.token).kind).toBe('client');
-    expect(() => auth.poll(flow.id, flow.pollSecret, state)).toThrow();
-    const canceled = auth.start(state);
-    auth.poll(canceled.id, canceled.pollSecret, state, true);
-    expect(() => auth.authorize(local.user.id, canceled.id, state, true, canceled.verificationCode)).toThrow();
-    auth.revokeAll(local.user.id);
-    expect(() => store.authenticate(result.credential.token)).toThrow();
+    expect((await store.db.write(tx => store.authenticate(tx, result.credential.token))).kind).toBe('client');
+    await expect(store.db.write(tx => auth.poll(tx, flow.id, flow.pollSecret, state))).rejects.toThrow();
+    const canceled = await store.db.write(tx => auth.start(tx, state));
+    await store.db.write(tx => auth.poll(tx, canceled.id, canceled.pollSecret, state, true));
+    expect(
+        await store.db.write(tx =>
+            auth.authorize(tx, local.user.id, canceled.id, state, true, canceled.verificationCode)
+        )
+    ).toBe(false);
+    await store.db.write(tx => auth.revokeAll(tx, local.user.id));
+    await expect(store.db.write(tx => store.authenticate(tx, result.credential.token))).rejects.toThrow();
 });
 
 // Break: recovery leaves existing browser sessions alive or disabled users can log in.
 test('recovery revokes browser sessions and disabled accounts cannot sign in', async () => {
-    const { store, local, auth } = fixture();
+    const { store, local, auth } = await fixture();
     const origin = 'http://localhost:1234';
-    await auth.setup(auth.setupLink(local.admin.principal, local.user.id), 'alice', 'a long synthetic password');
+    await auth.setup(
+        await store.db.write(tx => auth.setupLink(tx, local.admin.principal, local.user.id)),
+        'alice',
+        'a long synthetic password'
+    );
     const first = await auth.login('alice', 'a long synthetic password', origin);
     const second = await auth.login('alice', 'a long synthetic password', origin);
-    auth.revoke(local.user.id, first.id);
-    expect(() => auth.session(first.token, first.proof, origin)).toThrow();
-    expect(auth.session(second.token, second.proof, origin).userId).toBe(local.user.id);
-    await auth.setup(auth.setupLink(local.admin.principal, local.user.id), 'alice', 'a replacement password');
-    expect(() => auth.session(second.token, second.proof, origin)).toThrow();
-    const other = store.createUser(local.admin.principal, 'Synthetic other');
-    await auth.setup(auth.setupLink(local.admin.principal, other.user.id), 'other', 'a long synthetic password');
-    store.setUserDisabled(local.admin.principal, other.user.id, true);
+    await store.db.write(tx => auth.revoke(tx, local.user.id, first.id));
+    await expect(store.db.write(tx => auth.session(tx, first.token, first.proof, origin))).rejects.toThrow();
+    expect((await store.db.write(tx => auth.session(tx, second.token, second.proof, origin))).userId).toBe(
+        local.user.id
+    );
+    await auth.setup(
+        await store.db.write(tx => auth.setupLink(tx, local.admin.principal, local.user.id)),
+        'alice',
+        'a replacement password'
+    );
+    await expect(store.db.write(tx => auth.session(tx, second.token, second.proof, origin))).rejects.toThrow();
+    const other = await store.db.write(tx => store.createUser(tx, local.admin.principal, 'Synthetic other'));
+    await auth.setup(
+        await store.db.write(tx => auth.setupLink(tx, local.admin.principal, other.user.id)),
+        'other',
+        'a long synthetic password'
+    );
+    await store.db.write(tx => store.setUserDisabled(tx, local.admin.principal, other.user.id, true));
     await expect(auth.login('other', 'a long synthetic password', origin)).rejects.toThrow();
 });
 
 // Break: let /auth accept foreign Origins, missing CSRF, or cookies from another port.
 test('HTTP browser boundary isolates origin and cookies and enforces CSRF without widening native API', async () => {
-    const { store, local, auth } = fixture();
+    const { store, local, auth } = await fixture();
     const { startBackend } = await import('../src/backend/server');
     const server = startBackend(store, { web: { respond: () => undefined } });
     cleanup.push(() => server.stop(true));
     const origin = `http://127.0.0.1:${server.port}`;
-    await auth.setup(auth.setupLink(local.admin.principal, local.user.id), 'alice', 'a long synthetic password');
+    await auth.setup(
+        await store.db.write(tx => auth.setupLink(tx, local.admin.principal, local.user.id)),
+        'alice',
+        'a long synthetic password'
+    );
     const post = (path: string, body: unknown, headers: Record<string, string> = {}) =>
         fetch(origin + path, {
             method: 'POST',
@@ -130,23 +165,29 @@ test('HTTP browser boundary isolates origin and cookies and enforces CSRF withou
 
 // Break: ignore expiry or accept an individual credential after revocation.
 test('expiry and individual credential revocation deny access independently', async () => {
-    const { store, local, auth } = fixture();
+    const { store, local, auth } = await fixture();
     const state = 'x'.repeat(43);
-    const first = auth.start(state);
-    auth.authorize(local.user.id, first.id, state, true, first.verificationCode);
-    const completed = auth.poll(first.id, first.pollSecret, state);
+    const first = await store.db.write(tx => auth.start(tx, state));
+    await store.db.write(tx => auth.authorize(tx, local.user.id, first.id, state, true, first.verificationCode));
+    const completed = await store.db.write(tx => auth.poll(tx, first.id, first.pollSecret, state));
     if (completed.status !== 'complete') throw new Error('Expected complete');
-    const credentials = auth.credentials(local.user.id) as { id: string }[];
-    for (const entry of credentials) auth.revokeCredential(local.user.id, entry.id);
-    expect(() => store.authenticate(completed.credential.token)).toThrow();
-    const second = auth.start(state);
-    await auth.setup(auth.setupLink(local.admin.principal, local.user.id), 'alice', 'a long synthetic password');
+    const credentials = (await store.db.write(tx => auth.credentials(tx, local.user.id))) as { id: string }[];
+    for (const entry of credentials) await store.db.write(tx => auth.revokeCredential(tx, local.user.id, entry.id));
+    await expect(store.db.write(tx => store.authenticate(tx, completed.credential.token))).rejects.toThrow();
+    const second = await store.db.write(tx => auth.start(tx, state));
+    await auth.setup(
+        await store.db.write(tx => auth.setupLink(tx, local.admin.principal, local.user.id)),
+        'alice',
+        'a long synthetic password'
+    );
     const session = await auth.login('alice', 'a long synthetic password', 'http://localhost:1');
     const now = Date.now();
     const clock = spyOn(Date, 'now').mockReturnValue(now + 8 * 86400000);
     try {
-        expect(() => auth.poll(second.id, second.pollSecret, state)).toThrow();
-        expect(() => auth.session(session.token, session.proof, 'http://localhost:1')).toThrow();
+        await expect(store.db.write(tx => auth.poll(tx, second.id, second.pollSecret, state))).rejects.toThrow();
+        await expect(
+            store.db.write(tx => auth.session(tx, session.token, session.proof, 'http://localhost:1'))
+        ).rejects.toThrow();
     } finally {
         clock.mockRestore();
     }
@@ -154,8 +195,12 @@ test('expiry and individual credential revocation deny access independently', as
 
 // Break: remove the login reservation before asynchronous password verification.
 test('login throttling persists across service instances and rejects oversized inputs', async () => {
-    const { store, local, auth } = fixture();
-    await auth.setup(auth.setupLink(local.admin.principal, local.user.id), 'alice', 'a long synthetic password');
+    const { store, local, auth } = await fixture();
+    await auth.setup(
+        await store.db.write(tx => auth.setupLink(tx, local.admin.principal, local.user.id)),
+        'alice',
+        'a long synthetic password'
+    );
     for (let i = 0; i < 8; i++)
         await expect(auth.login('alice', 'an incorrect password', 'http://localhost:1')).rejects.toThrow();
     await expect(
@@ -167,12 +212,16 @@ test('login throttling persists across service instances and rejects oversized i
 
 // Break: let throttled attempts look like wrong passwords, or let desktop starts grow without a bound.
 test('throttled logins and desktop starts return 429 without naming accounts and purge expired rows', async () => {
-    const { store, local, auth } = fixture();
+    const { store, raw, local, auth } = await fixture();
     const { startBackend } = await import('../src/backend/server');
     const server = startBackend(store, { web: { respond: () => undefined } });
     cleanup.push(() => server.stop(true));
     const origin = `http://127.0.0.1:${server.port}`;
-    await auth.setup(auth.setupLink(local.admin.principal, local.user.id), 'alice', 'a long synthetic password');
+    await auth.setup(
+        await store.db.write(tx => auth.setupLink(tx, local.admin.principal, local.user.id)),
+        'alice',
+        'a long synthetic password'
+    );
     const post = (path: string, body: unknown, headers: Record<string, string>) =>
         fetch(origin + path, {
             method: 'POST',
@@ -191,47 +240,61 @@ test('throttled logins and desktop starts return 429 without naming accounts and
     expect(body).toEqual({ error: 'rate_limited' });
     const native = { 'x-clowdy-backend-protocol': '1' };
     const state = 'b'.repeat(43);
-    store.db.run('DELETE FROM login_attempts');
+    raw.run('DELETE FROM login_attempts');
     const starts: number[] = [];
     for (let i = 0; i < 62; i++) starts.push((await post('/auth/desktop/start', { state }, native)).status);
     expect(starts.filter(status => status === 200)).toHaveLength(60);
     expect(starts.slice(60)).toEqual([429, 429]);
-    expect((store.db.query('SELECT count(*) AS n FROM desktop_authorizations').get() as { n: number }).n).toBe(60);
+    expect((raw.query('SELECT count(*) AS n FROM desktop_authorizations').get() as { n: number }).n).toBe(60);
     const clock = spyOn(Date, 'now').mockReturnValue(Date.now() + 8 * 86400000);
     try {
-        auth.start(state);
+        await store.db.write(tx => auth.start(tx, state));
     } finally {
         clock.mockRestore();
     }
-    expect((store.db.query('SELECT count(*) AS n FROM desktop_authorizations').get() as { n: number }).n).toBe(1);
+    expect((raw.query('SELECT count(*) AS n FROM desktop_authorizations').get() as { n: number }).n).toBe(1);
 });
 
 // Break: authorize without the code, keep the code in plain text, or let wrong codes go on without a bound.
 test('desktop consent needs the verification code and drops the request after five wrong codes', async () => {
-    const { store, local, auth } = fixture();
+    const { store, raw, local, auth } = await fixture();
     const state = 'v'.repeat(43);
-    const flow = auth.start(state);
+    const flow = await store.db.write(tx => auth.start(tx, state));
     expect(flow.verificationCode).toMatch(/^[A-HJ-NP-Z2-9]{4}-[A-HJ-NP-Z2-9]{4}$/);
-    const stored = store.db.query('SELECT code FROM desktop_authorizations WHERE id=?').get(flow.id) as {
+    const stored = raw.query('SELECT code FROM desktop_authorizations WHERE id=?').get(flow.id) as {
         code: string;
     };
     expect(stored.code).not.toContain(flow.verificationCode.replace('-', ''));
     const wrong = flow.verificationCode.startsWith('A') ? 'BBBB-BBBB' : 'AAAA-AAAA';
     for (const code of [undefined, '', wrong, 'x'.repeat(40)])
-        expect(() => auth.authorize(local.user.id, flow.id, state, true, code)).toThrow();
+        expect(await store.db.write(tx => auth.authorize(tx, local.user.id, flow.id, state, true, code))).toBe(false);
     // Four wrong so far: the right one, typed loosely, still works.
-    auth.authorize(local.user.id, flow.id, state, true, ` ${flow.verificationCode.toLowerCase().replace('-', ' ')} `);
-    expect(auth.poll(flow.id, flow.pollSecret, state).status).toBe('complete');
+    await store.db.write(tx =>
+        auth.authorize(
+            tx,
+            local.user.id,
+            flow.id,
+            state,
+            true,
+            ` ${flow.verificationCode.toLowerCase().replace('-', ' ')} `
+        )
+    );
+    expect((await store.db.write(tx => auth.poll(tx, flow.id, flow.pollSecret, state))).status).toBe('complete');
 
-    const guessed = auth.start(state);
-    for (let i = 0; i < 5; i++) expect(() => auth.authorize(local.user.id, guessed.id, state, true, wrong)).toThrow();
-    expect(() => auth.authorize(local.user.id, guessed.id, state, true, guessed.verificationCode)).toThrow();
-    expect(() => auth.poll(guessed.id, guessed.pollSecret, state)).toThrow();
+    const guessed = await store.db.write(tx => auth.start(tx, state));
+    for (let i = 0; i < 5; i++)
+        expect(await store.db.write(tx => auth.authorize(tx, local.user.id, guessed.id, state, true, wrong))).toBe(
+            false
+        );
+    expect(
+        await store.db.write(tx => auth.authorize(tx, local.user.id, guessed.id, state, true, guessed.verificationCode))
+    ).toBe(false);
+    await expect(store.db.write(tx => auth.poll(tx, guessed.id, guessed.pollSecret, state))).rejects.toThrow();
 });
 
 // Break: let a credential revoke another one, let admin or worker credentials use it, or accept a browser Origin.
 test('a member credential revokes only itself; admin, worker and browser requests are refused', async () => {
-    const { store, local, auth } = fixture();
+    const { store, raw, local, auth } = await fixture();
     const { startBackend } = await import('../src/backend/server');
     const server = startBackend(store, { web: { respond: () => undefined } });
     cleanup.push(() => server.stop(true));
@@ -243,8 +306,12 @@ test('a member credential revokes only itself; admin, worker and browser request
         }).then(response => response.status);
     const revoke = (token: string, headers?: Record<string, string>) =>
         call('/v1/session/revoke', token, 'POST', headers);
-    const other = store.issue({ backendId: store.backendId, kind: 'client', userId: local.user.id });
-    const worker = store.issue({ backendId: store.backendId, kind: 'worker', machineId: 'synthetic-machine' });
+    const other = await store.db.write(tx =>
+        store.issue(tx, { backendId: store.backendId, kind: 'client', userId: local.user.id })
+    );
+    const worker = await store.db.write(tx =>
+        store.issue(tx, { backendId: store.backendId, kind: 'worker', machineId: 'synthetic-machine' })
+    );
 
     expect(await revoke(local.client.token, { origin })).toBe(403);
     expect(await revoke(local.admin.token)).toBe(403);
@@ -258,7 +325,7 @@ test('a member credential revokes only itself; admin, worker and browser request
     expect(await call('/v1/identity', local.admin.token)).toBe(200);
     expect(await call('/v1/identity', worker.token)).toBe(200);
     expect(
-        store.db.query('SELECT count(*) AS n FROM credential_lifecycle WHERE hash=?').get(digest(local.client.token))
+        raw.query('SELECT count(*) AS n FROM credential_lifecycle WHERE hash=?').get(digest(local.client.token))
     ).toEqual({ n: 0 });
     expect(
         await fetch(origin + '/v1/session/revoke', {
@@ -270,12 +337,16 @@ test('a member credential revokes only itself; admin, worker and browser request
 
 // Break: answer a refused consent with 401, which the page reads as a lost session.
 test('a refused desktop consent answers 409 and the browser session stays valid', async () => {
-    const { store, local, auth } = fixture();
+    const { store, local, auth } = await fixture();
     const { startBackend } = await import('../src/backend/server');
     const server = startBackend(store, { web: { respond: () => undefined } });
     cleanup.push(() => server.stop(true));
     const origin = `http://127.0.0.1:${server.port}`;
-    await auth.setup(auth.setupLink(local.admin.principal, local.user.id), 'alice', 'a long synthetic password');
+    await auth.setup(
+        await store.db.write(tx => auth.setupLink(tx, local.admin.principal, local.user.id)),
+        'alice',
+        'a long synthetic password'
+    );
     const login = await fetch(`${origin}/auth/login`, {
         method: 'POST',
         headers: { origin, 'content-type': 'application/json' },
@@ -293,9 +364,9 @@ test('a refused desktop consent answers 409 and the browser session stays valid'
         }).then(response => response.status);
     csrf = ((await (await fetch(`${origin}/auth/session`, { headers })).json()) as { csrf: string }).csrf;
     const state = 's'.repeat(43);
-    const live = auth.start(state);
-    const cancelled = auth.start(state);
-    auth.poll(cancelled.id, cancelled.pollSecret, state, true);
+    const live = await store.db.write(tx => auth.start(tx, state));
+    const cancelled = await store.db.write(tx => auth.start(tx, state));
+    await store.db.write(tx => auth.poll(tx, cancelled.id, cancelled.pollSecret, state, true));
 
     expect(
         await authorize({
@@ -317,12 +388,16 @@ test('a refused desktop consent answers 409 and the browser session stays valid'
 
 // Break: mark every session current, mark none, or leak a session secret into the list.
 test('the session list marks only the session of the request as current', async () => {
-    const { store, local, auth } = fixture();
+    const { store, local, auth } = await fixture();
     const { startBackend } = await import('../src/backend/server');
     const server = startBackend(store, { web: { respond: () => undefined } });
     cleanup.push(() => server.stop(true));
     const origin = `http://127.0.0.1:${server.port}`;
-    await auth.setup(auth.setupLink(local.admin.principal, local.user.id), 'alice', 'a long synthetic password');
+    await auth.setup(
+        await store.db.write(tx => auth.setupLink(tx, local.admin.principal, local.user.id)),
+        'alice',
+        'a long synthetic password'
+    );
     const signIn = async () => {
         const login = await fetch(`${origin}/auth/login`, {
             method: 'POST',
@@ -349,28 +424,38 @@ test('the session list marks only the session of the request as current', async 
 });
 
 test('credential reset ends browser sessions and approved desktop authorizations', async () => {
-    const { store, local, auth } = fixture();
+    const { store, local, auth } = await fixture();
     const origin = 'http://localhost:1234';
-    await auth.setup(auth.setupLink(local.admin.principal, local.user.id), 'alice', 'a long synthetic password');
+    await auth.setup(
+        await store.db.write(tx => auth.setupLink(tx, local.admin.principal, local.user.id)),
+        'alice',
+        'a long synthetic password'
+    );
     const session = await auth.login('alice', 'a long synthetic password', origin);
-    const flow = auth.start('r'.repeat(43));
-    auth.authorize(local.user.id, flow.id, 'r'.repeat(43), true, flow.verificationCode);
-    const old = store.issue({ backendId: store.backendId, kind: 'client', userId: local.user.id });
-    const reset = store.resetCredential(local.admin.principal, local.user.id);
-    expect(() => auth.session(session.token, session.proof, origin)).toThrow();
-    expect(() => auth.poll(flow.id, flow.pollSecret, 'r'.repeat(43))).toThrow();
-    expect(() => store.authenticate(old.token)).toThrow();
-    expect(store.authenticate(reset.credential.token).kind).toBe('client');
+    const flow = await store.db.write(tx => auth.start(tx, 'r'.repeat(43)));
+    await store.db.write(tx => auth.authorize(tx, local.user.id, flow.id, 'r'.repeat(43), true, flow.verificationCode));
+    const old = await store.db.write(tx =>
+        store.issue(tx, { backendId: store.backendId, kind: 'client', userId: local.user.id })
+    );
+    const reset = await store.db.write(tx => store.resetCredential(tx, local.admin.principal, local.user.id));
+    await expect(store.db.write(tx => auth.session(tx, session.token, session.proof, origin))).rejects.toThrow();
+    await expect(store.db.write(tx => auth.poll(tx, flow.id, flow.pollSecret, 'r'.repeat(43)))).rejects.toThrow();
+    await expect(store.db.write(tx => store.authenticate(tx, old.token))).rejects.toThrow();
+    expect((await store.db.write(tx => store.authenticate(tx, reset.credential.token))).kind).toBe('client');
     expect((await auth.login('alice', 'a long synthetic password', origin)).userId).toBe(local.user.id);
 });
 
 test('loopback desktop grant requires grant + pollSecret together and never completes without grant', async () => {
-    const { store, local, auth } = fixture();
+    const { store, local, auth } = await fixture();
     const { startBackend } = await import('../src/backend/server');
     const server = startBackend(store, { web: { respond: () => undefined } });
     cleanup.push(() => server.stop(true));
     const origin = `http://127.0.0.1:${server.port}`;
-    await auth.setup(auth.setupLink(local.admin.principal, local.user.id), 'alice', 'a long synthetic password');
+    await auth.setup(
+        await store.db.write(tx => auth.setupLink(tx, local.admin.principal, local.user.id)),
+        'alice',
+        'a long synthetic password'
+    );
     const login = await fetch(`${origin}/auth/login`, {
         method: 'POST',
         headers: { origin, 'content-type': 'application/json' },
@@ -386,7 +471,7 @@ test('loopback desktop grant requires grant + pollSecret together and never comp
         'content-type': 'application/json',
     };
     const state = 'g'.repeat(43);
-    const flow = auth.start(state);
+    const flow = await store.db.write(tx => auth.start(tx, state));
 
     const granted = await fetch(`${origin}/auth/desktop/grant`, {
         method: 'POST',
@@ -423,7 +508,10 @@ test('loopback desktop grant requires grant + pollSecret together and never comp
     expect(completed.status).toBe(200);
     const result = (await completed.json()) as { status: string; credential: { token: string } };
     expect(result.status).toBe('complete');
-    expect(store.authenticate(result.credential.token)).toMatchObject({ kind: 'client', userId: local.user.id });
+    expect(await store.db.write(tx => store.authenticate(tx, result.credential.token))).toMatchObject({
+        kind: 'client',
+        userId: local.user.id,
+    });
 
     // Reusing the grant or requesting another grant for the completed flow is refused with 409.
     const again = await fetch(`${origin}/auth/desktop/grant`, {

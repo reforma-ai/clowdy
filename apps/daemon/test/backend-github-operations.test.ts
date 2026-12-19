@@ -11,9 +11,9 @@ import { BackendStore } from '../src/backend/store';
 import type { TeamGitHubIssuer } from '../src/backend/github';
 import type { runProgram } from '../src/process/run';
 
-const cleanup: (() => void)[] = [];
-afterEach(() => {
-    for (const fn of cleanup.splice(0).reverse()) fn();
+const cleanup: (() => void | Promise<void>)[] = [];
+afterEach(async () => {
+    for (const fn of cleanup.splice(0).reverse()) await fn();
 });
 function directory() {
     const cwd = mkdtempSync(join(tmpdir(), 'github-operation-'));
@@ -128,34 +128,41 @@ for (const origin of ['https://github.com/other/repo.git', 'https://example.com/
         expect(ran).toBe(false);
     });
 test('backend PR consumes repository authorization, uses fixed REST path, returns no upstream result', async () => {
-    const store = new BackendStore(directory());
+    const store = await BackendStore.openSqlite(directory());
     cleanup.push(() => store.close());
-    const b = store.bootstrap()!;
-    const space = store.createSpace(b.client.principal, b.team.id, 'Space');
+    const b = (await store.db.write(tx => store.bootstrap(tx)))!;
+    const space = await store.db.write(tx => store.createSpace(tx, b.client.principal, b.team.id, 'Space'));
     const machines = new BackendMachines(store);
-    const worker = machines.pair({
-        code: machines.createPairing(b.client.principal).code,
-        machineKey: 'key',
-        name: 'Worker',
-        platform: 'linux',
-        arch: 'x64',
-    });
-    machines.setSpaceGrant(b.client.principal, worker.machine.id, space.id, true);
+    const pairing = await store.db.write(tx => machines.createPairing(tx, b.client.principal));
+    const worker = await store.db.write(tx =>
+        machines.pair(tx, {
+            code: pairing.code,
+            machineKey: 'key',
+            name: 'Worker',
+            platform: 'linux',
+            arch: 'x64',
+        })
+    );
+    await store.db.write(tx => machines.setSpaceGrant(tx, b.client.principal, worker.machine.id, space.id, true));
     const github = new BackendGitHub(store);
-    github.bindInstallation(b.admin.principal, 1, b.team.id);
-    github.put(b.client.principal, space.id, {
-        repository: 'org/repo',
-        installationId: 1,
-        repositoryId: 2,
-        operations: ['create_pull_request'],
-        revision: 0,
-    });
-    const lease = github.authorize(b.client.principal, space.id, {
-        identity: 'team',
-        repository: 'org/repo',
-        machineId: worker.machine.id,
-        operation: 'create_pull_request',
-    });
+    await store.db.write(tx => github.bindInstallation(tx, b.admin.principal, 1, b.team.id));
+    await store.db.write(tx =>
+        github.put(tx, b.client.principal, space.id, {
+            repository: 'org/repo',
+            installationId: 1,
+            repositoryId: 2,
+            operations: ['create_pull_request'],
+            revision: 0,
+        })
+    );
+    const lease = await store.db.write(tx =>
+        github.authorize(tx, b.client.principal, space.id, {
+            identity: 'team',
+            repository: 'org/repo',
+            machineId: worker.machine.id,
+            operation: 'create_pull_request',
+        })
+    );
     const issuer: TeamGitHubIssuer = {
         async withToken(_, use) {
             return use('fixture-secret');

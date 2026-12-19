@@ -21,7 +21,7 @@ function harness(
         limits?: Partial<InteractiveLimits>;
         admit?: InteractiveHost['admit'];
         diagnostics?: InteractiveHost['diagnostics'];
-        authorize?: () => boolean;
+        authorize?: InteractiveHost['authorize'];
         feed?: InteractiveFeed;
         /** Runs after each frame is sent; its number is what `send` returns. */
         onSend?: (setBuffered: (bytes: number) => void, frame: { type: string }) => number | undefined;
@@ -500,6 +500,29 @@ describe('requests', () => {
             ['b', 'revoked', 'not_started'],
         ]);
         expect(h.closed()?.code).toBe(INTERACTIVE_CLOSE.revoked);
+    });
+
+    test('waiting for authorization reserves a lane and canceled requests do not start', async () => {
+        const first = Promise.withResolvers<boolean>();
+        let authorizations = 0;
+        const h = harness({
+            limits: { maxForeground: 1 },
+            authorize: () => (++authorizations === 1 ? first.promise : true),
+        });
+        h.request('a', '/v1/read/one');
+        h.request('b', '/v1/read/two');
+        h.cancel('a');
+        expect(authorizations).toBe(1);
+        expect(h.calls).toEqual([]);
+
+        first.resolve(true);
+        await settle();
+        expect(h.calls.map(call => call.path)).toEqual(['/v1/read/two']);
+        expect(h.answers().map(frame => [frame.id, frame.code, frame.outcome])).toEqual([
+            ['a', 'canceled', 'not_started'],
+        ]);
+        h.calls[0]!.answer(jsonResponse({ ok: true }));
+        await settle();
     });
 
     test('starts no route while the send buffer is over the high water, and resumes on drain', async () => {

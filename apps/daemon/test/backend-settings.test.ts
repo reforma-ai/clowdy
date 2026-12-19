@@ -8,17 +8,19 @@ import { startBackend } from '../src/backend/server';
 import { BackendStore } from '../src/backend/store';
 import { loadConfig } from '../src/config';
 
-const cleanup: (() => void)[] = [];
-afterEach(() => {
-    for (const close of cleanup.splice(0).reverse()) close();
+const cleanup: (() => unknown | Promise<unknown>)[] = [];
+afterEach(async () => {
+    for (const close of cleanup.splice(0).reverse()) await close();
 });
-function fixture() {
+async function fixture() {
     const directory = mkdtempSync(join(tmpdir(), 'clowdy-settings-'));
     cleanup.push(() => rmSync(directory, { recursive: true, force: true }));
-    const store = new BackendStore(directory);
+    const store = await BackendStore.openSqlite(directory);
     cleanup.push(() => store.close());
-    const bootstrap = store.bootstrap()!;
-    const space = store.createSpace(bootstrap.client.principal, bootstrap.team.id, 'Shared');
+    const bootstrap = (await store.db.write(tx => store.bootstrap(tx)))!;
+    const space = await store.db.write(tx =>
+        store.createSpace(tx, bootstrap.client.principal, bootstrap.team.id, 'Shared')
+    );
     const server = startBackend(store);
     cleanup.push(() => server.stop(true));
     const url = `http://127.0.0.1:${server.port}`;
@@ -36,7 +38,7 @@ function fixture() {
 }
 
 test('team policy wins over Space and member preferences; clearing restores the lower scope', async () => {
-    const { bootstrap: b, space, request } = fixture();
+    const { bootstrap: b, space, request } = await fixture();
     expect(
         (await request(b.client.token, 'settings/user', { branchPrefix: 'alice', pullRequestAttribution: false }))
             .status
@@ -56,9 +58,9 @@ test('team policy wins over Space and member preferences; clearing restores the 
 });
 
 test('members cannot edit policy and removal revokes reads immediately', async () => {
-    const { store, bootstrap: b, space, request } = fixture();
-    const member = store.createUser(b.admin.principal, 'Member');
-    store.setMembership(b.admin.principal, b.team.id, member.user.id, 'member');
+    const { store, bootstrap: b, space, request } = await fixture();
+    const member = await store.db.write(tx => store.createUser(tx, b.admin.principal, 'Member'));
+    await store.db.write(tx => store.setMembership(tx, b.admin.principal, b.team.id, member.user.id, 'member'));
     expect(
         (await request(member.credential.token, `teams/${b.team.id}/settings`, { pullRequestAttribution: false }))
             .status
@@ -72,7 +74,7 @@ test('members cannot edit policy and removal revokes reads immediately', async (
     expect(await (await request(member.credential.token, `spaces/${space.id}/settings/resolved`)).json()).toMatchObject(
         { canEditPolicy: false }
     );
-    store.setMembership(b.admin.principal, b.team.id, member.user.id, null);
+    await store.db.write(tx => store.setMembership(tx, b.admin.principal, b.team.id, member.user.id, null));
     expect((await request(member.credential.token, `spaces/${space.id}/settings/resolved`)).status).toBe(403);
     expect((await request(member.credential.token, `teams/${b.team.id}/settings`)).status).toBe(403);
 });
@@ -83,14 +85,14 @@ test.each([
     { projectsDir: '/private/path' },
     { delegation: { stopUsageAt: 40, reduceUsageAt: 80 } },
 ])('rejects nonportable or invalid settings %j', async values => {
-    const { bootstrap: b, request } = fixture();
+    const { bootstrap: b, request } = await fixture();
     expect((await request(b.client.token, 'settings/user', values)).status).toBe(400);
     expect(await (await request(b.client.token, 'settings/user')).json()).toEqual({ values: {}, revision: 0 });
 });
 
 test('credentials and member choices do not cross backends', async () => {
-    const a = fixture();
-    const b = fixture();
+    const a = await fixture();
+    const b = await fixture();
     await a.request(a.bootstrap.client.token, 'settings/user', { branchPrefix: 'only-a' });
     expect((await b.request(a.bootstrap.client.token, 'settings/user')).status).toBe(401);
     expect(await (await b.request(b.bootstrap.client.token, 'settings/user')).json()).toEqual({
@@ -103,21 +105,23 @@ test('two paired workers read the same member preferences without changing local
     const { WorkerStore } = await import('../src/backend/worker/store');
     const { settingsForProject } = await import('../src/backend/worker/settings');
     const { closeWorkerStore } = await import('../src/backend/client');
-    const { store, bootstrap: b, space, request, url } = fixture();
+    const { store, bootstrap: b, space, request, url } = await fixture();
     const machines = new BackendMachines(store);
-    const worker = (path: string, model: string) => {
+    const worker = async (path: string, model: string) => {
         const directory = mkdtempSync(join(tmpdir(), 'clowdy-settings-worker-'));
         cleanup.push(() => rmSync(directory, { recursive: true, force: true }));
         const local = new WorkerStore(directory);
-        const pairing = machines.createPairing(b.client.principal);
-        const paired = machines.pair({
-            code: pairing.code,
-            machineKey: local.machineKey,
-            name: model,
-            platform: 'linux',
-            arch: 'x64',
-        });
-        machines.setSpaceGrant(b.client.principal, paired.machine.id, space.id, true);
+        const pairing = await store.db.write(tx => machines.createPairing(tx, b.client.principal));
+        const paired = await store.db.write(tx =>
+            machines.pair(tx, {
+                code: pairing.code,
+                machineKey: local.machineKey,
+                name: model,
+                platform: 'linux',
+                arch: 'x64',
+            })
+        );
+        await store.db.write(tx => machines.setSpaceGrant(tx, b.client.principal, paired.machine.id, space.id, true));
         local.saveMembership({
             backendId: store.backendId,
             url,
@@ -135,8 +139,8 @@ test('two paired workers read the same member preferences without changing local
             machineId: paired.machine.id,
         };
     };
-    const a = worker('/srv/a', 'model-a');
-    const bWorker = worker('/srv/b', 'model-b');
+    const a = await worker('/srv/a', 'model-a');
+    const bWorker = await worker('/srv/b', 'model-b');
     await request(b.client.token, 'settings/user', {
         branchPrefix: 'shared',
         delegation: { reduceUsageAt: 70, stopUsageAt: 95 },
@@ -152,6 +156,6 @@ test('two paired workers read the same member preferences without changing local
     ]);
     expect((await request(a.token, 'settings/user')).status).toBe(403);
     expect((await request(a.token, `spaces/${space.id}/settings`, { branchPrefix: 'attack' })).status).toBe(403);
-    machines.setSpaceGrant(b.client.principal, a.machineId, space.id, false);
+    await store.db.write(tx => machines.setSpaceGrant(tx, b.client.principal, a.machineId, space.id, false));
     await expect(settingsForProject(a.directory, 'project')).rejects.toMatchObject({ code: 'unauthorized' });
 });
