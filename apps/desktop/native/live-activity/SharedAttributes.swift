@@ -1,8 +1,8 @@
 import ActivityKit
 import Foundation
 
-public struct ClowdyActivityAttributes: ActivityAttributes {
-    public struct Entry: Codable, Hashable {
+public struct ClowdyActivityAttributes: ActivityAttributes, Sendable {
+    public struct Entry: Codable, Hashable, Sendable {
         public var id: String
         public var projectId: String
         public var chatId: String
@@ -30,7 +30,42 @@ public struct ClowdyActivityAttributes: ActivityAttributes {
         }
     }
 
-    public struct AlertBanner: Codable, Hashable {
+    public struct ContentState: Codable, Hashable, Sendable {
+        public var working: Int
+        public var unread: Int
+        public var attention: Int
+        public var drafts: Int
+        public var headline: String
+        public var entries: [Entry]
+
+        public init(
+            working: Int,
+            unread: Int,
+            attention: Int,
+            drafts: Int,
+            headline: String,
+            entries: [Entry]
+        ) {
+            self.working = working
+            self.unread = unread
+            self.attention = attention
+            self.drafts = drafts
+            self.headline = headline
+            self.entries = entries
+        }
+    }
+
+    public var spaceName: String
+    public var urlScheme: String
+
+    public init(spaceName: String, urlScheme: String = "clowdy") {
+        self.spaceName = spaceName
+        self.urlScheme = urlScheme
+    }
+}
+
+public struct ClowdyAlertAttributes: ActivityAttributes, Sendable {
+    public struct ContentState: Codable, Hashable, Sendable {
         public var kind: String // "completion", "attention", "failure"
         public var title: String
         public var subtitle: String
@@ -55,39 +90,9 @@ public struct ClowdyActivityAttributes: ActivityAttributes {
         }
     }
 
-    public struct ContentState: Codable, Hashable {
-        public var working: Int
-        public var unread: Int
-        public var attention: Int
-        public var drafts: Int
-        public var headline: String
-        public var entries: [Entry]
-        public var alert: AlertBanner?
-
-        public init(
-            working: Int,
-            unread: Int,
-            attention: Int,
-            drafts: Int,
-            headline: String,
-            entries: [Entry],
-            alert: AlertBanner? = nil
-        ) {
-            self.working = working
-            self.unread = unread
-            self.attention = attention
-            self.drafts = drafts
-            self.headline = headline
-            self.entries = entries
-            self.alert = alert
-        }
-    }
-
-    public var spaceName: String
     public var urlScheme: String
 
-    public init(spaceName: String, urlScheme: String = "clowdy") {
-        self.spaceName = spaceName
+    public init(urlScheme: String = "clowdy") {
         self.urlScheme = urlScheme
     }
 }
