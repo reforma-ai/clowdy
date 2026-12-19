@@ -907,4 +907,29 @@ describe('Composer files', () => {
 
         expect(tiles()).toHaveLength(1);
     });
+
+    it('lets you step through all attached images in the lightbox', async () => {
+        await mount();
+        await pick(
+            new File(['a'], 'first.png', { type: 'image/png' }),
+            new File(['b'], 'second.png', { type: 'image/png' }),
+            new File(['c'], 'notes.txt', { type: 'text/plain' })
+        );
+
+        await act(async () => button('first.png')!.click());
+
+        const thumbs = () => [...document.body.querySelectorAll<HTMLButtonElement>('[data-slot="lightbox-thumb"]')];
+        expect(thumbs().map(item => item.getAttribute('aria-label'))).toEqual(['first.png', 'second.png']);
+        expect(thumbs()[0]?.getAttribute('aria-current')).toBe('true');
+
+        await act(async () => {
+            document.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
+        });
+
+        expect(thumbs()[1]?.getAttribute('aria-current')).toBe('true');
+
+        await act(async () => {
+            document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+        });
+    });
 });

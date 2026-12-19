@@ -85,6 +85,34 @@ export async function shareMachine(
         throw new Error("Couldn't confirm machine sharing; refresh machine settings");
 }
 
+export const MAX_MACHINE_NAME_LENGTH = 200;
+
+/** Renames a paired machine on the backend and refreshes the directory. */
+export async function renameMachine(
+    store: Backends,
+    connection: BackendConnection,
+    machine: Pick<BackendMachineView, 'id'>,
+    name: string
+): Promise<BackendMachineView> {
+    const next = name.trim();
+    if (!next) throw new Error(m.common_enter_a_name());
+    if (next.length > MAX_MACHINE_NAME_LENGTH)
+        throw new Error(m.desktop_connections_use_v0_characters_or_fewer({ v0: MAX_MACHINE_NAME_LENGTH }));
+    assertCurrentConnection(store, connection);
+    const updated = await store.request<BackendMachineView>(
+        connection.id,
+        'PATCH',
+        `/v1/machines/${encodeURIComponent(machine.id)}`,
+        { name: next }
+    );
+    if (updated?.name !== next) throw new Error("Couldn't confirm device rename; refresh devices");
+    assertCurrentConnection(store, connection);
+    store.updateMachine(connection, updated);
+    await store.refreshDirectory(connection);
+    assertCurrentConnection(store, connection);
+    return updated;
+}
+
 /**
  * Unpairs a machine: its credential stops working. This computer's own goes through main (`leave`), which revokes it on the
  * backend and drops the daemon's membership; when the backend cannot confirm, the membership goes anyway and the revocation

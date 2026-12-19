@@ -1,15 +1,17 @@
 // @vitest-environment happy-dom
 import { Modal } from '@clowdy/components/Modal';
+import * as m from '@clowdy/i18n/messages';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { RootStore, RootStoreProvider } from '../../stores';
 import { remoteEnvironments } from '../remote/remoteStore';
-import { BUILD, buttonNamed, mockBridge, press, settle } from '../remote/testing';
+import { BUILD, buttonNamed, mockBridge, press, settle, type } from '../remote/testing';
 import { Backends } from './backendsStore';
 import { MachinesPage } from './MachinesPage';
 import {
+    type Answer,
     CLOUD_IN,
     CLOUD_OUT,
     LOCAL,
@@ -67,7 +69,8 @@ async function draw(
     machines: BackendMachineView[] = [MINE, OTHER],
     memberships: WorkerBackendMembership[] = [
         { backendId: 'backend_local', url: 'u', machineId: 'machine_me', pinnedCa: false },
-    ]
+    ],
+    extraRoutes: Record<string, Answer> = {}
 ) {
     let pairingCounter = 0;
     let currentMachines = machines.map(item => ({ ...item }));
@@ -125,6 +128,7 @@ async function draw(
             currentMachines = currentMachines.filter(item => item.id !== 'machine_other');
             return ok({ ok: true });
         },
+        ...extraRoutes,
     });
     bridge.leave.mockImplementation(async id => {
         if (id === 'cloud') {
@@ -536,15 +540,146 @@ describe('Machines page', () => {
         await settle();
         expect(text(document.body)).toContain('Remove');
         expect(text(document.body)).not.toContain('Add space');
-        await press(
-            document.body.querySelector<HTMLElement>('[role="menuitem"][data-key="remove"], [role="menuitem"]')
-        );
+        await press(document.body.querySelector<HTMLElement>('[role="menuitem"][data-key="remove"]'));
         const modal = confirm.mock.calls.at(-1)?.[0] as OpenConfirmModalOptions;
         expect(modal.title).toBe('Remove clowdy-linux-2?');
         await act(async () => modal.onConfirm?.());
         await settle();
 
         expect(container.querySelector('li[aria-label="clowdy-linux-2"]')).toBeNull();
+    });
+
+    it('hides the actions menu for machines owned by another user, including approved controllers', async () => {
+        const sharedController = machine({
+            id: 'machine_shared',
+            name: 'Teammate box',
+            ownerUserId: 'user_other',
+            platform: 'linux',
+            online: true,
+            controllerRequired: true,
+            workspace: { access: 'owner', grants: [] },
+        });
+        await draw(
+            [LOCAL, CLOUD_IN],
+            [MINE, sharedController],
+            [{ backendId: 'backend_cloud', url: CLOUD_IN.url, machineId: 'machine_me', pinnedCa: false }]
+        );
+
+        const row = container.querySelector<HTMLElement>('li[aria-label="Teammate box"]')!;
+        expect(row).not.toBeNull();
+        expect(buttonNamed(row, 'Teammate box actions')).toBeUndefined();
+    });
+
+    it('lets the owner rename a paired remote machine and handles validation, pending state, and errors', async () => {
+        const remote = machine({
+            id: 'machine_other',
+            name: 'clowdy-linux-2',
+            platform: 'linux',
+            online: true,
+            workspace: { access: 'owner', grants: [] },
+        });
+        let mode: 'reject' | 'defer' = 'reject';
+        let resolvePatch: (() => void) | undefined;
+        await draw(
+            [LOCAL, CLOUD_IN],
+            [MINE, remote],
+            [{ backendId: 'backend_cloud', url: CLOUD_IN.url, machineId: 'machine_me', pinnedCa: false }],
+            {
+                'PATCH /v1/machines/machine_other': req => {
+                    if (mode === 'reject') {
+                        return {
+                            ok: false,
+                            status: 403,
+                            error: 'forbidden',
+                            message: 'Only the owner manages the machine',
+                        };
+                    }
+                    const name = String((req.body as { name?: unknown }).name ?? '');
+                    remote.name = name;
+                    return ok({ ...remote, name });
+                },
+                'GET /v1/machines': () => ok([MINE, { ...remote }]),
+            }
+        );
+
+        const openRename = async () => {
+            const row = container.querySelector<HTMLElement>('li[aria-label="clowdy-linux-2"]')!;
+            await press(buttonNamed(row, 'clowdy-linux-2 actions'));
+            await settle();
+            const renameItem = Array.from(document.body.querySelectorAll('[role="menuitem"]')).find(node =>
+                node.textContent?.includes(m.common_rename())
+            );
+            await press(renameItem);
+            await settle();
+            return document.body.querySelector<HTMLElement>('[role="dialog"]')!;
+        };
+
+        // Unchanged trimmed name closes without sending PATCH.
+        let dialog = await openRename();
+        let input = dialog.querySelector<HTMLInputElement>('input[type="text"]')!;
+        expect(input.value).toBe('clowdy-linux-2');
+        expect(input.maxLength).toBe(200);
+        type(input, '  clowdy-linux-2  ');
+        await press(dialog.querySelector<HTMLButtonElement>('button[type="submit"]'));
+        await settle();
+        expect(document.body.querySelector('[role="dialog"]')).toBeNull();
+        expect(bridge.request.mock.calls.some(([req]) => req.method === 'PATCH')).toBe(false);
+
+        // Blank name shows invalid state without sending PATCH.
+        dialog = await openRename();
+        input = dialog.querySelector<HTMLInputElement>('input[type="text"]')!;
+        type(input, '   ');
+        await press(dialog.querySelector<HTMLButtonElement>('button[type="submit"]'));
+        await settle();
+        expect(input.getAttribute('aria-invalid')).toBe('true');
+        expect(bridge.request.mock.calls.some(([req]) => req.method === 'PATCH')).toBe(false);
+
+        // Backend refusal shows alert and restores dismissability.
+        type(input, 'Docker 2');
+        await press(dialog.querySelector<HTMLButtonElement>('button[type="submit"]'));
+        await settle();
+        expect(dialog.querySelector('[role="alert"]')).not.toBeNull();
+        expect(container.querySelector('li[aria-label="clowdy-linux-2"]')).not.toBeNull();
+        await act(async () => {
+            dialog.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+        });
+        await settle();
+        expect(document.body.querySelector('[role="dialog"]')).toBeNull();
+
+        // While saving, input is disabled, Escape does not dismiss, and double-submit sends only one PATCH.
+        dialog = await openRename();
+        input = dialog.querySelector<HTMLInputElement>('input[type="text"]')!;
+        type(input, 'Docker 2');
+        mode = 'defer';
+        const baseRequest = bridge.request.getMockImplementation()!;
+        bridge.request.mockImplementation(async req => {
+            if (req.method === 'PATCH' && req.path === '/v1/machines/machine_other') {
+                await new Promise<void>(resolve => {
+                    resolvePatch = resolve;
+                });
+            }
+            return baseRequest(req);
+        });
+
+        await press(buttonNamed(dialog, m.common_save()));
+        expect(input.disabled).toBe(true);
+        expect(buttonNamed(dialog, m.common_save())?.hasAttribute('data-pending')).toBe(true);
+        await act(async () => {
+            dialog.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+        });
+        expect(document.body.querySelector('[role="dialog"]')).not.toBeNull();
+        await press(buttonNamed(dialog, m.common_save()));
+        const patchCalls = bridge.request.mock.calls.filter(
+            ([req]) => req.method === 'PATCH' && req.path === '/v1/machines/machine_other'
+        );
+        expect(patchCalls).toHaveLength(2);
+
+        resolvePatch?.();
+        await settle();
+
+        expect(document.body.querySelector('[role="dialog"]')).toBeNull();
+        expect(container.querySelector('li[aria-label="clowdy-linux-2"]')).toBeNull();
+        expect(container.querySelector('li[aria-label="Docker 2"]')).not.toBeNull();
     });
 
     it('shows Keep this Mac awake when remote access is enabled and updates sleepMode', async () => {

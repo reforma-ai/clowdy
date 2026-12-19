@@ -5,11 +5,13 @@ import {
     pairThisComputer,
     prepareLocalSpace,
     prepareRemoteSpace,
+    renameMachine,
     selectAuthorizedSpace,
     unpairMachine,
 } from './backendActions';
 import { Backends } from './backendsStore';
 import {
+    type Answer,
     LOCAL,
     type MockBackends,
     type MockDaemon,
@@ -27,7 +29,7 @@ let store: Backends;
 let bridge: MockBackends;
 let daemon: MockDaemon;
 
-async function start(routes = {}, state: WorkerBackendState = { memberships: [], links: [] }) {
+async function start(routes: Record<string, Answer> = {}, state: WorkerBackendState = { memberships: [], links: [] }) {
     bridge = mockBackends([TEAM_BACKEND], {
         'POST /v1/pairings': ok({ code: 'CODE', expiresAt: 1 }),
         'POST /v1/machines/machine_me/spaces': ok({ ok: true }),
@@ -318,5 +320,91 @@ describe('canonical task backend choice', () => {
             .filter(([req]) => req.method === 'POST' && req.path.includes('/machines/') && req.path.endsWith('/spaces'))
             .map(([req]) => req.path);
         expect(grants).toEqual(['/v1/machines/machine_me/spaces', '/v1/machines/machine_linux/spaces']);
+    });
+});
+
+describe('renaming a machine', () => {
+    it('trims the name, updates the backend, and refreshes the directory', async () => {
+        const renamed = machine({ id: 'machine_other', name: 'Renamed box', platform: 'linux' });
+        let machines = [machine({ id: 'machine_other', name: 'Old box', platform: 'linux' })];
+        await start({
+            'GET /v1/machines': () => ok(machines),
+            'PATCH /v1/machines/machine_other': req => {
+                const body = req.body as { name?: string };
+                machines = [{ ...renamed, name: body.name ?? renamed.name }];
+                return ok(machines[0]!);
+            },
+        });
+
+        const result = await renameMachine(store, TEAM_BACKEND, { id: 'machine_other' }, '  Renamed box  ');
+
+        expect(result.name).toBe('Renamed box');
+        expect(bridge.request).toHaveBeenCalledWith(
+            expect.objectContaining({
+                method: 'PATCH',
+                path: '/v1/machines/machine_other',
+                body: { name: 'Renamed box' },
+            })
+        );
+        expect(store.directories.get(TEAM_BACKEND.id)?.machines.find(m => m.id === 'machine_other')?.name).toBe(
+            'Renamed box'
+        );
+    });
+
+    it('keeps the renamed machine when the follow-up directory read is superseded or fails', async () => {
+        await start({
+            'GET /v1/machines': ok([machine({ id: 'machine_other', name: 'Old box', platform: 'linux' })]),
+            'PATCH /v1/machines/machine_other': ok(
+                machine({ id: 'machine_other', name: 'Renamed box', platform: 'linux' })
+            ),
+        });
+        await store.refreshDirectory(TEAM_BACKEND);
+        bridge.request.mockImplementation(async req => {
+            if (req.method === 'PATCH') {
+                return ok(machine({ id: 'machine_other', name: 'Renamed box', platform: 'linux' }));
+            }
+            return refused('unavailable', 'Temporary outage');
+        });
+
+        const result = await renameMachine(store, TEAM_BACKEND, { id: 'machine_other' }, 'Renamed box');
+
+        expect(result.name).toBe('Renamed box');
+        expect(store.directories.get(TEAM_BACKEND.id)?.machines.find(m => m.id === 'machine_other')?.name).toBe(
+            'Renamed box'
+        );
+    });
+
+    it.each(['   ', 'a'.repeat(201)])('rejects invalid name %# without sending a PATCH', async input => {
+        await start();
+
+        await expect(renameMachine(store, TEAM_BACKEND, { id: 'machine_other' }, input)).rejects.toThrow();
+        expect(bridge.request).not.toHaveBeenCalledWith(expect.objectContaining({ method: 'PATCH' }));
+    });
+
+    it('rejects when the connected account changes during the rename', async () => {
+        await start({
+            'GET /v1/machines': ok([machine({ id: 'machine_other', name: 'Old box', platform: 'linux' })]),
+        });
+        let resolvePatch: (value: unknown) => void = () => undefined;
+        bridge.request.mockImplementationOnce(
+            async () => new Promise(resolve => (resolvePatch = resolve as typeof resolvePatch))
+        );
+
+        const pending = renameMachine(store, TEAM_BACKEND, { id: 'machine_other' }, 'Renamed box');
+        bridge.send([{ ...TEAM_BACKEND, user: { id: 'another-account', name: 'Other' } }]);
+        resolvePatch(ok(machine({ id: 'machine_other', name: 'Renamed box', platform: 'linux' })));
+
+        await expect(pending).rejects.toThrow();
+    });
+
+    it('fails when the PATCH response does not match the requested name', async () => {
+        await start({
+            'GET /v1/machines': ok([machine({ id: 'machine_other', name: 'Old box', platform: 'linux' })]),
+            'PATCH /v1/machines/machine_other': ok(
+                machine({ id: 'machine_other', name: 'Old box', platform: 'linux' })
+            ),
+        });
+
+        await expect(renameMachine(store, TEAM_BACKEND, { id: 'machine_other' }, 'Renamed box')).rejects.toThrow();
     });
 });

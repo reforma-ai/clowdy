@@ -1,6 +1,6 @@
 import { Button } from '@clowdy/components/Button';
 import { Chip } from '@clowdy/components/Chip';
-import { Menu, MenuItem, MenuTrigger } from '@clowdy/components/List';
+import { Menu, MenuItem, MenuSeparator, MenuTrigger } from '@clowdy/components/List';
 import { openConfirmModal } from '@clowdy/components/modals';
 import { Popover } from '@clowdy/components/Popover';
 import { SettingsLayout } from '@clowdy/components/SettingsLayout';
@@ -8,7 +8,19 @@ import { Switch } from '@clowdy/components/Switch';
 import { Text } from '@clowdy/components/Text';
 import { toast } from '@clowdy/components/Toast';
 import * as m from '@clowdy/i18n/messages';
-import { Desktop, Laptop, LinkChain, More, Mug, Plug, Plus, Refresh, TerminalSquare, Trash } from '@clowdy/icons/14';
+import {
+    Desktop,
+    EditPen,
+    Laptop,
+    LinkChain,
+    More,
+    Mug,
+    Plug,
+    Plus,
+    Refresh,
+    TerminalSquare,
+    Trash,
+} from '@clowdy/icons/14';
 import { OsLinux, OsWindows } from '@clowdy/icons/assets';
 import { Apple } from '@clowdy/icons/logo';
 import { observer } from 'mobx-react-lite';
@@ -33,6 +45,7 @@ import { backends } from './backendsStore';
 import { isConnected, isThisComputer, localPlatform, machineDescription, platformLabel } from './backendsView';
 import { type ConnectTab, openConnectMachineDialog, openRemoteControlDialog } from './RemoteControlDialogs';
 import { RemoteMachineSshRow } from './RemoteMachineSshRow';
+import { openRenameMachineDialog } from './RenameMachineDialog';
 
 import type { BackendMachineController, BackendMachineView, SleepMode } from '@clowdy/protocol';
 import type { BackendConnection } from '../../../shared/backends';
@@ -552,7 +565,7 @@ export const MachinesPage = observer(function MachinesPage() {
                                 const ItemIcon = PLATFORM_ICONS[item.platform];
                                 const access = item.workspace?.access;
                                 const canControl = access === 'owner' || access === 'granted';
-                                const isOwner = access === 'owner' || item.ownerUserId === connection.user?.id;
+                                const isOwner = Boolean(connection.user && item.ownerUserId === connection.user.id);
                                 const needsCode = Boolean(item.controllerRequired && !canControl);
                                 const details = [
                                     machineDescription(item, backends.now),
@@ -620,11 +633,19 @@ export const MachinesPage = observer(function MachinesPage() {
                                                             aria-label={`${item.name} actions`}
                                                             size="md"
                                                             onAction={key => {
-                                                                if (key === 'remove') {
+                                                                if (key === 'rename') {
+                                                                    openRenameMachineDialog(backends, connection, item);
+                                                                } else if (key === 'remove') {
                                                                     confirmRemoveMachine(connection, item);
                                                                 }
                                                             }}
                                                         >
+                                                            <MenuItem
+                                                                id="rename"
+                                                                text={m.common_rename()}
+                                                                icon={<EditPen />}
+                                                            />
+                                                            <MenuSeparator />
                                                             <MenuItem
                                                                 id="remove"
                                                                 text={m.common_remove()}

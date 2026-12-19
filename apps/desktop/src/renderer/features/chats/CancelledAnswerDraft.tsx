@@ -4,7 +4,7 @@ import { Text } from '@clowdy/components/Text';
 import * as localizedMessages from '@clowdy/i18n/messages';
 
 import { draftOf, messageOf, useDraftRevision } from './composerDrafts';
-import { useDraftFiles } from './composerFiles';
+import { draftImageGallery, useDraftFiles } from './composerFiles';
 import { useReplyQuote } from './composerQuotes';
 import { questionAnswerKey, questionNoteKey } from './useOwnAnswer';
 
@@ -23,6 +23,7 @@ export function CancelledAnswerDraft({
     const key = note ? questionNoteKey(chatId, questionId) : questionAnswerKey(chatId, questionId);
     useDraftRevision();
     const files = useDraftFiles(key);
+    const gallery = draftImageGallery(files);
     const composerFiles = useDraftFiles(chatId);
     const reply = useReplyQuote(chatId);
     const text = messageOf(draftOf(key));
@@ -43,6 +44,7 @@ export function CancelledAnswerDraft({
                     {files.map(file => (
                         <PreviewableAttachment
                             key={file.key}
+                            gallery={gallery}
                             data={{
                                 id: file.key,
                                 filename: file.name,

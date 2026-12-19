@@ -88,7 +88,16 @@ import {
     withQuoteLast,
     withTextFirst,
 } from './composerDrafts';
-import { type DraftFile, filesOf, releaseFiles, restoreFiles, setFiles, syncFiles, takeFiles } from './composerFiles';
+import {
+    type DraftFile,
+    draftImageGallery,
+    filesOf,
+    releaseFiles,
+    restoreFiles,
+    setFiles,
+    syncFiles,
+    takeFiles,
+} from './composerFiles';
 import { serializeMention } from './composerMentions';
 import {
     dropReplyQuote,
@@ -1647,6 +1656,8 @@ export function Composer({
         field.current?.focus();
     };
 
+    const gallery = draftImageGallery(attach.files);
+
     return (
         // `contents` keeps the box where it stands in the page; hidden, it takes no room.
         <div hidden={hidden} style={hidden ? undefined : { display: 'contents' }}>
@@ -1699,6 +1710,7 @@ export function Composer({
                                 {attach.files.map(file => (
                                     <PreviewableAttachment
                                         key={file.key}
+                                        gallery={gallery}
                                         data-composer-file={file.key}
                                         draggable={!draftLocked}
                                         onDragStart={event => {
