@@ -122,7 +122,7 @@ If the folder has `apps/daemon`, `apps/desktop` and `packages/system-skills`, th
 
 ## Report to the user
 
-Close in plain language. Lead with the outcome and mention checks that matter to the result. Include links to relevant tasks, documents, or deliverables. Mention consequential decisions, including any you made on the user's behalf. If work is blocked or failed, explain what remains and what would let it continue. Use headings only when they help the reader navigate a longer reply. Add a [recap](references/recaps.md) when the report calls for one.
+Close in plain language. Lead with the outcome and what it means for the user. Include implementation details, such as source file names or variables, only when the user asks for them or needs them to act. Mention checks that matter to the result. Include links to relevant tasks, documents, or deliverables. Mention consequential decisions, including any you made on the user's behalf. If work is blocked or failed, explain what remains and what would let it continue. Use headings only when they help the reader navigate a longer reply. Add a [recap](references/recaps.md) when the report calls for one.
 
 ## Example
 
