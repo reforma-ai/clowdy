@@ -15,20 +15,15 @@ async function text(files: MemoryFileSystem, path: string) {
 }
 
 describe('package scripts', () => {
-    it('uses the project’s lockfile and keeps a workspace script in its package directory', async () => {
+    it('uses the project’s lockfile and offers only scripts from the root manifest', async () => {
         const files = new MemoryFileSystem({
             'bun.lock': '',
             'package.json': '{ "workspaces": ["apps/*"], "scripts": { "dev": "vite", "--help": "exit 1" } }',
-            'apps/web/package.json': '{ "scripts": { "dev": "vite" } }',
+            'apps/web/package.json': '{ "scripts": { "dev": "vite", "build": "vite build" } }',
             'examples/site/package.json': '{ "scripts": { "start": "node index.js" } }',
         });
 
-        const scripts = await discoverPackageScripts(files);
-        expect(scripts).toEqual([bunDev, { name: 'dev', cwd: 'apps/web', manager: 'bun' }]);
-        await savePackageScript(files, undefined, scripts[1]);
-        expect(JSON.parse(await text(files, LAUNCH)).configurations).toEqual([
-            { name: 'dev (apps/web)', cwd: 'apps/web', runtimeExecutable: 'bun', runtimeArgs: ['run', 'dev'] },
-        ]);
+        expect(await discoverPackageScripts(files)).toEqual([bunDev]);
     });
 
     it.each([',', ''])('keeps inherited comments and configurations with trailing delimiter %j', async delimiter => {

@@ -1,7 +1,6 @@
 import { FileSystemError } from '@clowdy/file-manager/provider';
 import { SERVER_FILES } from '@clowdy/protocol';
 import { createScanner, type ParseError, parse, parseTree } from 'jsonc-parser';
-import { Minimatch } from 'minimatch';
 
 import type { FileSystemProvider } from '@clowdy/file-manager/provider';
 import type { ServerInfo } from '@clowdy/protocol';
@@ -38,33 +37,6 @@ async function readManifest(files: FileSystemProvider, path: string) {
     }
 }
 
-function scriptsFrom(manifest: Record<string, unknown>, cwd: string, manager: Manager): PackageScript[] {
-    return Object.entries(record(manifest.scripts) ?? {})
-        .filter(
-            ([name, command]) =>
-                // Script names go into argv. Keep flags, control characters and names the launch file would trim out of it.
-                /^[\w@%+=:,./][\w@%+=:,./-]{0,99}$/.test(name) && typeof command === 'string' && command.trim() !== ''
-        )
-        .map(([name]) => ({ name, cwd, manager }));
-}
-
-function workspaceMatchers(manifest: Record<string, unknown>): Minimatch[] {
-    const workspaces = manifest.workspaces;
-    const patterns: unknown = Array.isArray(workspaces) ? workspaces : record(workspaces)?.packages;
-    if (!Array.isArray(patterns)) return [];
-
-    return (
-        patterns
-            .filter((pattern): pattern is string => typeof pattern === 'string' && pattern.length <= 256)
-            // As in the Changes filter, bound repetitions within a segment before compiling a repository-provided glob.
-            .filter(pattern => pattern.split('/').every(part => (part.match(/\*+/g)?.length ?? 0) <= 3))
-            .map(
-                pattern =>
-                    new Minimatch(pattern.replace(/^\.\//, '').replace(/\/$/, ''), { noext: true, nobrace: true })
-            )
-    );
-}
-
 export async function discoverPackageScripts(files: FileSystemProvider): Promise<PackageScript[]> {
     const manifest = await readManifest(files, 'package.json');
     if (!manifest) return [];
@@ -75,36 +47,13 @@ export async function discoverPackageScripts(files: FileSystemProvider): Promise
         manager = managers.find(candidate => MANAGERS[candidate].some(lock => names.has(lock))) ?? 'npm';
     }
 
-    const scripts = scriptsFrom(manifest, '', manager);
-    const matchers = workspaceMatchers(manifest);
-    if (matchers.length === 0 || !files.findFiles) return scripts;
-
-    const manifests = await files.findFiles('**/package.json');
-    const workspaces = manifests.filter(path => {
-        if (!path.endsWith('/package.json') || path.split('/').includes('node_modules')) return false;
-
-        const cwd = path.slice(0, -'/package.json'.length);
-
-        return (
-            matchers.some(glob => !glob.negate && glob.match(cwd)) &&
-            matchers.every(glob => !glob.negate || glob.match(cwd))
-        );
-    });
-    const workspaceScripts = await Promise.all(
-        workspaces.map(async path => {
-            const child = await readManifest(files, path);
-
-            return child
-                ? scriptsFrom(
-                      child,
-                      path.slice(0, -'/package.json'.length),
-                      managerFrom(child.packageManager) ?? manager
-                  )
-                : [];
-        })
-    );
-
-    return scripts.concat(...workspaceScripts);
+    return Object.entries(record(manifest.scripts) ?? {})
+        .filter(
+            ([name, command]) =>
+                // Script names go into argv. Keep flags, control characters and names the launch file would trim out of it.
+                /^[\w@%+=:,./][\w@%+=:,./-]{0,99}$/.test(name) && typeof command === 'string' && command.trim() !== ''
+        )
+        .map(([name]) => ({ name, cwd: '', manager }));
 }
 
 const scriptOrder = (name: string) => {
@@ -133,7 +82,7 @@ export function suggestedScripts(scripts: readonly PackageScript[], saved: reado
                     managers.some(manager => commands.has(`${script.cwd}\n${manager} ${args.join(' ')}`))
                 )
         )
-        .sort((a, b) => Number(Boolean(a.cwd)) - Number(Boolean(b.cwd)) || scriptOrder(a.name) - scriptOrder(b.name));
+        .sort((a, b) => scriptOrder(a.name) - scriptOrder(b.name));
 }
 
 async function readLaunchFile(files: FileSystemProvider, path: string) {

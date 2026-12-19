@@ -141,8 +141,10 @@ export function SummaryServers({ place }: { place: Place }) {
             summary={
                 canEdit && (
                     <Button
-                        variant="inline"
+                        size="xs"
+                        variant="transparent"
                         color="secondary"
+                        className={styles.textAction}
                         aria-label={m.desktop_workspace_edit_commands_and_links()}
                         onPress={() => void actions.addServer(EDIT_LAUNCH_FILE_FAILURE)}
                     >

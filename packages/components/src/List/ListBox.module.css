@@ -280,7 +280,8 @@
     .itemStart {
         display: flex;
         align-items: center;
-        gap: var(--spacing-md);
+        /* Compact items can tighten the space between the leading icon and label. */
+        gap: var(--clowdy-listbox-item-start-gap, var(--spacing-md));
         /* Primary side: take remaining space, may shrink; truncate on label/description */
         flex: 1 1 0;
         min-width: 0;

@@ -17,7 +17,6 @@ import { type PlaceServers, type ServerRow, serversOf } from '../servers/servers
 import styles from './SummaryServers.module.css';
 
 const INITIAL_SCRIPTS = 6;
-const keyOf = ({ cwd, name }: PackageScript) => `${cwd}:${name}`;
 
 export function SummaryPackageScripts({
     servers,
@@ -60,7 +59,7 @@ export function SummaryPackageScripts({
         if (writeInFlight.current) return;
 
         writeInFlight.current = true;
-        setAdding(keyOf(script));
+        setAdding(script.name);
         try {
             const checkout = workspaceId ? transport.fileSystem(projectId, folderId) : undefined;
             await savePackageScript(files, checkout, script);
@@ -100,29 +99,27 @@ export function SummaryPackageScripts({
                 aria-busy={adding !== undefined || undefined}
                 className={styles.scripts}
                 layout="grid"
-                disabledKeys={adding !== undefined ? suggestions.map(keyOf) : undefined}
+                disabledKeys={adding !== undefined ? suggestions.map(script => script.name) : undefined}
             >
-                {shown.map(script => {
-                    const label = script.cwd ? `${script.name} (${script.cwd})` : script.name;
-
-                    return (
-                        <GridListItem
-                            key={keyOf(script)}
-                            id={keyOf(script)}
-                            aria-label={m.desktop_conversation_add_script({ script: label })}
-                            className={styles.script}
-                            icon={<Plus />}
-                            onAction={() => void add(script)}
-                        >
-                            {label}
-                        </GridListItem>
-                    );
-                })}
+                {shown.map(script => (
+                    <GridListItem
+                        key={script.name}
+                        id={script.name}
+                        aria-label={m.desktop_conversation_add_script({ script: script.name })}
+                        className={styles.script}
+                        icon={<Plus size={12} aria-hidden="true" className={styles.scriptIcon} />}
+                        onAction={() => void add(script)}
+                    >
+                        {script.name}
+                    </GridListItem>
+                ))}
             </GridList>
             {suggestions.length > INITIAL_SCRIPTS && (
                 <Button
-                    variant="inline"
+                    size="xs"
+                    variant="transparent"
                     color="secondary"
+                    className={styles.textAction}
                     aria-expanded={expanded}
                     onPress={() => setExpanded(!expanded)}
                 >

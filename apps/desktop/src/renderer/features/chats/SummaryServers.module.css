@@ -42,21 +42,32 @@
     flex-direction: column;
     align-items: flex-start;
     gap: var(--spacing-xs);
-    padding-inline: var(--spacing-md);
+    padding-inline: calc(var(--spacing-xs) + var(--spacing-md));
+}
+
+.textAction {
+    --clowdy-button-padding-inline: 0;
+    --clowdy-button-border-width: 0;
+    --clowdy-button-color: var(--color-secondary-muted-text);
+    --clowdy-button-opacity--hover: 1;
 }
 
 .scripts {
+    --clowdy-listbox-gap: var(--spacing-xs);
     --clowdy-listbox-item-height: var(--spacing-24);
-    --clowdy-listbox-item-padding: var(--spacing-2) var(--spacing-xs);
+    --clowdy-listbox-item-padding: var(--spacing-xxs) var(--spacing-sm);
+    --clowdy-listbox-item-start-gap: var(--spacing-xxs);
 
     flex-direction: row;
     flex-wrap: wrap;
-    gap: var(--spacing-xs);
 }
 
 .script {
     width: auto;
     max-width: 100%;
-    gap: var(--spacing-4);
-    border: 1px solid var(--color-secondary-muted);
+    border: 1px dotted var(--color-secondary-border);
+}
+
+.scriptIcon {
+    flex-shrink: 0;
 }
