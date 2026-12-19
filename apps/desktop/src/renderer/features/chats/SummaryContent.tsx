@@ -23,10 +23,10 @@ import type { RunStream } from '../../stores';
  * The status blocks a chat has something to show in right now, and the progress of its tasks. The last run's changes are read through the stream's items only while the run rests
  * (`restingItems`), so a streamed chunk draws nothing here.
  */
-function useBlocksToShow(chat: Chat, run: Run | undefined, stream: RunStream | undefined) {
+function useBlocksToShow(chat: Chat | undefined, run: Run | undefined, stream: RunStream | undefined) {
     const project = useProjectState();
-    const work = summaryWork(project, chat);
-    const progress = chatProgress(project.tasksOfChat(chat.id), project.statuses);
+    const work = chat ? summaryWork(project, chat) : { rows: [], background: [] };
+    const progress = chat ? chatProgress(project.tasksOfChat(chat.id), project.statuses) : undefined;
     const lastRun = useLastRunPlate(chat, run, restingItems(run, stream));
     const shown: Record<SummaryBlock, boolean> = {
         agents: work.rows.length > 0 || work.background.length > 0,
@@ -49,7 +49,7 @@ export function SummaryContent({
     run,
     stream,
 }: {
-    chat: Chat;
+    chat: Chat | undefined;
     run: Run | undefined;
     stream: RunStream | undefined;
 }) {
@@ -69,8 +69,8 @@ export function SummaryContent({
                 onCommits={() => commits.current?.scrollIntoView({ block: 'start', behavior: 'smooth' })}
             />
             <SummaryPullRequests key={JSON.stringify([checkout, git.branch])} git={git} />
-            {blocks.includes('tasks') && progress && <TasksBanner key={chat.id} progress={progress} />}
-            <RunningAgents key={chat.id} chat={chat} />
+            {blocks.includes('tasks') && progress && chat && <TasksBanner key={chat.id} progress={progress} />}
+            {chat && <RunningAgents key={chat.id} chat={chat} />}
             <SummaryBranchLists key={checkout} git={git} changes={changes} commitsRef={commits} />
             <SummaryServers place={git.place} />
         </div>

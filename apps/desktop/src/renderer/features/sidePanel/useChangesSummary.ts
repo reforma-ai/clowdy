@@ -25,7 +25,7 @@ export function useChangesSummary(): RailChanges | undefined {
     const project =
         binding?.state ?? (root.projectScreenReady && !root.backendOnlySelected ? root.selectedProject : undefined);
     const ui = root.selectedProjectId ? root.ui.forProject(root.selectedProjectId) : undefined;
-    const place = project && ui ? currentPlace(project, ui) : undefined;
+    const place = project && ui && project.project.folders.length > 0 ? currentPlace(project, ui) : undefined;
     const facts = useGitFacts(project?.id, place, binding?.transport);
     const status = facts?.status.value;
     const branch = status?.isRepository === true && status.head.kind === 'branch' ? status.head.name : undefined;

@@ -116,7 +116,7 @@ export function SummaryChanges({
     lastRun,
     onCommits,
 }: {
-    chat: Chat;
+    chat: Chat | undefined;
     git: SummaryGit;
     lastRun: LastRunPlateData | undefined;
     onCommits: () => void;
@@ -128,7 +128,8 @@ export function SummaryChanges({
     const project = useProjectState();
     const ui = root.ui.forProject(project.id);
     const closeSummary = useCloseSummary();
-    const parent = chat.parentChatId ? project.chats.get(chat.parentChatId) : undefined;
+    const scopeKey = chat?.id ?? 'draft';
+    const parent = chat?.parentChatId ? project.chats.get(chat.parentChatId) : undefined;
     const rows: ReactNode[] = [];
 
     if (state.kind === 'repository' && facts) {
@@ -137,7 +138,7 @@ export function SummaryChanges({
         const { base } = state.status;
         rows.push(
             <ComparisonBaseRow
-                key={`comparison-base-${chat.id}/${facts.key.folderId}/${facts.key.workspaceId ?? ''}`}
+                key={`comparison-base-${scopeKey}/${facts.key.folderId}/${facts.key.workspaceId ?? ''}`}
                 base={base}
                 facts={facts}
             />
@@ -158,7 +159,7 @@ export function SummaryChanges({
             );
         }
 
-        if (lastRun) rows.push(<LastRunRow key={`last-run-${lastRun.scope}`} chat={chat} lastRun={lastRun} />);
+        if (lastRun && chat) rows.push(<LastRunRow key={`last-run-${lastRun.scope}`} chat={chat} lastRun={lastRun} />);
 
         if (line)
             rows.push(
@@ -237,18 +238,18 @@ export function SummaryChanges({
                             </SummaryRow>
                         )}
                         <FolderRow
-                            key={`folder-${chat.id}/${git.place.folder.id}/${git.place.workspace?.id ?? ''}`}
+                            key={`folder-${scopeKey}/${git.place.folder.id}/${git.place.workspace?.id ?? ''}`}
                             git={git}
                             pending={state.kind === 'pending'}
                         />
                         {state.kind === 'repository' && (
                             <BranchRow
-                                key={`${chat.id}/${git.place.folder.id}/${git.place.workspace?.id ?? ''}`}
+                                key={`${scopeKey}/${git.place.folder.id}/${git.place.workspace?.id ?? ''}`}
                                 git={git}
                                 status={state.status}
                             />
                         )}
-                        {lastRun && !(state.kind === 'repository' && facts) && (
+                        {lastRun && chat && !(state.kind === 'repository' && facts) && (
                             <LastRunRow key={`last-run-${lastRun.scope}`} chat={chat} lastRun={lastRun} />
                         )}
                         {rows.length > 0 ? rows : state.kind !== 'repository' && stateNote(git, WORDS)}

@@ -12,7 +12,7 @@ import { sideChatsOf } from '../sideChats/sideChatsStore';
 import { alwaysShowInfo } from './alwaysShowInfo';
 import { CornerMascot } from './CornerMascot';
 import { SIDE_PANEL_TAB_LABELS, sidePanelTabCommand } from './commands';
-import { panelTabBeforeAsk } from './infoSelection';
+import { panelPlaceTarget, panelTabBeforeAsk } from './infoSelection';
 import { panelOrder } from './panelOrder';
 import { railLabels } from './railLabelsPreference';
 import styles from './SidePanelRail.module.css';
@@ -110,7 +110,11 @@ export function SidePanelRail() {
                         if (sideChats.docked) {
                             if (root.selectedProjectUi)
                                 sideChats.rememberPanelTab(
-                                    panelTabBeforeAsk(root.selectedProject, root.selectedProjectUi)
+                                    panelTabBeforeAsk(
+                                        panelPlaceTarget(root, root.selectedProject, root.selectedProjectUi)
+                                            .activeProject,
+                                        root.selectedProjectUi
+                                    )
                                 );
                             toggleTab('sideChats');
                         } else sideChats.toggle();

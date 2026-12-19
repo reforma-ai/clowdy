@@ -1,6 +1,6 @@
 import { type NoHalfReason, type SidePanelSize, type SidePanelTab, useRootStore } from '../../stores';
 import { alwaysShowInfo } from './alwaysShowInfo';
-import { infoChat } from './infoSelection';
+import { hasInfoTarget, panelPlaceTarget } from './infoSelection';
 
 export interface SidePanelControl {
     /** The window shows a project's screen (Settings may be open over it), so the panel and the project's tabs of the rail can be there. */
@@ -31,9 +31,10 @@ export function useSidePanel(): SidePanelControl {
         root.projectScreenReady && !root.backendOnlySelected && root.selectedProjectId
             ? root.ui.forProject(root.selectedProjectId)
             : undefined;
-    const hasChat = !!(alwaysShowInfo.enabled && ui && root.selectedProject && infoChat(root.selectedProject, ui));
-    const hiddenInfo = !!(alwaysShowInfo.enabled && ui?.sidePanelTab === 'info' && !hasChat);
-    const fallback = !!(alwaysShowInfo.enabled && ui && !ui.sidePanelOpen && hasChat);
+    const { activeProject } = ui ? panelPlaceTarget(root, root.selectedProject, ui) : { activeProject: undefined };
+    const hasInfo = !!(alwaysShowInfo.enabled && ui && hasInfoTarget(activeProject, ui));
+    const hiddenInfo = !!(alwaysShowInfo.enabled && ui?.sidePanelTab === 'info' && !hasInfo);
+    const fallback = !!(alwaysShowInfo.enabled && ui && !ui.sidePanelOpen && hasInfo);
 
     return {
         available: ui !== undefined,

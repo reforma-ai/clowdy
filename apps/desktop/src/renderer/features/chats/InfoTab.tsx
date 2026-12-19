@@ -6,7 +6,7 @@ import { useLayoutEffect, useRef, useState } from 'react';
 import { useChatStream, useProjectState, useProjectUi } from '../../stores';
 import { alwaysShowInfo } from '../sidePanel/alwaysShowInfo';
 import { ClosePanelButton } from '../sidePanel/ClosePanelButton';
-import { infoChat } from '../sidePanel/infoSelection';
+import { hasInfoTarget, infoChat } from '../sidePanel/infoSelection';
 import { isRunActive } from './chatRun';
 import styles from './InfoTab.module.css';
 import { SummaryContext } from './SummaryBlocks';
@@ -17,11 +17,8 @@ import { ComposerBannerVariantContext } from './summaryContext';
 export function InfoTab() {
     const project = useProjectState();
     const ui = useProjectUi();
-    const chat = alwaysShowInfo.enabled
-        ? infoChat(project, ui)
-        : !ui.draft && ui.chatId
-          ? project.chats.get(ui.chatId)
-          : undefined;
+    const chat = infoChat(project, ui);
+    const hasPlace = hasInfoTarget(project, ui);
     const run = chat?.orchestratorRunId ? project.runs.get(chat.orchestratorRunId) : undefined;
     const stream = useChatStream(chat);
     const panel = useRef<HTMLDivElement>(null);
@@ -62,7 +59,7 @@ export function InfoTab() {
                     </PanelHeader.Actions>
                 </PanelHeader>
             )}
-            {chat ? (
+            {hasPlace ? (
                 <ComposerBannerVariantContext value="popover">
                     <Scrollable className={styles.scroll} contentClass={styles.content}>
                         <SummaryContent chat={chat} run={run} stream={stream} />

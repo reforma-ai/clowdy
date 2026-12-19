@@ -18,6 +18,7 @@ import { InfoTab } from '../chats/InfoTab';
 import { SideChatsView } from '../sideChats/SideChatsView';
 import { sideChatsOf } from '../sideChats/sideChatsStore';
 import { SIDE_PANEL_TAB_LABELS } from './commands';
+import { panelPlaceTarget } from './infoSelection';
 import styles from './SidePanel.module.css';
 import { useSidePanel } from './useSidePanel';
 
@@ -42,14 +43,9 @@ export function SidePanel({ expanded, animateOnMount }: { expanded: boolean; ani
     const root = useOptionalRootStore();
     const spaceProject = useOptionalProjectState();
     const ui = useProjectUi();
-    const binding = root && spaceProject ? root.panelPlaceBinding(spaceProject.id) : undefined;
-    const requestedUnavailableDaemonId =
-        root && ui.draft && ui.draftDaemonId && !binding
-            ? ui.draftDaemonId
-            : binding && !binding.isLocal && binding.status !== 'connected'
-              ? binding.daemonId
-              : undefined;
-    const activeProject = binding?.state ?? (requestedUnavailableDaemonId ? undefined : spaceProject);
+    const { binding, requestedUnavailableDaemonId, activeProject } = root
+        ? panelPlaceTarget(root, spaceProject, ui)
+        : { binding: undefined, requestedUnavailableDaemonId: undefined, activeProject: spaceProject };
     const activeTransport =
         binding?.transport ??
         (requestedUnavailableDaemonId && root ? root.daemons.transportOf(requestedUnavailableDaemonId) : undefined);

@@ -8,15 +8,18 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
     createFixtureData,
+    FIXTURE_API_FOLDER,
     FIXTURE_PROJECT_ID,
     FIXTURE_WORKSPACE_CHAT_ID,
     withFixtureWorkspace,
+    withFixtureWorktrees,
 } from '../../daemon/fixtureData';
 import { FixtureTransport } from '../../daemon/fixtureTransport';
 import { RootStore, RootStoreProvider } from '../../stores';
 import { branchPullRequestsOf } from '../changes/branchPullRequests';
 import { gitFactsOf } from '../changes/gitFacts';
 import { alwaysShowInfo } from '../sidePanel/alwaysShowInfo';
+import { panelTabBeforeAsk } from '../sidePanel/infoSelection';
 import { panelMemory } from '../sidePanel/panelMemoryPreference';
 import { SidePanel } from '../sidePanel/SidePanel';
 import { SidePanelRail } from '../sidePanel/SidePanelRail';
@@ -303,7 +306,11 @@ describe('rail navigation', () => {
         expect(column()).not.toBeNull();
         await changeUi(() => ui().openSidePanelTab('info'));
         await changeUi(() => ui().openDraft());
-        expect(column()).toBeNull();
+        expect(column()).not.toBeNull();
+        expect(column()?.querySelector('[data-summary-content]')).not.toBeNull();
+        await changeUi(() => ui().closeSidePanel());
+        expect(column()).not.toBeNull();
+        expect(panelTabBeforeAsk(store.selectedProject, ui())).toBe('info');
         await changeUi(() => ui().openChat(CHAT_ID));
         expect(column()).not.toBeNull();
         await changeUi(() => ui().closeSidePanel());
@@ -374,15 +381,89 @@ describe('the git of the summary', () => {
 });
 
 describe('following the active chat', () => {
-    it('updates Info when changing chats and clears it for a new chat', async () => {
+    it('updates Info when changing chats and for a new chat', async () => {
         await chatPage('c-1');
         expect(column()?.querySelector('[aria-label="Workspace"]')).not.toBeNull();
+        const worktree = store.selectedProject!.chats.get(FIXTURE_WORKSPACE_CHAT_ID)!.workspace!;
         await changeUi(() => ui().openChat(FIXTURE_WORKSPACE_CHAT_ID));
         await vi.waitFor(() => expect(column()?.textContent).toContain('clowdy/ab12cd34'));
+        await changeUi(() => ui().openDraft());
+        await vi.waitFor(() => {
+            expect(column()?.querySelector('[data-summary-content]')).not.toBeNull();
+            expect(column()?.textContent).not.toContain('clowdy/ab12cd34');
+            expect(column()?.textContent).toContain('~/car-rental');
+        });
         await changeUi(() => {
-            ui().draft = true;
+            ui().setDraftWorkspace({ mode: 'existing', path: worktree.path });
+            ui().setDraftWorkspaceRow(worktree);
+        });
+        await vi.waitFor(() => expect(column()?.textContent).toContain('clowdy/ab12cd34'));
+    });
+
+    it('shows the draft place in Info when always-show is off', async () => {
+        await changeUi(() => {
+            alwaysShowInfo.setEnabled(false);
+            ui().openDraft();
+            ui().openSidePanelTab('info');
+        });
+        await render(<Frame chatId={CHAT_ID} />);
+        await settle();
+        expect(column()?.querySelector('[data-summary-content]')).not.toBeNull();
+        await vi.waitFor(() => expect(column()?.textContent).toContain('~/car-rental'));
+    });
+
+    it('follows draft folder changes and new worktree fallback to main checkout', async () => {
+        store.dispose();
+        store = new RootStore(
+            new FixtureTransport({ data: withFixtureWorktrees(withFixtureWorkspace(createFixtureData())) }),
+            { storage: memoryStorage() }
+        );
+        await store.load();
+        await changeUi(() => {
+            ui().openDraft([], null, { mode: 'new', base: 'main' });
+            ui().openSidePanelTab('info');
+        });
+        await render(<Frame chatId={CHAT_ID} />);
+        await settle();
+        await vi.waitFor(() => expect(column()?.textContent).toContain('~/car-rental'));
+
+        await changeUi(() => ui().setDraftFolder(FIXTURE_API_FOLDER.id));
+        await vi.waitFor(() => expect(column()?.textContent).toContain('~/car-rental-api'));
+    });
+
+    it('does not auto-open Info on New chat when the target daemon is unavailable or the project has no folders', async () => {
+        const PanelOnly = observer(() => {
+            const panel = useSidePanel();
+            return (
+                <>
+                    {panel.open && <Panel expanded={panel.expanded} animateOnMount={false} />}
+                    <Rail />
+                </>
+            );
+        });
+        await changeUi(() => {
+            alwaysShowInfo.setEnabled(true);
+            ui().closeSidePanel();
+            ui().openDraft([], null, null, null, 'enrolled:team:offline');
+        });
+        await render(<PanelOnly />);
+        await settle();
+        expect(column()).toBeNull();
+
+        await changeUi(() =>
+            runInAction(() => {
+                ui().openDraft();
+                store.selectedProject!.project = { ...store.selectedProject!.project, folders: [] };
+            })
+        );
+        expect(column()).toBeNull();
+
+        await changeUi(() => {
+            alwaysShowInfo.setEnabled(false);
+            ui().openSidePanelTab('info');
         });
         expect(column()?.querySelector('[data-summary-content]')).toBeNull();
+        expect(column()?.textContent).toContain('Select a chat to see its info');
     });
 });
 

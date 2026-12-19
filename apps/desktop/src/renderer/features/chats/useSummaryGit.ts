@@ -1,12 +1,13 @@
+import { folderNames } from '@clowdy/protocol';
 import { useEffect, useRef } from 'react';
 
-import { useProjectState } from '../../stores';
+import { useProjectState, useProjectUi } from '../../stores';
 import { chatFolder } from '../agents/agentTree';
 import { pullRequestRows } from '../changes/BranchPullRequestList';
 import { useBranchPullRequests } from '../changes/branchPullRequests';
 import { mergeChatPullRequestRows, useChatPullRequests } from '../changes/chatPullRequests';
 import { useGitFacts } from '../changes/useGitFacts';
-import { chatPlace, isPlaceReady, type Place } from '../sidePanel/currentPlace';
+import { chatPlace, currentPlace, isPlaceReady, type Place } from '../sidePanel/currentPlace';
 
 import type { Chat, GitStatus } from '@clowdy/protocol';
 import type { BranchPullRequestFact } from '../changes/branchPullRequests';
@@ -37,11 +38,15 @@ export interface SummaryGit {
  * is read while the popover is shut: the facts' store counts its observers, keeps the last answer of a place that nobody observes any more, and a reopened popover draws that answer
  * at once while the new reads are on their way.
  */
-export function useSummaryGit(chat: Chat): SummaryGit {
+export function useSummaryGit(chat: Chat | undefined): SummaryGit {
     const project = useProjectState();
+    const ui = useProjectUi();
     const { folders } = project.project;
-    const found = chatFolder(project.chats, folders, chat.id);
-    const place = chatPlace(folders, chat, found?.folder);
+    const found = chat ? chatFolder(project.chats, folders, chat.id) : undefined;
+    const place = chat ? chatPlace(folders, chat, found?.folder) : currentPlace(project, ui);
+    const folderIndex = folders.indexOf(place.folder);
+    const folderName =
+        found?.name ?? (folderIndex >= 0 ? folderNames(folders)[folderIndex] : undefined) ?? place.folder.path;
     const facts = useGitFacts(project.id, place);
     const status = facts?.status.value;
     const branch = status?.isRepository === true && status.head.kind === 'branch' ? status.head.name : undefined;
@@ -72,14 +77,14 @@ export function useSummaryGit(chat: Chat): SummaryGit {
     const branchRows = pullRequestRows(history?.pullRequests ?? [], history?.stale ?? false, current, currentStale);
     const { items: linkedPullRequests } = useChatPullRequests({
         projectId: project.id,
-        chatId: chat.id,
+        chatId: chat?.id,
         refreshKey: facts?.generation,
     });
     const rows = mergeChatPullRequestRows(branchRows, linkedPullRequests);
 
     return {
         place,
-        folderName: found?.name ?? place.folder.path,
+        folderName,
         facts,
         branch,
         pullRequests: rows,
