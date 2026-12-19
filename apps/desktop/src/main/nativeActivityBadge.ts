@@ -81,6 +81,11 @@ export function topActivityIndicators(counts: Counts, limit = 2): ActivityIndica
     return active.slice(-cap);
 }
 
+/** Picks up to `limit` island indicators, omitting drafts so unsent drafts never surface the notch or island. */
+export function topIslandIndicators(counts: Counts, limit = 2): ActivityIndicatorItem[] {
+    return topActivityIndicators({ ...counts, drafts: 0 }, limit);
+}
+
 type Tone = keyof typeof BADGE_TONES;
 type Part = { kind: 'mark' } | { kind: 'dot'; tone: Tone } | { kind: 'pen' } | { kind: 'digits'; digits: Sprite[] };
 

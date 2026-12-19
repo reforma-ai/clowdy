@@ -41,17 +41,17 @@ private struct IndicatorItem: Hashable {
     let count: Int
 }
 
-/// Picks up to 2 highest-priority nonzero indicators (`working > attention > unread > drafts`),
-/// ordered left-to-right as `drafts / unread / attention / working` so green stays rightmost.
+/// Picks up to 2 highest-priority nonzero indicators (`working > attention > unread`),
+/// ordered left-to-right as `unread / attention / working` so green stays rightmost.
+/// Drafts are excluded so unsent drafts do not surface on the island.
 private func compactIndicators(for state: ClowdyActivityAttributes.ContentState) -> [IndicatorItem] {
     let candidates: [(IndicatorKind, Int, Int)] = [
-        (.drafts, state.drafts, 0),
-        (.unread, state.unread, 1),
-        (.attention, state.attention, 2),
-        (.working, state.working, 3),
+        (.unread, state.unread, 0),
+        (.attention, state.attention, 1),
+        (.working, state.working, 2),
     ]
     var chosen = Set<IndicatorKind>()
-    for kind in [IndicatorKind.working, .attention, .unread, .drafts] {
+    for kind in [IndicatorKind.working, .attention, .unread] {
         let count = candidates.first(where: { $0.0 == kind })?.1 ?? 0
         if count > 0 {
             chosen.insert(kind)
@@ -308,10 +308,6 @@ struct ClowdyLiveActivityWidget: Widget {
                     Circle().fill(Tone.attention).frame(width: 8, height: 8)
                 } else if context.state.unread > 0 {
                     Circle().fill(Tone.unread).frame(width: 8, height: 8)
-                } else if context.state.drafts > 0 {
-                    Image(systemName: "pencil")
-                        .font(.system(size: 10, weight: .semibold))
-                        .foregroundStyle(.secondary)
                 } else {
                     ClowdyMark(size: 12, cColor: .white)
                 }

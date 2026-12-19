@@ -8,7 +8,7 @@ import {
     nativeActivityLabel,
     renderActivityBadge,
     rowStatus,
-    topActivityIndicators,
+    topIslandIndicators,
 } from './nativeActivityBadge';
 import { NATIVE_ACTIVITY_ICON } from './nativeActivityIcon';
 
@@ -229,7 +229,7 @@ export class NativeActivity {
                 this.#disposeNotch();
             }
             this.#islandActive = true;
-            const indicators = topActivityIndicators(snapshot.counts, 2);
+            const indicators = topIslandIndicators(snapshot.counts, 2);
             const idle = indicators.length === 0;
             const headline =
                 snapshot.status === 'ready'
@@ -265,7 +265,7 @@ export class NativeActivity {
                     this.actions.hidePopover?.();
                     this.#disposeTray();
                 }
-                const indicators = topActivityIndicators(snapshot.counts, 2);
+                const indicators = topIslandIndicators(snapshot.counts, 2);
                 const idle = indicators.length === 0;
                 notch.update({
                     visible: !(snapshot.hideWhenIdle && idle),

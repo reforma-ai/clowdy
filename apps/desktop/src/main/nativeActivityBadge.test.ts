@@ -11,6 +11,7 @@ import {
     renderActivityRowIcon,
     rowStatus,
     topActivityIndicators,
+    topIslandIndicators,
 } from './nativeActivityBadge';
 import { BADGE_SPRITES } from './nativeActivitySprites';
 
@@ -35,6 +36,10 @@ describe('native activity badge', () => {
             { kind: 'unread', count: 1 },
             { kind: 'attention', count: 2 },
         ]);
+        expect(topIslandIndicators({ working: 0, unread: 1, attention: 0, drafts: 3 })).toEqual([
+            { kind: 'unread', count: 1 },
+        ]);
+        expect(topIslandIndicators({ working: 0, unread: 0, attention: 0, drafts: 3 })).toEqual([]);
         const kinds = badgeParts({ working: 0, unread: 2, attention: 0, drafts: 1 }).map(part =>
             part.kind === 'dot' ? part.tone : part.kind
         );

@@ -1,13 +1,18 @@
-// Native macOS right-of-notch status wing (`notch-activity.node`).
+// Native macOS notch island overlay (`notch-activity.node`): left wing (Clowdy mark) + right wing (indicators),
+// drawn continuously across the hardware notch so its edges never show a seam.
 // Uses public AppKit APIs only (`NSScreen.safeAreaInsets`, `auxiliaryTopLeftArea`, `auxiliaryTopRightArea`,
 // non-activating `NSPanel`, `NSMenu.menuBarVisible`). Builds on macOS 12+ (minimum target 12.0).
 #import <AppKit/AppKit.h>
 #include <node_api.h>
 
-static constexpr CGFloat kHiddenLeftOverlap = 8.0;
 static constexpr CGFloat kContinuousExtent = 1.5286648;
-static constexpr CGFloat kInnerLeadingPad = 5.0;
-static constexpr CGFloat kInnerTrailingPad = 7.0;
+static constexpr CGFloat kWingOuterPad = 8.0;
+static constexpr CGFloat kWingNotchGap = 1.0;
+static constexpr CGFloat kMarkHeight = 13.0;
+static constexpr CGFloat kMarkBoxX = 221.867;
+static constexpr CGFloat kMarkBoxY = 235.52;
+static constexpr CGFloat kMarkBoxW = 532.48;
+static constexpr CGFloat kMarkBoxH = 552.96;
 static constexpr CGFloat kItemGap = 7.0;
 static constexpr CGFloat kDotSize = 7.0;
 static constexpr CGFloat kDotTextGap = 3.5;
@@ -57,6 +62,8 @@ typedef NS_ENUM(NSInteger, ClowdyIndicatorKind) {
 @property(nonatomic) BOOL visibleRequested;
 @property(nonatomic) BOOL lastAvailable;
 @property(nonatomic) BOOL disposed;
+@property(nonatomic) CGFloat notchMinX;
+@property(nonatomic) CGFloat notchMaxX;
 @property(nonatomic, strong) id screenObserver;
 @property(nonatomic, strong) id spaceObserver;
 @property(nonatomic, strong) id appObserver;
@@ -67,7 +74,8 @@ static NSScreen *findNotchedScreen(void) {
     if (@available(macOS 12.0, *)) {
         for (NSScreen *screen in NSScreen.screens) {
             if (screen.safeAreaInsets.top > 0 && screen.auxiliaryTopLeftArea.size.width > 0 &&
-                screen.auxiliaryTopRightArea.size.width > 0) {
+                screen.auxiliaryTopRightArea.size.width > 0 &&
+                NSMinX(screen.auxiliaryTopRightArea) > NSMaxX(screen.auxiliaryTopLeftArea)) {
                 return screen;
             }
         }
@@ -92,18 +100,44 @@ static NSFont *counterFont(void) {
     return [NSFont monospacedDigitSystemFontOfSize:11.5 weight:NSFontWeightSemibold];
 }
 
-static NSDictionary<NSAttributedStringKey, id> *counterAttributes(void) {
+static NSDictionary<NSAttributedStringKey, id> *counterAttributes(CGFloat alpha) {
     return @{
         NSFontAttributeName : counterFont(),
-        NSForegroundColorAttributeName : [NSColor colorWithWhite:1.0 alpha:0.95],
+        NSForegroundColorAttributeName : [NSColor colorWithWhite:1.0 alpha:alpha],
     };
 }
 
+static CGFloat exactMarkWidth(void) {
+    return kMarkBoxW * (kMarkHeight / kMarkBoxH);
+}
+
+static CGFloat leftWingContentWidth(void) {
+    return kWingOuterPad + ceil(exactMarkWidth()) + kWingNotchGap;
+}
+
+static CGFloat rightItemsWidth(NSArray<ClowdyIndicatorItem *> *items) {
+    if (items.count == 0) {
+        return ceil([@"0" sizeWithAttributes:counterAttributes(0.55)].width);
+    }
+    NSDictionary<NSAttributedStringKey, id> *attrs = counterAttributes(0.95);
+    CGFloat contentW = 0.0;
+    for (NSUInteger i = 0; i < items.count; i++) {
+        ClowdyIndicatorItem *item = items[i];
+        contentW += (item.kind == ClowdyIndicatorDrafts ? kPenSize : kDotSize) + kDotTextGap;
+        contentW += ceil([item.text sizeWithAttributes:attrs].width);
+        if (i + 1 < items.count) contentW += kItemGap;
+    }
+    return contentW;
+}
+
+static CGFloat rightWingContentWidth(NSArray<ClowdyIndicatorItem *> *items) {
+    return kWingNotchGap + rightItemsWidth(items) + kWingOuterPad;
+}
+
 static void drawClowdyMark(NSRect rect, CGFloat alpha) {
-    CGFloat side = MIN(rect.size.width, rect.size.height);
-    CGFloat scale = side / 1024.0;
-    CGFloat ox = NSMidX(rect) - 512.0 * scale;
-    CGFloat oy = NSMidY(rect) - 512.0 * scale;
+    CGFloat scale = MIN(rect.size.width / kMarkBoxW, rect.size.height / kMarkBoxH);
+    CGFloat ox = NSMidX(rect) - (kMarkBoxX + kMarkBoxW / 2.0) * scale;
+    CGFloat oy = NSMidY(rect) - (kMarkBoxY + kMarkBoxH / 2.0) * scale;
     auto pt = ^NSPoint(CGFloat x, CGFloat y) {
       return NSMakePoint(ox + x * scale, oy + y * scale);
     };
@@ -130,16 +164,26 @@ static void drawClowdyMark(NSRect rect, CGFloat alpha) {
     [[NSColor colorWithWhite:1.0 alpha:alpha] setFill];
     [cPath fill];
 
-    // Orange diamond accent matching assets/icon-light.svg.
-    NSPoint center = pt(641.7, 512.0);
-    CGFloat dSize = side * 0.28;
-    NSBezierPath *diamond = [NSBezierPath bezierPathWithRoundedRect:NSMakeRect(-dSize / 2, -dSize / 2, dSize, dSize)
-                                                           xRadius:dSize * 0.22
-                                                           yRadius:dSize * 0.22];
-    NSAffineTransform *xf = [NSAffineTransform transform];
-    [xf translateXBy:center.x yBy:center.y];
-    [xf rotateByDegrees:45.0];
-    [diamond transformUsingAffineTransform:xf];
+    // Orange diamond accent matching `assets/icon-light.svg`.
+    NSBezierPath *diamond = [NSBezierPath bezierPath];
+    [diamond moveToPoint:pt(714.114, 483.037)];
+    [diamond lineToPoint:pt(670.67, 439.592)];
+    [diamond curveToPoint:pt(612.743, 439.592)
+            controlPoint1:pt(654.674, 423.596)
+            controlPoint2:pt(628.739, 423.596)];
+    [diamond lineToPoint:pt(569.299, 483.037)];
+    [diamond curveToPoint:pt(569.299, 540.963)
+            controlPoint1:pt(553.303, 499.033)
+            controlPoint2:pt(553.303, 524.967)];
+    [diamond lineToPoint:pt(612.743, 584.408)];
+    [diamond curveToPoint:pt(670.67, 584.408)
+            controlPoint1:pt(628.739, 600.404)
+            controlPoint2:pt(654.674, 600.404)];
+    [diamond lineToPoint:pt(714.114, 540.963)];
+    [diamond curveToPoint:pt(714.114, 483.037)
+            controlPoint1:pt(730.11, 524.967)
+            controlPoint2:pt(730.11, 499.033)];
+    [diamond closePath];
     [[NSColor colorWithSRGBRed:0xd9 / 255.0 green:0x73 / 255.0 blue:0x48 / 255.0 alpha:alpha] setFill];
     [diamond fill];
 }
@@ -157,6 +201,88 @@ static void drawClowdyMark(NSRect rect, CGFloat alpha) {
 - (NSString *)accessibilityLabel {
     return @"Clowdy activity";
 }
+- (NSBezierPath *)islandPathForSize:(NSSize)size {
+    CGFloat w = size.width;
+    CGFloat h = size.height;
+    CGFloat earW = MIN(notchEarWidth(h), w / 3.0);
+    CGFloat xl = earW;
+    CGFloat xr = w - earW;
+    CGFloat maxBr = MAX(0.0, MIN((xr - xl) / (2.0 * kContinuousExtent), (h - earW) / kContinuousExtent));
+    CGFloat br = notchBottomRadius(h, maxBr);
+    CGFloat botE = br * kContinuousExtent;
+
+    // Symmetric continuous squircle corners matching macOS hardware notch geometry (`kCACornerCurveContinuous`).
+    NSBezierPath *bg = [NSBezierPath bezierPath];
+    [bg moveToPoint:NSMakePoint(0, 0)];
+    if (earW > 0.0) {
+        CGFloat topR = earW / kContinuousExtent;
+        auto leftTopPt = ^NSPoint(CGFloat u, CGFloat v) {
+          return NSMakePoint(xl - u * topR, v * topR);
+        };
+        [bg curveToPoint:leftTopPt(0.6314938, 0.0749114)
+            controlPoint1:leftTopPt(1.0884932, 0.0)
+            controlPoint2:leftTopPt(0.8684069, 0.0)];
+        [bg curveToPoint:leftTopPt(0.0749114, 0.6314938)
+            controlPoint1:leftTopPt(0.3728239, 0.1690601)
+            controlPoint2:leftTopPt(0.1690601, 0.3728239)];
+        [bg curveToPoint:NSMakePoint(xl, earW)
+            controlPoint1:leftTopPt(0.0, 0.8684069)
+            controlPoint2:leftTopPt(0.0, 1.0884932)];
+    }
+    [bg lineToPoint:NSMakePoint(xl, h - botE)];
+    if (br > 0.0) {
+        auto leftBotPt = ^NSPoint(CGFloat u, CGFloat v) {
+          return NSMakePoint(xl + u * br, h - v * br);
+        };
+        [bg curveToPoint:leftBotPt(0.0749114, 0.6314938)
+            controlPoint1:leftBotPt(0.0, 1.0884932)
+            controlPoint2:leftBotPt(0.0, 0.8684069)];
+        [bg curveToPoint:leftBotPt(0.6314938, 0.0749114)
+            controlPoint1:leftBotPt(0.1690601, 0.3728239)
+            controlPoint2:leftBotPt(0.3728239, 0.1690601)];
+        [bg curveToPoint:NSMakePoint(xl + botE, h)
+            controlPoint1:leftBotPt(0.8684069, 0.0)
+            controlPoint2:leftBotPt(1.0884932, 0.0)];
+    }
+    [bg lineToPoint:NSMakePoint(xr - botE, h)];
+    if (br > 0.0) {
+        auto rightBotPt = ^NSPoint(CGFloat u, CGFloat v) {
+          return NSMakePoint(xr - u * br, h - v * br);
+        };
+        [bg curveToPoint:rightBotPt(0.6314938, 0.0749114)
+            controlPoint1:rightBotPt(1.0884932, 0.0)
+            controlPoint2:rightBotPt(0.8684069, 0.0)];
+        [bg curveToPoint:rightBotPt(0.0749114, 0.6314938)
+            controlPoint1:rightBotPt(0.3728239, 0.1690601)
+            controlPoint2:rightBotPt(0.1690601, 0.3728239)];
+        [bg curveToPoint:NSMakePoint(xr, h - botE)
+            controlPoint1:rightBotPt(0.0, 0.8684069)
+            controlPoint2:rightBotPt(0.0, 1.0884932)];
+    }
+    [bg lineToPoint:NSMakePoint(xr, earW)];
+    if (earW > 0.0) {
+        CGFloat topR = earW / kContinuousExtent;
+        auto rightTopPt = ^NSPoint(CGFloat u, CGFloat v) {
+          return NSMakePoint(xr + u * topR, v * topR);
+        };
+        [bg curveToPoint:rightTopPt(0.0749114, 0.6314938)
+            controlPoint1:rightTopPt(0.0, 1.0884932)
+            controlPoint2:rightTopPt(0.0, 0.8684069)];
+        [bg curveToPoint:rightTopPt(0.6314938, 0.0749114)
+            controlPoint1:rightTopPt(0.1690601, 0.3728239)
+            controlPoint2:rightTopPt(0.3728239, 0.1690601)];
+        [bg curveToPoint:NSMakePoint(w, 0)
+            controlPoint1:rightTopPt(0.8684069, 0.0)
+            controlPoint2:rightTopPt(1.0884932, 0.0)];
+    }
+    [bg closePath];
+    return bg;
+}
+- (NSView *)hitTest:(NSPoint)point {
+    NSPoint local = [self convertPoint:point fromView:self.superview];
+    if (!NSPointInRect(local, self.bounds)) return nil;
+    return [[self islandPathForSize:self.bounds.size] containsPoint:local] ? self : nil;
+}
 - (void)mouseDown:(NSEvent *)event {
     ClowdyNotchController *controller = self.controller;
     BOOL rightClick = (event.modifierFlags & NSEventModifierFlagControl) != 0;
@@ -170,63 +296,31 @@ static void drawClowdyMark(NSRect rect, CGFloat alpha) {
     NSRect bounds = self.bounds;
     CGFloat w = bounds.size.width;
     CGFloat h = bounds.size.height;
-    CGFloat re = notchEarRadius(h);
-    CGFloat earW = MIN(re * kContinuousExtent, w / 3.0);
+    CGFloat earW = MIN(notchEarWidth(h), w / 3.0);
+    CGFloat xl = earW;
     CGFloat xr = w - earW;
-    CGFloat maxBr = MAX(0.0, MIN((w - earW) / kContinuousExtent, (h - earW) / kContinuousExtent));
-    CGFloat br = notchBottomRadius(h, maxBr);
-    CGFloat botE = br * kContinuousExtent;
 
-    // Continuous squircle corners matching macOS hardware notch geometry (`kCACornerCurveContinuous` spline).
-    NSBezierPath *bg = [NSBezierPath bezierPath];
-    [bg moveToPoint:NSMakePoint(0, 0)];
-    [bg lineToPoint:NSMakePoint(0, h)];
-    [bg lineToPoint:NSMakePoint(xr - botE, h)];
-    if (br > 0.0) {
-        auto botPt = ^NSPoint(CGFloat u, CGFloat v) {
-          return NSMakePoint(xr - u * br, h - v * br);
-        };
-        [bg curveToPoint:botPt(0.6314938, 0.0749114)
-            controlPoint1:botPt(1.0884932, 0.0)
-            controlPoint2:botPt(0.8684069, 0.0)];
-        [bg curveToPoint:botPt(0.0749114, 0.6314938)
-            controlPoint1:botPt(0.3728239, 0.1690601)
-            controlPoint2:botPt(0.1690601, 0.3728239)];
-        [bg curveToPoint:NSMakePoint(xr, h - botE)
-            controlPoint1:botPt(0.0, 0.8684069)
-            controlPoint2:botPt(0.0, 1.0884932)];
-    }
-    [bg lineToPoint:NSMakePoint(xr, earW)];
-    if (re > 0.0) {
-        CGFloat topR = earW / kContinuousExtent;
-        auto topPt = ^NSPoint(CGFloat u, CGFloat v) {
-          return NSMakePoint(xr + u * topR, v * topR);
-        };
-        [bg curveToPoint:topPt(0.0749114, 0.6314938)
-            controlPoint1:topPt(0.0, 1.0884932)
-            controlPoint2:topPt(0.0, 0.8684069)];
-        [bg curveToPoint:topPt(0.6314938, 0.0749114)
-            controlPoint1:topPt(0.1690601, 0.3728239)
-            controlPoint2:topPt(0.3728239, 0.1690601)];
-        [bg curveToPoint:NSMakePoint(w, 0)
-            controlPoint1:topPt(0.8684069, 0.0)
-            controlPoint2:topPt(1.0884932, 0.0)];
-    }
-    [bg closePath];
+    NSBezierPath *bg = [self islandPathForSize:bounds.size];
     [[NSColor blackColor] setFill];
     [bg fill];
 
     CGFloat midY = h / 2.0;
+    CGFloat markW = exactMarkWidth();
+    CGFloat markX = xl + kWingOuterPad + (ceil(markW) - markW) / 2.0;
+    drawClowdyMark(NSMakeRect(markX, midY - kMarkHeight / 2.0, markW, kMarkHeight), 0.95);
+
+    NSFont *font = counterFont();
+    CGFloat textY = midY - font.ascender + font.capHeight / 2.0;
     NSArray<ClowdyIndicatorItem *> *items = self.items;
+    CGFloat rightW = rightItemsWidth(items);
+    CGFloat x = xr - kWingOuterPad - rightW;
+
     if (items.count == 0) {
-        CGFloat markSize = 12.0;
-        CGFloat x = kHiddenLeftOverlap + (w - kHiddenLeftOverlap - earW - markSize) / 2.0;
-        drawClowdyMark(NSMakeRect(x, midY - markSize / 2.0, markSize, markSize), 0.72);
+        [@"0" drawAtPoint:NSMakePoint(x, textY) withAttributes:counterAttributes(0.55)];
         return;
     }
 
-    NSDictionary<NSAttributedStringKey, id> *attrs = counterAttributes();
-    CGFloat x = kHiddenLeftOverlap + kInnerLeadingPad;
+    NSDictionary<NSAttributedStringKey, id> *attrs = counterAttributes(0.95);
     for (NSUInteger i = 0; i < items.count; i++) {
         ClowdyIndicatorItem *item = items[i];
         if (item.kind == ClowdyIndicatorDrafts) {
@@ -245,13 +339,14 @@ static void drawClowdyMark(NSRect rect, CGFloat alpha) {
             }
             x += kPenSize + kDotTextGap;
         } else {
-            NSBezierPath *dot = [NSBezierPath bezierPathWithOvalInRect:NSMakeRect(x, midY - kDotSize / 2.0, kDotSize, kDotSize)];
+            NSBezierPath *dot =
+                [NSBezierPath bezierPathWithOvalInRect:NSMakeRect(x, midY - kDotSize / 2.0, kDotSize, kDotSize)];
             [colorForIndicator(item.kind) setFill];
             [dot fill];
             x += kDotSize + kDotTextGap;
         }
         NSSize textSize = [item.text sizeWithAttributes:attrs];
-        [item.text drawAtPoint:NSMakePoint(x, midY - textSize.height / 2.0) withAttributes:attrs];
+        [item.text drawAtPoint:NSMakePoint(x, textY) withAttributes:attrs];
         x += ceil(textSize.width);
         if (i + 1 < items.count) x += kItemGap;
     }
@@ -270,12 +365,12 @@ static void drawClowdyMark(NSRect rect, CGFloat alpha) {
     _onRightClickRef = onRightClick;
     _onAvailabilityRef = onAvailability;
 
-    ClowdyNotchWingView *view = [[ClowdyNotchWingView alloc] initWithFrame:NSMakeRect(0, 0, 40, 32)];
+    ClowdyNotchWingView *view = [[ClowdyNotchWingView alloc] initWithFrame:NSMakeRect(0, 0, 240, 32)];
     view.controller = self;
     view.items = @[];
     _wingView = view;
 
-    NSPanel *panel = [[NSPanel alloc] initWithContentRect:NSMakeRect(0, 0, 40, 32)
+    NSPanel *panel = [[NSPanel alloc] initWithContentRect:NSMakeRect(0, 0, 240, 32)
                                                 styleMask:(NSWindowStyleMaskBorderless | NSWindowStyleMaskNonactivatingPanel)
                                                   backing:NSBackingStoreBuffered
                                                     defer:NO];
@@ -323,24 +418,6 @@ static void drawClowdyMark(NSRect rect, CGFloat alpha) {
     return self;
 }
 
-- (CGFloat)measurePanelWidthForHeight:(CGFloat)height {
-    CGFloat earW = notchEarWidth(height);
-    NSArray<ClowdyIndicatorItem *> *items = self.wingView.items;
-    if (items.count == 0) {
-        return kHiddenLeftOverlap + 28.0 + earW;
-    }
-    NSDictionary<NSAttributedStringKey, id> *attrs = counterAttributes();
-    CGFloat contentW = kInnerLeadingPad;
-    for (NSUInteger i = 0; i < items.count; i++) {
-        ClowdyIndicatorItem *item = items[i];
-        contentW += (item.kind == ClowdyIndicatorDrafts ? kPenSize : kDotSize) + kDotTextGap;
-        contentW += ceil([item.text sizeWithAttributes:attrs].width);
-        if (i + 1 < items.count) contentW += kItemGap;
-    }
-    contentW += kInnerTrailingPad;
-    return kHiddenLeftOverlap + contentW + earW;
-}
-
 - (void)refreshScreenAndVisibility:(BOOL)notifyAvailability {
     if (self.disposed) return;
     NSScreen *screen = findNotchedScreen();
@@ -358,11 +435,20 @@ static void drawClowdyMark(NSRect rect, CGFloat alpha) {
         return;
     }
     if (@available(macOS 12.0, *)) {
+        CGFloat notchMinX = NSMaxX(screen.auxiliaryTopLeftArea);
         CGFloat notchMaxX = NSMinX(screen.auxiliaryTopRightArea);
         CGFloat notchHeight = screen.safeAreaInsets.top;
         CGFloat screenMaxY = NSMaxY(screen.frame);
-        CGFloat totalW = [self measurePanelWidthForHeight:notchHeight];
-        NSRect frame = NSMakeRect(notchMaxX - kHiddenLeftOverlap, screenMaxY - notchHeight, totalW, notchHeight);
+        CGFloat earW = notchEarWidth(notchHeight);
+        CGFloat leftExtend = earW + leftWingContentWidth();
+        CGFloat rightExtend = rightWingContentWidth(self.wingView.items) + earW;
+        CGFloat notchWidth = notchMaxX - notchMinX;
+        CGFloat totalW = leftExtend + notchWidth + rightExtend;
+
+        self.notchMinX = notchMinX;
+        self.notchMaxX = notchMaxX;
+
+        NSRect frame = NSMakeRect(notchMinX - leftExtend, screenMaxY - notchHeight, totalW, notchHeight);
         if (!NSEqualRects(self.panel.frame, frame)) {
             [self.panel setFrame:frame display:YES];
             self.wingView.frame = NSMakeRect(0, 0, totalW, notchHeight);
@@ -401,9 +487,9 @@ static void drawClowdyMark(NSRect rect, CGFloat alpha) {
     NSRect frame = self.panel.frame;
     NSScreen *primary = NSScreen.screens.firstObject;
     CGFloat primaryHeight = primary ? primary.frame.size.height : frame.origin.y + frame.size.height;
-    CGFloat electronX = frame.origin.x + kHiddenLeftOverlap;
+    CGFloat electronX = self.notchMinX;
     CGFloat electronY = primaryHeight - NSMaxY(frame);
-    CGFloat electronW = MAX(1.0, frame.size.width - kHiddenLeftOverlap - notchEarWidth(frame.size.height));
+    CGFloat electronW = MAX(1.0, self.notchMaxX - self.notchMinX);
     CGFloat electronH = frame.size.height;
 
     napi_env env = self.env;

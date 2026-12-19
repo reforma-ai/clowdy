@@ -294,8 +294,8 @@ describe('native activity tray', () => {
         expect(hidePopover).toHaveBeenCalledOnce();
         expect(lastMenu!.popup).toHaveBeenCalledOnce();
 
-        // Idle hides the wing when hideWhenIdle is true, keeps it visible when false.
-        native.update({ ...snapshot({}), placement: 'notch', hideWhenIdle: true });
+        // Idle (or drafts only) hides the wing when hideWhenIdle is true, keeps it visible when false.
+        native.update({ ...snapshot({ drafts: 3 }), placement: 'notch', hideWhenIdle: true });
         expect(updates.at(-1)).toEqual({ visible: false, idle: true, indicators: [] });
 
         native.update({ ...snapshot({}), placement: 'notch', hideWhenIdle: false });
@@ -397,8 +397,8 @@ describe('native activity tray', () => {
             { id: 'c1', title: 'Run tests', project: 'Clowdy', status: 'working', draft: true },
         ]);
 
-        // Idle with hideWhenIdle stops displaying the Live Activity while keeping native mode enabled.
-        native.update({ ...snapshot({}), placement: 'dynamic-island', hideWhenIdle: true });
+        // Idle or drafts-only with hideWhenIdle stops displaying the Live Activity while keeping native mode enabled.
+        native.update({ ...snapshot({ drafts: 2 }), placement: 'dynamic-island', hideWhenIdle: true });
         expect(updates.at(-1)?.visible).toBe(false);
         expect(native.enabled).toBe(true);
 
