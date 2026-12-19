@@ -12,7 +12,10 @@ import { slotOfProject } from '../../../shell/projectSwitch';
 import { useRootStore } from '../../../stores';
 import { connectionName } from '../../backends/backendsView';
 import { SharedPreferences } from '../../backends/SharedPreferences';
-import { keyOf } from '../../backends/sharedSpaceDirectory';
+import { SpaceBackendSection, SpaceSyncRow, spaceSyncStatus } from '../../backends/SpaceBackendSection';
+import { keyOf, type SharedSpace } from '../../backends/sharedSpaceDirectory';
+import { SpaceAdminPane } from '../organization/SpaceAdminPane';
+import { useOrganizationDirectory } from '../organization/useDirectory';
 import { SharedAiMembers } from './AiMembersSection';
 import { ProjectDetail } from './ProjectDetail';
 import { ProjectRow } from './ProjectRow';
@@ -20,6 +23,38 @@ import styles from './ProjectsPage.module.css';
 import { openProject, removeProject, reorderProjects } from './projectActions';
 import { projectNote } from './projectView';
 import { useProjectsInfo } from './useProjectsInfo';
+
+function CloudSpaceAdmin({ choice }: { choice: SharedSpace }) {
+    const root = useRootStore();
+    const { data, error, reload } = useOrganizationDirectory(root.webAuth);
+    const webAuth = root.webAuth;
+
+    if (
+        !webAuth ||
+        choice.connection.backendId !== webAuth.session.backendId ||
+        (choice.connection.user?.id && choice.connection.user.id !== webAuth.session.userId)
+    ) {
+        return <SharedAiMembers connection={choice.connection} spaceId={choice.space.id} />;
+    }
+
+    if (error) {
+        return <SharedAiMembers connection={choice.connection} spaceId={choice.space.id} />;
+    }
+
+    const org = data?.organizations.find(item => item.id === choice.space.teamId);
+    const space = data?.spaces.find(item => item.id === choice.space.id);
+    if (!space || !org) return null;
+
+    return (
+        <SpaceAdminPane
+            webAuth={webAuth}
+            space={space}
+            admin={org.role === 'admin'}
+            wrapPage={false}
+            onRefresh={reload}
+        />
+    );
+}
 
 /**
  * Settings > Projects: the personal space, pinned, and the person's projects, which a grip drags into the order of the project menu. A row
@@ -43,7 +78,11 @@ export function ProjectsPage() {
                 {shared && (
                     <>
                         <SettingsLayout.Intro>{connectionName(shared.connection)}</SettingsLayout.Intro>
-                        <SharedAiMembers connection={shared.connection} spaceId={shared.space.id} />
+                        {root.webAuth ? (
+                            <CloudSpaceAdmin choice={shared} />
+                        ) : (
+                            <SharedAiMembers connection={shared.connection} spaceId={shared.space.id} />
+                        )}
                         <SharedPreferences choice={shared} />
                     </>
                 )}

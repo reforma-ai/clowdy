@@ -17,6 +17,8 @@ import { LOCAL_DAEMON_ID } from '../bridge/daemons';
 import { backends } from '../features/backends';
 import { connectionName, isConnected } from '../features/backends/backendsView';
 import { openCloudSignInDialog } from '../features/backends/RemoteControlDialogs';
+import { keyOf } from '../features/backends/sharedSpaceDirectory';
+import { useOrganizationDirectory } from '../features/settings/organization/useDirectory';
 import { addFolders } from '../features/settings/projects/projectActions';
 import { displayError } from '../shared/i18nDaemon';
 import styles from './AddProjectForm.module.css';
@@ -24,9 +26,133 @@ import { CloneProgress } from './CloneProgress';
 import { FolderList } from './FolderList';
 import { useDraftFolders } from './useDraftFolders';
 
-import type { Project } from '@clowdy/protocol';
+import type { BackendSpace, Project } from '@clowdy/protocol';
 import type { Transport } from '../daemon/transport';
 import type { RootStore } from '../stores';
+
+function CloudSpaceCreateForm({ root }: { root: RootStore }) {
+    const { modal } = useModalContext();
+    const { data, organization, error: directoryError } = useOrganizationDirectory(root.webAuth);
+    const adminOrgs = (data?.organizations ?? []).filter(org => org.role === 'admin');
+    const [selectedOrgId, setSelectedOrgId] = useState<string | null>(null);
+    const [name, setName] = useState('');
+    const [pending, setPending] = useState(false);
+    const [error, setError] = useState('');
+    const alive = useRef(true);
+
+    useEffect(() => {
+        alive.current = true;
+        return () => {
+            alive.current = false;
+        };
+    }, []);
+
+    const targetOrg =
+        adminOrgs.find(org => org.id === selectedOrgId) ??
+        (organization?.role === 'admin' ? organization : adminOrgs[0]);
+
+    const submit = async (event: FormEvent) => {
+        event.preventDefault();
+        const webAuth = root.webAuth;
+        if (!webAuth || !targetOrg || !name.trim() || pending) return;
+        setPending(true);
+        setError('');
+        try {
+            const created = await webAuth.request<BackendSpace>('spaces', {
+                teamId: targetOrg.id,
+                name: name.trim(),
+            });
+            await backends.refresh();
+            await root.refreshSharedSpaces(true);
+            if (!alive.current) return;
+            const added = root.sharedSpaces.find(choice => choice.space.id === created.id);
+            if (added) root.selectProject(keyOf(added));
+            modal.cancel();
+        } catch (cause) {
+            if (webAuth.statusOfError?.(cause) === 401) webAuth.onAccountChange();
+            if (!alive.current) return;
+            setError(
+                cause instanceof Error ? cause.message : m.web_couldn_t_create_the_space_refresh_to_check_your_access()
+            );
+        } finally {
+            if (alive.current) setPending(false);
+        }
+    };
+
+    return (
+        <form className={styles.form} onSubmit={event => void submit(event)}>
+            <Text variant="heading-3">{m.desktop_settings_copy_add_space()}</Text>
+            {!data ? (
+                directoryError ? (
+                    <Text color="danger" role="alert">
+                        {directoryError}
+                    </Text>
+                ) : (
+                    <Text color="secondary" role="status">
+                        {m.web_loading_your_organizations()}
+                    </Text>
+                )
+            ) : adminOrgs.length === 0 ? (
+                <>
+                    <Text color="secondary">Only Organization administrators can create Spaces</Text>
+                    <Button
+                        color="contrast"
+                        fullWidth
+                        onPress={() => {
+                            modal.cancel();
+                            root.ui.openSettings('machines');
+                        }}
+                    >
+                        {m.desktop_connections_connect_machine()}
+                    </Button>
+                </>
+            ) : (
+                <>
+                    {adminOrgs.length > 1 && targetOrg && (
+                        <FormField layout="vertical">
+                            <FormField.Label>{m.web_organization_label({ name: targetOrg.name })}</FormField.Label>
+                            <Select
+                                aria-label={m.web_organization_label({ name: targetOrg.name })}
+                                selectedKey={targetOrg.id}
+                                items={adminOrgs}
+                                onSelectionChange={(key: unknown) => {
+                                    if (typeof key === 'string') setSelectedOrgId(key);
+                                }}
+                            >
+                                {org => (
+                                    <ListBoxItem id={org.id} textValue={org.name}>
+                                        {org.name}
+                                    </ListBoxItem>
+                                )}
+                            </Select>
+                        </FormField>
+                    )}
+                    <FormField layout="vertical">
+                        <FormField.Label>{m.desktop_settings_copy_name()}</FormField.Label>
+                        <Input
+                            type="text"
+                            aria-label={m.desktop_settings_copy_name()}
+                            value={name}
+                            onChange={setName}
+                            placeholder={m.desktop_settings_space_car_rental_example()}
+                            maxLength={200}
+                            isDisabled={pending}
+                            autoFocus
+                        />
+                    </FormField>
+                    {(error || directoryError) && (
+                        <Text color="danger" role="alert">
+                            {error || directoryError}
+                        </Text>
+                    )}
+                    <Button type="submit" color="contrast" fullWidth isDisabled={!name.trim()} isPending={pending}>
+                        {m.desktop_add_space_action()}
+                    </Button>
+                </>
+            )}
+        </form>
+    );
+}
 
 /**
  * "Add project": a name and the folders, the first of which is the main one, where the agents work. The name follows the main folder
@@ -44,6 +170,22 @@ export const AddProjectForm = observer(function AddProjectForm({
     root: RootStore;
     initialDaemonId?: string;
 }) {
+    const machines = root.availableCreateMachines?.() ?? [];
+    if (root.cloudOnly && machines.length === 0 && root.webAuth) {
+        return <CloudSpaceCreateForm root={root} />;
+    }
+    return <MachineAddProjectForm root={root} initialDaemonId={initialDaemonId} machines={machines} />;
+});
+
+const MachineAddProjectForm = observer(function MachineAddProjectForm({
+    root,
+    initialDaemonId,
+    machines,
+}: {
+    root: RootStore;
+    initialDaemonId?: string;
+    machines: ReturnType<RootStore['availableCreateMachines']>;
+}) {
     const { modal } = useModalContext();
     const foldersId = useId();
     const active = useRef(true);
@@ -56,7 +198,6 @@ export const AddProjectForm = observer(function AddProjectForm({
     const [typedName, setTypedName] = useState<string | null>(null);
     const [error, setError] = useState<{ error: unknown }>();
     const [isPending, setIsPending] = useState(false);
-    const machines = root.availableCreateMachines?.() ?? [];
     const initialMachine =
         initialDaemonId && machines.some(machine => machine.daemonId === initialDaemonId)
             ? initialDaemonId

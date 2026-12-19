@@ -16,6 +16,7 @@ import { type InitialProjectUi, initialUiFromSearch } from './stores/UiStore';
 import { watchUpdates } from './updateOffer';
 
 import type { RemoteBridge } from './bridge/remote';
+import type { WebAuthBridge } from './bridge/webAuth';
 import type { KeyValueStorage } from './stores/storage';
 
 const TOAST_KIND = { info: 'info', warn: 'warning', error: 'error' } as const;
@@ -149,12 +150,14 @@ export async function createDesktopRoot(): Promise<{ root: RootStore; dispose: (
 /** Boots the cloud-only web app's `RootStore` against a browser `BackendsBridge`. */
 export function createWebRoot({
     backendsBridge,
+    webAuth,
     storage,
     initialUi,
     onTokenChange,
     connectionId = CLOUD_BACKEND_CONNECTION_ID,
 }: {
     backendsBridge: BackendsBridge;
+    webAuth?: WebAuthBridge;
     storage?: KeyValueStorage;
     initialUi?: InitialProjectUi;
     onTokenChange?: (listener: (token: string) => void) => () => void;
@@ -169,6 +172,7 @@ export function createWebRoot({
         backends,
         ensureWorkspace: backendsBridge.ensureWorkspace,
         cloudOnly: true,
+        webAuth,
     });
     const stopWorkspaceStatus = backendsBridge.onWorkspaceStatus?.(status => root.applyWorkspaceStatus(status));
     const stopTokenWatch = onTokenChange?.(token => root.daemons.applyEnrolledToken(connectionId, token));

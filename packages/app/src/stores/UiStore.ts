@@ -22,7 +22,7 @@ import type {
 } from '@clowdy/protocol';
 import type { Place } from '../features/sidePanel/currentPlace';
 
-/** The pages of the global Settings window, in the order they appear in its sidebar. */
+/** The pages of the desktop Settings window, in the order they appear in its sidebar. */
 export const SETTINGS_PAGES = [
     'appearance',
     'chat',
@@ -44,7 +44,9 @@ export const SETTINGS_PAGES = [
     'about',
 ] as const;
 
-export type SettingsPage = (typeof SETTINGS_PAGES)[number];
+export const WEB_ADMIN_SETTINGS_PAGES = ['account', 'organization', 'people'] as const;
+
+export type SettingsPage = (typeof SETTINGS_PAGES)[number] | (typeof WEB_ADMIN_SETTINGS_PAGES)[number];
 export type TasksView = 'board' | 'list';
 
 /** The tabs of the side panel's header, in the order they appear there. */
@@ -1376,6 +1378,12 @@ export class UiStore {
     settingsDaemonId: string = LOCAL_DAEMON_ID;
     /** The project whose own page is open inside Settings > Projects; `null` shows the list of projects. */
     settingsProjectId: ProjectId | null = null;
+    /** Active Organization id or shortId selected inside Settings > Organization & People. */
+    settingsOrganizationId: string | null = null;
+    /** Cloud Space open in Settings > Organization (`null` shows the Organization Spaces list). */
+    settingsOrganizationSpaceId: string | null = null;
+    /** Sub-pane open inside Settings > Account (e.g. `'sessions'`). */
+    settingsAccountSection: 'sessions' | null = null;
     settingsWorktreeTarget?: { projectId: ProjectId; folderId?: FolderId };
     readonly #projects = new Map<ProjectId, ProjectUi>();
     readonly #globalPanel: SidePanelState;
@@ -1458,6 +1466,32 @@ export class UiStore {
         this.settingsOpen = true;
 
         if (page) this.settingsPage = page;
+    }
+
+    /** Opens Settings > Organization or People for a specific Organization (and optional Space detail pane). */
+    openOrganizationSettings(
+        organizationId: string | null = null,
+        page: 'organization' | 'people' = 'organization',
+        spaceId: string | null = null
+    ): void {
+        this.settingsOpen = true;
+        this.settingsPage = page;
+        if (organizationId !== null) this.settingsOrganizationId = organizationId;
+        this.settingsOrganizationSpaceId = spaceId;
+    }
+
+    setSettingsOrganization(organizationId: string | null): void {
+        if (this.settingsOrganizationId === organizationId) return;
+        this.settingsOrganizationId = organizationId;
+        this.settingsOrganizationSpaceId = null;
+    }
+
+    setSettingsOrganizationSpace(spaceId: string | null): void {
+        this.settingsOrganizationSpaceId = spaceId;
+    }
+
+    setSettingsAccountSection(section: 'sessions' | null): void {
+        this.settingsAccountSection = section;
     }
 
     /** Opens Settings > Projects, on the page of `projectId` or, without one, on the list. */

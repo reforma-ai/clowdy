@@ -46,6 +46,7 @@ import type {
     WorktreeStart,
 } from '@clowdy/protocol';
 import type { BackendWorkspaceBinding, BackendWorkspaceStatus } from '../bridge/backends';
+import type { WebAuthBridge } from '../bridge/webAuth';
 import type { DaemonEntryStatus } from '../daemon/registry';
 import type { CommandInput, CommunicationStatus, FeedStatus, Transport } from '../daemon/transport';
 import type { PlaceTransportTarget } from '../daemon/usePlaceTransport';
@@ -197,6 +198,8 @@ export interface RootStoreOptions {
     createEnrolledTransport?: (binding: BackendWorkspaceBinding) => Transport;
     /** Runs without a local daemon (e.g. the hosted web app), using only cloud backends and enrolled machines. */
     cloudOnly?: boolean;
+    /** Browser session bridge (`/auth/*`) used by Settings > Account, Organization, and People in the web app. */
+    webAuth?: WebAuthBridge;
 }
 
 /** The app's state: the daemon connection, the project list, and the loaded projects. */
@@ -448,6 +451,7 @@ export class RootStore {
     #feedCursor = 0;
     disposed = false;
     readonly cloudOnly: boolean;
+    readonly webAuth: WebAuthBridge | undefined;
     readonly #disposeCallbacks = new Set<() => void>();
     readonly #backends: Backends | undefined;
     readonly #hasEnrolledFactory: boolean;
@@ -466,9 +470,11 @@ export class RootStore {
             wrapEnrolledTransport,
             createEnrolledTransport,
             cloudOnly = false,
+            webAuth,
         }: RootStoreOptions = {}
     ) {
         this.cloudOnly = cloudOnly;
+        this.webAuth = webAuth;
         this.#backends = backends;
         this.#hasEnrolledFactory = Boolean(createEnrolledTransport);
         this.#storage = storage;
@@ -555,6 +561,7 @@ export class RootStore {
         this.gitlab = new GitLabStore(transport);
         makeAutoObservable<RootStore, 'transport'>(this, {
             transport: false,
+            webAuth: false,
             ui: false,
             activity: false,
             daemons: false,

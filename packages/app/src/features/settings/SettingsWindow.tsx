@@ -1,7 +1,8 @@
-import { SettingsLayout, type SettingsNavItem } from '@clowdy/components/SettingsLayout';
+import { SettingsLayout, type SettingsNavItem, useSettingsLayout } from '@clowdy/components/SettingsLayout';
 import * as m from '@clowdy/i18n/messages';
 import {
     Book,
+    Business,
     Desktop,
     Devices,
     Folder,
@@ -13,18 +14,21 @@ import {
     Page,
     PaintBucket,
     RobotMessage,
+    Team,
+    User,
     Version,
     WorktreeFolder,
 } from '@clowdy/icons/14';
 import { AiProviders, Keyboard, Microphone, Notifications } from '@clowdy/icons/16';
 import { observer } from 'mobx-react-lite';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 
 import { type SettingsPage, useRootStore } from '../../stores';
 import { MachinesPage } from '../backends';
 import { BrowserSettings } from '../browser/BrowserSettings';
 import { AboutPage } from './AboutPage';
 import { AppearancePage } from './AppearancePage';
+import { AccountPage } from './account/AccountPage';
 import { ChatPage } from './ChatPage';
 import { ComputerUsePage } from './ComputerUsePage';
 import { DelegationPage } from './DelegationPage';
@@ -32,6 +36,8 @@ import { DictationPage } from './DictationPage';
 import { FilesPage } from './FilesPage';
 import { McpSection } from './mcp';
 import { NotificationsPage } from './NotificationsPage';
+import { OrganizationPage } from './organization/OrganizationPage';
+import { PeoplePage } from './organization/PeoplePage';
 import { AddProjectButton, ProjectsPage } from './projects';
 import { ProvidersPage } from './providers';
 import { MACHINE_SCOPED_SETTINGS_PAGES, MachineHeaderSelect, SettingsDaemonScope } from './SettingsDaemonScope';
@@ -183,6 +189,33 @@ const PAGES: readonly PageView[] = [
         render: () => <MachinesPage />,
     },
     {
+        id: 'organization',
+        label: 'Organization',
+        get group() {
+            return m.desktop_workspace();
+        },
+        icon: <Business />,
+        render: () => <OrganizationPage />,
+    },
+    {
+        id: 'people',
+        get label() {
+            return m.web_people();
+        },
+        get group() {
+            return m.desktop_workspace();
+        },
+        icon: <Team />,
+        render: ({ headerTarget }) => <PeoplePage headerTarget={headerTarget} />,
+    },
+    {
+        id: 'account',
+        label: 'Account',
+        group: 'Clowdy',
+        icon: <User />,
+        render: () => <AccountPage />,
+    },
+    {
         id: 'providers',
         get label() {
             return m.desktop_providers();
@@ -249,6 +282,21 @@ function NotificationsSettings() {
     return <NotificationsPage activitySupported={!activity.loaded || activity.supported} />;
 }
 
+/** Clears uncontrolled sub-pane stack when `UiStore` switches pages programmatically. */
+function SettingsPageStackReset({ pageId }: { pageId: SettingsPage }) {
+    const { reset } = useSettingsLayout();
+    const prevPageId = useRef(pageId);
+
+    useEffect(() => {
+        if (prevPageId.current !== pageId) {
+            prevPageId.current = pageId;
+            if (pageId !== 'projects') reset();
+        }
+    }, [pageId, reset]);
+
+    return null;
+}
+
 /** The main action of a page, drawn at the end of the title's line. */
 function headerAction(page: SettingsPage, showAddSpace: boolean): ReactNode {
     if (page === 'projects' && showAddSpace) return <AddProjectButton />;
@@ -265,6 +313,8 @@ const WEB_EXCLUDED_SETTINGS_PAGES = new Set<SettingsPage>([
     'about',
 ]);
 
+const WEB_AUTH_SETTINGS_PAGES = new Set<SettingsPage>(['account', 'organization', 'people']);
+
 /**
  * Global settings, drawn by the shared `SettingsLayout`: a sidebar of the pages in their groups (no title over it), the page chosen in it under its title, and, over Projects, the page of
  * one project with a path back in the title. The window state keeps both (`UiStore.settingsPage`, `settingsProjectId`), and the layout only asks to change them.
@@ -276,9 +326,15 @@ export const SettingsWindow = observer(function SettingsWindow() {
     const [headerTarget, setHeaderTarget] = useState<HTMLDivElement | null>(null);
     const [footerTarget, setFooterTarget] = useState<HTMLDivElement | null>(null);
     const slots = { headerTarget, footerTarget, openSystemAccess: () => ui.showSettingsPage('system-access') };
+    const hasWebAuth = Boolean(root.webAuth);
     const visiblePages = useMemo(
-        () => (root.cloudOnly ? PAGES.filter(candidate => !WEB_EXCLUDED_SETTINGS_PAGES.has(candidate.id)) : PAGES),
-        [root.cloudOnly]
+        () =>
+            PAGES.filter(candidate => {
+                if (root.cloudOnly && WEB_EXCLUDED_SETTINGS_PAGES.has(candidate.id)) return false;
+                if (!hasWebAuth && WEB_AUTH_SETTINGS_PAGES.has(candidate.id)) return false;
+                return true;
+            }),
+        [root.cloudOnly, hasWebAuth]
     );
     const page = visiblePages.find(candidate => candidate.id === ui.settingsPage) ?? visiblePages[0]!;
     const project =
@@ -292,15 +348,16 @@ export const SettingsWindow = observer(function SettingsWindow() {
             edgeFade="var(--modal-background)"
             selectedId={page.id}
             onSelectedChange={id => ui.showSettingsPage(id as SettingsPage)}
-            stack={project ? [{ id: project.id, label: project.name }] : []}
-            onStackChange={stack => ui.setSettingsProject(stack[0]?.id ?? null)}
+            stack={page.id === 'projects' ? (project ? [{ id: project.id, label: project.name }] : []) : undefined}
+            onStackChange={page.id === 'projects' ? stack => ui.setSettingsProject(stack[0]?.id ?? null) : undefined}
         >
             {/* No title over the groups: the first group's heading is right there, and the window is called Settings by where it opens from. */}
+            <SettingsPageStackReset pageId={page.id} />
             <SettingsLayout.Sidebar aria-label={m.desktop_settings_pages()} />
             {/* The page's own main action, at the end of the title's line: Projects has Add space, and not while a project's page is open over it. */}
             <SettingsLayout.Content
                 headerRight={
-                    page.id === 'worktrees' ? (
+                    page.id === 'worktrees' || page.id === 'people' ? (
                         <div ref={setHeaderTarget} />
                     ) : (
                         headerAction(page.id, !project && (localProjects.length > 0 || sharedSpaces.length > 0))
