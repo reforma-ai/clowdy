@@ -6,10 +6,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { SQL } from 'bun';
 
-import { BackendGitHub } from '../src/backend/github';
 import { importSqliteSnapshot } from '../src/backend/postgres/importSqlite';
 import { migratePostgres } from '../src/backend/postgres/schema';
-import { BackendStore } from '../src/backend/store';
+import { openBackendSqlite } from '../src/backend/sqlite';
 
 // Require an explicit local PostgreSQL instance. Each case owns a scratch database.
 const testUrl = process.env.CLOWDY_TEST_POSTGRES_URL;
@@ -56,15 +55,15 @@ postgres('PostgreSQL snapshot import', () => {
     });
 
     function fixture(prepare?: (db: Database) => void, evolved = false) {
-        let store = new BackendStore(join(directory, 'source'));
-        new BackendGitHub(store);
+        const source = join(directory, 'source');
+        let { db } = openBackendSqlite(source);
         if (evolved) {
-            store.db.exec('DROP TABLE task_attachments; PRAGMA user_version=28');
-            store.close();
-            store = new BackendStore(join(directory, 'source'));
+            db.exec('DROP TABLE task_attachments; PRAGMA user_version=28');
+            db.close();
+            ({ db } = openBackendSqlite(source));
         }
-        store.db.run("UPDATE identity SET id='backend-preserved'");
-        store.db.exec(`
+        db.run("INSERT INTO identity (id) VALUES ('backend-preserved')");
+        db.exec(`
             INSERT INTO users (id,name) VALUES ('user','Ada');
             INSERT INTO teams VALUES ('team','Cloud');
             INSERT INTO memberships VALUES ('team','user','admin','all');
@@ -79,9 +78,9 @@ postgres('PostgreSQL snapshot import', () => {
             INSERT INTO audit_events VALUES (9007199254740999,124,'{}','deleted',NULL,NULL,'{}');
             DELETE FROM audit_events WHERE action='deleted';
         `);
-        prepare?.(store.db);
-        store.db.run('VACUUM INTO ?', [snapshot]);
-        store.close();
+        prepare?.(db);
+        db.run('VACUUM INTO ?', [snapshot]);
+        db.close();
     }
 
     async function applicationTables() {

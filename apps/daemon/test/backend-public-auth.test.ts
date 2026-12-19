@@ -1,3 +1,4 @@
+import { Database } from 'bun:sqlite';
 import { afterEach, expect, test } from 'bun:test';
 import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -16,8 +17,10 @@ import type { BackendMailMessage } from '../src/backend/mail';
 import type { BackendPublicAuthConfig } from '../src/backend/publicAuthConfig';
 
 const cleanup: (() => unknown)[] = [];
-afterEach(() => {
-    for (const close of cleanup.splice(0).reverse()) close();
+afterEach(async () => {
+    for (const db of rawDatabases.values()) db.close();
+    rawDatabases.clear();
+    for (const close of cleanup.splice(0).reverse()) await close();
 });
 const temporary = (prefix: string) => {
     const dir = mkdtempSync(join(tmpdir(), prefix));
@@ -42,10 +45,10 @@ function expectLetter(message: BackendMailMessage) {
     expect(html.toLowerCase()).not.toContain('reforma');
 }
 /** A backend with web pages whose public origin is its own loopback address, and a mailer that keeps what it was given. */
-function backend(options: { registration?: boolean; mail?: boolean; mode?: BackendAuthMode } = {}) {
-    const store = new BackendStore(temporary('backend-public-'));
+async function backend(options: { registration?: boolean; mail?: boolean; mode?: BackendAuthMode } = {}) {
+    const store = await BackendStore.openSqlite(temporary('backend-public-'));
     cleanup.push(() => store.close());
-    const local = store.bootstrap()!;
+    const local = (await store.db.write(tx => store.bootstrap(tx)))!;
     const auth = new BackendAuth(store);
     const mail: BackendMailMessage[] = [];
     // A failure inside the mailer would only be logged by the backend, so the letters are checked after the test.
@@ -96,7 +99,7 @@ const tokenIn = (message: BackendMailMessage | undefined, purpose: string) =>
     new RegExp(`#${purpose}=([A-Za-z0-9_-]+)`).exec(message?.text ?? '')?.[1];
 
 // Break: turn a flow on without explicit configuration, accept partial settings, or let local mode read them.
-test('configuration fails closed and the local backend stays private', () => {
+test('configuration fails closed and the local backend stays private', async () => {
     const smtp = {
         CLOWDY_BACKEND_PUBLIC_URL: 'https://clowdy.example.com',
         CLOWDY_BACKEND_MAIL: 'smtp',
@@ -119,12 +122,19 @@ test('configuration fails closed and the local backend stays private', () => {
             transport: { kind: 'smtp', host: 'smtp.example.com', port: 587, tls: 'starttls' },
         },
     });
-    expect(() =>
-        read({ CLOWDY_BACKEND_PUBLIC_SIGNUP: '1', CLOWDY_BACKEND_PUBLIC_URL: smtp.CLOWDY_BACKEND_PUBLIC_URL })
-    ).toThrow(/needs CLOWDY_BACKEND_MAIL/);
-    expect(() => read({ ...smtp, CLOWDY_BACKEND_PUBLIC_SIGNUP: '1' }, false)).toThrow(/web pages/);
-    expect(() => read({ ...smtp, CLOWDY_BACKEND_PUBLIC_SIGNUP: 'yes' })).toThrow(/must be 1 or 0/);
-    expect(() => read({ ...smtp, CLOWDY_BACKEND_PUBLIC_URL: '' })).toThrow(/needs CLOWDY_BACKEND_PUBLIC_URL/);
+    await expect(
+        (async () =>
+            read({ CLOWDY_BACKEND_PUBLIC_SIGNUP: '1', CLOWDY_BACKEND_PUBLIC_URL: smtp.CLOWDY_BACKEND_PUBLIC_URL }))()
+    ).rejects.toThrow(/needs CLOWDY_BACKEND_MAIL/);
+    await expect((async () => read({ ...smtp, CLOWDY_BACKEND_PUBLIC_SIGNUP: '1' }, false))()).rejects.toThrow(
+        /web pages/
+    );
+    await expect((async () => read({ ...smtp, CLOWDY_BACKEND_PUBLIC_SIGNUP: 'yes' }))()).rejects.toThrow(
+        /must be 1 or 0/
+    );
+    await expect((async () => read({ ...smtp, CLOWDY_BACKEND_PUBLIC_URL: '' }))()).rejects.toThrow(
+        /needs CLOWDY_BACKEND_PUBLIC_URL/
+    );
     for (const url of [
         'http://clowdy.example.com',
         'https://clowdy.example.com/app',
@@ -132,13 +142,15 @@ test('configuration fails closed and the local backend stays private', () => {
         'https://user@clowdy.example.com',
         'http://127.0.0.1:8080',
     ])
-        expect(() => read({ ...smtp, CLOWDY_BACKEND_PUBLIC_URL: url })).toThrow(/PUBLIC_URL/);
-    expect(() => read({ ...smtp, CLOWDY_BACKEND_SMTP_TLS: 'none' })).toThrow(/development/);
-    expect(() => read({ ...smtp, CLOWDY_BACKEND_MAIL: 'file', CLOWDY_BACKEND_MAIL_DIR: '/tmp/mail' })).toThrow(
-        /development only/
+        await expect((async () => read({ ...smtp, CLOWDY_BACKEND_PUBLIC_URL: url }))()).rejects.toThrow(/PUBLIC_URL/);
+    await expect((async () => read({ ...smtp, CLOWDY_BACKEND_SMTP_TLS: 'none' }))()).rejects.toThrow(/development/);
+    await expect(
+        (async () => read({ ...smtp, CLOWDY_BACKEND_MAIL: 'file', CLOWDY_BACKEND_MAIL_DIR: '/tmp/mail' }))()
+    ).rejects.toThrow(/development only/);
+    await expect((async () => read({ ...smtp, CLOWDY_BACKEND_MAIL_FROM: 'a@b.c\r\nBcc: x@y.z' }))()).rejects.toThrow(
+        /MAIL_FROM/
     );
-    expect(() => read({ ...smtp, CLOWDY_BACKEND_MAIL_FROM: 'a@b.c\r\nBcc: x@y.z' })).toThrow(/MAIL_FROM/);
-    expect(() => read({ ...smtp, CLOWDY_BACKEND_SMTP_USER: 'clowdy' })).toThrow(/go together/);
+    await expect((async () => read({ ...smtp, CLOWDY_BACKEND_SMTP_USER: 'clowdy' }))()).rejects.toThrow(/go together/);
     const secret = join(temporary('backend-public-secret-'), 'password');
     writeFileSync(secret, 'synthetic-smtp-password\n');
     expect(
@@ -175,7 +187,7 @@ test('the development file mailer writes private messages', async () => {
 
 // Break: offer email flows without configuration or at another origin than the configured one.
 test('capabilities and routes are off by default and away from the public origin', async () => {
-    const off = backend({ registration: false, mail: false });
+    const off = await backend({ registration: false, mail: false });
     const capabilities = (await off.call('/auth/capabilities')).body as unknown as BackendAuthCapabilities;
     expect(capabilities).toMatchObject({
         registration: false,
@@ -193,7 +205,7 @@ test('capabilities and routes are off by default and away from the public origin
     const none = await off.call('/auth/capabilities', undefined, at);
     expect(none.body).toMatchObject({ publicOrigin: null, registration: false, passwordRecovery: false });
 
-    const on = backend();
+    const on = await backend();
     expect((await on.call('/auth/capabilities')).body).toMatchObject({
         publicOrigin: on.origin,
         registration: true,
@@ -221,14 +233,14 @@ test('capabilities and routes are off by default and away from the public origin
 // Break: create the account before the mailbox confirms it, let a registration choose the password for someone else's
 // address, reveal whether an address has an account, or grant the new account any existing Organization.
 test('a verified registration signs in by email and creates only its own Organization', async () => {
-    const { call, signIn, mail, store, local, origin } = backend();
+    const { call, signIn, mail, store, local, origin } = await backend();
     expect((await call('/auth/register', { email: ' Ada@Example.com ' })).body).toEqual({ ok: true });
     await flush();
     expect(mail).toHaveLength(1);
     expect(mail[0]!.to).toBe('ada@example.com');
     expect(mail[0]!.text).toContain(`${origin}/signup#register=`);
     const token = tokenIn(mail[0], 'register')!;
-    expect(store.db.query('SELECT count(*) AS n FROM users').get()).toEqual({ n: 1 });
+    expect(rawDb(store).query('SELECT count(*) AS n FROM users').get()).toEqual({ n: 1 });
     expect((await signIn('ada@example.com')).status).toBe(401);
 
     expect((await call('/auth/register/inspect', { token })).body).toMatchObject({ email: 'ada@example.com' });
@@ -265,17 +277,20 @@ test('a verified registration signs in by email and creates only its own Organiz
         organizations: [{ id: personal, name: 'Personal' }],
         spaces: [],
     });
-    expect(store.access.membership(personal, userId)).toMatchObject({ role: 'admin' });
+    expect(await store.db.read(tx => store.access.membership(tx, personal, userId))).toMatchObject({ role: 'admin' });
     expect((await call('/auth/directory')).body).toEqual(directory);
     // No unrelated membership comes from registering: the bootstrap Organization stays out of reach.
-    expect(store.access.membership(local.team.id, userId)).toBeNull();
+    expect(await store.db.read(tx => store.access.membership(tx, local.team.id, userId))).toBeNull();
     expect((await call('/auth/members?teamId=' + local.team.id)).status).toBe(403);
 
     const created = await call('/auth/organizations', { name: 'Ada Labs' });
     expect(created.body.shortId).toMatch(/^[a-z0-9]{6}$/);
     expect(created.status).toBe(200);
     const teamId = created.body.id as string;
-    expect(store.access.membership(teamId, userId)).toMatchObject({ role: 'admin', spaceAccess: 'all' });
+    expect(await store.db.read(tx => store.access.membership(tx, teamId, userId))).toMatchObject({
+        role: 'admin',
+        spaceAccess: 'all',
+    });
     expect((await call('/auth/directory')).body).toMatchObject({
         organizations: [
             { id: personal, name: 'Personal' },
@@ -285,16 +300,18 @@ test('a verified registration signs in by email and creates only its own Organiz
     expect((await call('/auth/spaces', { teamId, name: 'Web' })).status).toBe(200);
     expect((await call('/auth/spaces', { teamId: local.team.id, name: 'Intrusion' })).status).toBe(403);
     expect(
-        store.db.query("SELECT actor FROM audit_events WHERE action='organization.created' AND teamId=?").get(teamId)
+        rawDb(store)
+            .query("SELECT actor FROM audit_events WHERE action='organization.created' AND teamId=?")
+            .get(teamId)
     ).toEqual({ actor: JSON.stringify({ kind: 'user', userId }) });
 });
 
 // Break: let the newest registration overwrite an earlier one, or keep links alive after one completes.
 test('each registration link sets its own password and the first completion ends the others', async () => {
-    const { call, mail, store } = backend();
+    const { call, mail, store } = await backend();
     await call('/auth/register', { email: 'bob@example.com' });
     await flush();
-    store.db.run("UPDATE email_links SET createdAt=createdAt-120000 WHERE email='bob@example.com'");
+    rawDb(store).run("UPDATE email_links SET createdAt=createdAt-120000 WHERE email='bob@example.com'");
     await call('/auth/register', { email: 'bob@example.com' });
     await flush();
     const [first, second] = [tokenIn(mail[0], 'register')!, tokenIn(mail[1], 'register')!];
@@ -308,13 +325,13 @@ test('each registration link sets its own password and the first completion ends
 
 // Break: flood one mailbox, or answer differently once the limit is reached.
 test('mail to one address is spaced and capped while the answer stays the same', async () => {
-    const { call, mail, store } = backend();
+    const { call, mail, store } = await backend();
     for (let i = 0; i < 3; i++)
         expect((await call('/auth/register', { email: 'eve@example.com' })).body).toEqual({ ok: true });
     await flush();
     expect(mail).toHaveLength(1);
     for (let i = 0; i < 8; i++) {
-        store.db.run("UPDATE email_links SET createdAt=createdAt-120000 WHERE email='eve@example.com'");
+        rawDb(store).run("UPDATE email_links SET createdAt=createdAt-120000 WHERE email='eve@example.com'");
         expect((await call('/auth/register', { email: 'eve@example.com' })).body).toEqual({ ok: true });
     }
     await flush();
@@ -324,7 +341,7 @@ test('mail to one address is spaced and capped while the answer stays the same',
 
 // Break: reset without the mailbox, keep old sessions or Desktop credentials, or reveal unknown addresses.
 test('password recovery by email replaces the password and signs out everywhere', async () => {
-    const { call, signIn, mail, store, auth, local } = backend();
+    const { call, signIn, mail, store, auth, local } = await backend();
     await call('/auth/register', { email: 'cy@example.com' });
     await flush();
     const userId = (
@@ -333,9 +350,9 @@ test('password recovery by email replaces the password and signs out everywhere'
     expect((await signIn('cy@example.com')).status).toBe(200);
     const session = { ...(await call('/auth/session')).body };
     expect(session.userId).toBe(userId);
-    const flow = auth.start('s'.repeat(43));
-    auth.authorize(userId, flow.id, 's'.repeat(43), true, flow.verificationCode);
-    const desktop = auth.poll(flow.id, flow.pollSecret, 's'.repeat(43));
+    const flow = await store.db.write(tx => auth.start(tx, 's'.repeat(43)));
+    await store.db.write(tx => auth.authorize(tx, userId, flow.id, 's'.repeat(43), true, flow.verificationCode));
+    const desktop = await store.db.write(tx => auth.poll(tx, flow.id, flow.pollSecret, 's'.repeat(43)));
     if (desktop.status !== 'complete') throw new Error('Expected a Desktop credential');
 
     expect((await call('/auth/recover', { email: 'nobody@example.com' })).body).toEqual({ ok: true });
@@ -350,18 +367,22 @@ test('password recovery by email replaces the password and signs out everywhere'
     });
     expect((await call('/auth/reset', { token, password: 'a third synthetic password' })).status).toBe(409);
     expect((await call('/auth/session')).status).toBe(401);
-    expect(() => store.authenticate(desktop.credential.token)).toThrow();
+    await expect(
+        (async () => await store.db.write(tx => store.authenticate(tx, desktop.credential.token)))()
+    ).rejects.toThrow();
     expect((await signIn('cy@example.com')).status).toBe(401);
     expect((await signIn('cy@example.com', 'a brand new synthetic password')).status).toBe(200);
 
     // Give the Personal organization another administrator before disabling its creator.
     const personal = (
-        store.db.query('SELECT teamId FROM personal_organizations WHERE userId=?').get(userId) as { teamId: string }
+        rawDb(store).query('SELECT teamId FROM personal_organizations WHERE userId=?').get(userId) as { teamId: string }
     ).teamId;
-    store.setMembership(local.admin.principal, personal, local.user.id, { role: 'admin' });
+    await store.db.write(tx =>
+        store.setMembership(tx, local.admin.principal, personal, local.user.id, { role: 'admin' })
+    );
     // A disabled account gets no recovery mail.
-    store.setUserDisabled({ kind: 'admin', backendId: store.backendId }, userId, true);
-    store.db.run('DELETE FROM email_links');
+    await store.db.write(tx => store.setUserDisabled(tx, { kind: 'admin', backendId: store.backendId }, userId, true));
+    rawDb(store).run('DELETE FROM email_links');
     await call('/auth/recover', { email: 'cy@example.com' });
     await flush();
     expect(mail).toHaveLength(2);
@@ -369,8 +390,12 @@ test('password recovery by email replaces the password and signs out everywhere'
 
 // Break: lose username sign-in, let an account claim another's address, or let an unverified account create Organizations.
 test('a legacy username account keeps signing in and can add a verified address', async () => {
-    const { call, signIn, mail, store, local, auth } = backend();
-    await auth.setup(auth.setupLink(local.admin.principal, local.user.id), 'alice', PASSWORD);
+    const { call, signIn, mail, store, local, auth } = await backend();
+    await auth.setup(
+        await store.db.write(tx => auth.setupLink(tx, local.admin.principal, local.user.id)),
+        'alice',
+        PASSWORD
+    );
     expect((await signIn('alice')).status).toBe(200);
     expect((await call('/auth/account')).body).toEqual({
         id: local.user.id,
@@ -398,8 +423,12 @@ test('a legacy username account keeps signing in and can add a verified address'
     expect((await call('/auth/organizations', { name: 'Side project' })).status).toBe(200);
 
     // Another account cannot take that address: no mail and the same answer.
-    const other = store.createUser(local.admin.principal, 'Other');
-    await auth.setup(auth.setupLink(local.admin.principal, other.user.id), 'other', PASSWORD);
+    const other = await store.db.write(tx => store.createUser(tx, local.admin.principal, 'Other'));
+    await auth.setup(
+        await store.db.write(tx => auth.setupLink(tx, local.admin.principal, other.user.id)),
+        'other',
+        PASSWORD
+    );
     expect((await signIn('other')).status).toBe(200);
     expect((await call('/auth/email', { email: 'alice@example.com', password: PASSWORD })).body).toEqual({ ok: true });
     await flush();
@@ -412,20 +441,22 @@ test('a legacy username account keeps signing in and can add a verified address'
 
 // Break: count Organizations joined by invitation against the own limit, or allow unlimited self-created ones.
 test('own Organizations are limited and invitations still add existing Organizations', async () => {
-    const { call, signIn, mail, store, local } = backend();
+    const { call, signIn, mail, store, local } = await backend();
     await call('/auth/register', { email: 'dee@example.com' });
     await flush();
     const userId = (
         await call('/auth/register/complete', { token: tokenIn(mail[0], 'register'), name: 'Dee', password: PASSWORD })
     ).body.userId as string;
-    const invitation = new BackendInvitations(store).issue(local.admin.principal, {
-        teamId: local.team.id,
-        role: 'member',
-        spaceAccess: 'all',
-    });
+    const invitation = await store.db.write(tx =>
+        new BackendInvitations(store).issue(tx, local.admin.principal, {
+            teamId: local.team.id,
+            role: 'member',
+            spaceAccess: 'all',
+        })
+    );
     await signIn('dee@example.com');
     expect((await call('/auth/invitations/accept', { token: invitation.token })).body).toEqual({ ok: true });
-    expect(store.access.membership(local.team.id, userId)?.role).toBe('member');
+    expect((await store.db.read(tx => store.access.membership(tx, local.team.id, userId)))?.role).toBe('member');
     for (let i = 0; i < OWN_ORGANIZATION_LIMIT; i++)
         expect((await call('/auth/organizations', { name: `Org ${i}` })).status).toBe(200);
     const over = await call('/auth/organizations', { name: 'One more' });
@@ -436,7 +467,7 @@ test('own Organizations are limited and invitations still add existing Organizat
 // Break: let a borrowed session or someone else's click move an account to another mailbox, keep a pending change alive
 // after a password reset, or leave a stale address login behind.
 test('address changes need the account itself and end with a reset', async () => {
-    const { call, signIn, mail } = backend();
+    const { call, signIn, mail } = await backend();
     const register = async (email: string, name: string) => {
         await call('/auth/register', { email });
         await flush();
@@ -486,26 +517,30 @@ test('address changes need the account itself and end with a reset', async () =>
 
 // Break: let requests that send nothing use up the backend's mail budget and lock everyone out.
 test('requests that send no mail do not count against the backend', async () => {
-    const { call } = backend();
+    const { call } = await backend();
     for (let i = 0; i < 70; i++)
         expect((await call('/auth/recover', { email: `unknown${i}@example.com` })).status).toBe(200);
     expect((await call('/auth/register', { email: 'fresh@example.com' })).status).toBe(200);
 });
 
-test('explicit modes default closed, preserve legacy signup and refuse conflicts', () => {
+test('explicit modes default closed, preserve legacy signup and refuse conflicts', async () => {
     const read = (env: Record<string, string>, local = false) => readBackendPublicAuth(env, { local, web: true });
     expect(read({}).mode).toBe('closed');
     expect(read({ CLOWDY_BACKEND_AUTH_MODE: 'token' })).toEqual({ mode: 'token', registration: false });
     expect(read({ CLOWDY_BACKEND_AUTH_MODE: 'closed', CLOWDY_BACKEND_PUBLIC_SIGNUP: '0' }).mode).toBe('closed');
     for (const mode of ['token', 'closed'])
-        expect(() => read({ CLOWDY_BACKEND_AUTH_MODE: mode, CLOWDY_BACKEND_PUBLIC_SIGNUP: '1' })).toThrow('conflicts');
-    expect(() => read({ CLOWDY_BACKEND_AUTH_MODE: 'public', CLOWDY_BACKEND_PUBLIC_SIGNUP: '0' })).toThrow('conflicts');
-    expect(() => read({ CLOWDY_BACKEND_AUTH_MODE: 'other' })).toThrow('must be');
+        await expect(
+            (async () => read({ CLOWDY_BACKEND_AUTH_MODE: mode, CLOWDY_BACKEND_PUBLIC_SIGNUP: '1' }))()
+        ).rejects.toThrow('conflicts');
+    await expect(
+        (async () => read({ CLOWDY_BACKEND_AUTH_MODE: 'public', CLOWDY_BACKEND_PUBLIC_SIGNUP: '0' }))()
+    ).rejects.toThrow('conflicts');
+    await expect((async () => read({ CLOWDY_BACKEND_AUTH_MODE: 'other' }))()).rejects.toThrow('must be');
     expect(read({ CLOWDY_BACKEND_AUTH_MODE: 'public', CLOWDY_BACKEND_PUBLIC_SIGNUP: '0' }, true).mode).toBe('token');
 });
 
 test('token mode offers only capabilities and preserves native bearer APIs and pairing', async () => {
-    const b = backend({ mode: 'token' });
+    const b = await backend({ mode: 'token' });
     expect((await b.call('/auth/capabilities')).body).toMatchObject({
         mode: 'token',
         registration: false,
@@ -559,7 +594,7 @@ test('token mode offers only capabilities and preserves native bearer APIs and p
 });
 
 test('signup verifies a browser-bound code before creating an account and session', async () => {
-    const b = backend();
+    const b = await backend();
     const started = await b.call('/auth/register/start', {
         email: 'code@example.test',
         name: 'Person',
@@ -580,13 +615,13 @@ test('signup verifies a browser-bound code before creating an account and sessio
         .split(';')[0];
     b.jar.proof = verified.body.proof as string;
     expect((await b.call('/auth/session')).status).toBe(200);
-    expect(b.store.db.query('SELECT count(*) AS n FROM personal_organizations').get()).toEqual({ n: 1 });
+    expect(rawDb(b.store).query('SELECT count(*) AS n FROM personal_organizations').get()).toEqual({ n: 1 });
     expect((await b.call('/auth/register/verify', { code })).status).toBe(409);
     expect((await b.signIn('code@example.test', 'T3st!x')).status).toBe(200);
 });
 
 test('pending signup ends after five incorrect codes', async () => {
-    const b = backend();
+    const b = await backend();
     const started = await b.call('/auth/register/start', {
         email: 'attempts@example.test',
         name: 'Person',
@@ -605,7 +640,7 @@ test('pending signup ends after five incorrect codes', async () => {
 });
 
 test('signup code needs its initiating browser and expires without reserving the account', async () => {
-    const b = backend();
+    const b = await backend();
     const started = await b.call('/auth/register/start', {
         email: 'expiry@example.test',
         name: 'Person',
@@ -615,14 +650,14 @@ test('signup code needs its initiating browser and expires without reserving the
     const code = /code is (\d{6})/.exec(b.mail[0]!.text)![1];
     expect((await b.call('/auth/register/verify', { code })).status).toBe(409);
     b.jar.cookie = started.response.headers.get('set-cookie')!.split(';')[0];
-    b.store.db.run('UPDATE pending_signups SET expiresAt=0');
+    rawDb(b.store).run('UPDATE pending_signups SET expiresAt=0');
     expect((await b.call('/auth/register/verify', { code })).status).toBe(409);
     expect((await b.signIn('expiry@example.test')).status).toBe(401);
 });
 
 // Break: send a resent code without its letter, or a letter whose code differs from the plain text.
 test('a resent signup code carries the same letter as the first', async () => {
-    const b = backend();
+    const b = await backend();
     const started = await b.call('/auth/register/start', {
         email: 'resend@example.test',
         name: 'P',
@@ -630,8 +665,8 @@ test('a resent signup code carries the same letter as the first', async () => {
     });
     b.jar.cookie = started.response.headers.get('set-cookie')!.split(';')[0];
     await flush();
-    b.store.db.run('UPDATE pending_signups SET sentAt=0');
-    b.store.db.run('UPDATE email_links SET createdAt=0');
+    rawDb(b.store).run('UPDATE pending_signups SET sentAt=0');
+    rawDb(b.store).run('UPDATE email_links SET createdAt=0');
     expect((await b.call('/auth/register/resend', {})).status).toBe(200);
     await flush();
     expect(b.mail).toHaveLength(2);
@@ -642,14 +677,28 @@ test('a resent signup code carries the same letter as the first', async () => {
 });
 
 test('existing verified users get isolated Personal organizations and revoked membership stays revoked', async () => {
-    const b = backend();
-    const first = b.store.createUser(b.local.admin.principal, 'First');
-    const second = b.store.createUser(b.local.admin.principal, 'Second');
-    await b.auth.setup(b.auth.setupLink(b.local.admin.principal, first.user.id), 'first', PASSWORD);
-    await b.auth.setup(b.auth.setupLink(b.local.admin.principal, second.user.id), 'second', PASSWORD);
-    b.store.db.run('INSERT INTO account_emails VALUES (?,?,?)', [first.user.id, 'first@example.test', Date.now()]);
-    b.store.db.run('INSERT INTO account_emails VALUES (?,?,?)', [second.user.id, 'second@example.test', Date.now()]);
-    b.store.setMembership(b.local.admin.principal, b.local.team.id, first.user.id, { role: 'member' });
+    const b = await backend();
+    const first = await b.store.db.write(tx => b.store.createUser(tx, b.local.admin.principal, 'First'));
+    const second = await b.store.db.write(tx => b.store.createUser(tx, b.local.admin.principal, 'Second'));
+    await b.auth.setup(
+        await b.store.db.write(tx => b.auth.setupLink(tx, b.local.admin.principal, first.user.id)),
+        'first',
+        PASSWORD
+    );
+    await b.auth.setup(
+        await b.store.db.write(tx => b.auth.setupLink(tx, b.local.admin.principal, second.user.id)),
+        'second',
+        PASSWORD
+    );
+    rawDb(b.store).run('INSERT INTO account_emails VALUES (?,?,?)', [first.user.id, 'first@example.test', Date.now()]);
+    rawDb(b.store).run('INSERT INTO account_emails VALUES (?,?,?)', [
+        second.user.id,
+        'second@example.test',
+        Date.now(),
+    ]);
+    await b.store.db.write(tx =>
+        b.store.setMembership(tx, b.local.admin.principal, b.local.team.id, first.user.id, { role: 'member' })
+    );
     await b.signIn('first');
     const directory = (await b.call('/auth/directory')).body;
     const personal = directory.personalOrganizationId as string;
@@ -676,7 +725,7 @@ test('existing verified users get isolated Personal organizations and revoked me
             shortId: expect.stringMatching(/^[a-z0-9]{6}$/),
         },
     ]);
-    b.store.db.run('DELETE FROM memberships WHERE teamId=? AND userId=?', [personal, first.user.id]);
+    rawDb(b.store).run('DELETE FROM memberships WHERE teamId=? AND userId=?', [personal, first.user.id]);
     await b.signIn('first');
     expect((await b.call('/auth/directory')).body).toMatchObject({
         personalOrganizationId: personal,
@@ -685,10 +734,14 @@ test('existing verified users get isolated Personal organizations and revoked me
 });
 
 test('closed directory does not provision verified accounts', async () => {
-    const b = backend({ mode: 'closed' });
-    const user = b.store.createUser(b.local.admin.principal, 'Managed');
-    await b.auth.setup(b.auth.setupLink(b.local.admin.principal, user.user.id), 'managed', PASSWORD);
-    b.store.db.run('INSERT INTO account_emails VALUES (?,?,?)', [user.user.id, 'managed@example.test', Date.now()]);
+    const b = await backend({ mode: 'closed' });
+    const user = await b.store.db.write(tx => b.store.createUser(tx, b.local.admin.principal, 'Managed'));
+    await b.auth.setup(
+        await b.store.db.write(tx => b.auth.setupLink(tx, b.local.admin.principal, user.user.id)),
+        'managed',
+        PASSWORD
+    );
+    rawDb(b.store).run('INSERT INTO account_emails VALUES (?,?,?)', [user.user.id, 'managed@example.test', Date.now()]);
     await b.signIn('managed');
     const directory = (await b.call('/auth/directory')).body;
     expect(directory).toMatchObject({ organizations: [], spaces: [] });
@@ -696,9 +749,13 @@ test('closed directory does not provision verified accounts', async () => {
 });
 
 test('unverified public accounts receive no Personal organization', async () => {
-    const b = backend();
-    const user = b.store.createUser(b.local.admin.principal, 'Unverified');
-    await b.auth.setup(b.auth.setupLink(b.local.admin.principal, user.user.id), 'unverified', PASSWORD);
+    const b = await backend();
+    const user = await b.store.db.write(tx => b.store.createUser(tx, b.local.admin.principal, 'Unverified'));
+    await b.auth.setup(
+        await b.store.db.write(tx => b.auth.setupLink(tx, b.local.admin.principal, user.user.id)),
+        'unverified',
+        PASSWORD
+    );
     await b.signIn('unverified');
     const directory = (await b.call('/auth/directory')).body;
     expect(directory).toMatchObject({ account: { email: null }, organizations: [], spaces: [] });
@@ -706,14 +763,18 @@ test('unverified public accounts receive no Personal organization', async () => 
 });
 
 test('token mode refuses browser directory and never provisions verified accounts', async () => {
-    const b = backend({ mode: 'token' });
-    b.store.db.run('INSERT INTO account_emails VALUES (?,?,?)', [b.local.user.id, 'token@example.test', Date.now()]);
+    const b = await backend({ mode: 'token' });
+    rawDb(b.store).run('INSERT INTO account_emails VALUES (?,?,?)', [
+        b.local.user.id,
+        'token@example.test',
+        Date.now(),
+    ]);
     expect((await b.call('/auth/directory')).status).toBe(404);
-    expect(b.store.db.query('SELECT count(*) AS n FROM personal_organizations').get()).toEqual({ n: 0 });
+    expect(rawDb(b.store).query('SELECT count(*) AS n FROM personal_organizations').get()).toEqual({ n: 0 });
 });
 
 test('Personal provisioning failure rolls back verified code signup and allows retry', async () => {
-    const b = backend();
+    const b = await backend();
     const started = await b.call('/auth/register/start', {
         email: 'atomic@example.test',
         name: 'Atomic',
@@ -722,30 +783,34 @@ test('Personal provisioning failure rolls back verified code signup and allows r
     b.jar.cookie = started.response.headers.get('set-cookie')!.split(';')[0];
     await flush();
     const code = /code is (\d{6})/.exec(b.mail[0]!.text)![1];
-    b.store.db.exec(
+    rawDb(b.store).exec(
         "CREATE TRIGGER reject_personal BEFORE INSERT ON personal_organizations BEGIN SELECT RAISE(ABORT, 'injected failure'); END"
     );
     expect((await b.call('/auth/register/verify', { code })).status).toBe(500);
     expect(
-        b.store.db.query("SELECT count(*) AS n FROM account_emails WHERE email='atomic@example.test'").get()
+        rawDb(b.store).query("SELECT count(*) AS n FROM account_emails WHERE email='atomic@example.test'").get()
     ).toEqual({ n: 0 });
-    expect(b.store.db.query('SELECT count(*) AS n FROM personal_organizations').get()).toEqual({ n: 0 });
-    b.store.db.exec('DROP TRIGGER reject_personal');
+    expect(rawDb(b.store).query('SELECT count(*) AS n FROM personal_organizations').get()).toEqual({ n: 0 });
+    rawDb(b.store).exec('DROP TRIGGER reject_personal');
     expect((await b.call('/auth/register/verify', { code })).status).toBe(200);
-    expect(b.store.db.query('SELECT count(*) AS n FROM personal_organizations').get()).toEqual({ n: 1 });
+    expect(rawDb(b.store).query('SELECT count(*) AS n FROM personal_organizations').get()).toEqual({ n: 1 });
 });
 
 test('trusted proxy mode honors X-Forwarded-Proto and isolates admin and peer rate limits', async () => {
-    const store = new BackendStore(temporary('backend-proxy-'));
+    const store = await BackendStore.openSqlite(temporary('backend-proxy-'));
     cleanup.push(() => store.close());
-    const local = store.bootstrap()!;
+    const local = (await store.db.write(tx => store.bootstrap(tx)))!;
     const auth = new BackendAuth(store);
-    const user = store.createUser(local.admin.principal, 'Proxied');
-    await auth.setup(auth.setupLink(local.admin.principal, user.user.id), 'proxied', PASSWORD);
-
-    expect(() => startBackend(store, { hostname: '0.0.0.0', tls: { cert: 'a', key: 'b' }, trustProxy: true })).toThrow(
-        /loopback/
+    const user = await store.db.write(tx => store.createUser(tx, local.admin.principal, 'Proxied'));
+    await auth.setup(
+        await store.db.write(tx => auth.setupLink(tx, local.admin.principal, user.user.id)),
+        'proxied',
+        PASSWORD
     );
+
+    await expect(
+        (async () => startBackend(store, { hostname: '0.0.0.0', tls: { cert: 'a', key: 'b' }, trustProxy: true }))()
+    ).rejects.toThrow(/loopback/);
 
     const directServer = startBackend(store, {
         allowedHosts: ['clowdy.example.test'],
@@ -855,7 +920,7 @@ test('trusted proxy mode honors X-Forwarded-Proto and isolates admin and peer ra
 });
 
 test('verified signup saves locale and anonymous recovery cannot change the account preference', async () => {
-    const b = backend();
+    const b = await backend();
     const started = await b.call('/auth/register/start', {
         email: 'locale@example.test',
         name: 'Person',
@@ -871,13 +936,28 @@ test('verified signup saves locale and anonymous recovery cannot change the acco
     const verified = await b.call('/auth/register/verify', { code });
     expect(verified.status).toBe(200);
     expect(
-        b.store.db.query('SELECT preferred_locale FROM users WHERE id=?').get(verified.body.userId as string)
+        rawDb(b.store)
+            .query('SELECT preferred_locale FROM users WHERE id=?')
+            .get(verified.body.userId as string)
     ).toEqual({ preferred_locale: 'es' });
     b.jar.cookie = undefined;
     expect((await b.call('/auth/recover', { email: 'locale@example.test', locale: 'ru' })).status).toBe(200);
     await flush();
     expect(b.mail.at(-1)!.html).toContain('lang="ru"');
     expect(
-        b.store.db.query('SELECT preferred_locale FROM users WHERE id=?').get(verified.body.userId as string)
+        rawDb(b.store)
+            .query('SELECT preferred_locale FROM users WHERE id=?')
+            .get(verified.body.userId as string)
     ).toEqual({ preferred_locale: 'es' });
 });
+
+const rawDatabases = new Map<BackendStore, Database>();
+function rawDb(store: BackendStore): Database {
+    let db = rawDatabases.get(store);
+    if (!db) {
+        db = new Database(join(store.directory, 'backend.sqlite'));
+        db.exec('PRAGMA foreign_keys=ON');
+        rawDatabases.set(store, db);
+    }
+    return db;
+}

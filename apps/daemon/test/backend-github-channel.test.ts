@@ -1,3 +1,4 @@
+import { Database } from 'bun:sqlite';
 import { expect, test } from 'bun:test';
 
 import {
@@ -146,10 +147,11 @@ test('real authenticated worker socket executes without durable credential envel
     const { BackendWorker } = await import('../src/backend/worker/worker');
     const { pairWithBackend } = await import('../src/backend/worker/pair');
     const directory = mkdtempSync(join(tmpdir(), 'git-channel-'));
-    const store = new BackendStore(join(directory, 'backend'));
+    const store = await BackendStore.openSqlite(join(directory, 'backend'));
+    const raw = new Database(join(directory, 'backend', 'backend.sqlite'));
     const local = new WorkerStore(join(directory, 'worker'));
-    const b = store.bootstrap()!;
-    const space = store.createSpace(b.client.principal, b.team.id, 'Space');
+    const b = (await store.db.write(tx => store.bootstrap(tx)))!;
+    const space = await store.db.write(tx => store.createSpace(tx, b.client.principal, b.team.id, 'Space'));
     let ran = 0;
     let revoked = 0;
     const server = startBackend(store, {
@@ -178,27 +180,31 @@ test('real authenticated worker socket executes without durable credential envel
         const machines = new BackendMachines(store);
         const paired = await pairWithBackend(local, {
             url: `http://127.0.0.1:${server.port}`,
-            code: machines.createPairing(b.client.principal).code,
+            code: (await store.db.write(tx => machines.createPairing(tx, b.client.principal))).code,
         });
-        machines.setSpaceGrant(b.client.principal, paired.machine.id, space.id, true);
+        await store.db.write(tx => machines.setSpaceGrant(tx, b.client.principal, paired.machine.id, space.id, true));
         const tasks = new BackendTasks(store);
-        const folder = tasks.createFolder(b.client.principal, space.id, {
-            name: 'Repo',
-            gitUrl: 'https://github.com/org/repo.git',
-        });
-        store.db.run(
+        const folder = await store.db.write(tx =>
+            tasks.createFolder(tx, b.client.principal, space.id, {
+                name: 'Repo',
+                gitUrl: 'https://github.com/org/repo.git',
+            })
+        );
+        raw.run(
             'INSERT INTO machine_chats (id,spaceId,machineId,projectId,ownerUserId,runStatus,createdAt,updatedAt) VALUES (?,?,?,?,?,?,?,?)',
             ['chat', space.id, paired.machine.id, '', b.user.id, null, Date.now(), Date.now()]
         );
         const github = new BackendGitHub(store);
-        github.bindInstallation(b.admin.principal, 1, b.team.id);
-        github.put(b.client.principal, space.id, {
-            repository: 'org/repo',
-            installationId: 1,
-            repositoryId: 2,
-            operations: ['push'],
-            revision: 0,
-        });
+        await store.db.write(tx => github.bindInstallation(tx, b.admin.principal, 1, b.team.id));
+        await store.db.write(tx =>
+            github.put(tx, b.client.principal, space.id, {
+                repository: 'org/repo',
+                installationId: 1,
+                repositoryId: 2,
+                operations: ['push'],
+                revision: 0,
+            })
+        );
         const operation = {
             identity: 'team',
             repository: 'org/repo',
@@ -224,8 +230,8 @@ test('real authenticated worker socket executes without durable credential envel
         ]) {
             expect((await invoke(b.client.token, { ...operation, ...patch })).status).toBe(403);
         }
-        const colleague = store.createUser(b.admin.principal, 'Other member');
-        store.setMembership(b.admin.principal, b.team.id, colleague.user.id, 'member');
+        const colleague = await store.db.write(tx => store.createUser(tx, b.admin.principal, 'Other member'));
+        await store.db.write(tx => store.setMembership(tx, b.admin.principal, b.team.id, colleague.user.id, 'member'));
         expect((await invoke(colleague.credential.token, operation)).status).toBe(404);
         expect(revoked).toBe(0);
         worker.start();
@@ -254,13 +260,14 @@ test('real authenticated worker socket executes without durable credential envel
         expect(await response.json()).toEqual({ ok: true });
         expect(ran).toBe(1);
         expect(revoked).toBe(1);
-        expect(store.db.query('SELECT COUNT(*) AS count FROM machine_requests').get()).toEqual({ count: 0 });
+        expect(raw.query('SELECT COUNT(*) AS count FROM machine_requests').get()).toEqual({ count: 0 });
         expect(local.db.query('SELECT COUNT(*) AS count FROM receipts').get()).toEqual({ count: 0 });
     } finally {
         worker.stop();
         server.stop(true);
         local.close();
-        store.close();
+        raw.close();
+        await store.close();
         rmSync(directory, { recursive: true, force: true });
     }
 });

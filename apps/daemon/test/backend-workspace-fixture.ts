@@ -20,9 +20,9 @@ export async function closeFixtures(): Promise<void> {
 /** A disposable backend and a disposable native daemon enrolled in it as a machine. */
 export async function fixture(daemon: DaemonOptions = {}) {
     const dir = mkdtempSync(join(tmpdir(), 'workspace-tunnel-'));
-    const store = new BackendStore(dir);
-    const { admin, client, user, team } = store.bootstrap()!;
-    const space = store.createSpace(client.principal, team.id, 'Main');
+    const store = await BackendStore.openSqlite(dir);
+    const { admin, client, user, team } = (await store.db.write(tx => store.bootstrap(tx)))!;
+    const space = await store.db.write(tx => store.createSpace(tx, client.principal, team.id, 'Main'));
     const server = startBackend(store);
     const url = `http://127.0.0.1:${server.port}`;
     const h = await startHarness({}, daemon);
@@ -33,7 +33,7 @@ export async function fixture(daemon: DaemonOptions = {}) {
         () => h.stop()
     );
     const machines = new BackendMachines(store);
-    const code = machines.createPairing(client.principal).code;
+    const code = (await store.db.write(tx => machines.createPairing(tx, client.principal))).code;
     const paired = await h.fetch('/v1/backend-worker/pair', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },

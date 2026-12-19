@@ -1,3 +1,4 @@
+import { Database } from 'bun:sqlite';
 import { afterAll, afterEach, expect, test } from 'bun:test';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -27,14 +28,20 @@ afterEach(async () => {
     for (const close of cleanup.splice(0).reverse()) await close();
 });
 afterAll(cleanTempDirs);
-
 /** One disposable backend with two members of one team, an outsider in another team, and a machine owned by the first member. */
 async function fixture() {
     const directory = mkdtempSync(join(tmpdir(), 'clowdy-backend-tasks-'));
     cleanup.push(() => rmSync(directory, { recursive: true, force: true }));
-    const store = new BackendStore(directory);
-    cleanup.push(() => store.close());
-    const { admin, client: alice, user: aliceUser, team: personal } = store.bootstrap()!;
+    const store = await BackendStore.openSqlite(directory);
+    const raw = new Database(join(directory, 'backend.sqlite'));
+    cleanup.push(() => raw.close());
+    cleanup.push(async () => await store.close());
+    const {
+        admin,
+        client: alice,
+        user: aliceUser,
+        team: personal,
+    } = (await store.db.write(async tx => store.bootstrap(tx)))!;
     const server = startBackend(store);
     cleanup.push(() => server.stop(true));
     const url = `http://127.0.0.1:${server.port}`;
@@ -57,40 +64,40 @@ async function fixture() {
         });
         return { status: response.status, body: await response.json() };
     };
-    const bob = store.createUser(admin.principal, 'Bob');
-    const eve = store.createUser(admin.principal, 'Eve');
-    const team = store.createTeam(admin.principal, 'Engineering');
-    store.setMembership(admin.principal, team.id, aliceUser.id, 'admin');
-    store.setMembership(admin.principal, team.id, bob.user.id, 'member');
-    const evesTeam = store.createTeam(admin.principal, 'Elsewhere');
-    store.setMembership(admin.principal, evesTeam.id, eve.user.id, 'admin');
-    const space = store.createSpace(alice.principal, team.id, 'Clowdy');
-    const other = store.createSpace(alice.principal, personal.id, 'Private');
+    const bob = await store.db.write(async tx => store.createUser(tx, admin.principal, 'Bob'));
+    const eve = await store.db.write(async tx => store.createUser(tx, admin.principal, 'Eve'));
+    const team = await store.db.write(async tx => store.createTeam(tx, admin.principal, 'Engineering'));
+    await store.db.write(async tx => store.setMembership(tx, admin.principal, team.id, aliceUser.id, 'admin'));
+    await store.db.write(async tx => store.setMembership(tx, admin.principal, team.id, bob.user.id, 'member'));
+    const evesTeam = await store.db.write(async tx => store.createTeam(tx, admin.principal, 'Elsewhere'));
+    await store.db.write(async tx => store.setMembership(tx, admin.principal, evesTeam.id, eve.user.id, 'admin'));
+    const space = await store.db.write(async tx => store.createSpace(tx, alice.principal, team.id, 'Clowdy'));
+    const other = await store.db.write(async tx => store.createSpace(tx, alice.principal, personal.id, 'Private'));
     const machines = new BackendMachines(store);
-    const pairing = machines.createPairing(admin.principal, aliceUser.id);
-    const machine = machines.pair({
-        code: pairing.code,
-        machineKey: 'laptop-key',
-        name: 'Laptop',
-        platform: 'linux',
-        arch: 'x64',
-    });
+    const pairing = await store.db.write(async tx => machines.createPairing(tx, admin.principal, aliceUser.id));
+    const machine = await store.db.write(async tx =>
+        machines.pair(tx, {
+            code: pairing.code,
+            machineKey: 'laptop-key',
+            name: 'Laptop',
+            platform: 'linux',
+            arch: 'x64',
+        })
+    );
     /** Claims name a native chat of the Space pinned to the machine (`machine_chats`). */
     const pin = (...chatIds: string[]) => {
         for (const chatId of chatIds)
-            store.db.run(
+            raw.run(
                 `INSERT INTO machine_chats (id, spaceId, machineId, projectId, ownerUserId, createdAt, updatedAt)
                 VALUES (?,?,?,'',?,0,0)`,
                 [chatId, space.id, machine.machine.id, aliceUser.id]
             );
     };
-    return { store, machines, admin, url, call, alice, aliceUser, bob, eve, team, space, other, machine, pin };
+    return { raw, store, machines, admin, url, call, alice, aliceUser, bob, eve, team, space, other, machine, pin };
 }
-
 const run = (chatId: string, runId = `run_${chatId}`) => ({ id: runId, chatId, projectId: 'prj_local' }) as Run;
 const tool = (tools: ToolDefinition[], name: string) => tools.find(item => item.name === name) as ToolDefinition;
 const signal = new AbortController().signal;
-
 test('two clients share one task board, Spaces stay isolated, and assignees are eligible team members', async () => {
     const { call, alice, bob, eve, space, other, aliceUser, admin, store, team } = await fixture();
     const created = await call(alice.token, 'POST', `spaces/${space.id}/tasks`, {
@@ -107,7 +114,6 @@ test('two clients share one task board, Spaces stay isolated, and assignees are 
     });
     expect(created.body.createdBy).toEqual({ kind: 'user', userId: aliceUser.id });
     expect(created.body.references).toEqual([{ folderId: 'app', path: 'src/backend' }]);
-
     // Bob, a second client, sees the same row and assigns it to Alice.
     const board = (await call(bob.credential.token, 'GET', `spaces/${space.id}/tasks`)).body as BackendTaskBoard;
     expect(board.tasks.map(task => task.id)).toEqual([created.body.id]);
@@ -123,7 +129,6 @@ test('two clients share one task board, Spaces stay isolated, and assignees are 
     expect(
         (await call(alice.token, 'GET', `spaces/${space.id}/assignees`)).body.map((user: { name: string }) => user.name)
     ).toEqual(['Bob', 'Local user']);
-
     // Eve is no member: no assignment, no access to the Space.
     expect(
         (await call(alice.token, 'PATCH', `spaces/${space.id}/tasks/CLO-1`, { assigneeUserId: eve.user.id })).status
@@ -137,30 +142,28 @@ test('two clients share one task board, Spaces stay isolated, and assignees are 
     expect((await call(bob.credential.token, 'GET', 'spaces')).body.map((item: { id: string }) => item.id)).toEqual([
         space.id,
     ]);
-
     // Removing Bob from the team revokes his access and his eligibility.
-    store.setMembership(admin.principal, team.id, bob.user.id, null);
+    await store.db.write(async tx => store.setMembership(tx, admin.principal, team.id, bob.user.id, null));
     expect((await call(bob.credential.token, 'GET', `spaces/${space.id}/tasks`)).status).toBe(403);
     expect(
         (await call(alice.token, 'PATCH', `spaces/${space.id}/tasks/CLO-1`, { assigneeUserId: bob.user.id })).status
     ).toBe(400);
     const removed = (await call(alice.token, 'GET', `spaces/${space.id}/revision`)).body.revision;
-    store.setMembership(admin.principal, team.id, bob.user.id, 'member');
+    await store.db.write(async tx => store.setMembership(tx, admin.principal, team.id, bob.user.id, 'member'));
     expect((await call(alice.token, 'GET', `spaces/${space.id}/revision`)).body.revision).toBeGreaterThan(removed);
     expect(
         (await call(alice.token, 'PATCH', `spaces/${space.id}/tasks/CLO-1`, { assigneeUserId: null })).body
             .assigneeUserId
     ).toBeNull();
 });
-
 test('AI member assignment is shared, Space-scoped, and retained after archive', async () => {
-    const { call, alice, bob, eve, space, other, store, machine, machines, admin, url } = await fixture();
+    const { call, alice, bob, eve, space, other, store, machine, machines, admin, url, raw } = await fixture();
     const member = { id: `ai_${crypto.randomUUID()}`, name: 'Maya', role: 'Marketing', instructions: 'Write a draft' };
     const path = `spaces/${space.id}`;
     expect((await call(eve.credential.token, 'POST', `${path}/ai-members`, member)).status).toBe(403);
     expect((await call(alice.token, 'POST', `${path}/ai-members`, member)).body).toEqual(member);
     expect((await call(bob.credential.token, 'GET', `${path}/ai-members`)).body).toEqual([member]);
-    machines.setSpaceGrant(admin.principal, machine.machine.id, space.id, true);
+    await store.db.write(async tx => machines.setSpaceGrant(tx, admin.principal, machine.machine.id, space.id, true));
     expect(
         (await call(machine.credential.token, 'POST', `${path}/ai-members`, { ...member, role: 'Different' })).status
     ).toBe(403);
@@ -202,9 +205,8 @@ test('AI member assignment is shared, Space-scoped, and retained after archive',
         (await call(alice.token, 'PATCH', `${path}/tasks/${task.id}`, { assigneeUserId: null })).body.assigneeUserId
     ).toBeNull();
     expect((await call(alice.token, 'GET', `${path}/assignees`)).body).toHaveLength(3);
-    expect(store.db.query('SELECT id FROM users WHERE id=?').get(member.id)).toBeNull();
+    expect(raw.query('SELECT id FROM users WHERE id=?').get(member.id)).toBeNull();
 });
-
 test('graph rules hold on the backend: no cycles, no self parent, depth limit', async () => {
     const { call, alice, space } = await fixture();
     const make = async (title: string, extra = {}) =>
@@ -224,7 +226,6 @@ test('graph rules hold on the backend: no cycles, no self parent, depth limit', 
     const done = await call(alice.token, 'PATCH', `spaces/${space.id}/tasks/${b.key}`, { status: 'done' });
     expect(done.body.closedAt).toBeNumber();
 });
-
 test('a granted worker reads and writes the same rows through the agent task tools, with machine-qualified locations', async () => {
     const { call, alice, bob, space, machine, admin, store, url, machines } = await fixture();
     const link = { projectId: 'prj_local', url, token: machine.credential.token, spaceId: space.id };
@@ -234,10 +235,14 @@ test('a granted worker reads and writes the same rows through the agent task too
     );
     // Without a grant the machine has no access to the Space.
     await expect(tool(tools, 'task_list').execute({}, signal)).rejects.toThrow('refused');
-    machines.setSpaceGrant(admin.principal, machine.machine.id, space.id, true);
-
+    await store.db.write(async tx => machines.setSpaceGrant(tx, admin.principal, machine.machine.id, space.id, true));
     const created = (await tool(tools, 'task_create').execute({ title: 'From agent', assignee: 'Bob' }, signal)) as {
-        task: { key: string; assignee: { id: string } };
+        task: {
+            key: string;
+            assignee: {
+                id: string;
+            };
+        };
     };
     expect(created.task.assignee.id).toBe(bob.user.id);
     await tool(tools, 'task_update').execute(
@@ -248,14 +253,20 @@ test('a granted worker reads and writes the same rows through the agent task too
     const location = (await tool(tools, 'task_location_add').execute(
         { taskId: created.task.key, path: '/tmp/checkout', prUrl: 'https://github.com/o/r/pull/1' },
         signal
-    )) as { location: { machineId: string; backendId: string; chatId: string; runId: string } };
+    )) as {
+        location: {
+            machineId: string;
+            backendId: string;
+            chatId: string;
+            runId: string;
+        };
+    };
     expect(location.location).toMatchObject({
         machineId: machine.machine.id,
         chatId: 'cht_1',
         runId: 'run_1',
         backendId: store.backendId,
     });
-
     // A member's client reads exactly what the agent wrote.
     const detail = (await call(alice.token, 'GET', `spaces/${space.id}/tasks/${created.task.key}`))
         .body as BackendTaskDetail;
@@ -271,17 +282,15 @@ test('a granted worker reads and writes the same rows through the agent task too
     const board = (await call(alice.token, 'GET', `spaces/${space.id}/tasks`)).body as BackendTaskBoard;
     expect(board.labels.map(label => label.name)).toEqual(['Blocked']);
     expect(board.statuses.find(status => status.id === detail.task.statusId)?.category).toBe('review');
-
     // The worker cannot do administrative or client-only work, and revocation takes effect at once.
     expect((await call(machine.credential.token, 'GET', 'spaces')).status).toBe(403);
     expect((await call(machine.credential.token, 'POST', 'users', { name: 'X' })).status).toBe(403);
-    machines.setSpaceGrant(admin.principal, machine.machine.id, space.id, false);
+    await store.db.write(async tx => machines.setSpaceGrant(tx, admin.principal, machine.machine.id, space.id, false));
     await expect(tool(tools, 'task_get').execute({ taskId: created.task.key }, signal)).rejects.toThrow();
 });
-
 test('claims are atomic under contention and carry an explicit pending, accepted or failed state', async () => {
     const { call, alice, space, machine, admin, store, machines, pin } = await fixture();
-    machines.setSpaceGrant(admin.principal, machine.machine.id, space.id, true);
+    await store.db.write(async tx => machines.setSpaceGrant(tx, admin.principal, machine.machine.id, space.id, true));
     pin(...Array.from({ length: 12 }, (_, index) => `cht_${index}`), 'cht_next');
     const task = (await call(alice.token, 'POST', `spaces/${space.id}/tasks`, { title: 'Contended' }))
         .body as BackendTask;
@@ -298,7 +307,6 @@ test('claims are atomic under contention and carry an explicit pending, accepted
     // The same execution gets its claim back; members cannot claim for a machine.
     expect((await claim(won.chatId)).body.id).toBe(won.id);
     expect((await call(alice.token, 'POST', `spaces/${space.id}/tasks/${task.key}/claims`)).status).toBe(403);
-
     const settle = (body: unknown) =>
         call(machine.credential.token, 'POST', `spaces/${space.id}/claims/${won.id}`, body, {
             'x-clowdy-chat': won.chatId,
@@ -322,24 +330,22 @@ test('claims are atomic under contention and carry an explicit pending, accepted
             })
         ).status
     ).toBe(409);
-
     // A second database connection sees the same one-live-claim rule (another process on the same backend directory).
-    const second = new BackendStore(store.db.filename.replace(/\/backend\.sqlite$/, ''));
+    const second = new Database(join(store.directory, 'backend.sqlite'));
     try {
         expect(() =>
-            second.db.run(
-                "INSERT INTO task_claims VALUES ('clm_x', ?, ?, 'cht_x', NULL, '{}', 'pending', NULL, 0, 0)",
-                [task.id, machine.machine.id]
-            )
+            second.run("INSERT INTO task_claims VALUES ('clm_x', ?, ?, 'cht_x', NULL, '{}', 'pending', NULL, 0, 0)", [
+                task.id,
+                machine.machine.id,
+            ])
         ).toThrow();
     } finally {
         second.close();
     }
 });
-
 test('malformed paths and execution headers are 400s, and a revoked machine does not keep tasks claimed', async () => {
-    const { call, alice, space, machine, admin, machines, pin } = await fixture();
-    machines.setSpaceGrant(admin.principal, machine.machine.id, space.id, true);
+    const { call, alice, space, machine, admin, machines, pin, store } = await fixture();
+    await store.db.write(async tx => machines.setSpaceGrant(tx, admin.principal, machine.machine.id, space.id, true));
     pin('cht_1', 'cht_2');
     expect((await call(alice.token, 'GET', `spaces/${space.id}/tasks/%E0%A4%A`)).status).toBe(400);
     const task = (await call(alice.token, 'POST', `spaces/${space.id}/tasks`, { title: 'Held' })).body as BackendTask;
@@ -349,14 +355,13 @@ test('malformed paths and execution headers are 400s, and a revoked machine does
         });
     expect((await claim('x'.repeat(201))).status).toBe(400);
     expect((await claim('cht_1')).status).toBe(200);
-    machines.setSpaceGrant(admin.principal, machine.machine.id, space.id, false);
-    machines.setSpaceGrant(admin.principal, machine.machine.id, space.id, true);
+    await store.db.write(async tx => machines.setSpaceGrant(tx, admin.principal, machine.machine.id, space.id, false));
+    await store.db.write(async tx => machines.setSpaceGrant(tx, admin.principal, machine.machine.id, space.id, true));
     // The revoked machine's claim is released, so another chat can take the task.
     const detail = (await call(alice.token, 'GET', `spaces/${space.id}/tasks/${task.key}`)).body as BackendTaskDetail;
     expect(detail.task.claim).toBeNull();
     expect((await claim('cht_2')).status).toBe(200);
 });
-
 test('concurrent assignment with an expected revision lets exactly one writer win', async () => {
     const { call, alice, bob, aliceUser, space } = await fixture();
     const task = (await call(alice.token, 'POST', `spaces/${space.id}/tasks`, { title: 'Assign me' }))
@@ -373,10 +378,9 @@ test('concurrent assignment with an expected revision lets exactly one writer wi
     ]);
     expect(results.map(result => result.status).sort()).toEqual([200, 409]);
 });
-
 test('the real clowdy CLI drives the backend task tools through the tool bridge', async () => {
     const { call, alice, space, machine, admin, store, url, machines, pin } = await fixture();
-    machines.setSpaceGrant(admin.principal, machine.machine.id, space.id, true);
+    await store.db.write(async tx => machines.setSpaceGrant(tx, admin.principal, machine.machine.id, space.id, true));
     pin('cht_cli');
     const link = { projectId: 'prj_local', url, token: machine.credential.token, spaceId: space.id };
     const bridge = new ToolBridge();
@@ -414,7 +418,6 @@ test('the real clowdy CLI drives the backend task tools through the tool bridge'
     const released = (await call(alice.token, 'GET', `spaces/${space.id}/tasks/${key}`)).body as BackendTaskDetail;
     expect(released.task.claim).toBeNull();
 });
-
 test('the execution daemon refuses local task commands for a project linked to a backend', async () => {
     const harness: Harness = await startHarness();
     cleanup.push(() => harness.stop());
@@ -440,18 +443,16 @@ test('the execution daemon refuses local task commands for a project linked to a
         } as never)
     ).toMatchObject({ task: { title: 'Local' } });
 });
-
 test('archive takes closed batches off the board, refuses open or claimed ones, pages the archive and restores a batch', async () => {
-    const { call, alice, space, machine, admin, machines, pin } = await fixture();
+    const { call, alice, space, machine, admin, machines, pin, store } = await fixture();
     const path = (rest = '') => `spaces/${space.id}/${rest}`;
     const make = async (title: string, extra = {}) =>
         (await call(alice.token, 'POST', path('tasks'), { title, ...extra })).body as BackendTask;
     const epic = await make('Epic');
     const stage = await make('Stage', { parent: epic.key, status: 'done' });
     expect((await call(alice.token, 'POST', path(`tasks/${epic.key}/archive`), {})).status).toBe(400);
-
     // A claim held by a chat refuses the archive, cancel or not.
-    machines.setSpaceGrant(admin.principal, machine.machine.id, space.id, true);
+    await store.db.write(async tx => machines.setSpaceGrant(tx, admin.principal, machine.machine.id, space.id, true));
     pin('cht_a', 'cht_b');
     const header = (chat: string) => ({ 'x-clowdy-chat': chat });
     expect(
@@ -482,7 +483,6 @@ test('archive takes closed batches off the board, refuses open or claimed ones, 
     );
     expect(own.status).toBe(200);
     expect(own.body.task.claim).toBeNull();
-
     const archived = await call(alice.token, 'POST', path(`tasks/${epic.key}/archive`), { cancel: true });
     expect(archived.body.archived).toEqual([epic.id, stage.id]);
     expect(archived.body.canceled).toEqual([epic.id]);
@@ -501,7 +501,6 @@ test('archive takes closed batches off the board, refuses open or claimed ones, 
         (await call(machine.credential.token, 'POST', path(`tasks/${epic.key}/local-chats`), {}, header('cht_a')))
             .status
     ).toBe(400);
-
     // The archive pages latest batch first; a cursor continues it.
     const first = await call(alice.token, 'GET', path('archive?limit=2'));
     expect(first.body.tasks.map((task: BackendTask) => task.key)).toEqual([epic.key, stage.key]);
@@ -509,7 +508,6 @@ test('archive takes closed batches off the board, refuses open or claimed ones, 
     expect(second.body).toMatchObject({ nextCursor: null });
     expect(second.body.tasks.map((task: BackendTask) => task.key)).toEqual([claimed.key]);
     expect((await call(alice.token, 'GET', path('archive?after=bad'))).status).toBe(400);
-
     // The child cannot come back before its parent; the parent brings the whole batch.
     expect((await call(alice.token, 'POST', path(`tasks/${stage.key}/unarchive`))).status).toBe(400);
     const restored = await call(alice.token, 'POST', path(`tasks/${epic.key}/unarchive`));
@@ -521,11 +519,10 @@ test('archive takes closed batches off the board, refuses open or claimed ones, 
         ((await call(alice.token, 'GET', path('tasks'))).body as BackendTaskBoard).tasks.map(task => task.key)
     ).toEqual([epic.key, stage.key]);
 });
-
 test('delete, comment edit and delete, labels and chat task lists keep their rules', async () => {
-    const { call, alice, bob, space, machine, admin, machines, pin } = await fixture();
+    const { call, alice, bob, space, machine, admin, machines, pin, store } = await fixture();
     const path = (rest = '') => `spaces/${space.id}/${rest}`;
-    machines.setSpaceGrant(admin.principal, machine.machine.id, space.id, true);
+    await store.db.write(async tx => machines.setSpaceGrant(tx, admin.principal, machine.machine.id, space.id, true));
     pin('cht_a');
     const make = async (title: string, extra = {}) =>
         (await call(alice.token, 'POST', path('tasks'), { title, ...extra })).body as BackendTask;
@@ -543,7 +540,6 @@ test('delete, comment edit and delete, labels and chat task lists keep their rul
     const comment = (
         await call(bob.credential.token, 'POST', path(`tasks/${middle.key}/comments`), { body: 'Bob says' })
     ).body;
-
     // Only the author edits; the author or a team admin deletes; Bob is a member, Alice an admin.
     expect(
         (await call(alice.token, 'PATCH', path(`tasks/${middle.key}/comments/${comment.id}`), { body: 'x' })).status
@@ -565,7 +561,6 @@ test('delete, comment edit and delete, labels and chat task lists keep their rul
     expect((await call(alice.token, 'DELETE', path(`tasks/${middle.key}/comments/${comment.id}`))).status).toBe(200);
     const comments = (await call(alice.token, 'GET', path(`tasks/${middle.key}`))).body.comments;
     expect(comments.map((item: { body: string }) => item.body)).toEqual(['Alice says']);
-
     // Labels: unique names, palette colors, deletion takes them off tasks; workers cannot curate labels.
     const label = (await call(alice.token, 'POST', path('labels'), { name: 'Backend' })).body;
     expect((await call(alice.token, 'POST', path('labels'), { name: 'backend' })).status).toBe(400);
@@ -579,7 +574,6 @@ test('delete, comment edit and delete, labels and chat task lists keep their rul
     );
     await call(alice.token, 'DELETE', path(`labels/${ui.id}`));
     expect((await call(alice.token, 'GET', path(`tasks/${middle.key}`))).body.task.labelIds).toEqual([]);
-
     // The chat task list: its owner and its worker machine read it; other members do not.
     expect(
         (await call(alice.token, 'GET', path('chats/cht_a/tasks'))).body.map((task: BackendTask) => task.key)
@@ -592,7 +586,6 @@ test('delete, comment edit and delete, labels and chat task lists keep their rul
             })
         ).status
     ).toBe(200);
-
     // Delete: workers cannot; a claimed task is refused; children move up, dependents lose the dependency, links go.
     expect((await call(machine.credential.token, 'DELETE', path(`tasks/${middle.key}`))).status).toBe(403);
     const claim = (
@@ -614,10 +607,9 @@ test('delete, comment edit and delete, labels and chat task lists keep their rul
     expect((await call(alice.token, 'GET', path(`tasks/${dependent.key}`))).body.task.dependsOn).toEqual([]);
     expect((await call(alice.token, 'GET', path('chats/cht_a/tasks'))).body).toEqual([]);
 });
-
 test('agent tools link, archive, restore and move locations through the backend', async () => {
-    const { call, alice, space, machine, admin, url, machines, pin } = await fixture();
-    machines.setSpaceGrant(admin.principal, machine.machine.id, space.id, true);
+    const { call, alice, space, machine, admin, url, machines, pin, store } = await fixture();
+    await store.db.write(async tx => machines.setSpaceGrant(tx, admin.principal, machine.machine.id, space.id, true));
     pin('cht_t');
     const link = { projectId: 'prj_local', url, token: machine.credential.token, spaceId: space.id };
     const tools = backendTaskTools(
@@ -625,7 +617,9 @@ test('agent tools link, archive, restore and move locations through the backend'
         run('cht_t', 'run_t')
     );
     const created = (await tool(tools, 'task_create').execute({ title: 'Linked' }, signal)) as {
-        task: { key: string };
+        task: {
+            key: string;
+        };
         linked?: boolean;
     };
     expect(created.linked).toBeUndefined();
@@ -633,21 +627,30 @@ test('agent tools link, archive, restore and move locations through the backend'
         .body as BackendTask;
     await tool(tools, 'task_link').execute({ taskId: other.key }, signal);
     const mine = (await tool(tools, 'task_list').execute({ mine: true, all: true }, signal)) as {
-        tasks: { key: string }[];
+        tasks: {
+            key: string;
+        }[];
     };
     expect(mine.tasks.map(task => task.key)).toEqual([created.task.key, other.key]);
-
     const location = (await tool(tools, 'task_location_add').execute(
         { taskId: created.task.key, path: '/tmp/a', prUrl: 'https://github.com/o/r/pull/1' },
         signal
-    )) as { location: { id: string } };
+    )) as {
+        location: {
+            id: string;
+        };
+    };
     const moved = (await tool(tools, 'task_location_update').execute(
         { taskId: created.task.key, locationId: location.location.id, path: '/tmp/b', clearPr: true },
         signal
-    )) as { location: { path: string; prUrl?: string } };
+    )) as {
+        location: {
+            path: string;
+            prUrl?: string;
+        };
+    };
     expect(moved.location).toMatchObject({ path: '/tmp/b' });
     expect(moved.location.prUrl).toBeUndefined();
-
     await expect(
         tool(tools, 'task_archive').execute({ taskId: [other.key, created.task.key] }, signal)
     ).rejects.toThrow(`already archived: ${other.key}`);
@@ -659,12 +662,15 @@ test('agent tools link, archive, restore and move locations through the backend'
         canceled: string[];
     };
     expect(archived).toEqual({ archived: [created.task.key], canceled: [created.task.key] });
-    const page = (await tool(tools, 'task_list').execute({ archived: true }, signal)) as { tasks: { key: string }[] };
+    const page = (await tool(tools, 'task_list').execute({ archived: true }, signal)) as {
+        tasks: {
+            key: string;
+        }[];
+    };
     expect(page.tasks.map(task => task.key)).toEqual([created.task.key, other.key]);
     expect(await tool(tools, 'task_unarchive').execute({ taskId: [other.key] }, signal)).toEqual({
         restored: [other.key],
     });
-
     // A run without a chat gets explicit answers, not a silent local list.
     const stray = backendTaskTools(new BackendTaskClient(link, { runId: 'run_x' }), {
         id: 'run_x',
@@ -677,7 +683,6 @@ test('agent tools link, archive, restore and move locations through the backend'
     expect(strayTask.linked).toBe(false);
     await expect(tool(stray, 'task_list').execute({ mine: true }, signal)).rejects.toThrow('This run has no chat');
 });
-
 test('a newly added linked project has one task authority and switching keeps both backend boards', async () => {
     const local = await fixture();
     const remote = await fixture();
@@ -685,7 +690,15 @@ test('a newly added linked project has one task authority and switching keeps bo
     cleanup.push(() => harness.stop());
     const worker = workerStoreFor(harness.config.dataDir);
     for (const backend of [local, remote]) {
-        backend.machines.setSpaceGrant(backend.admin.principal, backend.machine.machine.id, backend.space.id, true);
+        await backend.store.db.write(async tx =>
+            backend.machines.setSpaceGrant(
+                tx,
+                backend.admin.principal,
+                backend.machine.machine.id,
+                backend.space.id,
+                true
+            )
+        );
         worker.saveMembership({
             backendId: backend.store.backendId,
             url: backend.url,
@@ -728,7 +741,6 @@ test('a newly added linked project has one task authority and switching keeps bo
         count: 0,
     });
 });
-
 test('priority and estimate persist on the backend and null clears them', async () => {
     const { call, alice, space } = await fixture();
     const base = `spaces/${space.id}/tasks`;
@@ -757,10 +769,9 @@ test('priority and estimate persist on the backend and null clears them', async 
     expect(cleared.body.estimate).toBeUndefined();
     expect((await call(alice.token, 'PATCH', `${base}/${created.body.id}`, { priority: 'none' })).status).toBe(400);
 });
-
 test('an ordinary local chat records its task work as private activity, claims tasks natively, and lists its own tasks', async () => {
-    const { call, alice, bob, space, machine, admin, url, machines } = await fixture();
-    machines.setSpaceGrant(admin.principal, machine.machine.id, space.id, true);
+    const { call, alice, bob, space, machine, admin, url, machines, store } = await fixture();
+    await store.db.write(async tx => machines.setSpaceGrant(tx, admin.principal, machine.machine.id, space.id, true));
     const link = { projectId: 'prj_local', url, token: machine.credential.token, spaceId: space.id };
     const recorded: string[] = [];
     const tools = backendTaskTools(
@@ -769,20 +780,28 @@ test('an ordinary local chat records its task work as private activity, claims t
         { record: taskId => recorded.push(taskId), taskIds: () => [...recorded] }
     );
     const created = (await tool(tools, 'task_create').execute({ title: 'Local work' }, signal)) as {
-        task: { key: string };
+        task: {
+            key: string;
+        };
         linked?: false;
     };
     expect(created.linked).toBeUndefined();
     const other = (await call(alice.token, 'POST', `spaces/${space.id}/tasks`, { title: 'Other' })).body as BackendTask;
     await tool(tools, 'task_link').execute({ taskId: other.key }, signal);
     expect(recorded).toHaveLength(2);
-    const mine = (await tool(tools, 'task_list').execute({ mine: true }, signal)) as { tasks: { key: string }[] };
+    const mine = (await tool(tools, 'task_list').execute({ mine: true }, signal)) as {
+        tasks: {
+            key: string;
+        }[];
+    };
     expect(mine.tasks.map(task => task.key).sort()).toEqual([created.task.key, other.key].sort());
     const claimed = (await tool(tools, 'task_claim').execute({ taskId: other.key }, signal)) as {
-        claim: { state: string; chatId: string };
+        claim: {
+            state: string;
+            chatId: string;
+        };
     };
     expect(claimed.claim).toMatchObject({ state: 'accepted', chatId: 'cht_local' });
-
     // Bob sees that someone works on it and holds the claim, not where or what.
     const activity = (await call(bob.credential.token, 'GET', `spaces/${space.id}/tasks/${other.key}/chats`)).body;
     expect(activity).toEqual([
@@ -799,10 +818,9 @@ test('an ordinary local chat records its task work as private activity, claims t
     const detail = (await call(bob.credential.token, 'GET', `spaces/${space.id}/tasks/${other.key}`)).body;
     expect(detail.task.claim).toMatchObject({ state: 'accepted', chatId: 'cht_local' });
 });
-
 test('task attachments support HTTP upload/download, undo attach/detach, agent tools, and cleanup on task delete', async () => {
-    const { call, alice, space, machine, admin, url, machines, pin } = await fixture();
-    machines.setSpaceGrant(admin.principal, machine.machine.id, space.id, true);
+    const { call, alice, space, machine, admin, url, machines, pin, store } = await fixture();
+    await store.db.write(async tx => machines.setSpaceGrant(tx, admin.principal, machine.machine.id, space.id, true));
     pin('cht_att');
     const created = (await call(alice.token, 'POST', `spaces/${space.id}/tasks`, { title: 'Has files' }))
         .body as BackendTask;
@@ -816,13 +834,16 @@ test('task attachments support HTTP upload/download, undo attach/detach, agent t
         body: 'hello attachment',
     });
     expect(uploadResponse.status).toBe(200);
-    const uploaded = (await uploadResponse.json()) as { id: string; name: string; mediaType: string; size: number };
+    const uploaded = (await uploadResponse.json()) as {
+        id: string;
+        name: string;
+        mediaType: string;
+        size: number;
+    };
     expect(uploaded).toMatchObject({ name: 'note.txt', mediaType: 'text/plain', size: 16 });
-
     const detail = (await call(alice.token, 'GET', `spaces/${space.id}/tasks/${created.key}`)).body;
     expect(detail.attachments).toHaveLength(1);
     expect(detail.attachments[0].id).toBe(uploaded.id);
-
     const largeBytes = new Uint8Array(300 * 1024).fill(65);
     const largeUpload = await fetch(`${url}/v1/spaces/${space.id}/tasks/${created.key}/attachments?name=large.bin`, {
         method: 'POST',
@@ -834,18 +855,18 @@ test('task attachments support HTTP upload/download, undo attach/detach, agent t
         body: largeBytes,
     });
     expect(largeUpload.status).toBe(200);
-    const largeRecord = (await largeUpload.json()) as { id: string };
+    const largeRecord = (await largeUpload.json()) as {
+        id: string;
+    };
     expect(
         (await call(alice.token, 'DELETE', `spaces/${space.id}/tasks/${created.key}/attachments/${largeRecord.id}`))
             .status
     ).toBe(200);
-
     const download = await fetch(`${url}/v1/spaces/${space.id}/tasks/${created.key}/attachments/${uploaded.id}`, {
         headers: { authorization: `Bearer ${alice.token}`, 'x-clowdy-backend-protocol': '1' },
     });
     expect(download.status).toBe(200);
     expect(await download.text()).toBe('hello attachment');
-
     // Detach and re-attach (undo flow).
     expect(
         (await call(alice.token, 'DELETE', `spaces/${space.id}/tasks/${created.key}/attachments/${uploaded.id}`)).status
@@ -858,7 +879,6 @@ test('task attachments support HTTP upload/download, undo attach/detach, agent t
     expect((await call(alice.token, 'GET', `spaces/${space.id}/tasks/${created.key}`)).body.attachments).toHaveLength(
         1
     );
-
     // Agent tools upload and detach files natively on a linked project.
     const tmpDir = mkdtempSync(join(tmpdir(), 'clowdy-att-tool-'));
     cleanup.push(() => rmSync(tmpDir, { recursive: true, force: true }));
@@ -873,15 +893,22 @@ test('task attachments support HTTP upload/download, undo attach/detach, agent t
         { title: 'Attached', attach: [filePath] },
         signal
     )) as {
-        task: { key: string; attachments?: { id: string; name: string }[] };
+        task: {
+            key: string;
+            attachments?: {
+                id: string;
+                name: string;
+            }[];
+        };
     };
     expect(withAttach.task.attachments?.map(a => a.name)).toEqual(['spec.md']);
     await tool(tools, 'task_detach').execute({ taskId: withAttach.task.key, attachment: 'spec.md' }, signal);
     const afterDetach = (await tool(tools, 'task_get').execute({ taskId: withAttach.task.key }, signal)) as {
-        task: { attachments: unknown[] };
+        task: {
+            attachments: unknown[];
+        };
     };
     expect(afterDetach.task.attachments).toEqual([]);
-
     // Deleting the task removes its files cleanly.
     expect((await call(alice.token, 'DELETE', `spaces/${space.id}/tasks/${created.key}`)).status).toBe(200);
     const afterDelete = await fetch(`${url}/v1/spaces/${space.id}/tasks/${created.key}/attachments/${uploaded.id}`, {
@@ -889,7 +916,6 @@ test('task attachments support HTTP upload/download, undo attach/detach, agent t
     });
     expect(afterDelete.status).toBe(404);
 });
-
 test('importSpace preserves prefix, numbering, custom statuses, comments, archive and stays idempotent', async () => {
     const { call, admin, alice, url } = await fixture();
     const freshSpace = (
@@ -926,7 +952,6 @@ test('importSpace preserves prefix, numbering, custom statuses, comments, archiv
     });
     expect(imported.status).toBe(200);
     expect(imported.body).toEqual({ imported: 1, skipped: false });
-
     const second = await call(alice.token, 'POST', `spaces/${freshSpace.id}/import`, {
         prefix: 'NOPE',
         nextNumber: 1,
@@ -939,12 +964,10 @@ test('importSpace preserves prefix, numbering, custom statuses, comments, archiv
         localChats: [],
     });
     expect(second.body).toEqual({ imported: 0, skipped: true });
-
     const board = (await call(alice.token, 'GET', `spaces/${freshSpace.id}/tasks`)).body as BackendTaskBoard;
     expect(board.prefix).toBe('IMP');
     expect(board.statuses.map(s => s.id)).toEqual(['sts_custom_1', 'sts_custom_2']);
     expect(board.tasks.map(t => t.key)).toEqual(['IMP-41']);
-
     const largeSpace = (
         await call(alice.token, 'POST', 'spaces', {
             teamId: (await call(alice.token, 'GET', 'teams')).body[0].id,
@@ -991,14 +1014,11 @@ test('importSpace preserves prefix, numbering, custom statuses, comments, archiv
     void admin;
     void url;
 });
-
 test('task_location_add and task_location_update on a Space task link prUrl to the root chat', async () => {
-    const { store: backendStore, space, machine, admin, url, machines } = await fixture();
-    machines.setSpaceGrant(admin.principal, machine.machine.id, space.id, true);
-
+    const { store: backendStore, space, machine, admin, url, machines, store } = await fixture();
+    await store.db.write(async tx => machines.setSpaceGrant(tx, admin.principal, machine.machine.id, space.id, true));
     const harness: Harness = await startHarness();
     cleanup.push(() => harness.stop());
-
     const worker = workerStoreFor(harness.config.dataDir);
     worker.saveMembership({
         backendId: backendStore.backendId,
@@ -1012,7 +1032,15 @@ test('task_location_add and task_location_update on a Space task link prUrl to t
     const { project: repo } = harness.ok('project.add', {
         name: 'Flexbe',
         folders: [mainFolder, secondFolder],
-    }) as { project: { id: string; folders: Array<{ id: string; path: string }> } };
+    }) as {
+        project: {
+            id: string;
+            folders: Array<{
+                id: string;
+                path: string;
+            }>;
+        };
+    };
     const flexbeFolder = repo.folders[0]!;
     const mindFolder = repo.folders[1]!;
     const mindWorktree = tempDir();
@@ -1026,9 +1054,7 @@ test('task_location_add and task_location_update on a Space task link prUrl to t
         ready: true,
         createdAt: Date.now(),
     });
-
     worker.link(repo.id, backendStore.backendId, space.id);
-
     const root = createChat(harness.store, { projectId: repo.id, title: 'Coordinator' });
     const child = createChat(harness.store, { projectId: repo.id, title: 'Worker', parentChatId: root.id });
     const { runs } = harness.daemon.services;
@@ -1039,9 +1065,10 @@ test('task_location_add and task_location_update on a Space task link prUrl to t
         summary: 'Ship MR',
     });
     const tools = toolsFor(toolDeps(harness.daemon.services), childRun, 'default');
-
     const created = (await tool(tools, 'task_create').execute({ title: 'Space PR link' }, signal)) as {
-        task: { key: string };
+        task: {
+            key: string;
+        };
     };
     const added = (await tool(tools, 'task_location_add').execute(
         {
@@ -1050,8 +1077,11 @@ test('task_location_add and task_location_update on a Space task link prUrl to t
             prUrl: 'https://git.flexbe.net/flexbe/mind/-/merge_requests/230',
         },
         signal
-    )) as { location: { id: string } };
-
+    )) as {
+        location: {
+            id: string;
+        };
+    };
     let links = listChatPullRequestLinks(harness.store.db, root.id);
     expect(links).toHaveLength(1);
     expect(links[0]).toMatchObject({
@@ -1063,7 +1093,6 @@ test('task_location_add and task_location_update on a Space task link prUrl to t
         number: 230,
         url: 'https://git.flexbe.net/flexbe/mind/-/merge_requests/230',
     });
-
     await tool(tools, 'task_location_update').execute(
         {
             taskId: created.task.key,
@@ -1073,11 +1102,9 @@ test('task_location_add and task_location_update on a Space task link prUrl to t
         },
         signal
     );
-
     links = listChatPullRequestLinks(harness.store.db, root.id);
     expect(links).toHaveLength(2);
     expect(links.find(l => l.number === 127)?.folderId).toBe(flexbeFolder.id);
-
     // Path-only update must not re-link or emit chat.pullRequests.changed.
     const eventsBefore = harness
         .events()
@@ -1093,7 +1120,6 @@ test('task_location_add and task_location_update on a Space task link prUrl to t
     expect(
         harness.events().filter(e => e.data.type === 'chat.pullRequests.changed' && e.data.chatId === root.id)
     ).toHaveLength(eventsBefore);
-
     // Clearing a location PR must not add or fail.
     await tool(tools, 'task_location_update').execute(
         {
@@ -1104,9 +1130,8 @@ test('task_location_add and task_location_update on a Space task link prUrl to t
         signal
     );
     expect(listChatPullRequestLinks(harness.store.db, root.id)).toHaveLength(2);
-
     // Failed backend call must not link the PR locally.
-    machines.setSpaceGrant(admin.principal, machine.machine.id, space.id, false);
+    await store.db.write(async tx => machines.setSpaceGrant(tx, admin.principal, machine.machine.id, space.id, false));
     await expect(
         tool(tools, 'task_location_add').execute(
             {

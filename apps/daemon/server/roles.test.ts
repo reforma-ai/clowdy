@@ -74,6 +74,34 @@ describe('the backend unit', () => {
 });
 
 describe('roles', () => {
+    test('uses the PostgreSQL service configuration for backup and rollback despite the caller environment', () => {
+        const settings = join(home, 'backend.env');
+        const data = join(home, 'retained-backend');
+        mkdirSync(data);
+        const sqlite = new Database(join(data, 'backend.sqlite'));
+        sqlite.exec('CREATE TABLE retained (id TEXT)');
+        sqlite.close();
+        writeFileSync(
+            settings,
+            `CLOWDY_BACKEND_DATA_DIR=${data}\nCLOWDY_BACKEND_POSTGRES_URL=postgresql://fixture@localhost/backend\n`,
+            { mode: 0o600 }
+        );
+        const env = {
+            CLOWDY_BACKEND_LOCAL: '1',
+            CLOWDY_SERVER_BACKEND_ENV_FILE: settings,
+            CLOWDY_SERVER_DIR: join(home, 'server'),
+        };
+
+        const backup = sh('roles_set backend; cmd_backend backup "$HOME/snapshot.sqlite"', env);
+        expect(backup.code).toBe(1);
+        expect(backup.err).toContain('Use a PostgreSQL database backup');
+        expect(existsSync(join(home, 'snapshot.sqlite'))).toBe(false);
+
+        const rollback = sh('cmd_rollback --restore-backup', env);
+        expect(rollback.code).toBe(1);
+        expect(rollback.err).toContain('Use the PostgreSQL backend recovery procedure');
+    });
+
     test('a list in any order and spelling comes out as one line, daemon first', () => {
         expect(sh("normalize_roles 'backend,daemon'").out).toBe('daemon backend');
         expect(sh("normalize_roles 'backend'").out).toBe('backend');

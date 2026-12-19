@@ -1,8 +1,10 @@
 import { randomBytes, timingSafeEqual } from 'node:crypto';
 
+import { databaseNumber } from './database';
 import { BackendError, digest } from './store';
 
 import type { BackendPrincipal } from '@clowdy/protocol';
+import type { BackendTransaction, DatabaseBinding } from './database';
 import type { BackendStore } from './store';
 
 const secret = () => randomBytes(32).toString('base64url');
@@ -70,11 +72,11 @@ function passwordInput(login: string, password: string, email = false): string {
     if (!/^[a-z0-9._-]{3,64}$/i.test(login)) throw new BackendError('invalid');
     return login.toLowerCase();
 }
-/** All mutations which consume a proof are synchronous SQLite transactions after password hashing. */
+/** Password work runs outside transactions; proof consumption revalidates inside the final write. */
 export class BackendAuth {
     constructor(readonly store: BackendStore) {}
-    private audit(action: string, userId: string | null = null): void {
-        this.store.db.run('INSERT INTO audit_events (at,actor,action,userId,detail) VALUES (?,?,?,?,?)', [
+    private async audit(tx: BackendTransaction, action: string, userId: string | null = null): Promise<void> {
+        await tx.execute(`INSERT INTO audit_events (at,actor,action,"userId",detail) VALUES ($1,$2,$3,$4,$5)`, [
             Date.now(),
             JSON.stringify({ kind: 'system' }),
             action,
@@ -83,158 +85,159 @@ export class BackendAuth {
         ]);
     }
     /** Counts attempts in fixed one minute buckets and drops what expired; throws `rate_limited` over a limit. */
-    private reserve(buckets: readonly (readonly [string, number])[]): void {
+    private async reserve(tx: BackendTransaction, buckets: readonly (readonly [string, number])[]): Promise<void> {
         const now = Date.now();
-        this.store.db.run('DELETE FROM login_attempts WHERE until<=?', [now]);
-        this.store.db.run('DELETE FROM browser_sessions WHERE expiresAt<=?', [now]);
-        this.store.db.run('DELETE FROM account_links WHERE expiresAt<=?', [now]);
-        this.store.db.run('DELETE FROM desktop_authorizations WHERE expiresAt<=?', [now]);
+        await tx.execute(`DELETE FROM login_attempts WHERE until<=$1`, [now]);
+        await tx.execute(`DELETE FROM browser_sessions WHERE "expiresAt"<=$1`, [now]);
+        await tx.execute(`DELETE FROM account_links WHERE "expiresAt"<=$1`, [now]);
+        await tx.execute(`DELETE FROM desktop_authorizations WHERE "expiresAt"<=$1`, [now]);
         for (const [key, max] of buckets) {
-            this.store.db.run(
-                'INSERT INTO login_attempts VALUES (?,1,?) ON CONFLICT(key) DO UPDATE SET count=count+1',
+            await tx.execute(
+                `INSERT INTO login_attempts VALUES ($1,1,$2) ON CONFLICT(key) DO UPDATE SET count=login_attempts.count+1`,
                 [key, now + 60000]
             );
-            const row = this.store.db.query('SELECT count FROM login_attempts WHERE key=?').get(key) as {
+            const row = (await one(tx, `SELECT count FROM login_attempts WHERE key=$1`, [key])) as {
                 count: number;
             };
             if (row.count > max) throw new BackendError('rate_limited');
         }
     }
+    /** Returns an outcome so the caller can commit counted failures before rejecting the request. */
+    async reserveIn(tx: BackendTransaction, buckets: readonly (readonly [string, number])[]): Promise<boolean> {
+        try {
+            await this.reserve(tx, buckets);
+            return true;
+        } catch (error) {
+            if (error instanceof BackendError && error.code === 'rate_limited') return false;
+            throw error;
+        }
+    }
     /** Commits the reservation even when it exceeds a limit, so refused attempts keep counting. */
-    reserveAttempts(buckets: readonly (readonly [string, number])[]): void {
+    async reserveAttempts(buckets: readonly (readonly [string, number])[]): Promise<void> {
         let limited = false;
-        this.store.db
-            .transaction(() => {
-                try {
-                    this.reserve(buckets);
-                } catch (error) {
-                    limited = true;
-                    if (!(error instanceof BackendError)) throw error;
-                }
-            })
-            .immediate();
+        await this.store.db.write(async tx => {
+            try {
+                await this.reserve(tx, buckets);
+            } catch (error) {
+                limited = true;
+                if (!(error instanceof BackendError)) throw error;
+            }
+        });
         if (limited) throw new BackendError('rate_limited');
     }
-    reserveInvitationRegistration(): void {
+    async reserveInvitationRegistration(): Promise<void> {
         // Commit the reservation even when it exceeds the limit, just like login's buckets.
-        this.store.db.transaction(() => this.reserve([['invitation-register', 30]])).immediate();
+        await this.reserveAttempts([['invitation-register', 30]]);
     }
-    setupLink(actor: BackendPrincipal, userId: string): string {
+    async setupLink(tx: BackendTransaction, actor: BackendPrincipal, userId: string): Promise<string> {
         this.store.assertAdmin(actor);
-        if (!this.store.isActiveUser(userId)) deny();
+        if (!(await this.store.isActiveUser(tx, userId))) deny();
         const token = secret();
-        this.store.db
-            .transaction(() => {
-                this.store.db.run('DELETE FROM account_links WHERE userId=?', [userId]);
-                this.store.db.run('INSERT INTO account_links VALUES (?,?,?)', [
-                    digest(token),
-                    userId,
-                    Date.now() + 1800000,
-                ]);
-                this.audit('account.link-issued', userId);
-            })
-            .immediate();
+        await tx.execute(`DELETE FROM account_links WHERE "userId"=$1`, [userId]);
+        await tx.execute(`INSERT INTO account_links VALUES ($1,$2,$3)`, [digest(token), userId, Date.now() + 1800000]);
+        await this.audit(tx, 'account.link-issued', userId);
         return token;
     }
-    revokeAll(userId: string): void {
-        this.store.db
-            .transaction(() => {
-                this.store.db.run('DELETE FROM browser_sessions WHERE userId=?', [userId]);
-                this.store.db.run(
-                    "DELETE FROM credentials WHERE json_extract(principal,'$.kind')='client' AND json_extract(principal,'$.userId')=?",
-                    [userId]
-                );
-                this.store.db.run('DELETE FROM desktop_authorizations WHERE userId=? OR grantUserId=?', [
-                    userId,
-                    userId,
-                ]);
-                // Pending address changes and resets were asked for under the old credentials.
-                this.store.db.run("DELETE FROM email_links WHERE userId=? AND purpose IN ('email','reset')", [userId]);
-                // Provider round trips in flight end too: a link started by an ended session, a sign-in not yet exchanged.
-                this.store.db.run('DELETE FROM social_flows WHERE userId=?', [userId]);
-                this.store.db.run('DELETE FROM social_handoffs WHERE userId=?', [userId]);
-                this.audit('account.revoked', userId);
-            })
-            .immediate();
+    async revokeAll(tx: BackendTransaction, userId: string): Promise<void> {
+        await tx.execute(`DELETE FROM browser_sessions WHERE "userId"=$1`, [userId]);
+        await tx.execute(
+            tx.dialect === 'postgres'
+                ? `DELETE FROM credentials WHERE principal::jsonb->>'kind'='client' AND principal::jsonb->>'userId'=$1`
+                : `DELETE FROM credentials WHERE json_extract(principal,'$.kind')='client' AND json_extract(principal,'$.userId')=$1`,
+            [userId]
+        );
+        await tx.execute(`DELETE FROM desktop_authorizations WHERE "userId"=$1 OR "grantUserId"=$2`, [userId, userId]);
+        // Pending address changes and resets were asked for under the old credentials.
+        await tx.execute(`DELETE FROM email_links WHERE "userId"=$1 AND purpose IN ('email','reset')`, [userId]);
+        // Provider round trips in flight end too: a link started by an ended session, a sign-in not yet exchanged.
+        await tx.execute(`DELETE FROM social_flows WHERE "userId"=$1`, [userId]);
+        await tx.execute(`DELETE FROM social_handoffs WHERE "userId"=$1`, [userId]);
+        await this.audit(tx, 'account.revoked', userId);
     }
     async setup(token: string, login: string, password: string): Promise<void> {
         login = passwordInput(login, password);
-        const candidate = this.store.db
-            .query('SELECT userId FROM account_links WHERE hash=? AND expiresAt>?')
-            .get(digest(token), Date.now()) as { userId: string } | null;
-        if (!candidate || !this.store.isActiveUser(candidate.userId)) return deny();
+        await this.store.db.read(async tx => {
+            const candidate = await one<{ userId: string }>(
+                tx,
+                `SELECT "userId" FROM account_links WHERE hash=$1 AND "expiresAt">$2`,
+                [digest(token), Date.now()]
+            );
+            if (!candidate || !(await this.store.isActiveUser(tx, candidate.userId))) deny();
+        });
         const hash = await hashPassword(password);
-        this.store.db
-            .transaction(() => {
-                const link = this.store.db
-                    .query('SELECT userId FROM account_links WHERE hash=? AND expiresAt>?')
-                    .get(digest(token), Date.now()) as { userId: string } | null;
-                if (!link || !this.store.isActiveUser(link.userId)) return deny();
-                const occupied = this.store.db
-                    .query('SELECT userId FROM account_passwords WHERE login=? AND userId<>?')
-                    .get(login, link.userId);
-                if (occupied) throw new BackendError('invalid');
-                this.store.db.run(
-                    'INSERT INTO account_passwords VALUES (?,?,?) ON CONFLICT(userId) DO UPDATE SET login=excluded.login,password=excluded.password',
-                    [link.userId, login, hash]
-                );
-                this.store.db.run('DELETE FROM account_links WHERE userId=?', [link.userId]);
-                this.revokeAll(link.userId);
-                this.audit('account.password-set', link.userId);
-            })
-            .immediate();
+        await this.store.db.write(async tx => {
+            const link = (await one(tx, `SELECT "userId" FROM account_links WHERE hash=$1 AND "expiresAt">$2`, [
+                digest(token),
+                Date.now(),
+            ])) as { userId: string } | null;
+            if (!link || !(await this.store.isActiveUser(tx, link.userId))) return deny();
+            const occupied = await one(tx, `SELECT "userId" FROM account_passwords WHERE login=$1 AND "userId"<>$2`, [
+                login,
+                link.userId,
+            ]);
+            if (occupied) throw new BackendError('invalid');
+            await tx.execute(
+                `INSERT INTO account_passwords VALUES ($1,$2,$3) ON CONFLICT("userId") DO UPDATE SET login=excluded.login,password=excluded.password`,
+                [link.userId, login, hash]
+            );
+            await tx.execute(`DELETE FROM account_links WHERE "userId"=$1`, [link.userId]);
+            await this.revokeAll(tx, link.userId);
+            await this.audit(tx, 'account.password-set', link.userId);
+        });
     }
     async login(login: string, password: string, origin: string) {
         login = passwordInput(login, password, true);
         // An email signs in only once verified, whatever its account's own username is.
-        const row = (
-            login.includes('@')
-                ? this.store.db
-                      .query(
-                          'SELECT p.userId,p.password FROM account_emails e JOIN account_passwords p ON p.userId=e.userId WHERE e.email=?'
-                      )
-                      .get(login)
-                : this.store.db.query('SELECT userId,password FROM account_passwords WHERE login=?').get(login)
-        ) as { userId: string; password: string } | null;
-        // Reserve attempts before asynchronous hashing, including unknown accounts, so unknown logins and
-        // existing ones are throttled identically. The global bucket bounds the number of keys; the account's own
-        // bucket keeps its username and its email from adding up to twice the guesses.
-        this.store.db
-            .transaction(() =>
-                this.reserve([
-                    ['global', 100],
-                    [digest(login), 8],
-                    ...(row ? [[`account:${row.userId}`, 8] as const] : []),
-                ])
-            )
-            .immediate();
+        const row = await this.store.db.read(
+            async tx =>
+                await one<{ userId: string; password: string }>(
+                    tx,
+                    login.includes('@')
+                        ? `SELECT p."userId",p.password FROM account_emails e JOIN account_passwords p ON p."userId"=e."userId" WHERE e.email=$1`
+                        : `SELECT "userId",password FROM account_passwords WHERE login=$1`,
+                    [login]
+                )
+        );
+        await this.reserveAttempts([
+            ['global', 100],
+            [digest(login), 8],
+            ...(row ? [[`account:${row.userId}`, 8] as const] : []),
+        ]);
         // Use a real hash computation for missing identities too.
         let valid = false;
         if (row) valid = await Bun.password.verify(password, row.password);
         else await hashPassword(password);
         return (
-            this.store.db
-                .transaction(() => {
-                    const current = this.store.db
-                        .query('SELECT password FROM account_passwords WHERE userId=?')
-                        .get(row?.userId ?? '') as { password: string } | null;
-                    if (!valid || !row || current?.password !== row.password || !this.store.isActiveUser(row.userId)) {
-                        this.audit('account.login-denied');
-                        return null;
-                    }
-                    return this.openSession(row.userId, origin);
-                })
-                .immediate() ?? deny()
+            (await this.store.db.write(async tx => {
+                const current = await one<{ userId: string; password: string }>(
+                    tx,
+                    login.includes('@')
+                        ? `SELECT p."userId",p.password FROM account_emails e JOIN account_passwords p ON p."userId"=e."userId" WHERE e.email=$1`
+                        : `SELECT "userId",password FROM account_passwords WHERE login=$1`,
+                    [login]
+                );
+                if (
+                    !valid ||
+                    !row ||
+                    current?.userId !== row.userId ||
+                    current?.password !== row.password ||
+                    !(await this.store.isActiveUser(tx, row.userId))
+                ) {
+                    await this.audit(tx, 'account.login-denied');
+                    return null;
+                }
+                return await this.openSession(tx, row.userId, origin);
+            })) ?? deny()
         );
     }
     /** A seven-day browser session bound to `origin`; call inside a write transaction that checked the account. */
-    openSession(userId: string, origin: string) {
+    async openSession(tx: BackendTransaction, userId: string, origin: string) {
         const token = secret();
         const proof = secret();
         const csrf = secret();
         const id = crypto.randomUUID();
         const expiresAt = Date.now() + 7 * DAY;
-        this.store.db.run('INSERT INTO browser_sessions VALUES (?,?,?,?,?,?,?)', [
+        await tx.execute(`INSERT INTO browser_sessions VALUES ($1,$2,$3,$4,$5,$6,$7)`, [
             id,
             digest(token),
             digest(proof),
@@ -243,7 +246,7 @@ export class BackendAuth {
             origin,
             expiresAt,
         ]);
-        this.audit('session.created', userId);
+        await this.audit(tx, 'session.created', userId);
         return { id, userId, token, proof, csrf, expiresAt };
     }
     /**
@@ -251,71 +254,68 @@ export class BackendAuth {
      * host receives them; the proof lives in storage of the exact origin and never leaves it, which keeps a leaked or
      * tossed cookie unusable.
      */
-    session(token: string, proof: string, origin: string): Session {
-        const expired = this.store.db
-            .query(
-                'DELETE FROM browser_sessions WHERE hash=? AND proof=? AND origin=? AND expiresAt<=? RETURNING userId'
-            )
-            .get(digest(token), digest(proof), origin, Date.now()) as { userId: string } | null;
-        if (expired) this.audit('session.expired', expired.userId);
-        const row = this.store.db
-            .query(
-                'SELECT id,userId,csrf,expiresAt FROM browser_sessions WHERE hash=? AND proof=? AND origin=? AND expiresAt>?'
-            )
-            .get(digest(token), digest(proof), origin, Date.now()) as Session | null;
-        if (!row || !this.store.isActiveUser(row.userId)) return deny();
+    async session(tx: BackendTransaction, token: string, proof: string, origin: string): Promise<Session> {
+        const expired = (await one(
+            tx,
+            `DELETE FROM browser_sessions WHERE hash=$1 AND proof=$2 AND origin=$3 AND "expiresAt"<=$4 RETURNING "userId"`,
+            [digest(token), digest(proof), origin, Date.now()]
+        )) as { userId: string } | null;
+        if (expired) await this.audit(tx, 'session.expired', expired.userId);
+        const row = (await one(
+            tx,
+            `SELECT id,"userId",csrf,"expiresAt" FROM browser_sessions WHERE hash=$1 AND proof=$2 AND origin=$3 AND "expiresAt">$4`,
+            [digest(token), digest(proof), origin, Date.now()]
+        )) as Session | null;
+        if (!row || !(await this.store.isActiveUser(tx, row.userId))) return deny();
         return row;
     }
-    sessions(userId: string) {
-        return this.store.db
-            .query('SELECT id,expiresAt FROM browser_sessions WHERE userId=? AND expiresAt>?')
-            .all(userId, Date.now());
+    async sessions(tx: BackendTransaction, userId: string) {
+        return await all(tx, `SELECT id,"expiresAt" FROM browser_sessions WHERE "userId"=$1 AND "expiresAt">$2`, [
+            userId,
+            Date.now(),
+        ]);
     }
-    revoke(userId: string, id: string) {
-        this.store.db.run('DELETE FROM browser_sessions WHERE userId=? AND id=?', [userId, id]);
-        this.audit('session.revoked', userId);
+    async revoke(tx: BackendTransaction, userId: string, id: string) {
+        await tx.execute(`DELETE FROM browser_sessions WHERE "userId"=$1 AND id=$2`, [userId, id]);
+        await this.audit(tx, 'session.revoked', userId);
     }
-    revokeToken(userId: string, token: string): void {
-        this.store.db
-            .transaction(() => {
-                this.store.db.run(
-                    "DELETE FROM credentials WHERE hash=? AND json_extract(principal,'$.kind')='client' AND json_extract(principal,'$.userId')=?",
-                    [digest(token), userId]
-                );
-                this.audit('credential.revoked', userId);
-            })
-            .immediate();
+    async revokeToken(tx: BackendTransaction, userId: string, token: string): Promise<void> {
+        await tx.execute(
+            tx.dialect === 'postgres'
+                ? `DELETE FROM credentials WHERE hash=$1 AND principal::jsonb->>'kind'='client' AND principal::jsonb->>'userId'=$2`
+                : `DELETE FROM credentials WHERE hash=$1 AND json_extract(principal,'$.kind')='client' AND json_extract(principal,'$.userId')=$2`,
+            [digest(token), userId]
+        );
+        await this.audit(tx, 'credential.revoked', userId);
     }
-    credentials(userId: string) {
-        return this.store.db.query('SELECT id,expiresAt FROM credential_lifecycle WHERE userId=?').all(userId);
+    async credentials(tx: BackendTransaction, userId: string) {
+        return await all(tx, `SELECT id,"expiresAt" FROM credential_lifecycle WHERE "userId"=$1`, [userId]);
     }
-    revokeCredential(userId: string, id: string) {
-        this.store.db.run(
-            'DELETE FROM credentials WHERE hash IN (SELECT hash FROM credential_lifecycle WHERE userId=? AND id=?)',
+    async revokeCredential(tx: BackendTransaction, userId: string, id: string) {
+        await tx.execute(
+            `DELETE FROM credentials WHERE hash IN (SELECT hash FROM credential_lifecycle WHERE "userId"=$1 AND id=$2)`,
             [userId, id]
         );
-        this.audit('credential.revoked', userId);
+        await this.audit(tx, 'credential.revoked', userId);
     }
-    start(state: string) {
+    async start(tx: BackendTransaction, state: string) {
         if (typeof state !== 'string' || !/^[A-Za-z0-9_-]{32,128}$/.test(state)) throw new BackendError('invalid');
         const id = crypto.randomUUID();
         const pollSecret = secret();
         const code = verificationCode();
         const expiresAt = Date.now() + 300000;
-        this.store.db
-            .transaction(() => {
-                this.reserve([['desktop-start', 60]]);
-                const count = this.store.db.query('SELECT count(*) AS n FROM desktop_authorizations').get() as {
-                    n: number;
-                };
-                if (count.n >= 1000) throw new BackendError('rate_limited');
-                this.store.db.run(
-                    'INSERT INTO desktop_authorizations (id,hash,state,expiresAt,userId,code) VALUES (?,?,?,?,NULL,?)',
-                    [id, digest(pollSecret), digest(state), expiresAt, digest(normalizeVerificationCode(code)!)]
-                );
-                this.audit('desktop.started');
-            })
-            .immediate();
+        {
+            await this.reserve(tx, [['desktop-start', 60]]);
+            const count = (await one(tx, `SELECT count(*) AS n FROM desktop_authorizations`, [])) as {
+                n: number;
+            };
+            if (count.n >= 1000) throw new BackendError('rate_limited');
+            await tx.execute(
+                `INSERT INTO desktop_authorizations (id,hash,state,"expiresAt","userId",code) VALUES ($1,$2,$3,$4,NULL,$5)`,
+                [id, digest(pollSecret), digest(state), expiresAt, digest(normalizeVerificationCode(code)!)]
+            );
+            await this.audit(tx, 'desktop.started');
+        }
         return { id, pollSecret, state, verificationCode: code, expiresAt, backendId: this.store.backendId };
     }
     /**
@@ -326,100 +326,123 @@ export class BackendAuth {
      * The session is already authenticated here, so a request that is gone, a wrong code or missing consent answers 409
      * (`conflict`), never 401: the browser must not take it for a lost session and sign out.
      */
-    authorize(userId: string, id: string, state: string, consent: boolean, code: unknown): void {
-        if (!this.store.isActiveUser(userId)) deny();
+    async authorize(
+        tx: BackendTransaction,
+        userId: string,
+        id: string,
+        state: string,
+        consent: boolean,
+        code: unknown
+    ): Promise<boolean> {
+        if (!(await this.store.isActiveUser(tx, userId))) deny();
         if (consent !== true) throw new BackendError('conflict');
         const typed = normalizeVerificationCode(code);
-        const authorized = this.store.db
-            .transaction(() => {
-                const row = this.store.db
-                    .query(
-                        'SELECT * FROM desktop_authorizations WHERE id=? AND state=? AND expiresAt>? AND userId IS NULL'
-                    )
-                    .get(id, digest(state), Date.now()) as Desktop | null;
-                if (!row) return false;
-                if (typed !== undefined && sameDigest(digest(typed), row.code)) {
-                    this.store.db.run('UPDATE desktop_authorizations SET userId=? WHERE id=?', [userId, id]);
-                    this.audit('desktop.authorized', userId);
-                    return true;
-                }
-                if (row.attempts + 1 >= DESKTOP_CODE_ATTEMPTS) {
-                    this.store.db.run('DELETE FROM desktop_authorizations WHERE id=?', [id]);
-                    this.audit('desktop.cancelled', userId);
-                } else this.store.db.run('UPDATE desktop_authorizations SET attempts=attempts+1 WHERE id=?', [id]);
-                return false;
-            })
-            .immediate();
-        if (!authorized) throw new BackendError('conflict');
+        const row = (await one(
+            tx,
+            `SELECT * FROM desktop_authorizations WHERE id=$1 AND state=$2 AND "expiresAt">$3 AND "userId" IS NULL`,
+            [id, digest(state), Date.now()]
+        )) as Desktop | null;
+        if (!row) return false;
+        if (typed !== undefined && sameDigest(digest(typed), row.code)) {
+            await tx.execute(`UPDATE desktop_authorizations SET "userId"=$1 WHERE id=$2`, [userId, id]);
+            await this.audit(tx, 'desktop.authorized', userId);
+            return true;
+        }
+        if (row.attempts + 1 >= DESKTOP_CODE_ATTEMPTS) {
+            await tx.execute(`DELETE FROM desktop_authorizations WHERE id=$1`, [id]);
+            await this.audit(tx, 'desktop.cancelled', userId);
+        } else await tx.execute(`UPDATE desktop_authorizations SET attempts=attempts+1 WHERE id=$1`, [id]);
+        return false;
     }
+
     /**
      * Issues a one-time loopback grant for the signed-in browser without authorizing the transaction yet. Only the desktop
      * that started it (holding `pollSecret`) can exchange the grant for a credential, so a phishing link sent to a signed-in
      * browser cannot complete authorization for an attacker.
      */
-    grant(userId: string, id: string, state: string): { grant: string } {
-        if (!this.store.isActiveUser(userId)) deny();
+    async grant(tx: BackendTransaction, userId: string, id: string, state: string): Promise<{ grant: string }> {
+        if (!(await this.store.isActiveUser(tx, userId))) deny();
         const grant = secret();
-        const issued = this.store.db
-            .transaction(() => {
-                const row = this.store.db
-                    .query(
-                        'SELECT id FROM desktop_authorizations WHERE id=? AND state=? AND expiresAt>? AND userId IS NULL'
-                    )
-                    .get(id, digest(state), Date.now()) as { id: string } | null;
-                if (!row) return false;
-                this.store.db.run('UPDATE desktop_authorizations SET grantHash=?,grantUserId=? WHERE id=?', [
-                    digest(grant),
-                    userId,
-                    id,
-                ]);
-                return true;
-            })
-            .immediate();
+        const issued = await (async () => {
+            const row = (await one(
+                tx,
+                `SELECT id FROM desktop_authorizations WHERE id=$1 AND state=$2 AND "expiresAt">$3 AND "userId" IS NULL`,
+                [id, digest(state), Date.now()]
+            )) as { id: string } | null;
+            if (!row) return false;
+            await tx.execute(`UPDATE desktop_authorizations SET "grantHash"=$1,"grantUserId"=$2 WHERE id=$3`, [
+                digest(grant),
+                userId,
+                id,
+            ]);
+            return true;
+        })();
         if (!issued) throw new BackendError('conflict');
         return { grant };
     }
-    poll(id: string, pollSecret: string, state: string, cancel = false, grant?: unknown) {
-        return this.store.db
-            .transaction(() => {
-                const row = this.store.db
-                    .query('SELECT * FROM desktop_authorizations WHERE id=? AND hash=? AND state=? AND expiresAt>?')
-                    .get(id, digest(pollSecret), digest(state), Date.now()) as Desktop | null;
-                if (!row) return deny();
-                if (cancel) {
-                    this.store.db.run('DELETE FROM desktop_authorizations WHERE id=?', [id]);
-                    this.audit('desktop.cancelled', row.userId ?? row.grantUserId);
-                    return { status: 'cancelled' as const };
-                }
-                let authorizedUserId = row.userId;
-                if (grant !== undefined) {
-                    if (
-                        typeof grant !== 'string' ||
-                        grant.length === 0 ||
-                        !row.grantHash ||
-                        !row.grantUserId ||
-                        !sameDigest(digest(grant), row.grantHash)
-                    )
-                        throw new BackendError('conflict');
-                    authorizedUserId = row.grantUserId;
-                }
-                if (!authorizedUserId) return { status: 'pending' as const };
-                if (!this.store.isActiveUser(authorizedUserId)) return deny();
-                this.store.db.run('DELETE FROM desktop_authorizations WHERE id=?', [id]);
-                if (!row.userId) this.audit('desktop.authorized', authorizedUserId);
-                const credential = this.store.issue({
-                    backendId: this.store.backendId,
-                    kind: 'client',
-                    userId: authorizedUserId,
-                });
-                const expiresAt = Date.now() + 90 * DAY;
-                this.store.db.run('UPDATE credential_lifecycle SET expiresAt=? WHERE hash=?', [
-                    expiresAt,
-                    digest(credential.token),
-                ]);
-                this.audit('desktop.completed', authorizedUserId);
-                return { status: 'complete' as const, backendId: this.store.backendId, state, credential, expiresAt };
-            })
-            .immediate();
+    async poll(tx: BackendTransaction, id: string, pollSecret: string, state: string, cancel = false, grant?: unknown) {
+        const row = (await one(
+            tx,
+            `SELECT * FROM desktop_authorizations WHERE id=$1 AND hash=$2 AND state=$3 AND "expiresAt">$4`,
+            [id, digest(pollSecret), digest(state), Date.now()]
+        )) as Desktop | null;
+        if (!row) return deny();
+        if (cancel) {
+            await tx.execute(`DELETE FROM desktop_authorizations WHERE id=$1`, [id]);
+            await this.audit(tx, 'desktop.cancelled', row.userId ?? row.grantUserId);
+            return { status: 'cancelled' as const };
+        }
+        let authorizedUserId = row.userId;
+        if (grant !== undefined) {
+            if (
+                typeof grant !== 'string' ||
+                grant.length === 0 ||
+                !row.grantHash ||
+                !row.grantUserId ||
+                !sameDigest(digest(grant), row.grantHash)
+            )
+                throw new BackendError('conflict');
+            authorizedUserId = row.grantUserId;
+        }
+        if (!authorizedUserId) return { status: 'pending' as const };
+        if (!(await this.store.isActiveUser(tx, authorizedUserId))) return deny();
+        await tx.execute(`DELETE FROM desktop_authorizations WHERE id=$1`, [id]);
+        if (!row.userId) await this.audit(tx, 'desktop.authorized', authorizedUserId);
+        const credential = await this.store.issue(tx, {
+            backendId: this.store.backendId,
+            kind: 'client',
+            userId: authorizedUserId,
+        });
+        const expiresAt = Date.now() + 90 * DAY;
+        await tx.execute(`UPDATE credential_lifecycle SET "expiresAt"=$1 WHERE hash=$2`, [
+            expiresAt,
+            digest(credential.token),
+        ]);
+        await this.audit(tx, 'desktop.completed', authorizedUserId);
+        return { status: 'complete' as const, backendId: this.store.backendId, state, credential, expiresAt };
     }
+}
+
+function checked<Row>(row: Row): Row {
+    if (row === null) return row;
+    return Object.fromEntries(
+        Object.entries(row as Record<string, unknown>).map(([key, value]) => [
+            key,
+            typeof value === 'bigint' ? databaseNumber(value) : value,
+        ])
+    ) as Row;
+}
+async function one<Row = Record<string, unknown>>(
+    tx: BackendTransaction,
+    query: string,
+    bindings: readonly DatabaseBinding[] = []
+): Promise<Row | null> {
+    return checked(await tx.one<Row>(query, bindings));
+}
+async function all<Row = Record<string, unknown>>(
+    tx: BackendTransaction,
+    query: string,
+    bindings: readonly DatabaseBinding[] = []
+): Promise<Row[]> {
+    return (await tx.all<Row>(query, bindings)).map(checked);
 }

@@ -538,14 +538,12 @@ describe('a stopped Autopilot orchestrator', () => {
         const { mkdtempSync, rmSync } = await import('node:fs');
         const { tmpdir } = await import('node:os');
         const { join } = await import('node:path');
-
         const backendDir = mkdtempSync(join(tmpdir(), 'clowdy-autopilot-backend-'));
-        const store = new BackendStore(backendDir);
-        const { admin, client, team } = store.bootstrap()!;
-        const space = store.createSpace(client.principal, team.id, 'Autopilot');
+        const store = await BackendStore.openSqlite(backendDir);
+        const { admin, client, team } = (await store.db.write(async tx => store.bootstrap(tx)))!;
+        const space = await store.db.write(async tx => store.createSpace(tx, client.principal, team.id, 'Autopilot'));
         const server = startBackend(store);
         const url = `http://127.0.0.1:${server.port}`;
-
         const { h, engine, project, chat, send, settle } = await setup(
             stopsWith([{ title: 'Remote work' }], async function* (turn) {
                 if (turn.number === 2) {
@@ -555,7 +553,7 @@ describe('a stopped Autopilot orchestrator', () => {
         );
         try {
             const machines = new BackendMachines(store);
-            const { code } = machines.createPairing(client.principal);
+            const { code } = await store.db.write(async tx => machines.createPairing(tx, client.principal));
             const { status } = await h.fetch('/v1/backend-worker/pair', {
                 method: 'POST',
                 headers: { 'content-type': 'application/json' },
@@ -564,9 +562,10 @@ describe('a stopped Autopilot orchestrator', () => {
             expect(status).toBe(200);
             const ws = workerStoreFor(h.config.dataDir);
             const membership = ws.membership(store.backendId)!;
-            machines.setSpaceGrant(admin.principal, membership.machineId, space.id, true);
+            await store.db.write(async tx =>
+                machines.setSpaceGrant(tx, admin.principal, membership.machineId, space.id, true)
+            );
             ws.link(project.id, store.backendId, space.id);
-
             const made = chat();
             send(made.id, 'Go');
             await waitFor(() => engine.turns.length === 2, 'backend autopilot nudge');
@@ -574,7 +573,7 @@ describe('a stopped Autopilot orchestrator', () => {
             expect(engine.turns).toHaveLength(2);
         } finally {
             server.stop(true);
-            store.close();
+            await store.close();
             rmSync(backendDir, { recursive: true, force: true });
         }
     });
