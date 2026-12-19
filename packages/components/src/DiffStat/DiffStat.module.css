@@ -1,9 +1,11 @@
 @reference '@clowdy/styles/rulesets';
 
 @layer components {
-    .diffStat {
+    :is(.diffStat, .reveal):not([data-inherit-font]) {
         @ruleset typography-text-code-sm;
+    }
 
+    .diffStat {
         display: inline-flex;
         flex-shrink: 0;
         gap: var(--spacing-sm);
@@ -50,7 +52,6 @@
     }
 
     .reveal {
-        @ruleset typography-text-code-sm;
         white-space: nowrap;
         visibility: hidden;
         pointer-events: none;

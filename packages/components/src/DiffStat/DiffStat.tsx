@@ -8,12 +8,13 @@ export interface DiffStatProps {
     added: number;
     removed: number;
     className?: string;
+    inheritFont?: boolean;
 }
 
-/** The size of a change as `+N −M`, in code type, added in the success colour and removed in the danger colour. */
-export function DiffStat({ added, removed, className }: DiffStatProps) {
+/** The size of a change as `+N −M`, in code type by default, with success and danger colours. */
+export function DiffStat({ added, removed, className, inheritFont }: DiffStatProps) {
     return (
-        <span className={cn(styles.diffStat, className)}>
+        <span className={cn(styles.diffStat, className)} data-inherit-font={inheritFont || undefined}>
             {added > 0 && <span className={styles.added}>{`+${added}`}</span>}
             {removed > 0 && <span className={styles.removed}>{`−${removed}`}</span>}
         </span>
@@ -27,6 +28,7 @@ export const FileDiffStat = observer(function FileDiffStat({
     added,
     removed,
     className,
+    inheritFont,
     id,
 }: DiffStatProps & { id?: string }) {
     const total = added + removed;
@@ -61,8 +63,8 @@ export const FileDiffStat = observer(function FileDiffStat({
                     />
                 ))}
             </span>
-            <span className={styles.reveal} aria-hidden="true">
-                {total ? <DiffStat added={added} removed={removed} /> : m.common_no_line_changes()}
+            <span className={styles.reveal} data-inherit-font={inheritFont || undefined} aria-hidden="true">
+                {total ? <DiffStat added={added} removed={removed} inheritFont /> : m.common_no_line_changes()}
             </span>
         </span>
     );

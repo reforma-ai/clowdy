@@ -66,7 +66,7 @@ export function SummaryBranchLists({
                                 {(changes.additions > 0 || changes.deletions > 0) && (
                                     <>
                                         {' ('}
-                                        <DiffStat added={changes.additions} removed={changes.deletions} />)
+                                        <DiffStat added={changes.additions} removed={changes.deletions} inheritFont />)
                                     </>
                                 )}
                                 {incomplete && <span className={styles.incomplete}>{` ${incomplete}`}</span>}
@@ -101,7 +101,12 @@ export function SummaryBranchLists({
                                         icon={<ChangeKindGlyph kind={file.kind} variant="xs" labelled />}
                                         endAffix={
                                             file.additions !== undefined && file.deletions !== undefined ? (
-                                                <FileDiffStat added={file.additions} removed={file.deletions} />
+                                                <FileDiffStat
+                                                    added={file.additions}
+                                                    removed={file.deletions}
+                                                    className={styles.fileStat}
+                                                    inheritFont
+                                                />
                                             ) : (
                                                 <Text variant="xs" color="secondary">
                                                     {file.binary ? m.desktop_conversation_binary() : '—'}

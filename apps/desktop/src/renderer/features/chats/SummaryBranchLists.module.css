@@ -46,6 +46,10 @@
     overflow: hidden;
 }
 
+.fileStat {
+    @ruleset typography-text-xs;
+}
+
 .incomplete {
     @ruleset visually-hidden;
 }
