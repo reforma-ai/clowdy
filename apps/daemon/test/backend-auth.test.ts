@@ -865,8 +865,8 @@ test('browser WebSocket upgrades on /v1/interactive and tunneled daemon interact
     expect(identityFrame.status).toBe(200);
     expect(identityFrame.body.principal.userId).toBe(local.user.id);
 
-    // 2. Tunneled daemon /v1/machines/:id/daemon/v1/interactive?protocol=1
-    const daemonWs = await openBrowserSocket(`/v1/machines/${machine.id}/daemon/v1/interactive?protocol=1`);
+    // 2. Tunneled daemon /v1/machines/:id/daemon/v1/interactive?protocol=2 (matches InteractiveSocket)
+    const daemonWs = await openBrowserSocket(`/v1/machines/${machine.id}/daemon/v1/interactive?protocol=2`);
     const daemonReqId = crypto.randomUUID();
     daemonWs.socket.send(
         JSON.stringify({

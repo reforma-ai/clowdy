@@ -7,6 +7,7 @@ import {
     MAX_BACKEND_TUNNEL_UPLOAD_BYTES,
     MAX_BACKEND_WORKSPACE_JSON_BYTES,
     MAX_BACKEND_WORKSPACE_WRITE_BYTES,
+    PROTOCOL_VERSION,
     TERMINAL_SUBPROTOCOL,
     tokenFromTerminalProtocols,
 } from '@clowdy/protocol';
@@ -142,14 +143,17 @@ export interface BackendNetworkListener {
 
 const LOOPBACK = new Set(['127.0.0.1', 'localhost', '::1']);
 const FS_WATCH_SUBPROTOCOL = 'clowdy.fs-watch.v1';
-function expectedBrowserWsSubprotocol(pathname: string): string | undefined {
-    if (pathname === '/v1/interactive') return INTERACTIVE_SUBPROTOCOL;
+function expectedBrowserWs(pathname: string): { subprotocol: string; queryProtocol: number } | undefined {
+    if (pathname === '/v1/interactive')
+        return { subprotocol: INTERACTIVE_SUBPROTOCOL, queryProtocol: BACKEND_PROTOCOL_VERSION };
     const match = /^\/v1\/machines\/[^/]+\/daemon\/v1\/(.+)$/.exec(pathname);
     if (!match) return undefined;
     const rest = match[1]!;
-    if (rest === 'interactive') return INTERACTIVE_SUBPROTOCOL;
-    if (/^terminals\/[^/]+\/stream$/.test(rest)) return TERMINAL_SUBPROTOCOL;
-    if (/^projects\/[^/]+\/fs\/watch-socket$/.test(rest)) return FS_WATCH_SUBPROTOCOL;
+    if (rest === 'interactive') return { subprotocol: INTERACTIVE_SUBPROTOCOL, queryProtocol: PROTOCOL_VERSION };
+    if (/^terminals\/[^/]+\/stream$/.test(rest))
+        return { subprotocol: TERMINAL_SUBPROTOCOL, queryProtocol: PROTOCOL_VERSION };
+    if (/^projects\/[^/]+\/fs\/watch-socket$/.test(rest))
+        return { subprotocol: FS_WATCH_SUBPROTOCOL, queryProtocol: PROTOCOL_VERSION };
     return undefined;
 }
 interface WorkerSocketData {
@@ -1208,7 +1212,8 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
                               .filter(Boolean)
                         : [];
                     const protocolHeader = request.headers.get('x-clowdy-backend-protocol');
-                    const expectedSubprotocol = isWsUpgrade ? expectedBrowserWsSubprotocol(url.pathname) : undefined;
+                    const expectedWs = isWsUpgrade ? expectedBrowserWs(url.pathname) : undefined;
+                    const expectedSubprotocol = expectedWs?.subprotocol;
                     const hasExpectedSubprotocol =
                         expectedSubprotocol !== undefined && offeredProtocols.includes(expectedSubprotocol);
                     const queryProtocol = url.searchParams.get('protocol');
@@ -1216,9 +1221,9 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
                         isWsUpgrade &&
                         suppliedOrigin !== null &&
                         protocolHeader === null &&
-                        expectedSubprotocol !== undefined &&
-                        (queryProtocol === null || queryProtocol === String(BACKEND_PROTOCOL_VERSION)) &&
-                        (queryProtocol === String(BACKEND_PROTOCOL_VERSION) || hasExpectedSubprotocol);
+                        expectedWs !== undefined &&
+                        (queryProtocol === null || queryProtocol === String(expectedWs.queryProtocol)) &&
+                        (queryProtocol === String(expectedWs.queryProtocol) || hasExpectedSubprotocol);
                     if (protocolHeader !== String(BACKEND_PROTOCOL_VERSION) && !browserWsProtocolOk)
                         return Response.json({ error: 'protocol_mismatch' }, { status: 426 });
                     // The only route without a bearer: the one-time code is the credential.
