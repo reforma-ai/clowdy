@@ -9,16 +9,13 @@ import { ArrowUpRight } from '@clowdy/icons/14';
 import { Github, Gitlab } from '@clowdy/icons/logo';
 import { errorMessage } from '@clowdy/lib';
 import { observable, runInAction } from 'mobx';
-import { useId } from 'react';
 
 import { TransportError } from '../../daemon/transport';
 import { usePlaceTransport } from '../../daemon/usePlaceTransport';
 import { openEffects } from '../openWith';
-import { CommitCountBadge } from './CommitCountBadge';
 import styles from './CreatePullRequest.module.css';
 import {
     canCreatePullRequest,
-    commitsWords,
     gitHubPullRequestLink,
     gitLabMergeRequestLink,
     pullRequestPushState,
@@ -82,7 +79,6 @@ function creationOf(facts: PlaceFacts): Creation {
  * Generate MR, whose request the daemon sends through `glab`, and Create MR on GitLab, which opens GitLab's form.
  */
 export function CreatePullRequest({ facts }: { facts: PlaceFacts }) {
-    const comparisonId = useId();
     const creation = creationOf(facts);
     const { phase } = creation;
     const transport = usePlaceTransport();
@@ -334,10 +330,6 @@ export function CreatePullRequest({ facts }: { facts: PlaceFacts }) {
         return browserButton ? <>{browserButton}</> : null;
     }
 
-    const ahead = status?.isRepository && status.base.state === 'ready' ? status.base.ahead : 0;
-    const comparison = ahead
-        ? m.desktop_git_request_commits({ commits: commitsWords(ahead), request: words.request })
-        : undefined;
     const held =
         remote.busy ||
         facts.status.stale ||
@@ -367,7 +359,6 @@ export function CreatePullRequest({ facts }: { facts: PlaceFacts }) {
                 )
             ) : null}
             <Text truncate>{label}</Text>
-            {!facts.creatingPullRequest && <CommitCountBadge ahead={ahead} />}
         </>
     );
     const main = {
@@ -380,7 +371,6 @@ export function CreatePullRequest({ facts }: { facts: PlaceFacts }) {
         'aria-label': generating
             ? m.desktop_git_request_stop_generation({ request: words.request })
             : m.desktop_git_request_generate({ request: words.short }),
-        'aria-describedby': comparison ? comparisonId : undefined,
         tooltip: generating
             ? m.desktop_git_request_stop_generation({ request: words.request })
             : m.desktop_git_request_ai_help({ request: words.request }),
@@ -396,31 +386,24 @@ export function CreatePullRequest({ facts }: { facts: PlaceFacts }) {
     };
 
     return (
-        <>
-            {comparison && (
-                <span id={comparisonId} hidden>
-                    {comparison}
-                </span>
-            )}
-            <SplitButton
-                {...main}
-                fullWidth
-                showMenu={browserAvailable}
-                isMenuDisabled={browserDisabled}
-                menuLabel={m.desktop_git_request_more({ request: words.request })}
-                menuWidth={220}
-                menu={
-                    <Menu
-                        aria-label={m.desktop_git_request_actions({ request: words.Request })}
-                        size="sm"
-                        onAction={openBrowser}
-                    >
-                        <MenuItem id="browser" text={browserLabel} />
-                    </Menu>
-                }
-            >
-                {content}
-            </SplitButton>
-        </>
+        <SplitButton
+            {...main}
+            fullWidth
+            showMenu={browserAvailable}
+            isMenuDisabled={browserDisabled}
+            menuLabel={m.desktop_git_request_more({ request: words.request })}
+            menuWidth={220}
+            menu={
+                <Menu
+                    aria-label={m.desktop_git_request_actions({ request: words.Request })}
+                    size="sm"
+                    onAction={openBrowser}
+                >
+                    <MenuItem id="browser" text={browserLabel} />
+                </Menu>
+            }
+        >
+            {content}
+        </SplitButton>
     );
 }

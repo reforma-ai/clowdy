@@ -3086,7 +3086,6 @@
     "desktop_git_request_create_failed": "Не удалось создать {request}",
     "desktop_git_request_create_at": "Создать {request} на {site}",
     "desktop_git_request_open_to_create": "Открыть {site}, чтобы создать {request}",
-    "desktop_git_request_commits": "В {request} войдут {commits}",
     "desktop_git_request_stop_generation": "Остановить генерацию {request}",
     "desktop_git_request_generate": "Сгенерировать {request}",
     "desktop_git_request_ai_help": "ИИ напишет заголовок и описание, затем создаст {request}",

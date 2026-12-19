@@ -1894,6 +1894,7 @@ describe('merging branches from the sync menu', () => {
 describe('Create PR in the sidebar', () => {
     it('uses a newly selected base for generated and browser PR creation', async () => {
         await start({ tweak: noPullRequest, gitWrites: { clean: true, remote: 'level' } });
+        expect(createPRButton()?.textContent).toBe('Generate PR');
         await press(container.querySelector<HTMLButtonElement>('button[aria-label^="Comparison base:"]')!);
         await settle();
         await press(document.querySelector('[role="option"][data-key="dev"]')!);

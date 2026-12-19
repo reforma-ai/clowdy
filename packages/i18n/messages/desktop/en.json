@@ -3004,7 +3004,6 @@
     "desktop_git_request_create_failed": "Could not create {request}",
     "desktop_git_request_create_at": "Create {request} on {site}",
     "desktop_git_request_open_to_create": "Open {site} to create a {request}",
-    "desktop_git_request_commits": "{commits} to include in the {request}",
     "desktop_git_request_stop_generation": "Stop generating {request}",
     "desktop_git_request_generate": "Generate {request}",
     "desktop_git_request_ai_help": "AI writes the title and description, then creates the {request}",
