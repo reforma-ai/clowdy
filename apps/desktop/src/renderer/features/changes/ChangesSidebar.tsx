@@ -4,8 +4,9 @@ import { Panel, PanelHeader } from '@clowdy/components/Panel';
 import { Popover, PopoverTrigger } from '@clowdy/components/Popover';
 import { Scrollable } from '@clowdy/components/Scrollable';
 import { Text } from '@clowdy/components/Text';
+import { Tooltip } from '@clowdy/components/Tooltip';
 import * as m from '@clowdy/i18n/messages';
-import { ChevronDown } from '@clowdy/icons/8';
+import { ArrowDown, ArrowUp, ChevronDown } from '@clowdy/icons/8';
 import { Globe } from '@clowdy/icons/14';
 import { Github, Gitlab } from '@clowdy/icons/logo';
 import { cn } from '@clowdy/lib';
@@ -27,7 +28,7 @@ import { CommitBox } from './CommitBox';
 import { ComparisonBaseContent } from './ComparisonBasePicker';
 import { CreatePullRequest } from './CreatePullRequest';
 import { changeComparisonBase } from './changeComparisonBase';
-import { createRepositoryButton } from './changesActions';
+import { commitsWords, createRepositoryButton } from './changesActions';
 import { mergeChatPullRequestRows, useChatPullRequests } from './chatPullRequests';
 import { resolveRemoteRepository } from './forgeWords';
 import { GitHubAccessCard } from './GitHubAccessCard';
@@ -142,7 +143,33 @@ const NativeChangesSidebar = observer(function NativeChangesSidebar({
         : status?.isRepository === true && status.head.kind !== 'detached'
           ? status.head.name
           : undefined;
-    const selectedBase = facts.base && 'name' in facts.base ? facts.base.name : undefined;
+    const base = facts.base;
+    const selectedBase = base && 'name' in base ? base.name : undefined;
+    const baseLabel = comparisonBaseLabel(base, facts.status.loading);
+    const ahead = base?.state === 'ready' ? base.ahead : 0;
+    const behind = base?.state === 'ready' ? base.behind : 0;
+    const currentDisplay = branchName ?? branch ?? '';
+    const baseTooltip =
+        ahead > 0 && behind > 0
+            ? m.desktop_workspace_comparison_base_diverged({
+                  current: currentDisplay,
+                  base: baseLabel,
+                  ahead: commitsWords(ahead),
+                  behind: commitsWords(behind),
+              })
+            : behind > 0
+              ? m.desktop_workspace_comparison_base_behind({
+                    current: currentDisplay,
+                    base: baseLabel,
+                    behind: commitsWords(behind),
+                })
+              : ahead > 0
+                ? m.desktop_workspace_comparison_base_ahead({
+                      current: currentDisplay,
+                      base: baseLabel,
+                      ahead: commitsWords(ahead),
+                  })
+                : m.desktop_workspace_comparison_base();
     const showBase =
         branchName === undefined || selectedBase === undefined || baseDisplayName(selectedBase) !== branchName;
     const canPickBranch =
@@ -278,9 +305,35 @@ const NativeChangesSidebar = observer(function NativeChangesSidebar({
                         </div>
                         {canPickBranch && showBase && (
                             <div className={styles.branchField}>
-                                <Text variant="sm" color="secondary" className={styles.fieldLabel}>
-                                    {m.desktop_workspace_base_label()}
-                                </Text>
+                                <Tooltip content={baseTooltip} placement="bottom" nonInteractiveTrigger>
+                                    <span
+                                        className={styles.baseLabelGroup}
+                                        role="group"
+                                        // biome-ignore lint/a11y/noNoninteractiveTabindex: The label group has a keyboard-accessible tooltip.
+                                        tabIndex={0}
+                                        aria-label={baseTooltip}
+                                    >
+                                        <Text variant="sm" color="secondary" className={styles.fieldLabel}>
+                                            {m.desktop_workspace_base_label()}
+                                        </Text>
+                                        {(behind > 0 || ahead > 0) && (
+                                            <span className={styles.baseCounts} aria-hidden="true">
+                                                {behind > 0 && (
+                                                    <span className={styles.baseCount} data-base-count="behind">
+                                                        <ArrowDown size={8} />
+                                                        {behind}
+                                                    </span>
+                                                )}
+                                                {ahead > 0 && (
+                                                    <span className={styles.baseCount} data-base-count="ahead">
+                                                        <ArrowUp size={8} />
+                                                        {ahead}
+                                                    </span>
+                                                )}
+                                            </span>
+                                        )}
+                                    </span>
+                                </Tooltip>
                                 <ComparisonBaseControl facts={facts} />
                             </div>
                         )}
@@ -294,6 +347,7 @@ const NativeChangesSidebar = observer(function NativeChangesSidebar({
                             <RemoteMenu
                                 facts={facts}
                                 checkoutBranch={git?.checkoutBranch}
+                                protectedBranch={place.folder.settings?.baseBranch}
                                 folderPath={place.folder.path}
                                 model={model}
                                 github={provider === 'GitHub' ? github : undefined}

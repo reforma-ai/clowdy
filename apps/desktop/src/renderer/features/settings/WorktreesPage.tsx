@@ -7,31 +7,8 @@ import { observer } from 'mobx-react-lite';
 
 import { ProjectIcon } from '../../shared/ProjectIcon';
 import { useRootStore } from '../../stores';
-import { newChatDefaults } from '../chats/newChatDefaults';
 import { FolderWorktreesList } from '../worktrees';
-import { BranchPrefixRow } from './BranchPrefixRow';
-import { WorktreeStartRow } from './WorktreeStartRow';
-
-const CHAT_WORKTREES = [
-    {
-        id: 'current',
-        get label() {
-            return m.desktop_settings_worktree_current_chat();
-        },
-    },
-    {
-        id: 'main',
-        get label() {
-            return m.desktop_settings_worktree_folder_checkout();
-        },
-    },
-    {
-        id: 'new',
-        get label() {
-            return m.desktop_settings_worktree_chat_new();
-        },
-    },
-] as const;
+import { WorktreeDefaultsCard } from './WorktreeDefaultsCard';
 
 export const WorktreesPage = observer(function WorktreesPage({
     headerTarget,
@@ -68,27 +45,7 @@ export const WorktreesPage = observer(function WorktreesPage({
         <SettingsLayout.Page
             description={m.desktop_settings_extra_set_worktree_defaults_and_manage_checkouts_by_space()}
         >
-            <SettingsLayout.Card>
-                <SettingsLayout.Row
-                    title={m.desktop_settings_extra_new_chat_worktree()}
-                    description={m.desktop_settings_extra_where_the_new_chat_button_and_shortcut_start_a_chat()}
-                >
-                    <Select
-                        aria-label={m.desktop_settings_extra_new_chat_worktree()}
-                        size="sm"
-                        items={CHAT_WORKTREES}
-                        selectedKey={newChatDefaults.worktree}
-                        onSelectionChange={(key: unknown) => {
-                            const choice = CHAT_WORKTREES.find(option => option.id === key);
-                            if (choice) newChatDefaults.setWorktree(choice.id);
-                        }}
-                    >
-                        {option => <ListBoxItem id={option.id} text={option.label} />}
-                    </Select>
-                </SettingsLayout.Row>
-                <WorktreeStartRow />
-                <BranchPrefixRow />
-            </SettingsLayout.Card>
+            <WorktreeDefaultsCard />
 
             <Separator spacing={0} />
 

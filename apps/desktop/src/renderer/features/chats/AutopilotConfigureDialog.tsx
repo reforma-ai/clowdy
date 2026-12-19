@@ -37,6 +37,7 @@ import {
 } from '@clowdy/protocol';
 import { useState } from 'react';
 
+import { isProtectedBranch } from '../changes/changesActions';
 import styles from './AutopilotConfigureDialog.module.css';
 import {
     type AutopilotGitContext,
@@ -121,7 +122,12 @@ function AutopilotConfigureContent({
     const targetBranch = gitContext?.targetBranch || 'main';
     const baseBranch = gitContext?.baseBranch || 'main';
     const targetIsBaseWithRemote =
-        showMergeCheckout && showRemoteOptions && Boolean(gitContext?.targetBranch) && targetBranch === baseBranch;
+        showMergeCheckout &&
+        isProtectedBranch({
+            branch: gitContext?.targetBranch,
+            protectedBranch: gitContext?.baseBranch,
+            hasOrigin: showRemoteOptions,
+        });
     const visibleDeliveryMode: AutopilotDeliveryMode =
         tabPolicy.delivery.mode === 'merge-checkout' && !showMergeCheckout
             ? 'keep'

@@ -3,22 +3,24 @@ import { Spinner } from '@clowdy/components/Spinner';
 import { SplitButton } from '@clowdy/components/SplitButton';
 import { Text } from '@clowdy/components/Text';
 import * as m from '@clowdy/i18n/messages';
-import { ArrowDown, ArrowDownRight, ArrowUp, ArrowUpRight, Merge, MergeInto, Refresh } from '@clowdy/icons/14';
+import { ArrowDown as ArrowDown8, ArrowUp as ArrowUp8 } from '@clowdy/icons/8';
+import { ArrowDown, ArrowDownRight, ArrowUp, ArrowUpRight, Refresh } from '@clowdy/icons/14';
 import { useEffect, useId, useRef, useState } from 'react';
 
 import { usePlaceTransport } from '../../daemon/usePlaceTransport';
 import { useNow } from '../../shared/useNow';
 import { useRootStore } from '../../stores';
-import { openBranchMergeDialog, openMainWorktreeMerge } from './BranchMergeDialog';
-import { CommitCountBadge } from './CommitCountBadge';
+import { openBaseMerge, openBranchMergeDialog } from './BranchMergeDialog';
+import { cachedBranchListing } from './branchListings';
 import {
     commitsWords,
     createRepositoryButton,
+    githubBaseName,
     isFetchFirst,
+    isProtectedBranch,
     remoteActions,
     type SyncView,
     syncButton,
-    updateFromBase,
 } from './changesActions';
 import { forgeWords } from './forgeWords';
 import { retryGitSync, showGitFailure } from './GitFailureDialog';
@@ -47,13 +49,13 @@ function Counts({ ahead, behind }: Pick<SyncView, 'ahead' | 'behind'>) {
         <span className={styles.counts} aria-hidden="true">
             {ahead ? (
                 <span className={styles.count}>
-                    <ArrowUp size={10} />
+                    <ArrowUp8 size={8} />
                     {ahead}
                 </span>
             ) : null}
             {behind ? (
                 <span className={styles.count}>
-                    <ArrowDown size={10} />
+                    <ArrowDown8 size={8} />
                     {behind}
                 </span>
             ) : null}
@@ -111,17 +113,19 @@ function SyncWords({ label, line, tone }: SyncCopy) {
 }
 
 /**
- * One split button recommends the next action. Its menu keeps explicit Fetch, Pull, Update and branch merges available.
+ * One split button recommends the next action. Its menu keeps explicit Fetch, Pull, Push and branch merges available.
  */
 export function RemoteMenu({
     facts,
     checkoutBranch,
+    protectedBranch,
     folderPath,
     model,
     github,
 }: {
     facts: PlaceFacts;
     checkoutBranch?: string;
+    protectedBranch?: string;
     /** The folder's path, whose last part is the name Publish repository offers for the repository. */
     folderPath: string;
     model: PlaceChanges;
@@ -138,17 +142,37 @@ export function RemoteMenu({
     const current = status?.isRepository && status.head.kind === 'branch' ? status.head.name : undefined;
     const switching = facts.switching;
     useEffect(() => () => mergeRequest.current?.abort(), [facts, current, switching, transport]);
-    const destination = facts.key.workspaceId && checkoutBranch !== current ? checkoutBranch : undefined;
     const normalView =
         createRepositoryButton(status, facts.key.workspaceId, repository.creating) ??
         syncButton(status, remote.running, now, remote.syncPhase);
-    const mainComparison = status?.isRepository ? status.mainWorktree : undefined;
+    const hasOrigin = status?.isRepository === true && status.origin;
+    const baseStatus = status?.isRepository === true ? status.base : undefined;
+    const baseName = baseStatus ? githubBaseName(baseStatus) : undefined;
+    const cachedListing = cachedBranchListing(transport, facts.key);
+    const hasLocalTargetBase =
+        baseName !== undefined &&
+        (!cachedListing?.isRepository ||
+            Boolean(cachedListing.truncated) ||
+            cachedListing.local.some(branch => branch.name === baseName));
+    const targetBase =
+        facts.key.workspaceId &&
+        hasLocalTargetBase &&
+        baseName !== current &&
+        baseStatus?.state === 'ready' &&
+        baseStatus.name !== current
+            ? baseName
+            : undefined;
+    const baseProtected = isProtectedBranch({
+        branch: targetBase,
+        protectedBranch,
+        hasOrigin,
+    });
     const mergePrimary =
         normalView?.kind === 'fetch' &&
-        !!destination &&
-        current !== undefined &&
-        mainComparison?.branch === destination &&
-        mainComparison.ahead > 0 &&
+        targetBase !== undefined &&
+        !baseProtected &&
+        baseStatus?.state === 'ready' &&
+        baseStatus.ahead > 0 &&
         !facts.status.stale &&
         !facts.status.loading;
     const view: SyncView | undefined =
@@ -159,8 +183,8 @@ export function RemoteMenu({
                       return m.desktop_conversation_changing_base();
                   },
               }
-            : mergePrimary && normalView
-              ? { ...normalView, label: m.desktop_git_merge_main_worktree(), action: undefined }
+            : mergePrimary && normalView && targetBase
+              ? { ...normalView, label: m.desktop_git_merge_into_target({ branch: targetBase }), action: undefined }
               : normalView;
 
     const failure = remote.failure;
@@ -180,7 +204,6 @@ export function RemoteMenu({
     if (!view) return null;
 
     const actions = remoteActions(status, facts.switching);
-    const update = updateFromBase(status);
     const { running, notice } = remote;
     const creating = facts.creatingPullRequest;
     const initializing = repository.creating;
@@ -194,8 +217,6 @@ export function RemoteMenu({
         : facts.switching
           ? m.desktop_workspace_the_branch_is_being_changed_text()
           : view.title;
-    const hasOrigin = status?.isRepository === true && status.origin;
-    const updateBlocked = !hasOrigin || facts.switching || creating || remote.isPending('update');
     const tip = off || running !== undefined ? undefined : view.title;
     const detail = off ? undefined : (tip ?? view.line);
     const base = model.base;
@@ -204,8 +225,8 @@ export function RemoteMenu({
     };
 
     const run = (key: string) => {
-        if (key === 'merge-from' || key === 'merge-into' || key === 'merge-into-checkout') {
-            if (key === 'merge-into-checkout' && !destination) return;
+        if (key === 'merge-from' || key === 'merge-into' || key === 'merge-into-base') {
+            if (key === 'merge-into-base' && !targetBase) return;
             if (current !== undefined && !facts.switching && !facts.creatingPullRequest) {
                 mergeRequest.current?.abort();
                 const options = {
@@ -217,10 +238,10 @@ export function RemoteMenu({
                     mainBranch: checkoutBranch,
                     comparisonBase: base?.state === 'ready' ? base.name : undefined,
                 };
-                if (key === 'merge-into-checkout') {
+                if (key === 'merge-into-base' && targetBase) {
                     const request = new AbortController();
                     mergeRequest.current = request;
-                    void openMainWorktreeMerge(options, request.signal);
+                    void openBaseMerge(options, targetBase, request.signal);
                 } else openBranchMergeDialog({ ...options, direction: key === 'merge-from' ? 'from' : 'into' });
             }
         } else if (key === 'push') {
@@ -234,7 +255,7 @@ export function RemoteMenu({
                 const { name: branch, commit } = status.head;
                 void remote.push({ branch, commit });
             }
-        } else if (key === 'fetch' || key === 'pull' || key === 'update') {
+        } else if (key === 'fetch' || key === 'pull') {
             void remote.run(key);
         }
     };
@@ -256,7 +277,7 @@ export function RemoteMenu({
                 aria-describedby={detail ? detailId : undefined}
                 // Keep the tooltip wrapper mounted so changing the action does not drop button focus.
                 tooltip={tip ?? view.label}
-                tooltipDisabled={!mergePrimary}
+                tooltipDisabled={!mergePrimary || facts.changingBase || running !== undefined}
                 tooltipPlacement="bottom"
                 onPress={() => {
                     if (creating || facts.switching || facts.changingBase) return;
@@ -268,7 +289,7 @@ export function RemoteMenu({
                             folderPath,
                             openSettings: () => root.ui.openSettings('source-control'),
                         });
-                    else if (mergePrimary) run('merge-into-checkout');
+                    else if (mergePrimary) run('merge-into-base');
                     else if (view.action === 'sync') sync();
                     else if (view.action) void remote.run(view.action);
                 }}
@@ -322,26 +343,11 @@ export function RemoteMenu({
                             text={m.desktop_git_merge_into_branch()}
                             isDisabled={current === undefined || facts.switching || creating}
                         />
-                        {update && (
-                            <MenuItem id="update" icon={<Merge />} text={update.label} isDisabled={updateBlocked} />
-                        )}
-                        {destination && (
-                            <MenuItem
-                                id="merge-into-checkout"
-                                icon={<MergeInto />}
-                                text={m.desktop_git_merge_main_worktree()}
-                                isDisabled={current === undefined || facts.switching || creating}
-                            />
-                        )}
                     </Menu>
                 }
             >
                 <SyncWords label={view.label} line={view.line} tone={view.tone} />
-                {view.kind === 'update' && view.behind ? (
-                    <CommitCountBadge direction="down" count={view.behind} />
-                ) : (
-                    <Counts ahead={view.ahead} behind={view.behind} />
-                )}
+                {view.kind !== 'update' && <Counts ahead={view.ahead} behind={view.behind} />}
                 {(running !== undefined || initializing || facts.changingBase) && (
                     <Spinner size="xxs" className={styles.spinner} aria-hidden />
                 )}

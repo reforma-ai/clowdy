@@ -2643,8 +2643,8 @@
     "desktop_git_remote_delete_desc": "This deletes the branch on origin for everyone using the repository",
     "desktop_git_remote_delete": "Delete on origin",
     "desktop_git_change_base": "Change base",
-    "desktop_git_merge_main_worktree": "Merge into main worktree…",
-    "desktop_git_main_worktree_already_merged": "Already merged into the main worktree",
+    "desktop_git_merge_into_target": "Merge into {branch}…",
+    "desktop_git_target_already_merged": "Already merged into {branch}",
     "desktop_git_branches_empty": "No branches to show",
     "desktop_git_show_unavailable_branches": "Show unavailable branches",
     "desktop_git_new_branch": "New branch…",
@@ -3689,7 +3689,6 @@
     "desktop_git_stash_operation_unavailable": "Workspace operation unavailable",
     "desktop_git_team_connect_first": "Connect to the team backend first",
     "desktop_git_compare_branches_failed": "Couldn't compare the branches",
-    "desktop_git_main_checkout_branch_changed": "The main checkout is no longer on a different branch",
     "desktop_git_apply_branch_action_failed": "Couldn't apply the branch action",
     "desktop_git_branch_action_update_required": "Update Clowdy to use {action}",
     "desktop_git_branch_create_unavailable": "Branch creation is unavailable",
@@ -3962,5 +3961,9 @@
     "desktop_workspace_copy_commit_sha": "Copy commit SHA",
     "desktop_workspace_no_common_history": "{name} (no common history)",
     "desktop_workspace_base_label": "Base",
-    "desktop_workspace_scope_commit": "Commit {sha}"
+    "desktop_workspace_scope_commit": "Commit {sha}",
+    "desktop_settings_worktrees": "Worktrees",
+    "desktop_workspace_comparison_base_ahead": "Comparison branch: {current} is {ahead} ahead of {base}",
+    "desktop_workspace_comparison_base_behind": "Comparison branch: {current} is {behind} behind {base}",
+    "desktop_workspace_comparison_base_diverged": "Comparison branch: {current} is {behind} behind and {ahead} ahead of {base}"
 }

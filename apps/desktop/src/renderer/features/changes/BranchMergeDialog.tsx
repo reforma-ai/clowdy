@@ -55,7 +55,7 @@ interface MergeOptions {
     current: string;
     direction: MergeDirection;
     hasOrigin: boolean;
-    /** The verified branch to preselect for the main worktree shortcut. */
+    /** The verified branch to preselect as the merge destination when opening from a shortcut or recommendation. */
     checkoutBranch?: string;
     mainBranch?: string;
     comparisonBase?: string;
@@ -211,52 +211,29 @@ async function readMergePreview(
     return response;
 }
 
-export async function openMainWorktreeMerge(
+export async function openBaseMerge(
     options: Omit<MergeOptions, 'direction'>,
+    targetBranch: string,
     signal: AbortSignal
 ): Promise<void> {
     const { transport, placeKey, current } = options;
-    const readCheckoutBranch = async () => {
-        const { branch, detached } = await transport.getGitHead(
-            placeKey.projectId,
-            { folderId: placeKey.folderId },
-            signal
-        );
-        if (detached || !branch || branch === current) throw new Error(m.desktop_git_main_checkout_branch_changed());
-
-        return branch;
-    };
 
     try {
-        let checkoutBranch = await readCheckoutBranch();
-        // If the checkout switches while Git compares the branches, retry once on the new branch.
-        for (let attempt = 0; attempt < 2; attempt++) {
-            if (signal.aborted) return;
-            const compared = await readMergePreview(transport, placeKey, {
-                direction: 'into',
-                current,
-                branch: checkoutBranch,
-            }).then(
-                initialPreview => ({ initialPreview }),
-                error => ({ initialFailure: failureOf(error) })
-            );
-            if (signal.aborted) return;
-            const latest = await readCheckoutBranch();
-            if (signal.aborted) return;
-            if (latest !== checkoutBranch) {
-                checkoutBranch = latest;
-                continue;
-            }
+        const compared = await readMergePreview(transport, placeKey, {
+            direction: 'into',
+            current,
+            branch: targetBranch,
+        }).then(
+            initialPreview => ({ initialPreview }),
+            error => ({ initialFailure: failureOf(error) })
+        );
+        if (signal.aborted) return;
 
-            if ('initialPreview' in compared && compared.initialPreview.mode === 'up-to-date') {
-                toast.info({ message: m.desktop_git_main_worktree_already_merged() });
-            } else {
-                openBranchMergeDialog({ ...options, direction: 'into', checkoutBranch, ...compared });
-            }
-            return;
+        if ('initialPreview' in compared && compared.initialPreview.mode === 'up-to-date') {
+            toast.info({ message: m.desktop_git_target_already_merged({ branch: targetBranch }) });
+        } else {
+            openBranchMergeDialog({ ...options, direction: 'into', checkoutBranch: targetBranch, ...compared });
         }
-
-        throw new Error(m.desktop_workspace_the_branch_changed_try_again_text());
     } catch (error) {
         if (!signal.aborted) showGitFailure(m.desktop_workspace_merge_failed(), failureOf(error));
     }

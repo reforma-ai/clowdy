@@ -1601,6 +1601,8 @@ describe('Remove in Manage worktrees', () => {
             await click(textButton(confirmation(), 'Tidy up')!);
             await click(textButton(confirmation(), 'Remove 2 worktrees…')!);
             await confirm('Remove 2 worktrees');
+            expect(confirmation().querySelector('input[aria-label^="Remove "]')).toBeNull();
+            expect(textButton(confirmation(), 'Tidy up')).toBeDefined();
             expect(Modal.opened.map(modal => modal.name)).toEqual(['settings']);
             act(() => store.ui.showSettingsPage('chat'));
             await settle();

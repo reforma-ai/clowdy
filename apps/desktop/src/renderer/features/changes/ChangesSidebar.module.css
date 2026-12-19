@@ -31,6 +31,30 @@
     flex-shrink: 0;
 }
 
+.baseLabelGroup {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--spacing-6);
+    flex-shrink: 0;
+}
+
+.baseCounts {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--spacing-4);
+    color: var(--color-secondary-muted-text);
+    white-space: nowrap;
+}
+
+.baseCount {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--spacing-2);
+    font-size: var(--text-xs);
+    line-height: var(--leading-xs);
+    font-weight: 500;
+}
+
 .floating {
     background: inherit;
     border-inline-start: none;

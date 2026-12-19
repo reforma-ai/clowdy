@@ -2718,8 +2718,8 @@
     "desktop_git_remote_delete_desc": "Ветка в origin будет удалена для всех пользователей репозитория",
     "desktop_git_remote_delete": "Удалить в origin",
     "desktop_git_change_base": "Базовая ветка",
-    "desktop_git_merge_main_worktree": "Влить в основной Worktree…",
-    "desktop_git_main_worktree_already_merged": "Уже всё влито",
+    "desktop_git_merge_into_target": "Влить в {branch}…",
+    "desktop_git_target_already_merged": "Уже всё влито в {branch}",
     "desktop_git_branches_empty": "Нет веток для показа",
     "desktop_git_show_unavailable_branches": "Показать недоступные ветки",
     "desktop_git_new_branch": "Новая ветка…",
@@ -3803,7 +3803,6 @@
     "desktop_git_stash_operation_unavailable": "Операция с рабочей областью недоступна",
     "desktop_git_team_connect_first": "Сначала подключитесь к серверу команды",
     "desktop_git_compare_branches_failed": "Не удалось сравнить ветки",
-    "desktop_git_main_checkout_branch_changed": "В основной копии больше не выбрана другая ветка",
     "desktop_git_apply_branch_action_failed": "Не удалось выполнить действие с веткой",
     "desktop_git_branch_action_update_required": "Обновите Clowdy, чтобы использовать {action}",
     "desktop_git_branch_create_unavailable": "Создание ветки недоступно",
@@ -4071,5 +4070,9 @@
     "desktop_workspace_copy_commit_sha": "Скопировать SHA коммита",
     "desktop_workspace_no_common_history": "{name} (нет общей истории)",
     "desktop_workspace_base_label": "База",
-    "desktop_workspace_scope_commit": "Коммит {sha}"
+    "desktop_workspace_scope_commit": "Коммит {sha}",
+    "desktop_settings_worktrees": "Worktrees",
+    "desktop_workspace_comparison_base_ahead": "Ветка сравнения: {current} опережает {base} на {ahead}",
+    "desktop_workspace_comparison_base_behind": "Ветка сравнения: {current} отстаёт от {base} на {behind}",
+    "desktop_workspace_comparison_base_diverged": "Ветка сравнения: {current} отстаёт от {base} на {behind} и опережает на {ahead}"
 }

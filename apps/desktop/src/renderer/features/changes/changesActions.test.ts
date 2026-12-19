@@ -12,6 +12,7 @@ import {
     githubBaseName,
     gitLabMergeRequestLink,
     isFetchFirst,
+    isProtectedBranch,
     lastFetchedWords,
     RUNNING_WORDS,
     remoteActions,
@@ -471,6 +472,18 @@ describe('update from the base', () => {
             ).toBeUndefined();
         }
         expect(updateFromBase(status({ merging: { conflicts: 1 }, base: { ...READY, behind: 2 } }))).toBeUndefined();
+    });
+});
+
+describe('isProtectedBranch', () => {
+    it('treats the configured or default base branch as protected only when origin exists', () => {
+        expect(isProtectedBranch({ branch: 'main', protectedBranch: undefined, hasOrigin: true })).toBe(true);
+        expect(isProtectedBranch({ branch: 'main', protectedBranch: 'origin/main', hasOrigin: true })).toBe(true);
+        expect(isProtectedBranch({ branch: 'origin/dev', protectedBranch: 'dev', hasOrigin: true })).toBe(true);
+        expect(isProtectedBranch({ branch: 'next', protectedBranch: undefined, hasOrigin: true })).toBe(false);
+        expect(isProtectedBranch({ branch: 'next', protectedBranch: 'next', hasOrigin: true })).toBe(true);
+        expect(isProtectedBranch({ branch: 'main', protectedBranch: undefined, hasOrigin: false })).toBe(false);
+        expect(isProtectedBranch({ branch: undefined, protectedBranch: 'main', hasOrigin: true })).toBe(false);
     });
 });
 

@@ -69,13 +69,16 @@ export function FolderWorktreesList({
             }
         );
     }, [listedFolders, projectId, reload, root]);
+    const exitTidy = () => {
+        setTidy(false);
+        setCleanupRead(undefined);
+        setSelected(undefined);
+    };
     useEffect(
         () =>
             onTidyFinished((owner, id) => {
                 if (owner !== root || id !== projectId) return;
-                setTidy(false);
-                setCleanupRead(undefined);
-                setSelected(undefined);
+                exitTidy();
             }),
         [root, projectId]
     );
@@ -118,9 +121,7 @@ export function FolderWorktreesList({
     // Individual worktree changes invalidate any selection made from the frozen cleanup preview.
     const reloadAfterIndividualAction = async () => {
         await reload();
-        setTidy(false);
-        setCleanupRead(undefined);
-        setSelected(undefined);
+        exitTidy();
     };
 
     const actions: WorktreeRowActions = {
@@ -241,9 +242,7 @@ export function FolderWorktreesList({
                         isDisabled={!tidy && (!groups || !snapshot || failed || read.refreshing)}
                         onPress={() => {
                             if (tidy) {
-                                setTidy(false);
-                                setCleanupRead(undefined);
-                                setSelected(undefined);
+                                exitTidy();
                             } else {
                                 setCleanupRead(read);
                                 setSelected(defaults);
@@ -272,6 +271,7 @@ export function FolderWorktreesList({
                                     projectId,
                                     choices,
                                     snapshot,
+                                    onStart: exitTidy,
                                 });
                             }}
                         >

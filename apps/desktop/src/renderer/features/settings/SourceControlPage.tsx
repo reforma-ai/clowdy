@@ -23,6 +23,7 @@ import {
 import { GitHubSection } from './github/GitHubSection';
 import { GitLabSection } from './gitlab/GitLabSection';
 import { isUsableProvider } from './providers/providerView';
+import { WorktreeDefaultsCard } from './WorktreeDefaultsCard';
 
 import type { CommitMessageProvider } from '@clowdy/protocol';
 
@@ -272,6 +273,9 @@ export const SourceControlPage = observer(function SourceControlPage() {
                         />
                     </SettingsLayout.Row>
                 </SettingsLayout.Card>
+            </SettingsLayout.Section>
+            <SettingsLayout.Section title={m.desktop_settings_worktrees()}>
+                <WorktreeDefaultsCard />
             </SettingsLayout.Section>
             <SettingsLayout.Section title={m.desktop_settings_extra_diffs()}>
                 <SettingsLayout.Card>

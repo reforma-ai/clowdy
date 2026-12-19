@@ -1,4 +1,4 @@
-import { ArrowDown, ArrowUp } from '@clowdy/icons/14';
+import { ArrowDown, ArrowUp } from '@clowdy/icons/8';
 
 import styles from './CommitCountBadge.module.css';
 
@@ -7,7 +7,7 @@ export function CommitCountBadge({ count, direction }: { count: number; directio
 
     return (
         <span className={styles.badge} aria-hidden="true" data-commit-count={direction}>
-            <Arrow size={10} />
+            <Arrow size={8} />
             {count}
         </span>
     );

@@ -586,5 +586,22 @@ export function commitBlock(message: string, ticked: number): string | undefined
     return ticked === 0 ? m.desktop_workspace_select_one_or_more_files_to_commit_text() : undefined;
 }
 
+/**
+ * Heuristic shared with Autopilot: a branch with an `origin` remote is treated as protected when it matches
+ * the folder's configured base branch (or `main` by default).
+ */
+export function isProtectedBranch({
+    branch,
+    protectedBranch,
+    hasOrigin,
+}: {
+    branch: string | undefined;
+    protectedBranch: string | undefined;
+    hasOrigin: boolean;
+}): boolean {
+    if (!hasOrigin || !branch) return false;
+    return branch.replace(/^origin\//, '') === (protectedBranch || 'main').replace(/^origin\//, '');
+}
+
 /** Whether git's line is a push that origin refused because it has commits the branch lacks (`! [rejected] main -> main (fetch first)`): a fetch is what comes next, as GitHub Desktop's `Newer Commits on Remote` offers. */
 export const isFetchFirst = (line: string): boolean => /\[rejected\].*\(fetch first\)/.test(line);

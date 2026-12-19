@@ -163,7 +163,7 @@ describe('Settings', () => {
         expect(titleOf()).toBe('Chat');
     });
 
-    it('consolidates new-chat and new-worktree defaults in Worktrees settings', async () => {
+    it('shares new-chat and new-worktree defaults between Worktrees and Source Control settings', async () => {
         await draw();
         await press(option('Worktrees'));
 
@@ -178,13 +178,15 @@ describe('Settings', () => {
             );
             expect(newChatDefaults.worktree).toBe('new');
             expect(checkout.textContent).toBe('New worktree');
+
+            await press(option('Source Control'));
+            expect(titleOf()).toBe('Source Control');
+            expect(named(container, 'input', 'Branch prefix')).not.toBeNull();
+            expect(named(container, 'button', 'Start from')).not.toBeNull();
+            expect(named<HTMLElement>(container, 'button', 'New chat worktree')?.textContent).toBe('New worktree');
         } finally {
             act(() => newChatDefaults.setWorktree('current'));
         }
-
-        await press(option('Source Control'));
-        expect(named(container, 'input', 'Branch prefix')).toBeNull();
-        expect(named(container, 'button', 'Start from')).toBeNull();
     });
 
     it('shows space favicons in the Worktrees section picker and its menu', async () => {

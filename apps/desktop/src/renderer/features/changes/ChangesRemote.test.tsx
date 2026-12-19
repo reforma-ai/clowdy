@@ -118,7 +118,7 @@ const isOff = (label: string) => item(label).getAttribute('aria-disabled') === '
 const alert = () => container.querySelector('[role="alert"]') ?? document.querySelector('[role="alertdialog"]');
 const status = () => container.querySelector('[role="status"]:not([aria-label])');
 const updateLabel = 'Update from main';
-const mergeLabels = ['Merge from branch…', 'Merge into branch…', 'Merge into main worktree…'];
+const mergeLabels = ['Merge from branch…', 'Merge into branch…'];
 
 async function openMenu() {
     await press(dropdown());
@@ -382,9 +382,7 @@ describe('the sync button in the sidebar', () => {
             'Pull origin',
             'Push origin',
             'GitHub accessGitHub CLI',
-            ...mergeLabels.slice(0, 2),
-            updateLabel,
-            mergeLabels[2],
+            ...mergeLabels,
         ]);
         expect(isOff('Fetch origin')).toBe(false);
         expect(isOff('Pull origin')).toBe(true);
@@ -759,9 +757,7 @@ describe('the sync button in the sidebar', () => {
             'Fetch origin',
             'Pull origin',
             'Push origin',
-            ...mergeLabels.slice(0, 2),
-            updateLabel,
-            mergeLabels[2],
+            ...mergeLabels,
         ]);
         expect(items().map(candidate => candidate.getAttribute('aria-disabled') === 'true')).toEqual([
             true,
@@ -769,26 +765,30 @@ describe('the sync button in the sidebar', () => {
             true,
             false,
             false,
-            true,
-            false,
         ]);
     });
 
-    it('follows Push with Update and recommends the main worktree merge after syncing', async () => {
+    it('follows Push with Update and recommends merging into an unprotected base after syncing', async () => {
         await start({ gitWrites: { clean: true, remote: 'ahead' } });
+        await press(container.querySelector<HTMLButtonElement>('button[aria-label^="Comparison base:"]')!);
+        await settle();
+        await press(document.querySelector('[role="option"][data-key="dev"]')!);
+        await settle();
+        await settle();
         const sync = vi.spyOn(transport, 'syncGit');
         const applySync = transport.syncGit.bind(transport);
         const update = vi.spyOn(transport, 'updateGit');
         const primary = syncButton();
 
         expect(primary.getAttribute('aria-label')).toBe('Push origin');
-        expect(buttonOf(updateLabel)).toBeUndefined();
+        expect(buttonOf('Update from dev')).toBeUndefined();
         await press(primary);
         await settle();
         expect(syncButton()).toBe(primary);
-        expect(primary.getAttribute('aria-label')).toBe(updateLabel);
-        expect(primary.querySelector('[data-commit-count="down"]')?.textContent).toBe('1');
-        expect(syncDetail()).toBe('1 commit to merge from main');
+        expect(primary.getAttribute('aria-label')).toBe('Update from dev');
+        expect(primary.querySelector('svg')).toBeNull();
+        expect(container.querySelector('[data-base-count="behind"]')?.textContent).toBe('1');
+        expect(syncDetail()).toBe('1 commit to merge from dev');
 
         const release = Promise.withResolvers<void>();
         sync.mockImplementationOnce(async (project, place, target, progress) => {
@@ -810,14 +810,24 @@ describe('the sync button in the sidebar', () => {
         );
         expect(syncCopy()).toBe('Fetching origin');
         await openMenu();
-        expect(isOff(updateLabel)).toBe(true);
         expect(isOff('Fetch origin')).toBe(false);
 
         release.resolve();
         await settle();
+        act(() =>
+            runInAction(() => {
+                const current = model.facts.status.value;
+                if (!current?.isRepository || current.base.state !== 'ready') throw new Error('Expected a base');
+                model.facts.status.value = {
+                    ...current,
+                    base: { ...current.base, name: 'origin/dev', behind: 0, ahead: 1 },
+                };
+            })
+        );
+        await settle();
         expect(syncButton()).toBe(primary);
-        expect(primary.getAttribute('aria-label')).toBe('Merge into main worktree…');
-        expect(await read()).toMatchObject({ upstream: { ahead: 0 }, base: { behind: 0 } });
+        expect(primary.getAttribute('aria-label')).toBe('Merge into dev…');
+        expect(await read()).toMatchObject({ upstream: { ahead: 0 } });
         expect(alert()).toBeNull();
     });
 
@@ -1178,27 +1188,39 @@ describe('merging branches from the sync menu', () => {
         expect(heading()).not.toContain('origin/feature/search');
     });
 
-    it('shows a toast without opening a dialog when the main checkout already contains the branch', async () => {
+    it('shows a toast when the primary base merge finds everything already merged', async () => {
         await start({ gitWrites: { clean: true, remote: 'level' } });
+        act(() =>
+            runInAction(() => {
+                const current = model.facts.status.value;
+                if (!current?.isRepository || current.base.state !== 'ready') throw new Error('Expected a base');
+                model.facts.status.value = {
+                    ...current,
+                    base: { ...current.base, name: 'origin/dev', behind: 0, ahead: 1 },
+                };
+            })
+        );
+        await settle();
         const preview = await transport.branchMergeGit(FIXTURE_PROJECT_ID, WORKTREE, {
             action: 'preview',
             direction: 'into',
             current: 'clowdy/ab12cd34',
-            branch: 'main',
+            branch: 'dev',
         });
         if (preview.state !== 'preview') throw new Error('Expected a merge preview');
         const reply = Promise.withResolvers<GitBranchMergeResult>();
         const merge = vi.spyOn(transport, 'branchMergeGit').mockReturnValueOnce(reply.promise);
         const info = vi.spyOn(toast, 'info').mockReturnValue('');
 
-        await open('Merge into main worktree…');
+        await press(syncButton());
+        await settle();
 
         expect(dialog()).toBeNull();
         expect(info).not.toHaveBeenCalled();
         await act(async () => reply.resolve({ ...preview, mode: 'up-to-date', commits: 0 }));
 
         expect(dialog()).toBeNull();
-        expect(info).toHaveBeenCalledWith({ message: m.desktop_git_main_worktree_already_merged() });
+        expect(info).toHaveBeenCalledWith({ message: m.desktop_git_target_already_merged({ branch: 'dev' }) });
         expect(merge.mock.calls.map(call => call[2].action)).toEqual(['preview']);
     });
 
@@ -1279,26 +1301,37 @@ describe('merging branches from the sync menu', () => {
         expect(sidebar().querySelector('[aria-label="Commit"]')?.textContent).toContain('Rebase paused');
     });
 
-    it.each(['Merge into branch…', 'Merge into main worktree…'])(
-        'omits rebase from the mode menu for %s',
-        async label => {
-            await start({ gitWrites: { clean: true, remote: 'level' } });
-            await open(label);
-            if (label === 'Merge into branch…') {
-                await choose('main');
-                await settle();
-            }
-
-            await press(modeTrigger());
+    it.each(['Merge into branch…', 'Merge into base'])('omits rebase from the mode menu for %s', async mode => {
+        await start({ gitWrites: { clean: true, remote: 'level' } });
+        if (mode === 'Merge into base') {
+            act(() =>
+                runInAction(() => {
+                    const current = model.facts.status.value;
+                    if (!current?.isRepository || current.base.state !== 'ready') throw new Error('Expected a base');
+                    model.facts.status.value = {
+                        ...current,
+                        base: { ...current.base, name: 'origin/dev', behind: 0, ahead: 1 },
+                    };
+                })
+            );
             await settle();
-
-            const modes = [...document.querySelectorAll('[role="menuitemradio"]')];
-            expect(modes).toHaveLength(2);
-            expect(modes[0]?.textContent).toMatch(/^Merge/);
-            expect(modes[1]?.textContent).toMatch(/^Squash and merge/);
-            expect(modes.every(mode => mode.getAttribute('aria-disabled') !== 'true')).toBe(true);
+            await press(syncButton());
+            await settle();
+        } else {
+            await open(mode);
+            await choose('main');
+            await settle();
         }
-    );
+
+        await press(modeTrigger());
+        await settle();
+
+        const modes = [...document.querySelectorAll('[role="menuitemradio"]')];
+        expect(modes).toHaveLength(2);
+        expect(modes[0]?.textContent).toMatch(/^Merge/);
+        expect(modes[1]?.textContent).toMatch(/^Squash and merge/);
+        expect(modes.every(item => item.getAttribute('aria-disabled') !== 'true')).toBe(true);
+    });
 
     it('syncs only the destination at the tip returned by Merge into', async () => {
         await start({ gitWrites: { clean: true, remote: 'level' } });
@@ -1336,7 +1369,7 @@ describe('merging branches from the sync menu', () => {
                 : result;
         });
         const sync = vi.spyOn(transport, 'syncGit');
-        await open('Merge into main worktree…');
+        await open('Merge into branch…');
         await press(button('Merge'));
         await settle();
         expect(merge.mock.calls[1]?.[2]).toMatchObject({ action: 'merge', autoSync: true });
@@ -1344,13 +1377,24 @@ describe('merging branches from the sync menu', () => {
         expect(dialog()).toBeNull();
     });
 
-    it('opens the current main worktree branch directly', async () => {
+    it('opens the unprotected base branch directly from the primary button', async () => {
         await start({
             gitWrites: { clean: true, remote: 'level' },
             tweak: data => {
                 data.git[CAR_RENTAL]!.branch = 'next';
             },
         });
+        act(() =>
+            runInAction(() => {
+                const current = model.facts.status.value;
+                if (!current?.isRepository || current.base.state !== 'ready') throw new Error('Expected a base');
+                model.facts.status.value = {
+                    ...current,
+                    base: { ...current.base, name: 'origin/next', behind: 0, ahead: 1 },
+                };
+            })
+        );
+        await settle();
         const merge = vi.spyOn(transport, 'branchMergeGit');
         const branches = transport.getGitBranches.bind(transport);
         vi.spyOn(transport, 'getGitBranches').mockImplementation(async (...args) => {
@@ -1361,7 +1405,8 @@ describe('merging branches from the sync menu', () => {
         });
         const reply = Promise.withResolvers<GitSyncResult>();
         const sync = vi.spyOn(transport, 'syncGit').mockReturnValueOnce(reply.promise);
-        await open('Merge into main worktree…');
+        await press(syncButton());
+        await settle();
         expect(heading()).toBe('Merge clowdy/ab12cd34 into next');
         expect(dialog().querySelector('button[aria-label="Destination branch"]')?.textContent).toContain('next');
         expect(merge.mock.calls[0]?.[2]).toMatchObject({ action: 'preview', direction: 'into', branch: 'next' });
@@ -1377,26 +1422,42 @@ describe('merging branches from the sync menu', () => {
         await settle();
     });
 
-    it('offers the main worktree merge as the primary action when fetch is the fallback', async () => {
+    it('offers merging into an unprotected base as the primary action when fetch is the fallback', async () => {
         await start({ gitWrites: { clean: true, remote: 'level' } });
         act(() =>
             runInAction(() => {
                 const current = model.facts.status.value;
                 if (!current?.isRepository || current.base.state !== 'ready') throw new Error('Expected a base');
-                model.facts.status.value = { ...current, base: { ...current.base, behind: 0 } };
+                model.facts.status.value = {
+                    ...current,
+                    base: { ...current.base, name: 'origin/dev', behind: 0, ahead: 1 },
+                };
             })
         );
         await settle();
-        expect(syncButton().getAttribute('aria-label')).toBe('Merge into main worktree…');
+        expect(syncButton().getAttribute('aria-label')).toBe('Merge into dev…');
         await openMenu();
         expect(isOff('Fetch origin')).toBe(false);
         await press(dropdown());
         await press(syncButton());
         await settle();
-        expect(heading()).toBe('Merge clowdy/ab12cd34 into main');
+        expect(heading()).toBe('Merge clowdy/ab12cd34 into dev');
     });
 
-    it('keeps Fetch when no commits can be merged into the main worktree', async () => {
+    it('keeps Fetch on the primary button when the comparison base is protected on origin', async () => {
+        await start({ gitWrites: { clean: true, remote: 'level' } });
+        act(() =>
+            runInAction(() => {
+                const current = model.facts.status.value;
+                if (!current?.isRepository || current.base.state !== 'ready') throw new Error('Expected a base');
+                model.facts.status.value = { ...current, base: { ...current.base, name: 'origin/main', behind: 0 } };
+            })
+        );
+        await settle();
+        expect(syncButton().getAttribute('aria-label')).toBe('Fetch origin');
+    });
+
+    it('keeps Fetch when no commits are ahead of the base or in the main checkout', async () => {
         await start({ gitWrites: { clean: true, remote: 'level' } });
         act(() =>
             runInAction(() => {
@@ -1404,68 +1465,26 @@ describe('merging branches from the sync menu', () => {
                 if (!current?.isRepository || current.base.state !== 'ready') throw new Error('Expected a base');
                 model.facts.status.value = {
                     ...current,
-                    base: { ...current.base, behind: 0 },
-                    mainWorktree: { branch: 'main', ahead: 0 },
+                    base: { ...current.base, name: 'origin/dev', behind: 0, ahead: 0 },
                 };
             })
         );
         await settle();
         expect(syncButton().getAttribute('aria-label')).toBe('Fetch origin');
-        await openMenu();
-        expect(item('Merge into main worktree…')).toBeDefined();
-    });
 
-    it('keeps Fetch when the main worktree comparison is unavailable', async () => {
-        await start({ gitWrites: { clean: true, remote: 'level' } });
+        await start({ key: CHECKOUT, gitWrites: { clean: true, remote: 'level' } });
         act(() =>
             runInAction(() => {
                 const current = model.facts.status.value;
                 if (!current?.isRepository || current.base.state !== 'ready') throw new Error('Expected a base');
                 model.facts.status.value = {
                     ...current,
-                    base: { ...current.base, behind: 0 },
-                    mainWorktree: undefined,
+                    base: { ...current.base, name: 'origin/dev', behind: 0, ahead: 2 },
                 };
             })
         );
         await settle();
         expect(syncButton().getAttribute('aria-label')).toBe('Fetch origin');
-    });
-
-    it('reads the checkout branch again when the shortcut is pressed', async () => {
-        await start({ gitWrites: { clean: true, remote: 'level' } });
-        const merge = vi.spyOn(transport, 'branchMergeGit');
-
-        await openMenu();
-        expect(item('Merge into main worktree…')).toBeDefined();
-        await transport.switchGitBranch(FIXTURE_PROJECT_ID, { folderId: CHECKOUT.folderId }, 'dev');
-        await press(item('Merge into main worktree…'));
-        await settle();
-
-        expect(heading()).toBe('Merge clowdy/ab12cd34 into dev');
-        expect(merge.mock.calls[0]?.[2]).toMatchObject({ action: 'preview', branch: 'dev' });
-        expect(merge).toHaveBeenCalledTimes(1);
-    });
-
-    it('compares against the new checkout branch when it changes during the shortcut preview', async () => {
-        await start({ gitWrites: { clean: true, remote: 'level' } });
-        const finish = Promise.withResolvers<void>();
-        const compare = transport.branchMergeGit.bind(transport);
-        vi.spyOn(transport, 'branchMergeGit').mockImplementationOnce(async (...args) => {
-            const preview = await compare(...args);
-            if (preview.state !== 'preview') throw new Error('Expected a merge preview');
-            await finish.promise;
-            return { ...preview, mode: 'up-to-date', commits: 0 };
-        });
-        const info = vi.spyOn(toast, 'info').mockReturnValue('');
-
-        await open('Merge into main worktree…');
-        await transport.switchGitBranch(FIXTURE_PROJECT_ID, { folderId: CHECKOUT.folderId }, 'dev');
-        await act(async () => finish.resolve());
-        await settle();
-
-        expect(info).not.toHaveBeenCalled();
-        expect(heading()).toBe('Merge clowdy/ab12cd34 into dev');
     });
 
     it.each(['Squash and merge', 'Rebase'])('runs %s in the background and syncs', async strategy => {
@@ -1492,24 +1511,14 @@ describe('merging branches from the sync menu', () => {
         await settle();
     });
 
-    it('does not offer merging into the main checkout from the main checkout itself', async () => {
-        await start({ key: CHECKOUT });
+    it('omits Update from base and Merge into main worktree shortcuts from the actions menu', async () => {
+        await start();
         await openMenu();
 
         expect(item('Merge into main worktree…')).toBeUndefined();
+        expect(item(updateLabel)).toBeUndefined();
         expect(item('Merge into branch…')).toBeDefined();
-    });
-
-    it('does not offer the shortcut when the main checkout is detached', async () => {
-        await start({
-            tweak: data => {
-                data.git[CAR_RENTAL]!.detached = true;
-            },
-        });
-        await openMenu();
-
-        expect(item('Merge into main worktree…')).toBeUndefined();
-        expect(item('Merge into branch…')).toBeDefined();
+        expect(item('Merge from branch…')).toBeDefined();
     });
 
     it('retries sync at the post-integration tip after a rejected push', async () => {
@@ -1760,7 +1769,7 @@ describe('merging branches from the sync menu', () => {
     });
 
     it('queues an outgoing merge behind an active update and passes recheck and autoUpdateSource', async () => {
-        await start({ gitWrites: { clean: true, remote: 'behind' } });
+        await start({ gitWrites: { clean: true, remote: 'level' } });
         const updateReply = Promise.withResolvers<GitRemoteResult>();
         const events: string[] = [];
         vi.spyOn(transport, 'updateGit').mockImplementationOnce(() => {
@@ -1773,11 +1782,10 @@ describe('merging branches from the sync menu', () => {
             return applyMerge(proj, place, req);
         });
 
-        await openMenu();
-        await press(item(updateLabel));
+        await press(syncButton());
         expect(events).toEqual(['update:start']);
 
-        await open('Merge into main worktree…');
+        await open('Merge into branch…');
         await press(button('Merge'));
         await settle();
 
@@ -1806,13 +1814,13 @@ describe('merging branches from the sync menu', () => {
             return applyMerge(proj, place, req);
         });
 
-        await open('Merge into main worktree…');
+        await open('Merge into branch…');
         await press(button('Merge'));
         await settle();
         expect(dialog()).toBeNull();
         expect(mergeCalls).toBe(1);
 
-        await open('Merge into main worktree…');
+        await open('Merge into branch…');
         await press(button('Merge'));
         await settle();
         expect(dialog()).toBeNull();

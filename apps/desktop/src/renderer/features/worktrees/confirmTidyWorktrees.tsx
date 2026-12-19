@@ -210,12 +210,14 @@ export function confirmTidyWorktrees({
     projectId,
     choices,
     snapshot,
+    onStart,
 }: {
     root: RootStore;
     project: Project;
     projectId: ProjectId;
     choices: { folderId: FolderId; row: WorktreeInfo; safe: boolean }[];
     snapshot: ProjectSnapshot;
+    onStart?: () => void;
 }) {
     let projects = active.get(root);
     if (!projects) {
@@ -335,6 +337,7 @@ export function confirmTidyWorktrees({
         onClose: () => {
             if (accepted === undefined) return;
             const selection = accepted;
+            onStart?.();
             // Let the confirmation close before starting the progress toast.
             queueMicrotask(() => {
                 void run(selection)
