@@ -90,12 +90,18 @@ Rehearse the import and runtime with a protected snapshot. Prepare a private Pos
 
 Read-only inspection confirmed that the deployed backend bundles Bun 1.4.4 and serves the existing loopback endpoint behind the socket proxy. The host runs Docker, has no listener on PostgreSQL's default port, and keeps the SQLite database and attachment payloads in the `clowdy` account's dedicated data directory. Keep the rehearsal snapshot and its scratch PostgreSQL instance on the host.
 
-The tested deployment candidate is `clowdy-server-531.97-linux-x64.tar.gz` in `/tmp/clowdy-pg-linux-package.UtaxquY7/` with SHA-256 `5fead311790910268db5dddd58e8c6da17e28004ef08a3ff97955b70b32d19cb`. The packaged runtime files match the Linux smoke-tested build. The final rehearsal needs a working SSH signing agent. The host accepts the configured public key and Secretive stopped with an agent communication error before running the remote rehearsal. The committed importer and the prepared isolated import and restore script can be used once SSH works.
+Release `531.98` was built for Linux x64 from clean revision `5a251a9db` because the host already used `531.97` for a different revision. The package SHA-256 was `46937ca23575e50a2c94bc115cddbd80f4d44158bf6dd2dba3d6bbd6fc0fa90b` and matched after transfer. The bundled backend and machine programs matched the tested runtime after accounting for the version string and build-path comments.
 
-- [ ] Complete
-  - [ ] Rehearsal records counts, content checks, identity checks, service health, and elapsed time.
-  - [ ] The switched test endpoint passes health and authenticated read checks and an enrolled worker reconnects.
-  - [ ] The running release survives a backend restart with PostgreSQL data intact. PostgreSQL backup and restore have been checked.
+- [x] Complete
+  - [x] Rehearsal records counts, content checks, identity checks, service health, and elapsed time.
+  - [x] The switched test endpoint passes health and authenticated read checks and all three enrolled machines reconnect.
+  - [x] Both the PostgreSQL container and the backend service restart with data intact. The retained PostgreSQL backup restores to a separate instance.
+
+The rehearsal used an isolated PostgreSQL 17.12 container on the host. It verified the SQLite snapshot and one attachment payload, imported the snapshot, and matched the contents of all 60 tables including the schema marker and six sequences after restoring a PostgreSQL dump. The rehearsal took about 17 seconds. The private scratch container was stopped afterward.
+
+The final import ran while the backend and its proxy were stopped. It preserved 3 accounts, 3 Organizations, 2 Spaces, 807 tasks, 1 attachment and 3 machines. The original backend identity and both its local client and administrative credentials worked after restart. The proxy reopened after a four-second interruption. The HTTPS web root returned 200, the API rejected a request without a credential, and the existing machines all reconnected. A task comment written through the normal CLI appeared in the PostgreSQL `task_comments` table. Browser rendering was not checked.
+
+The PostgreSQL container uses a dedicated persistent volume and a loopback-only listener at `127.0.0.1:25432`. The connection is configured in the existing private `backend.env` and uses a role without cluster administration privileges. The cutover backup contains the final standalone SQLite snapshot, the attachment directory, private service credentials and configuration, and a PostgreSQL custom-format dump. The operator-side copy is under `/var/backups/clowdy-cloud-postgres/` on the host. Keep the pre-cutover SQLite copy for recovery and use PostgreSQL backups to preserve changes accepted after reopening traffic.
 
 **Read**
 
@@ -110,4 +116,4 @@ The tested deployment candidate is `clowdy-server-531.97-linux-x64.tar.gz` in `/
 
 **Verify:** Record the deployed revision and release, snapshot integrity and destination equality checks, service restart, authenticated API reads, and worker reconnection evidence.
 
-**Commits:** None yet.
+**Deployed:** `5a251a9db`, server release `531.98`. The previous `531.97` release remains installed, and its SQLite configuration is in the cutover backup.
