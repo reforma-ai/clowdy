@@ -253,6 +253,18 @@ export class Backends {
         });
     }
 
+    /** Updates one machine in the cached directory after a confirmed mutation. */
+    updateMachine(connection: BackendConnection, machine: BackendMachineView): void {
+        if (!this.#stillServes(connection)) return;
+        const known = this.directories.get(connection.id);
+        if (!known) return;
+        const index = known.machines.findIndex(item => item.id === machine.id);
+        if (index < 0) return;
+        const machines = [...known.machines];
+        machines[index] = machine;
+        this.directories.set(connection.id, { ...known, machines });
+    }
+
     /** Reads this computer's memberships and the machines of every connected backend. */
     async refresh(): Promise<void> {
         await Promise.all([
