@@ -155,12 +155,13 @@ private struct DiamondShape: Shape {
 
 private struct CounterPill: View {
     let item: IndicatorItem
+    var fontSize: CGFloat = 13
 
     var body: some View {
         HStack(spacing: 4) {
             if let systemIcon = item.kind.systemIcon {
                 Image(systemName: systemIcon)
-                    .font(.system(size: 11, weight: .medium))
+                    .font(.system(size: fontSize - 2, weight: .medium))
                     .foregroundStyle(.secondary)
             } else if let color = item.kind.color {
                 Circle()
@@ -168,7 +169,7 @@ private struct CounterPill: View {
                     .frame(width: 8, height: 8)
             }
             Text(item.count > 99 ? "99+" : "\(item.count)")
-                .font(.system(size: 13, weight: .semibold))
+                .font(.system(size: fontSize, weight: .semibold))
                 .monospacedDigit()
         }
     }
@@ -179,14 +180,14 @@ private struct AllCountersView: View {
 
     var body: some View {
         let items = allIndicators(for: state)
-        HStack(spacing: 6) {
+        HStack(spacing: 8) {
             if items.isEmpty {
                 Text("Idle")
-                    .font(.system(size: 11, weight: .medium))
+                    .font(.system(size: 12, weight: .medium))
                     .foregroundStyle(.secondary)
             } else {
                 ForEach(items, id: \.kind) { item in
-                    CounterPill(item: item)
+                    CounterPill(item: item, fontSize: 12)
                 }
             }
         }
@@ -199,15 +200,79 @@ private struct EntryStatusDot: View {
     var body: some View {
         switch status {
         case "working":
-            Circle().fill(Tone.working).frame(width: 7, height: 7)
+            Circle().fill(Tone.working).frame(width: 8, height: 8)
         case "inside":
-            Circle().stroke(Tone.working, lineWidth: 1.5).frame(width: 7, height: 7)
+            Circle().stroke(Tone.working, lineWidth: 1.5).frame(width: 8, height: 8)
         case "unread":
-            Circle().fill(Tone.unread).frame(width: 7, height: 7)
+            Circle().fill(Tone.unread).frame(width: 8, height: 8)
         case "attention":
-            Circle().fill(Tone.attention).frame(width: 7, height: 7)
+            Circle().fill(Tone.attention).frame(width: 8, height: 8)
         default:
-            Circle().fill(.clear).frame(width: 7, height: 7)
+            Circle().fill(.clear).frame(width: 8, height: 8)
+        }
+    }
+}
+
+private struct EntryGroup: Identifiable {
+    let project: String
+    let entries: [ClowdyActivityAttributes.Entry]
+    var id: String { project }
+}
+
+private func groupedEntries(_ entries: [ClowdyActivityAttributes.Entry]) -> [EntryGroup] {
+    var order: [String] = []
+    var byProject: [String: [ClowdyActivityAttributes.Entry]] = [:]
+    for entry in entries.prefix(4) {
+        if byProject[entry.project] == nil {
+            order.append(entry.project)
+        }
+        byProject[entry.project, default: []].append(entry)
+    }
+    return order.map { EntryGroup(project: $0, entries: byProject[$0] ?? []) }
+}
+
+private struct GroupedEntriesList: View {
+    let entries: [ClowdyActivityAttributes.Entry]
+    let headline: String
+
+    var body: some View {
+        if entries.isEmpty {
+            Text(headline)
+                .font(.system(size: 12.5))
+                .foregroundStyle(.secondary)
+                .padding(.top, 2)
+        } else {
+            let groups = groupedEntries(entries)
+            VStack(alignment: .leading, spacing: 8) {
+                ForEach(Array(groups.enumerated()), id: \.element.id) { index, group in
+                    if index > 0 {
+                        Divider()
+                            .opacity(0.16)
+                    }
+                    VStack(alignment: .leading, spacing: 5) {
+                        if !group.project.isEmpty {
+                            Text(group.project)
+                                .font(.system(size: 11.5, weight: .semibold))
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                        }
+                        ForEach(group.entries, id: \.id) { entry in
+                            HStack(spacing: 8) {
+                                Text(entry.title)
+                                    .font(.system(size: 13))
+                                    .lineLimit(1)
+                                Spacer(minLength: 10)
+                                if entry.draft {
+                                    Image(systemName: "pencil")
+                                        .font(.system(size: 11))
+                                        .foregroundStyle(.secondary)
+                                }
+                                EntryStatusDot(status: entry.status)
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 }
@@ -216,60 +281,22 @@ private struct ExpandedEntriesView: View {
     let context: ActivityViewContext<ClowdyActivityAttributes>
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 7) {
                 ClowdyMark(size: 14)
                 Text(context.attributes.spaceName)
-                    .font(.system(size: 13, weight: .semibold))
+                    .font(.system(size: 13.5, weight: .semibold))
                 Spacer()
                 AllCountersView(state: context.state)
             }
 
-            if context.state.entries.isEmpty {
-                Text(context.state.headline)
-                    .font(.system(size: 12))
-                    .foregroundStyle(.secondary)
-            } else {
-                VStack(alignment: .leading, spacing: 5) {
-                    ForEach(context.state.entries.prefix(4), id: \.id) { entry in
-                        HStack(spacing: 6) {
-                            EntryStatusDot(status: entry.status)
-                            Text(entry.title)
-                                .font(.system(size: 12))
-                                .lineLimit(1)
-                            Spacer(minLength: 4)
-                            if !entry.project.isEmpty {
-                                Text(entry.project)
-                                    .font(.system(size: 10))
-                                    .foregroundStyle(.tertiary)
-                                    .lineLimit(1)
-                            }
-                            if entry.draft {
-                                Image(systemName: "pencil")
-                                    .font(.system(size: 10))
-                                    .foregroundStyle(.secondary)
-                            }
-                            if let label = statusLabel(entry.status) {
-                                Text(label)
-                                    .font(.system(size: 10))
-                                    .foregroundStyle(.secondary)
-                            }
-                        }
-                    }
-                }
-            }
-        }
-        .padding(12)
-    }
+            Divider()
+                .opacity(0.18)
 
-    private func statusLabel(_ status: String) -> String? {
-        switch status {
-        case "working": return "Working"
-        case "inside": return "Agents inside"
-        case "unread": return "Unread"
-        case "attention": return "Waiting"
-        default: return nil
+            GroupedEntriesList(entries: context.state.entries, headline: context.state.headline)
         }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 12)
     }
 }
 
@@ -280,39 +307,19 @@ struct ClowdyLiveActivityWidget: Widget {
         } dynamicIsland: { context in
             DynamicIsland {
                 DynamicIslandExpandedRegion(.leading) {
-                    HStack(spacing: 6) {
+                    HStack(spacing: 7) {
                         ClowdyMark(size: 14, cColor: .white)
                         Text(context.attributes.spaceName)
-                            .font(.system(size: 12, weight: .semibold))
+                            .font(.system(size: 13, weight: .semibold))
                     }
                 }
                 DynamicIslandExpandedRegion(.trailing) {
                     AllCountersView(state: context.state)
                 }
                 DynamicIslandExpandedRegion(.bottom) {
-                    VStack(alignment: .leading, spacing: 4) {
-                        if context.state.entries.isEmpty {
-                            Text(context.state.headline)
-                                .font(.system(size: 11))
-                                .foregroundStyle(.secondary)
-                        } else {
-                            ForEach(context.state.entries.prefix(4), id: \.id) { entry in
-                                HStack(spacing: 6) {
-                                    EntryStatusDot(status: entry.status)
-                                    Text(entry.title)
-                                        .font(.system(size: 11))
-                                        .lineLimit(1)
-                                    Spacer(minLength: 4)
-                                    if entry.draft {
-                                        Image(systemName: "pencil")
-                                            .font(.system(size: 9))
-                                            .foregroundStyle(.secondary)
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                    GroupedEntriesList(entries: context.state.entries, headline: context.state.headline)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.top, 2)
                 }
             } compactLeading: {
                 ClowdyMark(size: 13, cColor: .white)
