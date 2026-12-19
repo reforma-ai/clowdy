@@ -1,15 +1,14 @@
-import './styles';
-import { LocaleProvider, useAppLocale } from '@clowdy/i18n/react';
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { createRoot } from 'react-dom/client';
-
+import '@clowdy/app/styles';
 import {
     AnnotationComposerCard,
     AnnotationFooterCard,
     AnnotationPreviewCard,
-} from './features/browser/AnnotationComposerCard';
-import { initLocale } from './locale';
-import { startComposerRing } from './stream/composerRing';
+} from '@clowdy/app/features/browser/AnnotationComposerCard';
+import { initLocale } from '@clowdy/app/locale';
+import { startComposerRing } from '@clowdy/app/stream/composerRing';
+import { LocaleProvider, useAppLocale } from '@clowdy/i18n/react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { createRoot } from 'react-dom/client';
 
 import type { AnnotationSurfaceChildBridge, AnnotationSurfaceModel } from '../shared/annotationSurface';
 

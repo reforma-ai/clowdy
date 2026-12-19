@@ -1,0 +1,146 @@
+import { toast } from '@clowdy/components/Toast';
+import { reaction } from 'mobx';
+
+import { TEST_NOTIFICATION_ID } from './bridge/bridge';
+import { createTransport, resolveDaemonConfig } from './daemon/config';
+import { backends, desktopBackends } from './features/backends';
+import { dictation } from './features/chats/dictation/dictationStore';
+import { watchNativeActivity } from './features/native-activity/nativeActivity';
+import { reportNotificationFailure, reportTestNotificationFailure } from './features/notifications/notificationErrors';
+import { showNotificationToast } from './features/notifications/notificationToast';
+import { notifyActivity } from './features/notifications/notifyActivity';
+import { remoteEnvironments } from './features/remote/remoteStore';
+import { type Notice, RootStore } from './stores/RootStore';
+import { initialUiFromSearch } from './stores/UiStore';
+import { watchUpdates } from './updateOffer';
+
+import type { BackendsBridge } from './bridge/backends';
+import type { RemoteBridge } from './bridge/remote';
+
+const TOAST_KIND = { info: 'info', warn: 'warning', error: 'error' } as const;
+
+export function showNotice({ level, text }: Notice): void {
+    toast[TOAST_KIND[level]]({ message: text });
+}
+
+/** Boots the desktop app's single `RootStore` against `window.desktop` or `?fixtures`. */
+export async function createDesktopRoot(): Promise<{ root: RootStore; dispose: () => void }> {
+    const config = resolveDaemonConfig(location.search, window.desktop?.daemon);
+
+    let fixtureBridge: RemoteBridge | undefined;
+
+    if (import.meta.env.DEV && config.kind === 'fixtures') {
+        const { fixtureRemote } = await import('./features/remote/fixtureRemote');
+        const fixture = fixtureRemote(location.search);
+
+        fixtureBridge = fixture?.bridge;
+
+        if (fixture) (window as Window & { __clowdyRemote?: unknown }).__clowdyRemote = fixture;
+    }
+
+    const remote = remoteEnvironments.start(window.desktop?.remote ?? fixtureBridge);
+
+    await remote.loaded;
+
+    let windowRoot: RootStore | undefined;
+    const transport = await createTransport(config.kind === 'daemon' ? { ...config, isLocal: true } : config);
+
+    const stopFollowing = window.desktop?.onDaemonChange(address => {
+        if (windowRoot) {
+            if (config.kind === 'none') location.reload();
+            else windowRoot.applyDaemonChange(address);
+        }
+    });
+
+    const stopUpdates = window.desktop && watchUpdates(window.desktop, transport);
+
+    const bridge = desktopBackends();
+    const root = new RootStore(transport, {
+        notify: showNotice,
+        activityEvent: notifyActivity,
+        initialUi: config.kind === 'fixtures' ? initialUiFromSearch(location.search) : undefined,
+        backends,
+        primaryDaemonId: config.kind === 'daemon' ? config.daemonId : undefined,
+        ensureWorkspace: bridge?.ensureWorkspace,
+    });
+    const stopWorkspaceStatus = bridge?.onWorkspaceStatus?.(status => root.applyWorkspaceStatus(status));
+    const stopWatchingLinks = root.watchLinks();
+    windowRoot = root;
+
+    let fixtureBackendsBridge: BackendsBridge | undefined;
+
+    if (import.meta.env.DEV && config.kind === 'fixtures') {
+        fixtureBackendsBridge = (await import('./features/backends/fixtureBackends')).fixtureBackends();
+    }
+
+    const backendsStarted = backends.start(bridge ?? fixtureBackendsBridge, transport);
+    let disposed = false;
+
+    void backendsStarted.loaded.then(() => {
+        if (!disposed) void backends.refresh();
+    });
+
+    let remoteRefreshTimer: ReturnType<typeof setTimeout> | undefined;
+    const stopRemoteRefresh = reaction(
+        () =>
+            Object.entries(remoteEnvironments.state?.statuses ?? {})
+                .filter(([, status]) => status.state === 'connected')
+                .map(([id]) => id)
+                .sort()
+                .join(','),
+        () => {
+            void backends.refresh();
+            clearTimeout(remoteRefreshTimer);
+            remoteRefreshTimer = setTimeout(() => void backends.refresh(), 2200);
+        }
+    );
+
+    let fixtureSpeechParts: import('./features/chats/dictation/fixtureSpeech').FixtureSpeech | undefined;
+
+    if (import.meta.env.DEV && config.kind === 'fixtures') {
+        fixtureSpeechParts = (await import('./features/chats/dictation/fixtureSpeech')).fixtureSpeech(location.search);
+    }
+
+    const stopDictation = dictation.start(window.desktop?.speech ?? fixtureSpeechParts?.bridge, {
+        ...(fixtureSpeechParts && { recorder: fixtureSpeechParts.recorder }),
+        notify: ({ tone, message }) => toast[tone]({ message }),
+    });
+
+    const stopNotificationFailures = window.desktop?.onNotificationFailure?.(notification => {
+        if (notification?.projectId === TEST_NOTIFICATION_ID && notification.chatId === TEST_NOTIFICATION_ID) {
+            reportTestNotificationFailure();
+        } else if (notification) showNotificationToast(notification, root);
+        else reportNotificationFailure();
+    });
+    const stopNotificationClicks = window.desktop?.onNotificationClick?.(({ projectId, chatId }) => {
+        if (projectId === TEST_NOTIFICATION_ID && chatId === TEST_NOTIFICATION_ID) return;
+        root.activity.open(projectId, chatId);
+    });
+
+    const stopNativeActivity = watchNativeActivity(root);
+
+    void root.load();
+
+    if (import.meta.env.DEV) {
+        (window as Window & { __clowdy?: unknown }).__clowdy = { root, dictation };
+    }
+
+    const dispose = () => {
+        disposed = true;
+        stopNativeActivity();
+        stopFollowing?.();
+        stopWorkspaceStatus?.();
+        stopNotificationClicks?.();
+        stopNotificationFailures?.();
+        stopUpdates?.();
+        stopDictation();
+        remote.stop();
+        backendsStarted.stop();
+        clearTimeout(remoteRefreshTimer);
+        stopRemoteRefresh();
+        stopWatchingLinks();
+        root.dispose();
+    };
+
+    return { root, dispose };
+}

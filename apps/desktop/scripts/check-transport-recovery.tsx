@@ -1,15 +1,15 @@
 /** Populated actual-daemon journal check; temporary data only, no application process. */
 import { execFileSync } from 'node:child_process';
 import { writeFile } from 'node:fs/promises';
+import { HttpTransport } from '@clowdy/app/daemon/httpTransport';
+import { StreamStore } from '@clowdy/app/stores/StreamStore';
 
 import { appendItem, cutStream, updateItem } from '../../daemon/src/domain/items';
 import { cleanTempDirs, startHarness } from '../../daemon/test/helpers';
-import { HttpTransport } from '../src/renderer/daemon/httpTransport';
-import { StreamStore } from '../src/renderer/stores/StreamStore';
 import { syntheticDataset } from './transport-baseline-lib';
 import { startLatencyProxy } from './transport-baseline-proxy';
 
-import type { SocketLike } from '../src/renderer/daemon/interactiveSocket';
+import type { SocketLike } from '@clowdy/app/daemon/interactiveSocket';
 
 const h = await startHarness();
 const proxy = await startLatencyProxy(

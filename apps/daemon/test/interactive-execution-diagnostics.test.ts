@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
 
-import { HttpTransport } from '../../desktop/src/renderer/daemon/httpTransport';
+import { HttpTransport } from '../../../packages/app/src/daemon/httpTransport';
 import { InteractiveSession } from '../src/http/interactive-session';
 
 import type {
@@ -11,7 +11,7 @@ import type {
     RootSnapshot,
     StreamItem,
 } from '@clowdy/protocol';
-import type { CommunicationStatus } from '../../desktop/src/renderer/daemon/transport';
+import type { CommunicationStatus } from '../../../packages/app/src/daemon/transport';
 import type { InteractiveHost } from '../src/http/interactive-session';
 
 function controlledServer(host: Pick<InteractiveHost, 'dispatch' | 'limits'>) {
