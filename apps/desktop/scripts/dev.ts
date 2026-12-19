@@ -185,7 +185,7 @@ async function prepareDevLiveActivityApp(target: 'darwin-arm64' | 'darwin-x64'):
     const devApp = path.join(runtimeDir, 'Clowdy Dev.app');
     const stampFile = path.join(runtimeDir, '.clowdy-dev-stamp');
     const appexBinary = path.join(appexSrc, 'Contents/MacOS/ClowdyLiveActivity');
-    const stamp = `v2:${electronBinary}:${statSync(appexBinary).mtimeMs}`;
+    const stamp = `v3:${electronBinary}:${statSync(appexBinary).mtimeMs}`;
 
     try {
         if (existsSync(devApp) && existsSync(stampFile) && readFileSync(stampFile, 'utf8') === stamp) {
@@ -224,6 +224,9 @@ async function prepareDevLiveActivityApp(target: 'darwin-arm64' | 'darwin-x64'):
     const devEntitlements = path.join(desktopRoot, 'build/entitlements.mac.inherit.plist');
     await $`codesign --force --sign - --entitlements ${appexEntitlements} ${devAppex}`.quiet();
     await $`codesign --force --sign - --entitlements ${devEntitlements} ${devApp}`.quiet();
+    await $`/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f ${devApp}`
+        .nothrow()
+        .quiet();
     await writeFile(stampFile, stamp, 'utf8');
     return devApp;
 }

@@ -252,7 +252,7 @@ private struct EntryRowContent: View {
             Text(entry.title)
                 .font(.system(size: 13))
                 .lineLimit(1)
-            Spacer(minLength: 10)
+            Spacer(minLength: 12)
             if entry.draft {
                 Image(systemName: "pencil")
                     .font(.system(size: 11))
@@ -260,7 +260,9 @@ private struct EntryRowContent: View {
             }
             EntryStatusDot(status: entry.status)
         }
-        .padding(.vertical, 3)
+        .padding(.horizontal, 10)
+        .padding(.vertical, 6)
+        .background(.primary.opacity(0.08), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
         .contentShape(Rectangle())
     }
 }
@@ -284,12 +286,13 @@ private struct GroupedEntriesList: View {
                         Divider()
                             .opacity(0.16)
                     }
-                    VStack(alignment: .leading, spacing: 4) {
+                    VStack(alignment: .leading, spacing: 5) {
                         if !group.project.isEmpty {
                             Text(group.project)
                                 .font(.system(size: 11.5, weight: .semibold))
                                 .foregroundStyle(.secondary)
                                 .lineLimit(1)
+                                .padding(.horizontal, 2)
                         }
                         ForEach(group.entries, id: \.id) { entry in
                             if let url = activityURL(scheme: urlScheme, projectId: entry.projectId, chatId: entry.chatId) {
@@ -320,6 +323,7 @@ private struct ExpandedEntriesView: View {
                 Spacer()
                 AllCountersView(state: context.state)
             }
+            .padding(.horizontal, 2)
 
             Divider()
                 .opacity(0.18)
@@ -330,9 +334,9 @@ private struct ExpandedEntriesView: View {
                 urlScheme: context.attributes.urlScheme
             )
         }
-        .frame(minWidth: 288, alignment: .leading)
-        .padding(.horizontal, 20)
-        .padding(.vertical, 16)
+        .frame(minWidth: 320, alignment: .leading)
+        .padding(.horizontal, 22)
+        .padding(.vertical, 18)
         .widgetURL(activityURL(scheme: context.attributes.urlScheme))
     }
 }
