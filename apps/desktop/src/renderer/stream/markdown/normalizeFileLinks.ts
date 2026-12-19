@@ -25,6 +25,17 @@ const LINE_HASH = /^#L?(\d+)(?:C\d+)?(?:-L?(\d+)(?:C\d+)?)?$/i;
 const LINE_SUFFIX = /:(\d+)(?:-(\d+))?$/;
 // A scheme-relative web destination (//host/path) is not an absolute file path.
 const ABSOLUTE_PATH = /^(?:\/(?![/\\]|$)|[a-z]:[/\\])/i;
+const CHAT_SCHEME = /^(?:chat|conversation):/i;
+const CHAT_URL = /^(?:chat|conversation):(?:\/{0,3})([^/?#\s]+)(?:[/?#].*)?$/i;
+
+function parseChatUrl(href: string): string | undefined {
+    const match = CHAT_URL.exec(href);
+    if (!match?.[1]) return undefined;
+    const chatId = decodePath(match[1])
+        .replace(/[\0\r\n]/g, '')
+        .trim();
+    return chatId || undefined;
+}
 
 function decodePath(path: string): string {
     try {
@@ -86,6 +97,22 @@ function normalizeChildren(parent: HastParent): void {
             const href = element.properties?.href;
 
             if (typeof href === 'string') {
+                if (CHAT_SCHEME.test(href)) {
+                    const chatId = parseChatUrl(href);
+                    if (chatId) {
+                        next.push({
+                            type: 'element',
+                            tagName: 'code',
+                            properties: { dataChatLink: chatId },
+                            children:
+                                element.children.length > 0 ? element.children : [{ type: 'text', value: chatId }],
+                        });
+                    } else {
+                        next.push(...element.children);
+                    }
+                    continue;
+                }
+
                 const isFileUrl = /^file:/i.test(href);
                 const parsed = isFileUrl ? parseFileUrl(href) : parseAbsoluteFilePath(href);
 
@@ -120,7 +147,7 @@ function normalizeChildren(parent: HastParent): void {
 }
 
 /**
- * Normalize Markdown links to absolute paths and `file:` URLs into file chips
+ * Normalize Markdown links to absolute paths, `file:` URLs, and `chat:`/`conversation:` URLs into chips
  * before rehype-sanitize and rehype-harden apply the web link policy.
  */
 export function rehypeNormalizeFileLinks() {
