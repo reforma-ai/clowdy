@@ -828,7 +828,7 @@ describe('Composer', () => {
                     annotationRevision: 0,
                     requestId: expect.any(String),
                     chatId: chat.id,
-                    text: 'Continue from `chat:other`',
+                    text: 'Continue from `other`',
                     mode: 'steer',
                 },
             ]);

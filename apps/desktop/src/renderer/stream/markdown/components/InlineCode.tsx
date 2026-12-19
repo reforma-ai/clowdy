@@ -56,7 +56,7 @@ export function StreamdownInlineCode(props: StreamdownInlineCodeProps) {
     }
     if (attachments && /^attachment:[a-zA-Z0-9_-]+:(?:Image|Attachment) [1-9][0-9]*$/.test(text))
         return <AttachmentReference text={text} />;
-    const chat = text.startsWith('chat:') ? chatOfId?.(text.slice(5)) : undefined;
+    const chat = chatOfId?.(text.trim());
 
     if (chat) {
         return (

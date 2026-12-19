@@ -37,7 +37,7 @@ export function serializeMention({ kind, data, id, label }: ComposerMentionAttrs
         case 'task':
             return field(data, 'key');
         case 'chat':
-            return `\`chat:${field(data, 'chatId')}\``;
+            return `\`${field(data, 'chatId')}\``;
         case 'doc':
         case 'file':
             return pathMention(field(data, 'path'));

@@ -371,7 +371,7 @@ describe('a chat on a provider that cannot run', () => {
         await vi.waitFor(() => expect(ui().draft).toBe(true));
         expect(ui().pendingFiles).toEqual([]);
         const text = messageOf(ui().newChatDrafts.get(ui().draftId!)!.doc);
-        expect(text).toContain('`chat:c-1`');
+        expect(text).toContain('`c-1`');
         expect(docMentions(ui().newChatDrafts.get(ui().draftId!)!.doc)[0]?.data).toMatchObject({
             through: expect.any(String),
             checkpoint: expect.any(String),
@@ -1243,7 +1243,7 @@ describe('Fork in a chat', () => {
             const selected = data.items[chatOf(FIXTURE_FORK_CHAT_ID).orchestratorRunId!].find(
                 item => item.body.kind === 'assistant' && item.body.text === ANSWER
             )!;
-            expect(handoffText()).toContain(`\`chat:${FIXTURE_FORK_CHAT_ID}\``);
+            expect(handoffText()).toContain(`\`${FIXTURE_FORK_CHAT_ID}\``);
             expect(docMentions(ui().newChatDrafts.get(ui().draftId!)!.doc)[0]?.data).toMatchObject({
                 through: selected.id,
                 checkpoint: expect.any(String),
@@ -1307,7 +1307,7 @@ describe('Fork in a chat', () => {
             expect(ui().draftEngine).toBe('claude');
             expect(ui().pendingFiles).toEqual([]);
             const text = messageOf(ui().newChatDrafts.get(ui().draftId!)!.doc);
-            expect(text).toContain('`chat:c-2`');
+            expect(text).toContain('`c-2`');
             expect(docMentions(ui().newChatDrafts.get(ui().draftId!)!.doc)[0]?.data).toMatchObject({
                 through: data.items['r-orch-2'][5].id,
             });

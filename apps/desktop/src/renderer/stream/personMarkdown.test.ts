@@ -6,6 +6,8 @@ const tasks = new Map([['CAR-24', { id: 't-24', key: 'CAR-24', title: 'Rebuild t
 const taskOfKey = (key: string) => tasks.get(key);
 const skills = new Map([['review', { name: 'review', description: 'Review a diff' }]]);
 const skillOfName = (name: string) => skills.get(name);
+const chats = new Map([['cht_01MA638H34ZEZ9AB4WXR9ZATBY', { id: 'cht_01MA638H34ZEZ9AB4WXR9ZATBY', title: 'Review' }]]);
+const chatOfId = (id: string) => chats.get(id);
 
 describe('personMarkdown', () => {
     it('turns a mentioned file into inline code, which the stream draws as a chip', () => {
@@ -94,5 +96,14 @@ describe('personMarkdown', () => {
     it('does not touch a skill in a code span or a fenced block', () => {
         expect(personMarkdown('say `/review` then /review', { skillOfName })).toBe('say `/review` then `/review`');
         expect(personMarkdown('```\n/review\n```', { skillOfName })).toBe('```\n/review\n```');
+    });
+
+    it('turns a known chat ID into inline code and leaves an unknown one or a code span alone', () => {
+        const id = 'cht_01MA638H34ZEZ9AB4WXR9ZATBY';
+        expect(personMarkdown(`See ${id} and cht_unknown.`, { chatOfId })).toBe(`See \`${id}\` and cht_unknown.`);
+        expect(personMarkdown(`(${id}) and ${id}-tail and \`${id}\``, { chatOfId })).toBe(
+            `(\`${id}\`) and ${id}-tail and \`${id}\``
+        );
+        expect(personMarkdown(`See ${id}`, undefined)).toBe(`See ${id}`);
     });
 });

@@ -360,13 +360,13 @@ describe('the message box in edit mode', () => {
                     },
                 ],
             } as const;
-            beginEditSession(key, { text: '`chat:source`', handoffDoc });
+            beginEditSession(key, { text: '`source`', handoffDoc });
             await mount();
             type('continue');
             await press('Enter');
             expect(onSubmit).toHaveBeenCalledExactlyOnceWith(
                 expect.objectContaining({
-                    text: '`chat:source` continue',
+                    text: '`source` continue',
                     attachmentIds: [],
                     handoffs: [{ chatId: 'source', through: 'item-6', checkpoint: 'a'.repeat(64) }],
                 })

@@ -22,7 +22,7 @@ it('renders a known chat reference as a button that opens the chat and leaves a 
                         onOpenChat,
                     }}
                 >
-                    <Markdown text={'See `chat:cht_1` and `chat:missing`'} fromPerson />
+                    <Markdown text={'See `cht_1` and `cht_missing`'} fromPerson />
                 </StreamLinksContext>
             )
         );
@@ -30,7 +30,7 @@ it('renders a known chat reference as a button that opens the chat and leaves a 
         await draw('Review the API');
         const chip = container.querySelector('button')!;
         expect(chip.textContent).toBe('Review the API');
-        expect(container.querySelector('code')?.textContent).toBe('chat:missing');
+        expect(container.querySelector('code')?.textContent).toBe('cht_missing');
         act(() => chip.click());
         expect(onOpenChat).toHaveBeenCalledWith('cht_1');
         await draw('Review the new API');

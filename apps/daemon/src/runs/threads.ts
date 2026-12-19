@@ -745,14 +745,13 @@ export class ThreadService {
         return store.tx(() => {
             this.requireLive(caller);
             const sender = this.callerChat(caller);
-            const id = input.chat.startsWith('chat:') ? input.chat.slice(5) : input.chat;
-            const target = getChat(store.db, id);
+            const target = getChat(store.db, input.chat);
             if (
                 !target ||
                 target.projectId !== sender.projectId ||
                 !sameChatOwner(getChatOwner(store.db, target.id), getChatOwner(store.db, sender.id))
             ) {
-                throw notFound('Chat', id);
+                throw notFound('Chat', input.chat);
             }
             if (target.id === sender.id) throw invalid('Cannot message your own chat');
             if (target.archivedAt !== undefined) throw conflict('Cannot message an archived chat');

@@ -115,7 +115,7 @@ export function linkedChatIds(
 
 function compactChatTitle(title: string): string {
     const stripped = title
-        .replace(/`?chat:[A-Za-z0-9_-]+`?/g, '')
+        .replace(/`?cht_[A-Za-z0-9_-]+`?/g, '')
         .replace(/\s+/g, ' ')
         .trim();
     const clean = stripped || title.replace(/\s+/g, ' ').trim();

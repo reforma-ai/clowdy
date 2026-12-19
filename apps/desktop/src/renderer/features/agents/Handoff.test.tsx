@@ -111,7 +111,7 @@ describe('handing a read-only chat off', () => {
         expect(ui().draft).toBe(true);
         expect(container.querySelector('[contenteditable="true"][aria-label="Message"]')).not.toBeNull();
         expect(container.textContent).toContain('Simplify booking');
-        expect(draftText()).toContain('`chat:c-1`');
+        expect(draftText()).toContain('`c-1`');
         expect(docMentions(draftOf(draftKey()))[0]?.data).toMatchObject({
             through: expect.any(String),
             checkpoint: expect.stringMatching(/^[a-f0-9]{64}$/),
@@ -168,7 +168,7 @@ describe('handing a read-only chat off', () => {
         });
         await vi.waitFor(() => expect(ui().navigationVersion).toBeGreaterThan(2));
         await draw();
-        expect(draftText()).toContain('`chat:c-2`');
+        expect(draftText()).toContain('`c-2`');
         expect(filesOf(draftKey())).toEqual([]);
     });
 
@@ -176,7 +176,7 @@ describe('handing a read-only chat off', () => {
         const draft = ui().newChatDrafts.createOrOpen(null, null);
         ui().newChatDrafts.updateDoc(draft.id, plainTextToDoc('Also check the footer'));
         await handOff();
-        expect(draftText()).toContain('Also check the footer\n\nContinue the work from `chat:c-1`');
+        expect(draftText()).toContain('Also check the footer\n\nContinue the work from `c-1`');
         expect(filesOf(draftKey())).toEqual([]);
     });
 

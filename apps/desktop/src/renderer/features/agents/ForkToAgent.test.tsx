@@ -113,7 +113,7 @@ describe('Hand off to', () => {
         expect(container.querySelector('[contenteditable="true"][aria-label="Message"]')).not.toBeNull();
         expect(modelLabel()).toContain('Opus 5.5');
         expect(filesOf(draftKey())).toEqual([]);
-        expect(messageOf(draftOf(draftKey()))).toContain('`chat:c-2`');
+        expect(messageOf(draftOf(draftKey()))).toContain('`c-2`');
         const selected = store.streams.of('r-orch-2').items.find(item => item.canFork)!;
         expect(docMentions(draftOf(draftKey()))[0]?.data).toMatchObject({
             chatId: 'c-2',
@@ -163,7 +163,7 @@ describe('Hand off to', () => {
             projectId: FIXTURE_PROJECT_ID,
         });
         const message = sent.find(input => input.type === 'chat.send');
-        expect(message).toMatchObject({ text: expect.stringContaining('`chat:c-2`'), handoffs: [reference] });
+        expect(message).toMatchObject({ text: expect.stringContaining('`c-2`'), handoffs: [reference] });
         expect(message?.type === 'chat.send' && (message.attachmentIds ?? [])).toEqual([]);
     });
 

@@ -67,8 +67,16 @@ export function UserBubble({
     useEffect(() => {
         if (animateEntry) setEntering(true);
     }, [animateEntry]);
-    const { taskOfKey, skillOfName, attachmentBlob, hasChat, onOpenMessage, agentNameOfChat, authorOfMessage } =
-        use(StreamLinksContext);
+    const {
+        taskOfKey,
+        skillOfName,
+        chatOfId,
+        attachmentBlob,
+        hasChat,
+        onOpenMessage,
+        agentNameOfChat,
+        authorOfMessage,
+    } = use(StreamLinksContext);
     const author = turn ? authorOfMessage?.(turn) : undefined;
     const previews = useAttachmentPreviews(attachments, annotations);
     const gallery = (attachments ?? []).flatMap(attachment => {
@@ -94,7 +102,7 @@ export function UserBubble({
     const unreferenced = (annotations ?? []).flatMap((annotation, index) =>
         linked.has('annotation:' + annotation.id) ? [] : [{ annotation, index }]
     );
-    const body = <Markdown text={personMarkdown(message, { taskOfKey, skillOfName })} fromPerson />;
+    const body = <Markdown text={personMarkdown(message, { taskOfKey, skillOfName, chatOfId })} fromPerson />;
     // A swipe is the Reply button's other way in: it needs the same handler and words.
     const swipes = Boolean(actions?.onReply && actions.swipeToReply && text.trim() !== '');
     const row = useSwipeReply<HTMLDivElement>({ enabled: swipes, onReply: () => actions?.onReply?.(text) });

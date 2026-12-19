@@ -12,11 +12,11 @@ const AT_WORD_START = '(?<![^\\s(\\[{"\'])';
 /**
  * What changes in a line, or what is left as written, in the order the pattern tries them:
  * an inline code span (left alone), a quoted file mention (`@"my notes.md"`), a file mention (`@src/a.ts`),
- * something shaped like a task key (`CAR-24`, not the start of `CAR-24-form`) and a skill as an agent is asked for it (`/review`, or
+ * something shaped like a task key (`CAR-24`, not the start of `CAR-24-form`), a chat ID (`cht_...`) and a skill as an agent is asked for it (`/review`, or
  * `$review` for Codex; not the start of `/review.md` or `/review/a`, and the dot that ends a sentence is not its own).
  */
 const TOKEN = new RegExp(
-    `(?<![\\\\\`])(\`{2,})(?!\`).+?(?<!\`)\\1(?!\`)|${singleBacktickCode.source}|(?<![\\\\\`])\`+|${AT_WORD_START}@"([^"\\n]+)"|${AT_WORD_START}@(\\S+)|${AT_WORD_START}([A-Z][A-Z0-9]*-\\d+)(?![\\w-])|${AT_WORD_START}[/$]([A-Za-z][\\w-]*(?::[\\w-]+)?)(?![\\w/:-]|\\.\\w)`,
+    `(?<![\\\\\`])(\`{2,})(?!\`).+?(?<!\`)\\1(?!\`)|${singleBacktickCode.source}|(?<![\\\\\`])\`+|${AT_WORD_START}@"([^"\\n]+)"|${AT_WORD_START}@(\\S+)|${AT_WORD_START}([A-Z][A-Z0-9]*-\\d+)(?![\\w-])|${AT_WORD_START}(cht_[0-9A-Za-z]+)(?![\\w-])|${AT_WORD_START}[/$]([A-Za-z][\\w-]*(?::[\\w-]+)?)(?![\\w/:-]|\\.\\w)`,
     'g'
 );
 
@@ -54,7 +54,7 @@ function jsonBlockAt(lines: readonly string[], start: number): { code: string; e
 /** What can follow a path in a sentence without being part of it. */
 const TRAILING_PUNCTUATION = /[.,;:!?)\]]+$/;
 
-type Lookups = Pick<StreamLinks, 'taskOfKey' | 'skillOfName'>;
+type Lookups = Pick<StreamLinks, 'taskOfKey' | 'skillOfName' | 'chatOfId'>;
 
 function chipText(
     match: string,
@@ -63,14 +63,19 @@ function chipText(
     quoted: string | undefined,
     bare: string | undefined,
     key: string | undefined,
+    chatId: string | undefined,
     skill: string | undefined,
-    { taskOfKey, skillOfName }: Lookups
+    { taskOfKey, skillOfName, chatOfId }: Lookups
 ): string {
     if (multiBacktickSpan !== undefined || singleBacktickSpan !== undefined) return match;
     if (match.startsWith('`')) return '\\`'.repeat(match.length);
 
     if (key !== undefined) {
         return taskOfKey?.(key) ? `\`${key}\`` : match;
+    }
+
+    if (chatId !== undefined) {
+        return chatOfId?.(chatId) ? `\`${chatId}\`` : match;
     }
 
     // Both spellings are shown as the person picked the skill: `/review`.
@@ -90,7 +95,7 @@ function chipText(
 }
 
 /**
- * What a person wrote, ready for Markdown: files they mentioned, tasks of the project they named and skills they have become
+ * What a person wrote, ready for Markdown: files they mentioned, tasks of the project they named, chats of the project they named and skills they have become
  * inline code, which the stream shows as chips. Match the composer's same-line fences and literal backticks.
  */
 export function personMarkdown(text: string, lookups: Lookups = {}): string {
@@ -163,8 +168,8 @@ export function personMarkdown(text: string, lookups: Lookups = {}): string {
                 });
             }
 
-            return line.replace(TOKEN, (match, multiSpan, singleSpan, quoted, bare, key, skill) =>
-                chipText(match, multiSpan, singleSpan, quoted, bare, key, skill, lookups)
+            return line.replace(TOKEN, (match, multiSpan, singleSpan, quoted, bare, key, chatId, skill) =>
+                chipText(match, multiSpan, singleSpan, quoted, bare, key, chatId, skill, lookups)
             );
         })
         .join('\n');

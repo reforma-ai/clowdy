@@ -86,7 +86,7 @@ describe('startHandoff', () => {
         const doc = draftOf(key);
         const text = messageOf(doc);
         expect(text).toContain('Keep these words');
-        expect(text).toContain('`chat:c-1`');
+        expect(text).toContain('`c-1`');
         expect(docMentions(doc)[0]?.data).toMatchObject({ through: 'i-2', checkpoint: expectedCheckpoint(list) });
         expect(text).not.toContain('Earlier request');
         expect(doc.content?.flatMap(block => block.content ?? [])).toContainEqual(

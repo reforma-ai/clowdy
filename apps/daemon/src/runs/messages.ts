@@ -178,7 +178,7 @@ export function sendMessage(
         : withEditor;
     const handoffNotes = input.handoffs?.map(
         ({ chatId, through, checkpoint }) =>
-            `For the handoff from chat:${chatId}, use clowdy chat read, find or field to inspect only the portions needed. Pass both --through ${through} and --checkpoint ${checkpoint} on every command and every page. If history is unavailable or changed, stop and ask for a new handoff.`
+            `For the handoff from ${chatId}, use clowdy chat read, find or field to inspect only the portions needed. Pass both --through ${through} and --checkpoint ${checkpoint} on every command and every page. If history is unavailable or changed, stop and ask for a new handoff.`
     );
     const replyNote =
         input.reply && input.reply.chatId !== chatId

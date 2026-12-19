@@ -194,7 +194,7 @@ function QuestionOptionsCard({
     answeredText?: string;
     answeredAttachments?: readonly Attachment[];
 }) {
-    const { taskOfKey, skillOfName } = use(StreamLinksContext);
+    const { taskOfKey, skillOfName, chatOfId } = use(StreamLinksContext);
     const multiSelect = question.multiSelect;
     const customSelected = selectedIds.includes(CUSTOM_ID);
     const selectedKeys = useMemo(() => new Set(selectedIds.filter(id => id !== CUSTOM_ID)), [selectedIds]);
@@ -370,7 +370,11 @@ function QuestionOptionsCard({
                                         <>
                                             {answeredText.trim() !== '' && (
                                                 <Markdown
-                                                    text={personMarkdown(answeredText, { taskOfKey, skillOfName })}
+                                                    text={personMarkdown(answeredText, {
+                                                        taskOfKey,
+                                                        skillOfName,
+                                                        chatOfId,
+                                                    })}
                                                     fromPerson
                                                 />
                                             )}
@@ -849,7 +853,7 @@ export function QuestionPanel({
 /** Answered question cards kept inline in the stream: chosen rows stay visible while unpicked rows collapse behind a toggle. */
 export function AnsweredQuestion({ question, itemId }: { question: QuestionBody; itemId?: string }) {
     const questions = useMemo(() => normalizeQuestions(question), [question]);
-    const { taskOfKey, skillOfName } = use(StreamLinksContext);
+    const { taskOfKey, skillOfName, chatOfId } = use(StreamLinksContext);
 
     return (
         <div className={styles.flow} data-slot="question-answered">
@@ -891,7 +895,10 @@ export function AnsweredQuestion({ question, itemId }: { question: QuestionBody;
                         {m.desktop_conversation_additional_note()}
                     </Text>
                     {question.note.text && (
-                        <Markdown text={personMarkdown(question.note.text, { taskOfKey, skillOfName })} fromPerson />
+                        <Markdown
+                            text={personMarkdown(question.note.text, { taskOfKey, skillOfName, chatOfId })}
+                            fromPerson
+                        />
                     )}
                     <AnsweredFiles attachments={question.note.attachments ?? []} />
                 </div>

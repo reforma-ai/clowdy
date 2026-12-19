@@ -19,6 +19,7 @@ afterAll(() => store.dispose());
 const links = {
     taskOfKey: (key: string) => (key === 'CAR-24' ? { id: 't-24', key, title: 'Rebuild the form' } : undefined),
     skillOfName: (name: string) => (name === 'review' ? { name, description: 'Review a diff' } : undefined),
+    chatOfId: (id: string) => (id === 'cht_1' ? { id, title: 'Review the API' } : undefined),
 };
 const bubble = (text: string) =>
     renderToStaticMarkup(
@@ -89,6 +90,14 @@ describe('UserBubble', () => {
 
         expect(other).toContain('/deploy');
         expect(other).not.toContain('data-chip');
+    });
+
+    it('shows a known chat ID in plain text as a chip, and any other ID as text', () => {
+        const out = bubble('See cht_1 then cht_missing');
+
+        expect(out).toContain('data-streamdown="inline-code-chip"');
+        expect(out).toContain('>Review the API<');
+        expect(out).toContain('cht_missing');
     });
 
     it('keeps referenced and unreferenced comments as chips in the message', () => {

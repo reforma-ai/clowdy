@@ -549,7 +549,7 @@ describe("clowdy in an agent's shell, against a daemon", () => {
         h.ok('chat.setArchived', { chatId: target.id, archived: true });
         const archived = chatOf(target.id);
         const cursor = h.store.headCursor();
-        const page = await json(`clowdy chat read chat:${target.id} --limit 1`);
+        const page = await json(`clowdy chat read ${target.id} --limit 1`);
         expect(page).toMatchObject({
             chatId: target.id,
             title: 'Earlier decisions',

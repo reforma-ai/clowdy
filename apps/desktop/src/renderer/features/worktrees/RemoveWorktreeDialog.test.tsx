@@ -755,7 +755,7 @@ describe('Remove in Manage worktrees', () => {
         it('refuses a working chat in the Remove tooltip, cleans multiline chat titles, and unlocks once finished', async () => {
             const data = dataWithKinds();
             const runningChat = data.chats.find(chat => chat.id === 'c-9')!;
-            runningChat.title = 'Implement the plan from here\n`chat:cht_01M9QVV8EWDAXPYSB7RQ`';
+            runningChat.title = 'Implement the plan from here\n`cht_01M9QVV8EWDAXPYSB7RQ`';
             const runningRun = data.runs.find(run => run.chatId === 'c-9')!;
             runningRun.status = 'running';
             await open({ data });

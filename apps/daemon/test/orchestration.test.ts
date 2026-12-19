@@ -596,7 +596,7 @@ describe('the prompts of a run', () => {
         expect(chat).toContain('`"$CLOWDY_CLI"`');
         expect(chat).toContain('`EPERM`');
         expect(chat).toContain('`clowdy chat read <id>`');
-        expect(chat).toContain('`chat:<id>`');
+        expect(chat).toContain('`cht_<id>`');
         expect(chat).toContain(':::recap');
         expect(chat).toContain('fixed-order `[x]`/`[~]`/`[ ]`');
         expect(chat).toContain('Skip focused answers and proposals even across paragraphs');

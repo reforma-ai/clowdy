@@ -251,7 +251,7 @@ describe('chat row handoff', () => {
         expect(ui().draftEngine).toBe('claude');
         expect(ui().pendingFiles).toEqual([]);
         const draft = ui().newChatDrafts.get(ui().draftId!)!;
-        expect(messageOf(draft.doc)).toContain('`chat:c-2`');
+        expect(messageOf(draft.doc)).toContain('`c-2`');
         expect(docMentions(draft.doc)[0]?.data).toMatchObject({
             chatId: 'c-2',
             through: store.streams.of('r-orch-2').items.findLast(item => item.body.kind === 'assistant')?.id,
@@ -278,7 +278,7 @@ describe('chat row handoff', () => {
         await press(menuItem('Hand off to a new chat'));
         await vi.waitFor(() => expect(ui().draft).toBe(true));
         expect(ui().pendingFiles).toEqual([]);
-        expect(messageOf(ui().newChatDrafts.get(ui().draftId!)!.doc)).toContain('`chat:c-6b`');
+        expect(messageOf(ui().newChatDrafts.get(ui().draftId!)!.doc)).toContain('`c-6b`');
     });
 
     it('offers handoff while a session is active', async () => {

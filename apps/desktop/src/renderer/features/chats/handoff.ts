@@ -30,7 +30,7 @@ function withReference(draft: ComposerDoc, chat: Chat, anchor: string, checkpoin
                     mention.id === `chat:${chat.id}` &&
                     (mention.data as { through?: string; checkpoint?: string } | undefined)?.through === anchor &&
                     (mention.data as { through?: string; checkpoint?: string } | undefined)?.checkpoint === checkpoint
-            ) && messageOf({ type: 'doc', content: [block] }) === `Continue the work from \`chat:${chat.id}\``
+            ) && messageOf({ type: 'doc', content: [block] }) === `Continue the work from \`${chat.id}\``
     );
     if (alreadyAdded) return draft;
     const next = structuredClone(draft);
