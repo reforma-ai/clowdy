@@ -403,6 +403,17 @@ describe('native activity tray', () => {
                             draft: false,
                             context: false,
                         },
+                        {
+                            id: 'c3',
+                            title: 'Unsent draft',
+                            target: { projectId: 'p1', chatId: 'c3' },
+                            depth: 0,
+                            working: false,
+                            unread: false,
+                            attention: false,
+                            draft: true,
+                            context: false,
+                        },
                     ],
                 },
             ],
@@ -435,7 +446,7 @@ describe('native activity tray', () => {
                 title: 'Run tests',
                 project: 'Clowdy',
                 status: 'working',
-                draft: true,
+                draft: false,
             },
         ]);
 
@@ -451,9 +462,12 @@ describe('native activity tray', () => {
         ).toBe(true);
         expect(liveNotifies).toHaveLength(1);
         expect(liveNotifies[0]).toMatchObject({
+            kind: 'attention',
             title: 'Approve deploy',
             body: 'Chat needs your attention',
             projectName: 'Clowdy',
+            projectId: 'p1',
+            chatId: 'c2',
         });
 
         // Idle or drafts-only with hideWhenIdle stops displaying the Live Activity while keeping native mode enabled.

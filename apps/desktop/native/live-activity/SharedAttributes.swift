@@ -30,6 +30,31 @@ public struct ClowdyActivityAttributes: ActivityAttributes {
         }
     }
 
+    public struct AlertBanner: Codable, Hashable {
+        public var kind: String // "completion", "attention", "failure"
+        public var title: String
+        public var subtitle: String
+        public var projectName: String
+        public var projectId: String
+        public var chatId: String
+
+        public init(
+            kind: String,
+            title: String,
+            subtitle: String,
+            projectName: String = "",
+            projectId: String = "",
+            chatId: String = ""
+        ) {
+            self.kind = kind
+            self.title = title
+            self.subtitle = subtitle
+            self.projectName = projectName
+            self.projectId = projectId
+            self.chatId = chatId
+        }
+    }
+
     public struct ContentState: Codable, Hashable {
         public var working: Int
         public var unread: Int
@@ -37,6 +62,7 @@ public struct ClowdyActivityAttributes: ActivityAttributes {
         public var drafts: Int
         public var headline: String
         public var entries: [Entry]
+        public var alert: AlertBanner?
 
         public init(
             working: Int,
@@ -44,7 +70,8 @@ public struct ClowdyActivityAttributes: ActivityAttributes {
             attention: Int,
             drafts: Int,
             headline: String,
-            entries: [Entry]
+            entries: [Entry],
+            alert: AlertBanner? = nil
         ) {
             self.working = working
             self.unread = unread
@@ -52,6 +79,7 @@ public struct ClowdyActivityAttributes: ActivityAttributes {
             self.drafts = drafts
             self.headline = headline
             self.entries = entries
+            self.alert = alert
         }
     }
 

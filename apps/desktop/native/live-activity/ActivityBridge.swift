@@ -14,8 +14,9 @@ private final class ClowdyLiveActivityCoordinator {
 
     private var activity: Activity<ClowdyActivityAttributes>?
     private var desiredState: ClowdyActivityAttributes.ContentState?
-    private var transientEndTask: Task<Void, Never>?
-    private var alertTask: Task<Void, Never>?
+    private var activeAlert: ClowdyActivityAttributes.AlertBanner?
+    private var alertClearTask: Task<Void, Never>?
+    private var pendingAlert: (state: ClowdyActivityAttributes.ContentState, alert: AlertConfiguration)?
     private var syncTask: Task<Void, Never>?
     private var needsSync = false
     private var generation: UInt64 = 0
@@ -71,81 +72,113 @@ private final class ClowdyLiveActivityCoordinator {
 
     func setDesiredState(_ state: ClowdyActivityAttributes.ContentState?) {
         generation &+= 1
-        transientEndTask?.cancel()
-        transientEndTask = nil
         desiredState = state
         scheduleSync()
     }
 
-    private func scheduleTransientEndIfIdle() {
-        transientEndTask?.cancel()
-        transientEndTask = nil
-        guard desiredState == nil else { return }
-        transientEndTask = Task { @MainActor [weak self] in
-            try? await Task.sleep(nanoseconds: 5_500_000_000)
-            guard !Task.isCancelled, let self, self.desiredState == nil else { return }
-            await self.endAllActivities()
+    private func withActiveAlert(_ base: ClowdyActivityAttributes.ContentState) -> ClowdyActivityAttributes.ContentState {
+        var copy = base
+        copy.alert = activeAlert
+        return copy
+    }
+
+    private func scheduleAlertClear() {
+        alertClearTask?.cancel()
+        alertClearTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: 5_200_000_000)
+            guard !Task.isCancelled, let self else { return }
+            self.activeAlert = nil
+            self.alertClearTask = nil
+            self.scheduleSync()
         }
     }
 
-    func triggerAlert(state: ClowdyActivityAttributes.ContentState, title: String, body: String) {
-        transientEndTask?.cancel()
-        transientEndTask = nil
-        alertTask?.cancel()
-        let alert = AlertConfiguration(
-            title: LocalizedStringResource(stringLiteral: title),
-            body: LocalizedStringResource(stringLiteral: body),
-            sound: .default
-        )
-        alertTask = Task { @MainActor [weak self] in
-            guard let self else { return }
-            if let pendingSync = self.syncTask {
-                await pendingSync.value
-            }
-            guard !Task.isCancelled else { return }
-            if let current = self.activity, current.activityState == .active {
-                await current.update(.init(state: state, staleDate: nil), alertConfiguration: alert)
-                self.scheduleTransientEndIfIdle()
-                return
-            }
-            if let existing = Activity<ClowdyActivityAttributes>.activities.first(where: { $0.activityState == .active }) {
-                self.activity = existing
-                await existing.update(.init(state: state, staleDate: nil), alertConfiguration: alert)
-                self.scheduleTransientEndIfIdle()
-                return
-            }
-            let attributes = currentAttributes()
-            do {
-                let created = try Activity.request(
-                    attributes: attributes,
-                    content: .init(state: state, staleDate: nil),
-                    pushType: nil
-                )
-                self.activity = created
-                await created.update(.init(state: state, staleDate: nil), alertConfiguration: alert)
-                self.scheduleTransientEndIfIdle()
-            } catch {
-                NSLog("Clowdy Activity alert failed: %@", String(describing: error))
+    private func watchActivityState(_ created: Activity<ClowdyActivityAttributes>) {
+        Task { @MainActor [weak self] in
+            for await stateUpdate in created.activityStateUpdates {
+                if stateUpdate == .ended || stateUpdate == .dismissed {
+                    if self?.activity?.id == created.id {
+                        self?.activity = nil
+                    }
+                    break
+                }
             }
         }
+    }
+
+    func triggerAlert(baseState: ClowdyActivityAttributes.ContentState, banner: ClowdyActivityAttributes.AlertBanner) {
+        generation &+= 1
+        activeAlert = banner
+        alertClearTask?.cancel()
+        alertClearTask = nil
+        var state = baseState
+        state.alert = banner
+        let alertBody = banner.projectName.isEmpty ? banner.subtitle : "\(banner.projectName) - \(banner.subtitle)"
+        let alert = AlertConfiguration(
+            title: LocalizedStringResource(stringLiteral: banner.title),
+            body: LocalizedStringResource(stringLiteral: alertBody),
+            sound: .default
+        )
+        pendingAlert = (state: state, alert: alert)
+        scheduleSync()
+    }
+
+    private func performAlert(state: ClowdyActivityAttributes.ContentState, alert: AlertConfiguration) async {
+        if let current = activity, current.activityState == .active {
+            await current.update(.init(state: state, staleDate: nil), alertConfiguration: alert)
+            scheduleAlertClear()
+            return
+        }
+        if let existing = Activity<ClowdyActivityAttributes>.activities.first(where: { $0.activityState == .active }) {
+            for extra in Activity<ClowdyActivityAttributes>.activities where extra.id != existing.id {
+                await extra.end(nil, dismissalPolicy: .immediate)
+            }
+            activity = existing
+            watchActivityState(existing)
+            await existing.update(.init(state: state, staleDate: nil), alertConfiguration: alert)
+            scheduleAlertClear()
+            return
+        }
+        let attributes = currentAttributes()
+        do {
+            let created = try Activity.request(
+                attributes: attributes,
+                content: .init(state: state, staleDate: nil),
+                pushType: nil
+            )
+            activity = created
+            watchActivityState(created)
+            await created.update(.init(state: state, staleDate: nil), alertConfiguration: alert)
+            scheduleAlertClear()
+        } catch {
+            if pendingAlert == nil {
+                activeAlert = nil
+            }
+            NSLog("Clowdy Activity alert failed: %@", String(describing: error))
+        }
+    }
+
+    private func resetToIdleState() {
+        generation &+= 1
+        alertClearTask?.cancel()
+        alertClearTask = nil
+        activeAlert = nil
+        pendingAlert = nil
+        desiredState = nil
+    }
+
+    func endImmediately() {
+        resetToIdleState()
+        scheduleSync()
     }
 
     func endSynchronously(timeoutSeconds: TimeInterval) {
-        generation &+= 1
-        transientEndTask?.cancel()
-        transientEndTask = nil
-        let pendingAlert = alertTask
-        alertTask?.cancel()
-        alertTask = nil
-        desiredState = nil
+        resetToIdleState()
         needsSync = true
         let pendingSync = syncTask
         syncTask = nil
         let sem = DispatchSemaphore(value: 0)
         Task { @MainActor in
-            if let pendingAlert {
-                await pendingAlert.value
-            }
             if let pendingSync {
                 await pendingSync.value
             }
@@ -167,9 +200,15 @@ private final class ClowdyLiveActivityCoordinator {
         guard syncTask == nil else { return }
         syncTask = Task { @MainActor [weak self] in
             guard let self else { return }
-            while self.needsSync {
-                self.needsSync = false
-                await self.syncOnce()
+            while self.needsSync || self.pendingAlert != nil {
+                if let queuedAlert = self.pendingAlert {
+                    self.pendingAlert = nil
+                    await self.performAlert(state: queuedAlert.state, alert: queuedAlert.alert)
+                }
+                if self.needsSync {
+                    self.needsSync = false
+                    await self.syncOnce()
+                }
             }
             self.syncTask = nil
         }
@@ -188,10 +227,13 @@ private final class ClowdyLiveActivityCoordinator {
 
     private func syncOnce() async {
         let startGeneration = generation
-        guard let target = desiredState else {
-            await endAllActivities()
+        guard let baseTarget = desiredState else {
+            if activeAlert == nil {
+                await endAllActivities()
+            }
             return
         }
+        let target = withActiveAlert(baseTarget)
 
         if let current = activity, current.activityState == .active {
             await current.update(.init(state: target, staleDate: nil))
@@ -204,7 +246,8 @@ private final class ClowdyLiveActivityCoordinator {
             }
             guard generation == startGeneration, let latest = desiredState else { return }
             activity = activeExisting
-            await activeExisting.update(.init(state: latest, staleDate: nil))
+            watchActivityState(activeExisting)
+            await activeExisting.update(.init(state: withActiveAlert(latest), staleDate: nil))
             return
         }
 
@@ -213,7 +256,7 @@ private final class ClowdyLiveActivityCoordinator {
         }
 
         guard generation == startGeneration, let latest = desiredState else {
-            if desiredState == nil {
+            if desiredState == nil && activeAlert == nil {
                 await endAllActivities()
             }
             return
@@ -223,24 +266,15 @@ private final class ClowdyLiveActivityCoordinator {
         do {
             let created = try Activity.request(
                 attributes: attributes,
-                content: .init(state: latest, staleDate: nil),
+                content: .init(state: withActiveAlert(latest), staleDate: nil),
                 pushType: nil
             )
-            if desiredState == nil {
+            if desiredState == nil && activeAlert == nil {
                 await created.end(nil, dismissalPolicy: .immediate)
                 return
             }
             activity = created
-            Task { @MainActor [weak self] in
-                for await stateUpdate in created.activityStateUpdates {
-                    if stateUpdate == .ended || stateUpdate == .dismissed {
-                        if self?.activity?.id == created.id {
-                            self?.activity = nil
-                        }
-                        break
-                    }
-                }
-            }
+            watchActivityState(created)
         } catch {
             // Live Activities may fail with `unsupportedTarget` before activation; didBecomeActive retries when active.
             NSLog("Clowdy Activity.request deferred/failed: %@", String(describing: error))
@@ -327,8 +361,12 @@ public func clowdyLiveActivityUpdate(
 
 @_cdecl("clowdy_live_activity_notify")
 public func clowdyLiveActivityNotify(
+    kindPtr: UnsafePointer<CChar>?,
     titlePtr: UnsafePointer<CChar>?,
     bodyPtr: UnsafePointer<CChar>?,
+    projectNamePtr: UnsafePointer<CChar>?,
+    projectIdPtr: UnsafePointer<CChar>?,
+    chatIdPtr: UnsafePointer<CChar>?,
     working: Int32,
     unread: Int32,
     attention: Int32,
@@ -337,25 +375,40 @@ public func clowdyLiveActivityNotify(
     entriesJsonPtr: UnsafePointer<CChar>?
 ) -> Bool {
     guard #available(macOS 27.3, *), clowdyLiveActivityAvailable() else { return false }
+    let kind = kindPtr.map { String(cString: $0) } ?? "completion"
     let title = titlePtr.map { String(cString: $0) } ?? "Clowdy"
-    let body = bodyPtr.map { String(cString: $0) } ?? ""
+    let subtitle = bodyPtr.map { String(cString: $0) } ?? ""
+    let projectName = projectNamePtr.map { String(cString: $0) } ?? ""
+    let projectId = projectIdPtr.map { String(cString: $0) } ?? ""
+    let chatId = chatIdPtr.map { String(cString: $0) } ?? ""
     let headline = headlinePtr.map { String(cString: $0) } ?? "No activity"
     let entriesJson = entriesJsonPtr.map { String(cString: $0) }
+    let banner = ClowdyActivityAttributes.AlertBanner(
+        kind: kind,
+        title: title,
+        subtitle: subtitle,
+        projectName: projectName,
+        projectId: projectId,
+        chatId: chatId
+    )
     let state = ClowdyActivityAttributes.ContentState(
         working: max(0, Int(working)),
         unread: max(0, Int(unread)),
         attention: max(0, Int(attention)),
         drafts: max(0, Int(drafts)),
         headline: headline,
-        entries: Array(parseEntries(from: entriesJson).prefix(4))
+        entries: Array(parseEntries(from: entriesJson).prefix(4)),
+        alert: banner
     )
     if Thread.isMainThread {
         MainActor.assumeIsolated {
-            ClowdyLiveActivityCoordinator.shared.triggerAlert(state: state, title: title, body: body)
+            ClowdyLiveActivityCoordinator.shared.triggerAlert(baseState: state, banner: banner)
         }
     } else {
         DispatchQueue.main.async {
-            ClowdyLiveActivityCoordinator.shared.triggerAlert(state: state, title: title, body: body)
+            MainActor.assumeIsolated {
+                ClowdyLiveActivityCoordinator.shared.triggerAlert(baseState: state, banner: banner)
+            }
         }
     }
     return true
@@ -378,11 +431,11 @@ public func clowdyLiveActivityEnd(blocking: Bool) {
     }
     if Thread.isMainThread {
         MainActor.assumeIsolated {
-            ClowdyLiveActivityCoordinator.shared.setDesiredState(nil)
+            ClowdyLiveActivityCoordinator.shared.endImmediately()
         }
     } else {
         DispatchQueue.main.async {
-            ClowdyLiveActivityCoordinator.shared.setDesiredState(nil)
+            ClowdyLiveActivityCoordinator.shared.endImmediately()
         }
     }
 }

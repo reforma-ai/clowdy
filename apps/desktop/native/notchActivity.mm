@@ -148,7 +148,7 @@ static NSColor *colorForIndicator(ClowdyIndicatorKind kind) {
 static NSColor *colorForNotification(ClowdyNotificationKind kind) {
     switch (kind) {
         case ClowdyNotificationCompletion:
-            return [NSColor colorWithSRGBRed:0x5c / 255.0 green:0x9b / 255.0 blue:0x6c / 255.0 alpha:1.0];
+            return [NSColor colorWithSRGBRed:0xd9 / 255.0 green:0xa4 / 255.0 blue:0x41 / 255.0 alpha:1.0];
         case ClowdyNotificationAttention:
             return [NSColor colorWithSRGBRed:0x8c / 255.0 green:0x8a / 255.0 blue:0xfa / 255.0 alpha:1.0];
         case ClowdyNotificationFailure:
