@@ -1,5 +1,5 @@
 // Native macOS notch island overlay (`notch-activity.node`): left wing (Clowdy mark) + right wing (indicators),
-// drawn continuously across the hardware notch so its edges never show a seam.
+// drawn continuously across the hardware notch so its edges never show a seam, plus animated notification banners.
 // Uses public AppKit APIs only (`NSScreen.safeAreaInsets`, `auxiliaryTopLeftArea`, `auxiliaryTopRightArea`,
 // non-activating `NSPanel`, `NSMenu.menuBarVisible`). Builds on macOS 12+ (minimum target 12.0).
 #import <AppKit/AppKit.h>
@@ -18,6 +18,15 @@ static constexpr CGFloat kDotSize = 7.0;
 static constexpr CGFloat kDotTextGap = 3.5;
 static constexpr CGFloat kPenSize = 11.0;
 
+static constexpr CGFloat kExpandedSideExtend = 86.0;
+static constexpr CGFloat kExpandedMinWidth = 348.0;
+static constexpr CGFloat kExpandedExtraHeight = 52.0;
+static constexpr CGFloat kExpandedBottomRadius = 20.0;
+static constexpr NSTimeInterval kExpandDuration = 0.28;
+static constexpr NSTimeInterval kCollapseDuration = 0.22;
+static constexpr NSTimeInterval kAutoDismissSeconds = 5.0;
+static constexpr NSTimeInterval kHoverExitDismissSeconds = 2.0;
+
 static CGFloat notchEarRadius(CGFloat height) {
     return MIN(8.0, MAX(4.0, round(height * 0.19)));
 }
@@ -30,11 +39,22 @@ static CGFloat notchBottomRadius(CGFloat height, CGFloat maxRadius) {
     return MIN(maxRadius, MAX(6.0, round(height * 0.34)));
 }
 
+static CGFloat easeOutCubic(CGFloat t) {
+    CGFloat inv = 1.0 - t;
+    return 1.0 - inv * inv * inv;
+}
+
 typedef NS_ENUM(NSInteger, ClowdyIndicatorKind) {
     ClowdyIndicatorDrafts = 0,
     ClowdyIndicatorUnread = 1,
     ClowdyIndicatorAttention = 2,
     ClowdyIndicatorWorking = 3,
+};
+
+typedef NS_ENUM(NSInteger, ClowdyNotificationKind) {
+    ClowdyNotificationCompletion = 0,
+    ClowdyNotificationAttention = 1,
+    ClowdyNotificationFailure = 2,
 };
 
 @interface ClowdyIndicatorItem : NSObject
@@ -45,29 +65,58 @@ typedef NS_ENUM(NSInteger, ClowdyIndicatorKind) {
 @implementation ClowdyIndicatorItem
 @end
 
+@interface ClowdyNotchNotification : NSObject
+@property(nonatomic) ClowdyNotificationKind kind;
+@property(nonatomic, copy) NSString *title;
+@property(nonatomic, copy) NSString *subtitle;
+@property(nonatomic, copy) NSString *projectName;
+@property(nonatomic, copy) NSString *projectId;
+@property(nonatomic, copy) NSString *chatId;
+@end
+
+@implementation ClowdyNotchNotification
+@end
+
 @class ClowdyNotchController;
 
 @interface ClowdyNotchWingView : NSView
 @property(nonatomic, weak) ClowdyNotchController *controller;
 @property(nonatomic, copy) NSArray<ClowdyIndicatorItem *> *items;
+@property(nonatomic, strong) ClowdyNotchNotification *notification;
+@property(nonatomic) CGFloat expandProgress;
+@property(nonatomic) CGFloat compactHeight;
+@property(nonatomic) CGFloat notchInsetLeft;
+@property(nonatomic) CGFloat notchInsetRight;
 @end
 
 @interface ClowdyNotchController : NSObject
 @property(nonatomic) napi_env env;
 @property(nonatomic) napi_ref onClickRef;
 @property(nonatomic) napi_ref onRightClickRef;
+@property(nonatomic) napi_ref onNotificationClickRef;
 @property(nonatomic) napi_ref onAvailabilityRef;
 @property(nonatomic, strong) NSPanel *panel;
 @property(nonatomic, strong) ClowdyNotchWingView *wingView;
 @property(nonatomic) BOOL visibleRequested;
 @property(nonatomic) BOOL lastAvailable;
 @property(nonatomic) BOOL disposed;
+@property(nonatomic) BOOL hovered;
+@property(nonatomic) BOOL collapsing;
 @property(nonatomic) CGFloat notchMinX;
 @property(nonatomic) CGFloat notchMaxX;
+@property(nonatomic) CGFloat expandProgress;
+@property(nonatomic) CGFloat animStartProgress;
+@property(nonatomic) CGFloat animTargetProgress;
+@property(nonatomic) NSTimeInterval animStartTime;
+@property(nonatomic) NSTimeInterval animDuration;
+@property(nonatomic, strong) ClowdyNotchNotification *activeNotification;
+@property(nonatomic, strong) NSTimer *animTimer;
+@property(nonatomic, strong) NSTimer *dismissTimer;
 @property(nonatomic, strong) id screenObserver;
 @property(nonatomic, strong) id spaceObserver;
 @property(nonatomic, strong) id appObserver;
 - (void)handleMouseClick:(BOOL)rightClick;
+- (void)setHoverState:(BOOL)hovered;
 @end
 
 static NSScreen *findNotchedScreen(void) {
@@ -93,6 +142,17 @@ static NSColor *colorForIndicator(ClowdyIndicatorKind kind) {
             return [NSColor colorWithSRGBRed:0x8c / 255.0 green:0x8a / 255.0 blue:0xfa / 255.0 alpha:1.0];
         case ClowdyIndicatorDrafts:
             return [NSColor colorWithWhite:1.0 alpha:0.75];
+    }
+}
+
+static NSColor *colorForNotification(ClowdyNotificationKind kind) {
+    switch (kind) {
+        case ClowdyNotificationCompletion:
+            return [NSColor colorWithSRGBRed:0x5c / 255.0 green:0x9b / 255.0 blue:0x6c / 255.0 alpha:1.0];
+        case ClowdyNotificationAttention:
+            return [NSColor colorWithSRGBRed:0x8c / 255.0 green:0x8a / 255.0 blue:0xfa / 255.0 alpha:1.0];
+        case ClowdyNotificationFailure:
+            return [NSColor colorWithSRGBRed:0xe0 / 255.0 green:0x6c / 255.0 blue:0x55 / 255.0 alpha:1.0];
     }
 }
 
@@ -135,6 +195,7 @@ static CGFloat rightWingContentWidth(NSArray<ClowdyIndicatorItem *> *items) {
 }
 
 static void drawClowdyMark(NSRect rect, CGFloat alpha) {
+    if (alpha <= 0.01) return;
     CGFloat scale = MIN(rect.size.width / kMarkBoxW, rect.size.height / kMarkBoxH);
     CGFloat ox = NSMidX(rect) - (kMarkBoxX + kMarkBoxW / 2.0) * scale;
     CGFloat oy = NSMidY(rect) - (kMarkBoxY + kMarkBoxH / 2.0) * scale;
@@ -201,14 +262,35 @@ static void drawClowdyMark(NSRect rect, CGFloat alpha) {
 - (NSString *)accessibilityLabel {
     return @"Clowdy activity";
 }
+- (void)updateTrackingAreas {
+    [super updateTrackingAreas];
+    for (NSTrackingArea *area in [self.trackingAreas copy]) {
+        [self removeTrackingArea:area];
+    }
+    NSTrackingArea *tracking = [[NSTrackingArea alloc]
+        initWithRect:NSZeroRect
+             options:(NSTrackingMouseEnteredAndExited | NSTrackingActiveAlways | NSTrackingInVisibleRect)
+               owner:self
+            userInfo:nil];
+    [self addTrackingArea:tracking];
+}
+- (void)mouseEntered:(NSEvent *)event {
+    [self.controller setHoverState:YES];
+}
+- (void)mouseExited:(NSEvent *)event {
+    [self.controller setHoverState:NO];
+}
 - (NSBezierPath *)islandPathForSize:(NSSize)size {
     CGFloat w = size.width;
     CGFloat h = size.height;
-    CGFloat earW = MIN(notchEarWidth(h), w / 3.0);
+    CGFloat topH = self.compactHeight > 0.0 ? self.compactHeight : h;
+    CGFloat earW = MIN(notchEarWidth(topH), w / 3.0);
     CGFloat xl = earW;
     CGFloat xr = w - earW;
     CGFloat maxBr = MAX(0.0, MIN((xr - xl) / (2.0 * kContinuousExtent), (h - earW) / kContinuousExtent));
-    CGFloat br = notchBottomRadius(h, maxBr);
+    CGFloat baseBr = notchBottomRadius(topH, maxBr);
+    CGFloat expandedBr = MIN(maxBr, kExpandedBottomRadius);
+    CGFloat br = baseBr + (expandedBr - baseBr) * self.expandProgress;
     CGFloat botE = br * kContinuousExtent;
 
     // Symmetric continuous squircle corners matching macOS hardware notch geometry (`kCACornerCurveContinuous`).
@@ -296,7 +378,8 @@ static void drawClowdyMark(NSRect rect, CGFloat alpha) {
     NSRect bounds = self.bounds;
     CGFloat w = bounds.size.width;
     CGFloat h = bounds.size.height;
-    CGFloat earW = MIN(notchEarWidth(h), w / 3.0);
+    CGFloat topH = self.compactHeight > 0.0 ? self.compactHeight : h;
+    CGFloat earW = MIN(notchEarWidth(topH), w / 3.0);
     CGFloat xl = earW;
     CGFloat xr = w - earW;
 
@@ -304,23 +387,42 @@ static void drawClowdyMark(NSRect rect, CGFloat alpha) {
     [[NSColor blackColor] setFill];
     [bg fill];
 
-    CGFloat midY = h / 2.0;
+    CGFloat topMidY = topH / 2.0;
     CGFloat markW = exactMarkWidth();
+    CGFloat leftWingRoom = MAX(0.0, self.notchInsetLeft - xl);
     CGFloat markX = xl + kWingOuterPad + (ceil(markW) - markW) / 2.0;
-    drawClowdyMark(NSMakeRect(markX, midY - kMarkHeight / 2.0, markW, kMarkHeight), 0.95);
+    if (self.expandProgress > 0.0 && leftWingRoom > markW + 8.0) {
+        // Nudge mark smoothly when the wing widens beyond the compact width.
+        CGFloat compactMarkX = markX;
+        CGFloat expandedMarkX = xl + 14.0;
+        markX = compactMarkX + (expandedMarkX - compactMarkX) * self.expandProgress;
+    }
+    CGFloat markAlpha = self.expandProgress > 0.0 ? 0.95 : 0.95;
+    if (leftWingRoom >= markW + 2.0 || self.expandProgress > 0.25) {
+        drawClowdyMark(NSMakeRect(markX, topMidY - kMarkHeight / 2.0, markW, kMarkHeight), markAlpha);
+    }
 
-    NSFont *font = counterFont();
-    CGFloat textY = midY - font.ascender + font.capHeight / 2.0;
-    NSArray<ClowdyIndicatorItem *> *items = self.items;
-    CGFloat rightW = rightItemsWidth(items);
-    CGFloat x = xr - kWingOuterPad - rightW;
-
-    if (items.count == 0) {
-        [@"0" drawAtPoint:NSMakePoint(x, textY) withAttributes:counterAttributes(0.55)];
+    if (self.notification && self.expandProgress > 0.02) {
+        [self drawExpandedNotificationInWidth:w height:h topHeight:topH xl:xl xr:xr];
         return;
     }
 
-    NSDictionary<NSAttributedStringKey, id> *attrs = counterAttributes(0.95);
+    CGFloat compactAlpha = 1.0 - MIN(1.0, self.expandProgress * 2.5);
+    if (compactAlpha <= 0.01) return;
+
+    NSFont *font = counterFont();
+    CGFloat textY = topMidY - font.ascender + font.capHeight / 2.0;
+    NSArray<ClowdyIndicatorItem *> *items = self.items;
+    CGFloat rightW = rightItemsWidth(items);
+    CGFloat x = xr - kWingOuterPad - rightW;
+    if (x < self.notchInsetRight) return;
+
+    if (items.count == 0) {
+        [@"0" drawAtPoint:NSMakePoint(x, textY) withAttributes:counterAttributes(0.55 * compactAlpha)];
+        return;
+    }
+
+    NSDictionary<NSAttributedStringKey, id> *attrs = counterAttributes(0.95 * compactAlpha);
     for (NSUInteger i = 0; i < items.count; i++) {
         ClowdyIndicatorItem *item = items[i];
         if (item.kind == ClowdyIndicatorDrafts) {
@@ -331,17 +433,18 @@ static void drawClowdyMark(NSRect rect, CGFloat alpha) {
                 if (@available(macOS 12.0, *)) {
                     cfg = [cfg configurationByApplyingConfiguration:
                                    [NSImageSymbolConfiguration
-                                       configurationWithHierarchicalColor:[NSColor colorWithWhite:1.0 alpha:0.75]]];
+                                       configurationWithHierarchicalColor:[NSColor colorWithWhite:1.0
+                                                                                            alpha:0.75 * compactAlpha]]];
                 }
                 pen = [pen imageWithSymbolConfiguration:cfg];
-                NSRect penRect = NSMakeRect(x, midY - kPenSize / 2.0, kPenSize, kPenSize);
+                NSRect penRect = NSMakeRect(x, topMidY - kPenSize / 2.0, kPenSize, kPenSize);
                 [pen drawInRect:penRect fromRect:NSZeroRect operation:NSCompositingOperationSourceOver fraction:1.0];
             }
             x += kPenSize + kDotTextGap;
         } else {
             NSBezierPath *dot =
-                [NSBezierPath bezierPathWithOvalInRect:NSMakeRect(x, midY - kDotSize / 2.0, kDotSize, kDotSize)];
-            [colorForIndicator(item.kind) setFill];
+                [NSBezierPath bezierPathWithOvalInRect:NSMakeRect(x, topMidY - kDotSize / 2.0, kDotSize, kDotSize)];
+            [[colorForIndicator(item.kind) colorWithAlphaComponent:compactAlpha] setFill];
             [dot fill];
             x += kDotSize + kDotTextGap;
         }
@@ -351,23 +454,114 @@ static void drawClowdyMark(NSRect rect, CGFloat alpha) {
         if (i + 1 < items.count) x += kItemGap;
     }
 }
+
+- (void)drawExpandedNotificationInWidth:(CGFloat)w
+                                 height:(CGFloat)h
+                              topHeight:(CGFloat)topH
+                                     xl:(CGFloat)xl
+                                     xr:(CGFloat)xr {
+    ClowdyNotchNotification *note = self.notification;
+    if (!note) return;
+    CGFloat t = self.expandProgress;
+    CGFloat alpha = MAX(0.0, MIN(1.0, (t - 0.30) / 0.70));
+    if (alpha <= 0.01) return;
+
+    NSColor *tone = colorForNotification(note.kind);
+    CGFloat topMidY = topH / 2.0;
+
+    // Top-right wing area (outside physical notch): project name + small status dot.
+    CGFloat rightStart = self.notchInsetRight + 6.0;
+    CGFloat rightEnd = xr - 14.0;
+    if (rightEnd - rightStart > 16.0) {
+        CGFloat dotX = rightEnd - kDotSize;
+        NSBezierPath *topDot =
+            [NSBezierPath bezierPathWithOvalInRect:NSMakeRect(dotX, topMidY - kDotSize / 2.0, kDotSize, kDotSize)];
+        [[tone colorWithAlphaComponent:alpha] setFill];
+        [topDot fill];
+
+        if (note.projectName.length > 0 && dotX - rightStart > 20.0) {
+            NSMutableParagraphStyle *pStyle = [[NSMutableParagraphStyle alloc] init];
+            pStyle.lineBreakMode = NSLineBreakByTruncatingTail;
+            pStyle.alignment = NSTextAlignmentRight;
+            NSFont *projFont = [NSFont systemFontOfSize:11.0 weight:NSFontWeightMedium];
+            NSDictionary *projAttrs = @{
+                NSFontAttributeName : projFont,
+                NSForegroundColorAttributeName : [NSColor colorWithWhite:1.0 alpha:0.62 * alpha],
+                NSParagraphStyleAttributeName : pStyle,
+            };
+            CGFloat textY = topMidY - projFont.ascender + projFont.capHeight / 2.0 - 1.0;
+            [note.projectName drawInRect:NSMakeRect(rightStart, textY, dotX - rightStart - 6.0, projFont.pointSize + 6.0)
+                          withAttributes:projAttrs];
+        }
+    }
+
+    // Bottom notification body below the notch (`y = topH .. h`).
+    CGFloat bodyTop = topH + 2.0;
+    CGFloat bodyHeight = MAX(0.0, h - bodyTop - 10.0);
+    if (bodyHeight < 20.0) return;
+
+    CGFloat bodyLeft = xl + 16.0;
+    CGFloat bodyRight = xr - 16.0;
+    CGFloat bodyMidY = bodyTop + bodyHeight / 2.0;
+
+    CGFloat badgeSize = 24.0;
+    NSRect badgeRect = NSMakeRect(bodyLeft, bodyMidY - badgeSize / 2.0, badgeSize, badgeSize);
+    NSBezierPath *badgeBg = [NSBezierPath bezierPathWithOvalInRect:badgeRect];
+    [[tone colorWithAlphaComponent:0.20 * alpha] setFill];
+    [badgeBg fill];
+
+    CGFloat innerDotSize = 8.0;
+    NSBezierPath *innerDot = [NSBezierPath
+        bezierPathWithOvalInRect:NSMakeRect(NSMidX(badgeRect) - innerDotSize / 2.0,
+                                            NSMidY(badgeRect) - innerDotSize / 2.0, innerDotSize, innerDotSize)];
+    [[tone colorWithAlphaComponent:alpha] setFill];
+    [innerDot fill];
+
+    CGFloat textX = bodyLeft + badgeSize + 10.0;
+    CGFloat textW = MAX(20.0, bodyRight - textX);
+    NSMutableParagraphStyle *trunc = [[NSMutableParagraphStyle alloc] init];
+    trunc.lineBreakMode = NSLineBreakByTruncatingTail;
+
+    NSFont *titleFont = [NSFont systemFontOfSize:12.5 weight:NSFontWeightSemibold];
+    NSDictionary *titleAttrs = @{
+        NSFontAttributeName : titleFont,
+        NSForegroundColorAttributeName : [NSColor colorWithWhite:1.0 alpha:0.95 * alpha],
+        NSParagraphStyleAttributeName : trunc,
+    };
+    NSFont *subFont = [NSFont systemFontOfSize:11.0 weight:NSFontWeightRegular];
+    NSDictionary *subAttrs = @{
+        NSFontAttributeName : subFont,
+        NSForegroundColorAttributeName : [NSColor colorWithWhite:1.0 alpha:0.64 * alpha],
+        NSParagraphStyleAttributeName : trunc,
+    };
+
+    CGFloat titleH = ceil(titleFont.ascender - titleFont.descender);
+    CGFloat subH = ceil(subFont.ascender - subFont.descender);
+    CGFloat stackH = titleH + 2.0 + subH;
+    CGFloat stackTop = bodyMidY - stackH / 2.0;
+    [note.title drawInRect:NSMakeRect(textX, stackTop, textW, titleH + 2.0) withAttributes:titleAttrs];
+    [note.subtitle drawInRect:NSMakeRect(textX, stackTop + titleH + 2.0, textW, subH + 2.0) withAttributes:subAttrs];
+}
 @end
 
 @implementation ClowdyNotchController
 - (instancetype)initWithEnv:(napi_env)env
                     onClick:(napi_ref)onClick
                onRightClick:(napi_ref)onRightClick
+        onNotificationClick:(napi_ref)onNotificationClick
              onAvailability:(napi_ref)onAvailability {
     self = [super init];
     if (!self) return nil;
     _env = env;
     _onClickRef = onClick;
     _onRightClickRef = onRightClick;
+    _onNotificationClickRef = onNotificationClick;
     _onAvailabilityRef = onAvailability;
 
     ClowdyNotchWingView *view = [[ClowdyNotchWingView alloc] initWithFrame:NSMakeRect(0, 0, 240, 32)];
     view.controller = self;
     view.items = @[];
+    view.compactHeight = 32.0;
     _wingView = view;
 
     NSPanel *panel = [[NSPanel alloc] initWithContentRect:NSMakeRect(0, 0, 240, 32)
@@ -430,7 +624,15 @@ static void drawClowdyMark(NSRect rect, CGFloat alpha) {
         self.lastAvailable = available;
     }
 
-    if (!available || !self.visibleRequested || ![NSMenu menuBarVisible]) {
+    BOOL showingNotification = (self.activeNotification != nil);
+    if (!available || (!self.visibleRequested && !showingNotification) || ![NSMenu menuBarVisible]) {
+        [self stopAnimation];
+        [self stopDismissTimer];
+        self.hovered = NO;
+        self.activeNotification = nil;
+        self.wingView.notification = nil;
+        self.expandProgress = 0.0;
+        self.wingView.expandProgress = 0.0;
         [self.panel orderOut:nil];
         return;
     }
@@ -440,22 +642,156 @@ static void drawClowdyMark(NSRect rect, CGFloat alpha) {
         CGFloat notchHeight = screen.safeAreaInsets.top;
         CGFloat screenMaxY = NSMaxY(screen.frame);
         CGFloat earW = notchEarWidth(notchHeight);
-        CGFloat leftExtend = earW + leftWingContentWidth();
-        CGFloat rightExtend = rightWingContentWidth(self.wingView.items) + earW;
         CGFloat notchWidth = notchMaxX - notchMinX;
-        CGFloat totalW = leftExtend + notchWidth + rightExtend;
 
         self.notchMinX = notchMinX;
         self.notchMaxX = notchMaxX;
+        self.wingView.compactHeight = notchHeight;
 
-        NSRect frame = NSMakeRect(notchMinX - leftExtend, screenMaxY - notchHeight, totalW, notchHeight);
+        NSRect baseFrame;
+        if (self.visibleRequested) {
+            CGFloat leftExtend = earW + leftWingContentWidth();
+            CGFloat rightExtend = rightWingContentWidth(self.wingView.items) + earW;
+            CGFloat baseW = leftExtend + notchWidth + rightExtend;
+            baseFrame = NSMakeRect(notchMinX - leftExtend, screenMaxY - notchHeight, baseW, notchHeight);
+        } else {
+            // Start/collapse cleanly behind the physical notch when hidden in idle.
+            baseFrame = NSMakeRect(notchMinX, screenMaxY - notchHeight, notchWidth, notchHeight);
+        }
+
+        CGFloat t = self.expandProgress;
+        NSRect frame = baseFrame;
+        if (showingNotification && t > 0.0) {
+            CGFloat expandedW = MAX(notchWidth + 2.0 * (earW + kExpandedSideExtend), kExpandedMinWidth);
+            expandedW = MIN(expandedW, screen.frame.size.width - 16.0);
+            CGFloat notchMidX = (notchMinX + notchMaxX) / 2.0;
+            CGFloat expandedX = round(notchMidX - expandedW / 2.0);
+            CGFloat minScreenX = NSMinX(screen.frame) + 8.0;
+            CGFloat maxScreenX = NSMaxX(screen.frame) - expandedW - 8.0;
+            expandedX = MAX(minScreenX, MIN(maxScreenX, expandedX));
+            CGFloat expandedH = notchHeight + kExpandedExtraHeight;
+            NSRect expandedFrame = NSMakeRect(expandedX, screenMaxY - expandedH, expandedW, expandedH);
+            frame = NSMakeRect(baseFrame.origin.x + (expandedFrame.origin.x - baseFrame.origin.x) * t,
+                               baseFrame.origin.y + (expandedFrame.origin.y - baseFrame.origin.y) * t,
+                               baseFrame.size.width + (expandedFrame.size.width - baseFrame.size.width) * t,
+                               baseFrame.size.height + (expandedFrame.size.height - baseFrame.size.height) * t);
+        }
+
+        self.wingView.notchInsetLeft = notchMinX - frame.origin.x;
+        self.wingView.notchInsetRight = NSMaxX(frame) - notchMaxX > 0.0 ? (notchMaxX - frame.origin.x) : frame.size.width;
+        self.wingView.expandProgress = t;
+
         if (!NSEqualRects(self.panel.frame, frame)) {
             [self.panel setFrame:frame display:YES];
-            self.wingView.frame = NSMakeRect(0, 0, totalW, notchHeight);
-            [self.wingView setNeedsDisplay:YES];
+            self.wingView.frame = NSMakeRect(0, 0, frame.size.width, frame.size.height);
         }
+        [self.wingView setNeedsDisplay:YES];
         [self.panel orderFrontRegardless];
     }
+}
+
+- (void)stopAnimation {
+    if (self.animTimer) {
+        [self.animTimer invalidate];
+        self.animTimer = nil;
+    }
+}
+
+- (void)stopDismissTimer {
+    if (self.dismissTimer) {
+        [self.dismissTimer invalidate];
+        self.dismissTimer = nil;
+    }
+}
+
+- (void)scheduleDismissAfter:(NSTimeInterval)seconds {
+    [self stopDismissTimer];
+    if (self.disposed || !self.activeNotification || self.hovered) return;
+    __weak ClowdyNotchController *weakSelf = self;
+    self.dismissTimer = [NSTimer scheduledTimerWithTimeInterval:seconds
+                                                         repeats:NO
+                                                           block:^(NSTimer *timer) {
+                                                             [weakSelf collapseNotification];
+                                                           }];
+}
+
+- (void)animateToProgress:(CGFloat)target duration:(NSTimeInterval)duration collapsing:(BOOL)collapsing {
+    [self stopAnimation];
+    self.collapsing = collapsing;
+    if (NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion || duration <= 0.0) {
+        self.expandProgress = target;
+        if (collapsing && target <= 0.0) {
+            self.hovered = NO;
+            self.activeNotification = nil;
+            self.wingView.notification = nil;
+            self.collapsing = NO;
+        }
+        [self refreshScreenAndVisibility:NO];
+        return;
+    }
+    self.animStartProgress = self.expandProgress;
+    self.animTargetProgress = target;
+    self.animStartTime = NSDate.timeIntervalSinceReferenceDate;
+    self.animDuration = duration;
+    __weak ClowdyNotchController *weakSelf = self;
+    self.animTimer = [NSTimer scheduledTimerWithTimeInterval:1.0 / 120.0
+                                                      repeats:YES
+                                                        block:^(NSTimer *timer) {
+                                                          [weakSelf tickAnimation];
+                                                        }];
+    [[NSRunLoop currentRunLoop] addTimer:self.animTimer forMode:NSRunLoopCommonModes];
+}
+
+- (void)tickAnimation {
+    if (self.disposed) {
+        [self stopAnimation];
+        return;
+    }
+    NSTimeInterval elapsed = NSDate.timeIntervalSinceReferenceDate - self.animStartTime;
+    CGFloat raw = self.animDuration > 0.0 ? MIN(1.0, MAX(0.0, elapsed / self.animDuration)) : 1.0;
+    CGFloat eased = easeOutCubic(raw);
+    self.expandProgress = self.animStartProgress + (self.animTargetProgress - self.animStartProgress) * eased;
+    if (raw >= 1.0) {
+        [self stopAnimation];
+        self.expandProgress = self.animTargetProgress;
+        if (self.collapsing && self.animTargetProgress <= 0.0) {
+            self.hovered = NO;
+            self.activeNotification = nil;
+            self.wingView.notification = nil;
+            self.collapsing = NO;
+        }
+    }
+    [self refreshScreenAndVisibility:NO];
+}
+
+- (void)collapseNotification {
+    [self stopDismissTimer];
+    if (!self.activeNotification) return;
+    [self animateToProgress:0.0 duration:kCollapseDuration collapsing:YES];
+}
+
+- (void)setHoverState:(BOOL)hovered {
+    if (self.hovered == hovered) return;
+    self.hovered = hovered;
+    if (!self.activeNotification || self.collapsing) return;
+    if (hovered) {
+        [self stopDismissTimer];
+    } else {
+        [self scheduleDismissAfter:kHoverExitDismissSeconds];
+    }
+}
+
+- (BOOL)showNotification:(ClowdyNotchNotification *)notification {
+    if (self.disposed) return NO;
+    NSScreen *screen = findNotchedScreen();
+    if (!screen || ![NSMenu menuBarVisible]) return NO;
+
+    self.activeNotification = notification;
+    self.wingView.notification = notification;
+    self.collapsing = NO;
+    [self animateToProgress:1.0 duration:kExpandDuration collapsing:NO];
+    [self scheduleDismissAfter:kAutoDismissSeconds];
+    return YES;
 }
 
 - (void)updateVisible:(BOOL)visible items:(NSArray<ClowdyIndicatorItem *> *)items {
@@ -479,8 +815,41 @@ static void drawClowdyMark(NSRect rect, CGFloat alpha) {
     napi_close_handle_scope(env, scope);
 }
 
+- (void)emitNotificationClick:(ClowdyNotchNotification *)note {
+    if (self.disposed || !self.env || !self.onNotificationClickRef || !note) return;
+    napi_env env = self.env;
+    napi_handle_scope scope;
+    if (napi_open_handle_scope(env, &scope) != napi_ok) return;
+    napi_value fn, global, payload, vProj, vChat, result;
+    napi_create_object(env, &payload);
+    napi_create_string_utf8(env, note.projectId.UTF8String ?: "", NAPI_AUTO_LENGTH, &vProj);
+    napi_create_string_utf8(env, note.chatId.UTF8String ?: "", NAPI_AUTO_LENGTH, &vChat);
+    napi_set_named_property(env, payload, "projectId", vProj);
+    napi_set_named_property(env, payload, "chatId", vChat);
+    napi_get_reference_value(env, self.onNotificationClickRef, &fn);
+    napi_get_global(env, &global);
+    napi_make_callback(env, nullptr, global, fn, 1, &payload, &result);
+    napi_close_handle_scope(env, scope);
+}
+
 - (void)handleMouseClick:(BOOL)rightClick {
     if (self.disposed || !self.env) return;
+    if (self.activeNotification) {
+        ClowdyNotchNotification *note = self.activeNotification;
+        [self stopAnimation];
+        [self stopDismissTimer];
+        self.hovered = NO;
+        self.activeNotification = nil;
+        self.wingView.notification = nil;
+        self.collapsing = NO;
+        self.expandProgress = 0.0;
+        [self refreshScreenAndVisibility:NO];
+        if (!rightClick && self.onNotificationClickRef) {
+            [self emitNotificationClick:note];
+            return;
+        }
+    }
+
     napi_ref ref = rightClick ? self.onRightClickRef : self.onClickRef;
     if (!ref) return;
 
@@ -515,6 +884,8 @@ static void drawClowdyMark(NSRect rect, CGFloat alpha) {
 - (void)dispose {
     if (self.disposed) return;
     self.disposed = YES;
+    [self stopAnimation];
+    [self stopDismissTimer];
     if (self.screenObserver) {
         [NSNotificationCenter.defaultCenter removeObserver:self.screenObserver];
         self.screenObserver = nil;
@@ -535,10 +906,12 @@ static void drawClowdyMark(NSRect rect, CGFloat alpha) {
     if (self.env) {
         if (self.onClickRef) napi_delete_reference(self.env, self.onClickRef);
         if (self.onRightClickRef) napi_delete_reference(self.env, self.onRightClickRef);
+        if (self.onNotificationClickRef) napi_delete_reference(self.env, self.onNotificationClickRef);
         if (self.onAvailabilityRef) napi_delete_reference(self.env, self.onAvailabilityRef);
     }
     self.onClickRef = nullptr;
     self.onRightClickRef = nullptr;
+    self.onNotificationClickRef = nullptr;
     self.onAvailabilityRef = nullptr;
     self.env = nullptr;
 }
@@ -547,6 +920,8 @@ static void drawClowdyMark(NSRect rect, CGFloat alpha) {
 static NSString *readStringProp(napi_env env, napi_value obj, const char *name) {
     napi_value val;
     if (napi_get_named_property(env, obj, name, &val) != napi_ok) return @"";
+    napi_valuetype type;
+    if (napi_typeof(env, val, &type) != napi_ok || type != napi_string) return @"";
     size_t len = 0;
     if (napi_get_value_string_utf8(env, val, nullptr, 0, &len) != napi_ok) return @"";
     NSMutableData *buf = [NSMutableData dataWithLength:len + 1];
@@ -600,6 +975,40 @@ static napi_value updateWing(napi_env env, napi_callback_info info) {
     return nullptr;
 }
 
+static napi_value notifyWing(napi_env env, napi_callback_info info) {
+    size_t argc = 1;
+    napi_value args[1];
+    void *data = nullptr;
+    napi_get_cb_info(env, info, &argc, args, nullptr, &data);
+    ClowdyNotchController *controller = (__bridge ClowdyNotchController *)data;
+    napi_value result;
+    if (!controller || controller.disposed || argc < 1) {
+        napi_get_boolean(env, false, &result);
+        return result;
+    }
+    napi_valuetype type;
+    if (napi_typeof(env, args[0], &type) != napi_ok || type != napi_object) {
+        napi_get_boolean(env, false, &result);
+        return result;
+    }
+
+    ClowdyNotchNotification *note = [ClowdyNotchNotification new];
+    NSString *kindStr = readStringProp(env, args[0], "kind");
+    if ([kindStr isEqualToString:@"failure"]) note.kind = ClowdyNotificationFailure;
+    else if ([kindStr isEqualToString:@"attention"]) note.kind = ClowdyNotificationAttention;
+    else note.kind = ClowdyNotificationCompletion;
+
+    note.title = readStringProp(env, args[0], "title");
+    note.subtitle = readStringProp(env, args[0], "body");
+    note.projectName = readStringProp(env, args[0], "projectName");
+    note.projectId = readStringProp(env, args[0], "projectId");
+    note.chatId = readStringProp(env, args[0], "chatId");
+
+    BOOL shown = [controller showNotification:note];
+    napi_get_boolean(env, shown, &result);
+    return result;
+}
+
 static napi_value disposeWing(napi_env env, napi_callback_info info) {
     void *data = nullptr;
     napi_get_cb_info(env, info, nullptr, nullptr, nullptr, &data);
@@ -647,22 +1056,28 @@ static napi_value createWing(napi_env env, napi_callback_info info) {
 
     napi_ref onClick = optionalCallbackRef(env, args[0], "onClick");
     napi_ref onRightClick = optionalCallbackRef(env, args[0], "onRightClick");
+    napi_ref onNotificationClick = optionalCallbackRef(env, args[0], "onNotificationClick");
     napi_ref onAvailability = optionalCallbackRef(env, args[0], "onAvailabilityChange");
 
     ClowdyNotchController *controller = [[ClowdyNotchController alloc] initWithEnv:env
                                                                           onClick:onClick
                                                                      onRightClick:onRightClick
+                                                              onNotificationClick:onNotificationClick
                                                                    onAvailability:onAvailability];
     void *owned = (__bridge_retained void *)controller;
     void *updateData = (__bridge_retained void *)controller;
+    void *notifyData = (__bridge_retained void *)controller;
     void *disposeData = (__bridge_retained void *)controller;
-    napi_value result, updateFn, disposeFn;
+    napi_value result, updateFn, notifyFn, disposeFn;
     napi_create_object(env, &result);
     napi_create_function(env, "update", NAPI_AUTO_LENGTH, updateWing, updateData, &updateFn);
+    napi_create_function(env, "notify", NAPI_AUTO_LENGTH, notifyWing, notifyData, &notifyFn);
     napi_create_function(env, "dispose", NAPI_AUTO_LENGTH, disposeWing, disposeData, &disposeFn);
     napi_set_named_property(env, result, "update", updateFn);
+    napi_set_named_property(env, result, "notify", notifyFn);
     napi_set_named_property(env, result, "dispose", disposeFn);
     napi_add_finalizer(env, updateFn, updateData, releaseHandle, nullptr, nullptr);
+    napi_add_finalizer(env, notifyFn, notifyData, releaseHandle, nullptr, nullptr);
     napi_add_finalizer(env, disposeFn, disposeData, releaseHandle, nullptr, nullptr);
     napi_add_finalizer(env, result, owned, releaseController, nullptr, nullptr);
     return result;

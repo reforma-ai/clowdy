@@ -34,6 +34,7 @@ function daemonResources(platform: 'darwin' | 'win32'): FileSet[] {
                 '!live-activity.node',
                 '!ClowdyLiveActivity.appex/**',
                 '!live-activity-build/**',
+                '!Clowdy Dev.app/**',
                 '!computer-use',
                 '!computer-build/**',
             ],

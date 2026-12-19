@@ -49,6 +49,15 @@ export interface NativeActivityCapabilities {
     dynamicIsland: boolean;
 }
 
+export interface NativeActivityNotification {
+    kind?: 'completion' | 'attention' | 'failure';
+    title: string;
+    body: string;
+    projectName?: string;
+    projectId: string;
+    chatId: string;
+}
+
 export interface NativeActivitySnapshot {
     version: 1;
     enabled: boolean;
@@ -61,6 +70,27 @@ export interface NativeActivitySnapshot {
 
 const record = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null;
 const text = (value: unknown): value is string => typeof value === 'string' && value.length <= 4096;
+export function parseNativeActivityNotification(value: unknown): NativeActivityNotification | undefined {
+    if (!record(value) || !text(value.title) || !text(value.body) || !text(value.projectId) || !value.projectId) return;
+    if (!text(value.chatId) || !value.chatId) return;
+    if (
+        value.kind !== undefined &&
+        value.kind !== 'completion' &&
+        value.kind !== 'attention' &&
+        value.kind !== 'failure'
+    )
+        return;
+    if (value.projectName !== undefined && !text(value.projectName)) return;
+    return {
+        ...(value.kind !== undefined && { kind: value.kind }),
+        title: value.title,
+        body: value.body,
+        ...(value.projectName !== undefined && { projectName: value.projectName }),
+        projectId: value.projectId,
+        chatId: value.chatId,
+    };
+}
+
 export function parseNativeActivityTarget(value: unknown): NativeActivityTarget | undefined {
     if (!record(value) || !text(value.projectId) || !value.projectId || !text(value.chatId)) return;
     if (value.runId !== undefined && !text(value.runId)) return;

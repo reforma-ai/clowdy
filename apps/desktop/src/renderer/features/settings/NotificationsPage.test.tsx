@@ -81,7 +81,7 @@ describe('notification settings', () => {
         expect(notificationPreferences.delivery).toBe('system');
     });
 
-    it('offers Next to the notch when supported and toggles Hide when idle', async () => {
+    it('offers Notch island (legacy) when supported, exposes Island notification only for islands, and toggles Hide when idle', async () => {
         Object.defineProperty(window, 'desktop', {
             configurable: true,
             value: {
@@ -96,11 +96,21 @@ describe('notification settings', () => {
         await vi.waitFor(() => {
             expect(notificationPreferences.capabilities.notch).toBe(true);
         });
+        await press(trigger('System notification'));
+        expect(row('Island notification')).toBeUndefined();
+        await press(row('In-app toast'));
+
         await press(trigger('In the app (header)'));
-        expect(row('Next to the notch')).toBeDefined();
+        expect(row('Notch island (legacy)')).toBeDefined();
         expect(row('Dynamic Island')).toBeUndefined();
-        await press(row('Next to the notch'));
+        await press(row('Notch island (legacy)'));
         expect(notificationPreferences.indicator).toBe('notch');
+
+        await press(trigger('In-app toast'));
+        expect(row('Island notification')).toBeDefined();
+        await press(row('Island notification'));
+        expect(notificationPreferences.delivery).toBe('island');
+        expect(element.textContent).toContain('Animate notifications from the island at the top of the screen');
 
         const toggle = element.querySelector<HTMLInputElement>('input[type="checkbox"][aria-label="Hide when idle"]');
         expect(toggle).not.toBeNull();

@@ -10,7 +10,7 @@ export const isNativePlacement = (
     placement: IndicatorPlacement
 ): placement is 'menu-bar' | 'notch' | 'dynamic-island' =>
     placement === 'menu-bar' || placement === 'notch' || placement === 'dynamic-island';
-export type NotificationDelivery = 'system' | 'toast';
+export type NotificationDelivery = 'system' | 'toast' | 'island';
 export type NotificationScope = 'chats' | 'chats-and-threads' | 'attention' | 'none';
 /** What an event in the chat that is open and focused does: nothing, or a sound, a notification, or both. */
 export type OpenChatAlerts = 'sound-and-notification' | 'sound' | 'notification' | 'off';
@@ -139,7 +139,7 @@ export class NotificationPreferences {
         );
         this.hideIdleActivity = readStored(storage, KEYS.hideIdleActivity) !== false;
         this.scope = storedChoice(storage, KEYS.scope, ['chats', 'chats-and-threads', 'attention', 'none'], 'chats');
-        this.delivery = storedChoice(storage, KEYS.delivery, ['system', 'toast'], 'toast');
+        this.delivery = storedChoice(storage, KEYS.delivery, ['system', 'toast', 'island'], 'toast');
         const sounds = SOUND_OPTIONS.map(option => option.id);
         this.completionSound = storedChoice<SoundId>(storage, KEYS.completionSound, sounds, 'notification-3');
         this.attentionSound = storedChoice<SoundId>(storage, KEYS.attentionSound, sounds, 'notification-6');
@@ -175,6 +175,12 @@ export class NotificationPreferences {
         }
         if (this.indicator === 'menu-bar') return caps.tray ? 'menu-bar' : 'header';
         return this.indicator;
+    }
+
+    effectiveDelivery(support?: boolean | NativeActivityCapabilities): NotificationDelivery {
+        if (this.delivery !== 'island') return this.delivery;
+        const indicator = this.effectiveIndicator(support);
+        return indicator === 'notch' || indicator === 'dynamic-island' ? 'island' : 'toast';
     }
 
     setCapabilities(capabilities: NativeActivityCapabilities): void {

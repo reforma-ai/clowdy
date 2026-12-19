@@ -81,6 +81,14 @@ describe('notification preferences', () => {
         expect(p.effectiveIndicator({ tray: true, notch: true, dynamicIsland: false })).toBe('notch');
         expect(p.effectiveIndicator({ tray: true, notch: false, dynamicIsland: false })).toBe('menu-bar');
         expect(p.effectiveIndicator({ tray: false, notch: false, dynamicIsland: false })).toBe('header');
+
+        p.setDelivery('island');
+        expect(p.effectiveDelivery({ tray: true, notch: true, dynamicIsland: true })).toBe('island');
+        expect(p.effectiveDelivery({ tray: true, notch: true, dynamicIsland: false })).toBe('island');
+        expect(p.effectiveDelivery({ tray: true, notch: false, dynamicIsland: false })).toBe('toast');
+        p.setIndicator('header');
+        expect(p.effectiveDelivery({ tray: true, notch: true, dynamicIsland: true })).toBe('toast');
+        expect(p.delivery).toBe('island');
     });
 
     it.each(['sound-and-notification', 'sound', 'notification', 'off'] as const)(

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+    parseNativeActivityNotification,
     parseNativeActivityPopoverSize,
     parseNativeActivitySnapshot,
     parseNativeActivityTarget,
@@ -64,5 +65,37 @@ describe('native activity boundary', () => {
         expect(parseNativeActivityPopoverSize({ width: 348.4, height: 220.6 })).toEqual({ width: 348, height: 221 });
         expect(parseNativeActivityPopoverSize({ width: 100, height: 200 })).toBeUndefined();
         expect(parseNativeActivityPopoverSize({ width: 300, height: Number.POSITIVE_INFINITY })).toBeUndefined();
+    });
+    it('validates island notifications and rejects malformed payloads', () => {
+        expect(
+            parseNativeActivityNotification({
+                kind: 'completion',
+                title: 'Chat',
+                body: 'Chat finished',
+                projectName: 'Space',
+                projectId: 'p1',
+                chatId: 'c1',
+                extra: 'ignored',
+            })
+        ).toEqual({
+            kind: 'completion',
+            title: 'Chat',
+            body: 'Chat finished',
+            projectName: 'Space',
+            projectId: 'p1',
+            chatId: 'c1',
+        });
+        expect(
+            parseNativeActivityNotification({
+                kind: 'unknown',
+                title: 'Chat',
+                body: 'Done',
+                projectId: 'p1',
+                chatId: 'c1',
+            })
+        ).toBeUndefined();
+        expect(
+            parseNativeActivityNotification({ title: 'Chat', body: 'Done', projectId: '', chatId: 'c1' })
+        ).toBeUndefined();
     });
 });

@@ -267,6 +267,7 @@ const desktop: DesktopBridge = {
         ({
             nativeActivity: {
                 update: snapshot => ipcRenderer.invoke(IPC_CHANNELS.nativeActivity, snapshot),
+                notify: notification => ipcRenderer.invoke(IPC_CHANNELS.nativeActivityNotify, notification),
                 onOpen: listener => {
                     const handler = (_event: Electron.IpcRendererEvent, value: unknown) => {
                         const target = parseNativeActivityTarget(value);

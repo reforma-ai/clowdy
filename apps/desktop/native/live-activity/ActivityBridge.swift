@@ -9,10 +9,15 @@ private final class ClowdyLiveActivityCoordinator {
 
     private var activity: Activity<ClowdyActivityAttributes>?
     private var desiredState: ClowdyActivityAttributes.ContentState?
+    private var transientEndTask: Task<Void, Never>?
+    private var alertTask: Task<Void, Never>?
     private var syncTask: Task<Void, Never>?
     private var needsSync = false
     private var generation: UInt64 = 0
     private var didRegisterObserver = false
+    private var availabilityTask: Task<Void, Never>?
+    private var lastAvailability: Bool?
+    private var onAvailabilityChange: ((Bool) -> Void)?
 
     private init() {
         ensureActiveObserver()
@@ -27,26 +32,115 @@ private final class ClowdyLiveActivityCoordinator {
             queue: .main
         ) { [weak self] _ in
             Task { @MainActor [weak self] in
-                guard let self, self.desiredState != nil, self.activity == nil else { return }
-                self.scheduleSync()
+                guard let self else { return }
+                self.notifyAvailabilityIfChanged()
+                if self.desiredState != nil, self.activity == nil {
+                    self.scheduleSync()
+                }
             }
+        }
+    }
+
+    func setAvailabilityListener(_ listener: ((Bool) -> Void)?) {
+        onAvailabilityChange = listener
+        availabilityTask?.cancel()
+        availabilityTask = nil
+        guard listener != nil else { return }
+        lastAvailability = clowdyLiveActivityAvailable()
+        availabilityTask = Task { @MainActor [weak self] in
+            for await _ in ActivityAuthorizationInfo().activityEnablementUpdates {
+                if Task.isCancelled { break }
+                self?.notifyAvailabilityIfChanged()
+            }
+        }
+    }
+
+    private func notifyAvailabilityIfChanged() {
+        guard let onAvailabilityChange else { return }
+        let current = clowdyLiveActivityAvailable()
+        if current != lastAvailability {
+            lastAvailability = current
+            onAvailabilityChange(current)
         }
     }
 
     func setDesiredState(_ state: ClowdyActivityAttributes.ContentState?) {
         generation &+= 1
+        transientEndTask?.cancel()
+        transientEndTask = nil
         desiredState = state
         scheduleSync()
     }
 
+    private func scheduleTransientEndIfIdle() {
+        transientEndTask?.cancel()
+        transientEndTask = nil
+        guard desiredState == nil else { return }
+        transientEndTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: 5_500_000_000)
+            guard !Task.isCancelled, let self, self.desiredState == nil else { return }
+            await self.endAllActivities()
+        }
+    }
+
+    func triggerAlert(state: ClowdyActivityAttributes.ContentState, title: String, body: String) {
+        transientEndTask?.cancel()
+        transientEndTask = nil
+        alertTask?.cancel()
+        let alert = AlertConfiguration(
+            title: LocalizedStringResource(stringLiteral: title),
+            body: LocalizedStringResource(stringLiteral: body),
+            sound: .default
+        )
+        alertTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            if let pendingSync = self.syncTask {
+                await pendingSync.value
+            }
+            guard !Task.isCancelled else { return }
+            if let current = self.activity, current.activityState == .active {
+                await current.update(.init(state: state, staleDate: nil), alertConfiguration: alert)
+                self.scheduleTransientEndIfIdle()
+                return
+            }
+            if let existing = Activity<ClowdyActivityAttributes>.activities.first(where: { $0.activityState == .active }) {
+                self.activity = existing
+                await existing.update(.init(state: state, staleDate: nil), alertConfiguration: alert)
+                self.scheduleTransientEndIfIdle()
+                return
+            }
+            let attributes = ClowdyActivityAttributes(spaceName: "Clowdy")
+            do {
+                let created = try Activity.request(
+                    attributes: attributes,
+                    content: .init(state: state, staleDate: nil),
+                    pushType: nil
+                )
+                self.activity = created
+                await created.update(.init(state: state, staleDate: nil), alertConfiguration: alert)
+                self.scheduleTransientEndIfIdle()
+            } catch {
+                NSLog("Clowdy Activity alert failed: %@", String(describing: error))
+            }
+        }
+    }
+
     func endSynchronously(timeoutSeconds: TimeInterval) {
         generation &+= 1
+        transientEndTask?.cancel()
+        transientEndTask = nil
+        let pendingAlert = alertTask
+        alertTask?.cancel()
+        alertTask = nil
         desiredState = nil
         needsSync = true
         let pendingSync = syncTask
         syncTask = nil
         let sem = DispatchSemaphore(value: 0)
         Task { @MainActor in
+            if let pendingAlert {
+                await pendingAlert.value
+            }
             if let pendingSync {
                 await pendingSync.value
             }
@@ -154,6 +248,8 @@ private func parseEntries(from jsonString: String?) -> [ClowdyActivityAttributes
     return (try? JSONDecoder().decode([ClowdyActivityAttributes.Entry].self, from: data)) ?? []
 }
 
+public typealias ClowdyAvailabilityCallback = @convention(c) (Bool, UnsafeMutableRawPointer?) -> Void
+
 @_cdecl("clowdy_live_activity_available")
 public func clowdyLiveActivityAvailable() -> Bool {
     guard #available(macOS 27.3, *) else { return false }
@@ -164,6 +260,30 @@ public func clowdyLiveActivityAvailable() -> Bool {
     let appexURL = plugInsURL.appendingPathComponent("ClowdyLiveActivity.appex")
     guard FileManager.default.fileExists(atPath: appexURL.path) else { return false }
     return ActivityAuthorizationInfo().areActivitiesEnabled
+}
+
+@_cdecl("clowdy_live_activity_watch_availability")
+public func clowdyLiveActivityWatchAvailability(
+    callback: ClowdyAvailabilityCallback?,
+    context: UnsafeMutableRawPointer?
+) {
+    guard #available(macOS 27.3, *) else { return }
+    let apply: @MainActor () -> Void = {
+        if let callback {
+            ClowdyLiveActivityCoordinator.shared.setAvailabilityListener { available in
+                callback(available, context)
+            }
+        } else {
+            ClowdyLiveActivityCoordinator.shared.setAvailabilityListener(nil)
+        }
+    }
+    if Thread.isMainThread {
+        MainActor.assumeIsolated(apply)
+    } else {
+        DispatchQueue.main.async {
+            MainActor.assumeIsolated(apply)
+        }
+    }
 }
 
 @_cdecl("clowdy_live_activity_update")
@@ -198,6 +318,42 @@ public func clowdyLiveActivityUpdate(
             ClowdyLiveActivityCoordinator.shared.setDesiredState(state)
         }
     }
+}
+
+@_cdecl("clowdy_live_activity_notify")
+public func clowdyLiveActivityNotify(
+    titlePtr: UnsafePointer<CChar>?,
+    bodyPtr: UnsafePointer<CChar>?,
+    working: Int32,
+    unread: Int32,
+    attention: Int32,
+    drafts: Int32,
+    headlinePtr: UnsafePointer<CChar>?,
+    entriesJsonPtr: UnsafePointer<CChar>?
+) -> Bool {
+    guard #available(macOS 27.3, *), clowdyLiveActivityAvailable() else { return false }
+    let title = titlePtr.map { String(cString: $0) } ?? "Clowdy"
+    let body = bodyPtr.map { String(cString: $0) } ?? ""
+    let headline = headlinePtr.map { String(cString: $0) } ?? "No activity"
+    let entriesJson = entriesJsonPtr.map { String(cString: $0) }
+    let state = ClowdyActivityAttributes.ContentState(
+        working: max(0, Int(working)),
+        unread: max(0, Int(unread)),
+        attention: max(0, Int(attention)),
+        drafts: max(0, Int(drafts)),
+        headline: headline,
+        entries: Array(parseEntries(from: entriesJson).prefix(4))
+    )
+    if Thread.isMainThread {
+        MainActor.assumeIsolated {
+            ClowdyLiveActivityCoordinator.shared.triggerAlert(state: state, title: title, body: body)
+        }
+    } else {
+        DispatchQueue.main.async {
+            ClowdyLiveActivityCoordinator.shared.triggerAlert(state: state, title: title, body: body)
+        }
+    }
+    return true
 }
 
 @_cdecl("clowdy_live_activity_end")

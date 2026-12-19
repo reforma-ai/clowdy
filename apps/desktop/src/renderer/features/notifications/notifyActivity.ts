@@ -1,3 +1,4 @@
+import * as m from '@clowdy/i18n/messages';
 import { shownRunStatus } from '@clowdy/protocol';
 
 import { resolveSelection, visibleChats } from '../agents/agentTree';
@@ -149,8 +150,33 @@ export function notifyActivity(event: ClowdyEvent, root: RootStore, daemonId?: s
                     ? root.resolveDaemonId({ projectId: event.projectId, chatId })
                     : 'local'),
         };
-        if (
-            notificationPreferences.delivery === 'toast' ||
+        const delivery = notificationPreferences.effectiveDelivery();
+        if (delivery === 'island' && window.desktop?.nativeActivity?.notify) {
+            const projectName =
+                root.projects?.find(candidate => candidate.id === event.projectId)?.name ?? eventProject?.project?.name;
+            const localizedBody = failed
+                ? m.desktop_conversation_chat_failed()
+                : kind === 'attention'
+                  ? m.desktop_conversation_chat_needs_your_attention()
+                  : intermediate
+                    ? m.desktop_conversation_chat_replied()
+                    : m.desktop_conversation_chat_finished();
+            void window.desktop.nativeActivity
+                .notify({
+                    kind: notification.kind,
+                    title: notification.title,
+                    body: localizedBody,
+                    ...(projectName && { projectName }),
+                    projectId: notification.projectId,
+                    chatId: notification.chatId,
+                })
+                .then(shown => {
+                    if (!shown) showNotificationToast(notification, root);
+                })
+                .catch(() => showNotificationToast(notification, root));
+        } else if (
+            delivery === 'toast' ||
+            delivery === 'island' ||
             !window.desktop?.showNotification ||
             !window.desktop.notificationFailureDetails
         ) {

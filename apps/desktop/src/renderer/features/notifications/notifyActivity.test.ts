@@ -392,4 +392,44 @@ describe('chat notifications', () => {
         );
         vi.restoreAllMocks();
     });
+
+    it('routes island notifications through nativeActivity.notify when an island is active and falls back to toast', async () => {
+        const notify = vi.fn().mockResolvedValueOnce(true).mockResolvedValueOnce(false);
+        Object.defineProperty(window, 'desktop', {
+            value: {
+                platform: 'darwin',
+                showNotification: show,
+                notificationFailureDetails: true,
+                nativeActivity: { notify },
+            },
+            configurable: true,
+        });
+        notificationPreferences.setCapabilities({ tray: true, notch: true, dynamicIsland: false });
+        notificationPreferences.setIndicator('notch');
+        notificationPreferences.setDelivery('island');
+
+        const state = root();
+        notifyActivity(completion('gen-1'), state);
+        expect(notify).toHaveBeenCalledWith(
+            expect.objectContaining({
+                kind: 'completion',
+                title: 'A chat',
+                body: 'Chat finished',
+                projectId: 'p1',
+                chatId: 'c1',
+            })
+        );
+        await Promise.resolve();
+        expect(showNotificationToast).not.toHaveBeenCalled();
+
+        notifyActivity(completion('gen-2'), state);
+        await vi.waitFor(() =>
+            expect(showNotificationToast).toHaveBeenCalledWith(
+                expect.objectContaining({ title: 'A chat', body: 'Chat finished' }),
+                state
+            )
+        );
+        notificationPreferences.setIndicator('header');
+        notificationPreferences.setCapabilities({ tray: false, notch: false, dynamicIsland: false });
+    });
 });

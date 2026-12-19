@@ -245,16 +245,19 @@ describe('native activity tray', () => {
             | {
                   onClick: (anchor: { x: number; y: number; width: number; height: number }) => void;
                   onRightClick: (anchor: { x: number; y: number; width: number; height: number }) => void;
+                  onNotificationClick?: (target: { projectId: string; chatId: string }) => void;
                   onAvailabilityChange: (available: boolean) => void;
               }
             | undefined;
+        const notchNotifies: Array<{ title: string; body: string; projectId: string; chatId: string }> = [];
         let disposed = 0;
         const togglePopover = vi.fn();
         const hidePopover = vi.fn();
+        const openNotification = vi.fn();
         const onCapabilitiesChange = vi.fn();
 
         const native = new NativeActivity(
-            { open: () => {}, togglePopover, hidePopover, onCapabilitiesChange, quit: () => {} },
+            { open: () => {}, openNotification, togglePopover, hidePopover, onCapabilitiesChange, quit: () => {} },
             () => undefined,
             () => ({
                 hasNotch: () => notchAvailable,
@@ -262,6 +265,10 @@ describe('native activity tray', () => {
                     callbacks = cbs;
                     return {
                         update: payload => updates.push(payload),
+                        notify: note => {
+                            notchNotifies.push(note);
+                            return true;
+                        },
                         dispose: () => {
                             disposed++;
                         },
@@ -293,6 +300,20 @@ describe('native activity tray', () => {
         callbacks!.onRightClick({ x: 956, y: 0, width: 62, height: 32 });
         expect(hidePopover).toHaveBeenCalledOnce();
         expect(lastMenu!.popup).toHaveBeenCalledOnce();
+
+        expect(
+            native.notify({
+                kind: 'completion',
+                title: 'Build',
+                body: 'Chat finished',
+                projectName: 'Clowdy',
+                projectId: 'p1',
+                chatId: 'c1',
+            })
+        ).toBe(true);
+        expect(notchNotifies).toHaveLength(1);
+        callbacks!.onNotificationClick?.({ projectId: 'p1', chatId: 'c1' });
+        expect(openNotification).toHaveBeenCalledWith({ projectId: 'p1', chatId: 'c1' });
 
         // Idle (or drafts only) hides the wing when hideWhenIdle is true, keeps it visible when false.
         native.update({ ...snapshot({ drafts: 3 }), placement: 'notch', hideWhenIdle: true });
@@ -329,6 +350,7 @@ describe('native activity tray', () => {
             entriesJson: string;
         }> = [];
         const ends: boolean[] = [];
+        const liveNotifies: Array<{ title: string; body: string; projectName?: string }> = [];
 
         const native = new NativeActivity(
             { open: () => {}, quit: () => {} },
@@ -340,6 +362,10 @@ describe('native activity tray', () => {
             () => ({
                 isAvailable: () => islandAvailable,
                 update: payload => updates.push(payload),
+                notify: payload => {
+                    liveNotifies.push(payload);
+                    return true;
+                },
                 end: (blocking = false) => ends.push(blocking),
             })
         );
@@ -396,6 +422,23 @@ describe('native activity tray', () => {
             { id: 'c2', title: 'Approve deploy', project: 'Clowdy', status: 'attention', draft: false },
             { id: 'c1', title: 'Run tests', project: 'Clowdy', status: 'working', draft: true },
         ]);
+
+        expect(
+            native.notify({
+                kind: 'attention',
+                title: 'Approve deploy',
+                body: 'Chat needs your attention',
+                projectName: 'Clowdy',
+                projectId: 'p1',
+                chatId: 'c2',
+            })
+        ).toBe(true);
+        expect(liveNotifies).toHaveLength(1);
+        expect(liveNotifies[0]).toMatchObject({
+            title: 'Approve deploy',
+            body: 'Chat needs your attention',
+            projectName: 'Clowdy',
+        });
 
         // Idle or drafts-only with hideWhenIdle stops displaying the Live Activity while keeping native mode enabled.
         native.update({ ...snapshot({ drafts: 2 }), placement: 'dynamic-island', hideWhenIdle: true });

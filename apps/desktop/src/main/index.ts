@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, watch } from 'node:fs';
+import { existsSync, mkdirSync, watch, writeFileSync } from 'node:fs';
 import { realpath, stat } from 'node:fs/promises';
 import { release } from 'node:os';
 import path from 'node:path';
@@ -38,7 +38,7 @@ import {
     parseLinkDestinations,
     SYSTEM_LINK_DESTINATIONS,
 } from '../shared/linkDestinations';
-import { parseNativeActivitySnapshot } from '../shared/nativeActivity';
+import { parseNativeActivityNotification, parseNativeActivitySnapshot } from '../shared/nativeActivity';
 import { REMOTE_CHANNELS } from '../shared/remote';
 import { ActivityPopoverController } from './activityPopover';
 import { createAppIcon } from './appIcon';
@@ -153,6 +153,12 @@ const nativeActivity = new NativeActivity({
             activityWindow.webContents.send(IPC_CHANNELS.nativeActivityOpen, target);
         }
     },
+    openNotification: target => {
+        showActivityWindow();
+        if (activityWindow && !activityWindow.isDestroyed()) {
+            activityWindow.webContents.send(IPC_CHANNELS.notificationClicked, target);
+        }
+    },
     openSettings: () => showActivityWindow({ settings: 'notifications' }),
     togglePopover: anchor => activityPopover.toggle(anchor),
     hidePopover: () => activityPopover.hide(),
@@ -247,6 +253,14 @@ if (app.isPackaged && hasLaunchSwitches(process.argv.slice(1))) {
 }
 
 function start(): void {
+    const devPidFile = process.env.CLOWDY_DEV_PID_FILE;
+    if (devPidFile) {
+        try {
+            writeFileSync(devPidFile, String(process.pid), 'utf8');
+        } catch {
+            // Best-effort PID handoff for `scripts/dev.ts`.
+        }
+    }
     protocol.registerSchemesAsPrivileged([appScheme]);
     registerAskOverlayIpc(ipcMain);
     registerAnnotationSurfaceIpc(ipcMain);
@@ -284,6 +298,18 @@ function start(): void {
             if (event.senderFrame !== event.sender.mainFrame || !isTrustedUrl(event.senderFrame?.url, trustedOrigin))
                 throw new Error('Untrusted activity capabilities query');
             return nativeActivity.capabilities();
+        });
+        ipcMain.handle(IPC_CHANNELS.nativeActivityNotify, (event, value: unknown) => {
+            const window = BrowserWindow.fromWebContents(event.sender);
+            if (
+                !window ||
+                event.senderFrame !== event.sender.mainFrame ||
+                !isTrustedUrl(event.senderFrame.url, trustedOrigin)
+            )
+                throw new Error('Untrusted activity notification sender');
+            const notification = parseNativeActivityNotification(value);
+            if (!notification) throw new Error('Invalid activity notification');
+            return nativeActivity.notify(notification);
         });
         activityPopover.registerIpc(ipcMain, trustedOrigin);
         app.on('will-quit', () => {

@@ -16,6 +16,7 @@ import type { MenuItemConstructorOptions } from 'electron';
 import type {
     NativeActivityAnchor,
     NativeActivityCapabilities,
+    NativeActivityNotification,
     NativeActivitySnapshot,
     NativeActivityTarget,
 } from '../shared/nativeActivity';
@@ -60,6 +61,7 @@ export type StatusAppearanceAddon = {
 
 export interface NotchWingController {
     update: (payload: { visible: boolean; idle: boolean; indicators: ActivityIndicatorItem[] }) => void;
+    notify?: (notification: NativeActivityNotification) => boolean;
     dispose: () => void;
 }
 
@@ -68,6 +70,7 @@ export interface NotchActivityAddon {
     create: (callbacks: {
         onClick: (anchor: { x: number; y: number; width: number; height: number }) => void;
         onRightClick: (anchor: { x: number; y: number; width: number; height: number }) => void;
+        onNotificationClick?: (target: { projectId: string; chatId: string }) => void;
         onAvailabilityChange: (available: boolean) => void;
     }) => NotchWingController;
 }
@@ -82,9 +85,23 @@ export interface LiveActivityUpdatePayload {
     entriesJson: string;
 }
 
+export interface LiveActivityNotifyPayload {
+    title: string;
+    body: string;
+    projectName?: string;
+    working: number;
+    unread: number;
+    attention: number;
+    drafts: number;
+    headline: string;
+    entriesJson: string;
+}
+
 export interface LiveActivityAddon {
     isAvailable: () => boolean;
     update: (payload: LiveActivityUpdatePayload) => void;
+    notify?: (payload: LiveActivityNotifyPayload) => boolean;
+    watchAvailability?: (listener: (available: boolean) => void) => (() => void) | undefined;
     end: (blocking?: boolean) => void;
 }
 
@@ -169,10 +186,12 @@ export class NativeActivity {
     #appearance: MenuBarAppearance | undefined;
     #stopWatching: (() => void) | undefined;
     #stopThemeWatch: (() => void) | undefined;
+    #stopLiveAvailabilityWatch: (() => void) | undefined;
 
     constructor(
         private readonly actions: {
             open: (target?: NativeActivityTarget) => void;
+            openNotification?: (target: { projectId: string; chatId: string }) => void;
             openSettings?: () => void;
             togglePopover?: (anchor: NativeActivityAnchor) => void;
             hidePopover?: () => void;
@@ -185,11 +204,64 @@ export class NativeActivity {
     ) {}
 
     capabilities(): NativeActivityCapabilities {
+        this.#ensureLiveAvailabilityWatch();
         return {
             tray: true,
             notch: this.#hasNotch(),
             dynamicIsland: this.#hasDynamicIsland(),
         };
+    }
+
+    notify(notification: NativeActivityNotification): boolean {
+        const snapshot = this.#snapshot;
+        if (!snapshot?.enabled) return false;
+        const desired = snapshot.placement ?? 'menu-bar';
+        if (desired === 'dynamic-island') {
+            const liveAddon = this.#resolveLiveActivityAddon();
+            let islandAvailable = false;
+            if (liveAddon) {
+                try {
+                    islandAvailable = liveAddon.isAvailable();
+                } catch {
+                    islandAvailable = false;
+                }
+            }
+            if (islandAvailable && liveAddon?.notify) {
+                const headline =
+                    snapshot.status === 'ready'
+                        ? nativeActivityLabel(snapshot.counts)
+                        : snapshot.status === 'loading'
+                          ? m.main_clowdy_loading_activity()
+                          : m.main_clowdy_activity_unavailable();
+                try {
+                    return liveAddon.notify({
+                        title: notification.title,
+                        body: notification.body,
+                        ...(notification.projectName && { projectName: notification.projectName }),
+                        working: snapshot.counts.working,
+                        unread: snapshot.counts.unread,
+                        attention: snapshot.counts.attention,
+                        drafts: snapshot.counts.drafts,
+                        headline,
+                        entriesJson: liveActivityEntriesJson(snapshot.groups),
+                    });
+                } catch (error) {
+                    console.warn('Could not notify macOS Live Activity:', error);
+                    return false;
+                }
+            }
+        }
+
+        const wantsNotch = desired === 'notch' || desired === 'dynamic-island';
+        if (!wantsNotch || !this.#hasNotch()) return false;
+        const notch = this.#ensureNotch();
+        if (!notch?.notify) return false;
+        try {
+            return notch.notify(notification);
+        } catch (error) {
+            console.warn('Could not notify macOS notch island:', error);
+            return false;
+        }
     }
 
     refreshLocale(): void {
@@ -209,6 +281,7 @@ export class NativeActivity {
         this.#contextMenu = this.#buildContextMenu();
 
         const desired = snapshot.placement ?? 'menu-bar';
+        if (desired === 'dynamic-island') this.#ensureLiveAvailabilityWatch();
         const liveAddon = desired === 'dynamic-island' ? this.#resolveLiveActivityAddon() : undefined;
         let islandAvailable = false;
         if (liveAddon) {
@@ -321,6 +394,20 @@ export class NativeActivity {
         return this.#liveAddonCache;
     }
 
+    #ensureLiveAvailabilityWatch(): void {
+        if (this.#stopLiveAvailabilityWatch) return;
+        const liveAddon = this.#resolveLiveActivityAddon();
+        if (!liveAddon?.watchAvailability) return;
+        try {
+            this.#stopLiveAvailabilityWatch = liveAddon.watchAvailability(() => {
+                this.actions.onCapabilitiesChange?.(this.capabilities());
+                if (this.#snapshot) this.update(this.#snapshot);
+            });
+        } catch {
+            // Ignore watcher errors on unsupported runtimes.
+        }
+    }
+
     #hasDynamicIsland(): boolean {
         try {
             return !!this.#resolveLiveActivityAddon()?.isAvailable();
@@ -355,6 +442,14 @@ export class NativeActivity {
                 onRightClick: () => {
                     this.actions.hidePopover?.();
                     this.#contextMenu?.popup();
+                },
+                onNotificationClick: target => {
+                    this.actions.hidePopover?.();
+                    if (this.actions.openNotification) {
+                        this.actions.openNotification(target);
+                    } else {
+                        this.actions.open(target);
+                    }
                 },
                 onAvailabilityChange: () => {
                     this.actions.onCapabilitiesChange?.(this.capabilities());
@@ -450,6 +545,8 @@ export class NativeActivity {
     }
 
     dispose(): void {
+        this.#stopLiveAvailabilityWatch?.();
+        this.#stopLiveAvailabilityWatch = undefined;
         this.#disposeAll(true);
     }
 

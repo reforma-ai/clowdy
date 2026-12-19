@@ -61,6 +61,12 @@ const DELIVERY_OPTIONS = [
             return m.desktop_settings_copy_in_app_toast();
         },
     },
+    {
+        id: 'island',
+        get label() {
+            return m.desktop_settings_copy_island_notification();
+        },
+    },
 ] as const;
 const SCOPE_OPTIONS = [
     {
@@ -146,6 +152,8 @@ export const NotificationsPage = observer(function NotificationsPage({
     });
     const effective = preferences.effectiveIndicator(capabilities);
     const showsIdleSwitch = effective === 'notch' || effective === 'dynamic-island';
+    const deliveryOptions = DELIVERY_OPTIONS.filter(option => option.id !== 'island' || showsIdleSwitch);
+    const effectiveDelivery = preferences.effectiveDelivery(capabilities);
     return (
         <SettingsLayout.Page
             description={m.desktop_settings_extra_choose_how_clowdy_notifies_you_about_agent_activity()}
@@ -233,13 +241,15 @@ export const NotificationsPage = observer(function NotificationsPage({
                     <SettingsLayout.Row
                         title={m.desktop_settings_extra_show_notifications_as()}
                         description={
-                            preferences.delivery === 'system'
+                            effectiveDelivery === 'system'
                                 ? m.desktop_settings_notifications_system_desc()
-                                : m.desktop_settings_notifications_toast_desc()
+                                : effectiveDelivery === 'island'
+                                  ? m.desktop_settings_notifications_island_desc()
+                                  : m.desktop_settings_notifications_toast_desc()
                         }
                     >
                         <Box direction="row" align="center" gap="sm">
-                            {preferences.delivery === 'system' && (
+                            {effectiveDelivery === 'system' && (
                                 <Button
                                     size="sm"
                                     variant="ghost"
@@ -267,10 +277,10 @@ export const NotificationsPage = observer(function NotificationsPage({
                             <Select
                                 aria-label={m.desktop_settings_extra_show_notifications_as()}
                                 size="sm"
-                                items={DELIVERY_OPTIONS}
-                                selectedKey={preferences.delivery}
+                                items={deliveryOptions}
+                                selectedKey={effectiveDelivery}
                                 onSelectionChange={(key: unknown) => {
-                                    const choice = DELIVERY_OPTIONS.find(option => option.id === key);
+                                    const choice = deliveryOptions.find(option => option.id === key);
                                     if (choice) preferences.setDelivery(choice.id);
                                 }}
                             >
