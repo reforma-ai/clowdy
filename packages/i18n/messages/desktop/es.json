@@ -827,6 +827,7 @@
     "desktop_workspace_continue_the_rebase_in_this_checkout": "Continúa el rebase en esta copia de trabajo",
     "desktop_workspace_abort_rebase": "Cancelar el rebase",
     "desktop_workspace_abort_merge": "Cancelar la fusión",
+    "desktop_workspace_merge_actions": "Acciones de fusión",
     "desktop_workspace_conflicting_files": "Archivos en conflicto",
     "desktop_workspace_files_to_commit": "Archivos para el commit",
     "desktop_workspace_could_not_generate_message": "No se pudo generar el mensaje",

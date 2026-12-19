@@ -832,6 +832,7 @@
     "desktop_workspace_continue_the_rebase_in_this_checkout": "Продолжите rebase в этой рабочей копии",
     "desktop_workspace_abort_rebase": "Отменить rebase",
     "desktop_workspace_abort_merge": "Отменить слияние",
+    "desktop_workspace_merge_actions": "Действия со слиянием",
     "desktop_workspace_conflicting_files": "Конфликтующие файлы",
     "desktop_workspace_files_to_commit": "Файлы для коммита",
     "desktop_workspace_could_not_generate_message": "Не удалось сгенерировать сообщение",

@@ -39,7 +39,6 @@ import type { PressEvent } from 'react-aria-components';
 import type { Place } from '../sidePanel/currentPlace';
 import type { CommitDraft } from './CommitDraft';
 import type { PlaceChanges } from './PlaceChanges';
-import type { RemoteActions } from './RemoteActions';
 
 type CommitFile = Pick<GitChangedFile, 'path' | 'kind' | 'additions' | 'deletions'>;
 
@@ -229,7 +228,15 @@ function CommitFileList({
     );
 }
 
-function ConflictActions({ writing, remote }: { writing: boolean; remote: RemoteActions }) {
+function ConflictActions({
+    abortDisabled,
+    abortPending,
+    onAbort,
+}: {
+    abortDisabled: boolean;
+    abortPending: boolean;
+    onAbort: () => void;
+}) {
     const ui = useProjectUi();
 
     const ask = () => {
@@ -255,13 +262,9 @@ function ConflictActions({ writing, remote }: { writing: boolean; remote: Remote
                 size="xs"
                 truncate
                 tooltip={m.desktop_workspace_abort_merge()}
-                isDisabled={writing || remote.busy}
-                isPending={remote.running === 'abort'}
-                onPress={() =>
-                    confirmAbortMerge(async () => {
-                        await remote.run('abort');
-                    })
-                }
+                isDisabled={abortDisabled}
+                isPending={abortPending}
+                onPress={onAbort}
             >
                 <span className={styles.conflictActionLabel}>{m.desktop_git_conflict_cancel()}</span>
             </Button>
@@ -424,15 +427,27 @@ const NativeCommitBox = observer(function NativeCommitBox({ model, place, refres
         ? (draft.commitReason ?? (commitAndSync && draft.busy === undefined ? draft.syncBlock : undefined))
         : undefined;
     const commit = (shift: boolean) => {
+        if (draft.merging && remote.busy) return;
         void draft.commit(shift ? !syncsByDefault : undefined);
     };
-    // The Commit button, alone while a merge has conflicts or with the menu of the other way to commit, where its label wraps at the narrowest sidebar.
+    const mayAbortMerge = () => draft.merging !== undefined && !draft.writing && !remote.busy;
+    const canAbortMerge = mayAbortMerge();
+    const abortMerge = () => {
+        if (!mayAbortMerge()) return;
+        confirmAbortMerge(async () => {
+            if (mayAbortMerge()) await remote.run('abort');
+        });
+    };
+    const mergeActionBusy = merging !== undefined && remote.busy;
+    const showAlternate = !merging || draft.concluding;
+    const canCommitAlternate = showAlternate && draft.canCommit && !mergeActionBusy;
+    const menuLabel = merging ? m.desktop_workspace_merge_actions() : 'More ways to commit';
     const commitProps = {
         color: 'contrast',
         size: 'sm',
         fullWidth: true,
         contentClassName: styles.commitContent,
-        isDisabled: !(commitAndSync ? draft.canCommitAndSync : draft.canCommit),
+        isDisabled: mergeActionBusy || !(commitAndSync ? draft.canCommitAndSync : draft.canCommit),
         disabledReason: reason,
         isPending: draft.writing,
         tooltip:
@@ -474,7 +489,13 @@ const NativeCommitBox = observer(function NativeCommitBox({ model, place, refres
                     )
                 }
             />
-            {showConflicts && remote && <ConflictActions writing={draft.writing} remote={remote} />}
+            {showConflicts && (
+                <ConflictActions
+                    abortDisabled={!canAbortMerge}
+                    abortPending={remote.running === 'abort'}
+                    onAbort={abortMerge}
+                />
+            )}
 
             {(hasFiles || conflicts > 0) && (
                 <Scrollable className={styles.list} contentClass={styles.rows}>
@@ -553,35 +574,44 @@ const NativeCommitBox = observer(function NativeCommitBox({ model, place, refres
                 }}
             />
 
-            {device && (!merging || draft.concluding) ? (
-                <SplitButton
-                    {...commitProps}
-                    wrap
-                    menuLabel="More ways to commit"
-                    menuTooltip="More ways to commit"
-                    isMenuDisabled={!draft.canCommit}
-                    menuPlacement="top end"
-                    menuWidth={220}
-                    menu={
-                        <Menu
-                            aria-label={m.desktop_workspace_commit()}
-                            size="sm"
-                            onAction={() => void draft.commit(!syncsByDefault)}
-                        >
+            <SplitButton
+                {...commitProps}
+                wrap
+                menuLabel={menuLabel}
+                menuTooltip={menuLabel}
+                isMenuDisabled={!canCommitAlternate && !canAbortMerge}
+                menuPlacement="top end"
+                menuWidth={220}
+                menu={
+                    <Menu
+                        aria-label={merging ? menuLabel : m.desktop_workspace_commit()}
+                        size="sm"
+                        onAction={key => {
+                            if (key === 'abort') abortMerge();
+                            else commit(true);
+                        }}
+                    >
+                        {showAlternate && (
                             <MenuItem
                                 id={syncsByDefault ? 'local' : 'sync'}
                                 icon={syncsByDefault ? undefined : <Refresh />}
                                 text={syncsByDefault ? localOnlyLabel : syncLabel}
                                 description={alternateBlock}
                                 stacked={alternateBlock !== undefined}
-                                isDisabled={alternateBlock !== undefined}
+                                isDisabled={!canCommitAlternate || alternateBlock !== undefined}
                             />
-                        </Menu>
-                    }
-                />
-            ) : (
-                <Button {...commitProps} />
-            )}
+                        )}
+                        {merging && (
+                            <MenuItem
+                                id="abort"
+                                icon={<Undo />}
+                                text={m.desktop_workspace_abort_merge()}
+                                isDisabled={!canAbortMerge}
+                            />
+                        )}
+                    </Menu>
+                }
+            />
 
             {/* Several chats share a place, so a commit that goes straight to the branch the work is compared with is said before it is made. */}
             {hasChangesToCommit && target?.onBase && (

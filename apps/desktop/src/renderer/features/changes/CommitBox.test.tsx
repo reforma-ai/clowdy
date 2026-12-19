@@ -543,15 +543,18 @@ describe('the commit box', () => {
         expect(commit).not.toHaveBeenCalled();
     });
 
-    it('allows a resolved merge to finish without changed files', async () => {
+    it('keeps Abort merge in the dropdown when a resolved merge cannot be committed', async () => {
         const readStatus = FixtureTransport.prototype.getGitStatus;
+        let merging = true;
         const status = vi.spyOn(FixtureTransport.prototype, 'getGitStatus').mockImplementation(async function (
             this: FixtureTransport,
             ...args: Parameters<typeof readStatus>
         ) {
             const result = await readStatus.apply(this, args);
 
-            return result.isRepository ? { ...result, merging: { conflicts: 0, subject: 'Merge main' } } : result;
+            return result.isRepository && merging
+                ? { ...result, merging: { conflicts: 0, subject: 'Merge main' } }
+                : result;
         });
 
         try {
@@ -560,6 +563,28 @@ describe('the commit box', () => {
             expect(box()?.textContent).toContain('No staged files');
             expect(message().value).toBe('Merge main');
             expect(buttonOf('Complete merge')?.disabled).toBe(false);
+
+            const abort = vi.spyOn(transport, 'abortGit').mockImplementation(async () => {
+                merging = false;
+                return { state: 'done', action: 'abort' };
+            });
+            await type('');
+            expect(buttonOf('Complete merge')?.disabled).toBe(true);
+            const menu = container.querySelector<HTMLButtonElement>('button[aria-label="Merge actions"]');
+            expect(menu?.disabled).toBe(false);
+            await press(menu!);
+            await settle();
+            await press(document.querySelector('[role="menuitem"][data-key="abort"]')!);
+            expect(abort).not.toHaveBeenCalled();
+            const confirm = () =>
+                [...document.querySelectorAll<HTMLButtonElement>('[data-modal-window] button')].find(
+                    button => button.textContent === 'Abort merge'
+                );
+            await vi.waitFor(() => expect(confirm()).toBeDefined());
+            await press(confirm()!);
+            await settle();
+            expect(abort).toHaveBeenCalledOnce();
+            expect(buttonOf('Complete merge')).toBeUndefined();
         } finally {
             status.mockRestore();
         }

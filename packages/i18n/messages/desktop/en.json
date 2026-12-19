@@ -833,6 +833,7 @@
     "desktop_workspace_continue_the_rebase_in_this_checkout": "Continue the rebase in this checkout",
     "desktop_workspace_abort_rebase": "Abort rebase",
     "desktop_workspace_abort_merge": "Abort merge",
+    "desktop_workspace_merge_actions": "Merge actions",
     "desktop_workspace_conflicting_files": "Conflicting files",
     "desktop_workspace_files_to_commit": "Files to commit",
     "desktop_workspace_could_not_generate_message": "Could not generate message",
