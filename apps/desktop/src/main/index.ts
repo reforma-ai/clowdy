@@ -378,6 +378,25 @@ function start(): void {
         } else if (BrowserWindow.getAllWindows().every(candidate => activityPopover.isChild(candidate))) openWindow();
     });
 
+    app.on('open-url', (event, rawUrl) => {
+        let parsed: URL;
+        try {
+            parsed = new URL(rawUrl);
+        } catch {
+            return;
+        }
+        if ((parsed.protocol !== 'clowdy:' && parsed.protocol !== 'clowdy-dev:') || parsed.hostname !== 'activity') {
+            return;
+        }
+        event.preventDefault();
+        showActivityWindow();
+        const projectId = parsed.searchParams.get('projectId');
+        const chatId = parsed.searchParams.get('chatId');
+        if (projectId && chatId && activityWindow && !activityWindow.isDestroyed()) {
+            activityWindow.webContents.send(IPC_CHANNELS.notificationClicked, { projectId, chatId });
+        }
+    });
+
     void app.whenReady().then(async () => {
         initLocale();
         restrictPermissions(session.defaultSession, trustedOrigin);

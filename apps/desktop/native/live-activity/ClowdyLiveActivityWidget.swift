@@ -231,9 +231,44 @@ private func groupedEntries(_ entries: [ClowdyActivityAttributes.Entry]) -> [Ent
     return order.map { EntryGroup(project: $0, entries: byProject[$0] ?? []) }
 }
 
+private func activityURL(scheme: String, projectId: String? = nil, chatId: String? = nil) -> URL? {
+    var components = URLComponents()
+    components.scheme = scheme.isEmpty ? "clowdy" : scheme
+    components.host = "activity"
+    if let projectId, !projectId.isEmpty, let chatId, !chatId.isEmpty {
+        components.queryItems = [
+            URLQueryItem(name: "projectId", value: projectId),
+            URLQueryItem(name: "chatId", value: chatId),
+        ]
+    }
+    return components.url
+}
+
+private struct EntryRowContent: View {
+    let entry: ClowdyActivityAttributes.Entry
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Text(entry.title)
+                .font(.system(size: 13))
+                .lineLimit(1)
+            Spacer(minLength: 10)
+            if entry.draft {
+                Image(systemName: "pencil")
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+            }
+            EntryStatusDot(status: entry.status)
+        }
+        .padding(.vertical, 3)
+        .contentShape(Rectangle())
+    }
+}
+
 private struct GroupedEntriesList: View {
     let entries: [ClowdyActivityAttributes.Entry]
     let headline: String
+    let urlScheme: String
 
     var body: some View {
         if entries.isEmpty {
@@ -243,13 +278,13 @@ private struct GroupedEntriesList: View {
                 .padding(.top, 2)
         } else {
             let groups = groupedEntries(entries)
-            VStack(alignment: .leading, spacing: 8) {
+            VStack(alignment: .leading, spacing: 10) {
                 ForEach(Array(groups.enumerated()), id: \.element.id) { index, group in
                     if index > 0 {
                         Divider()
                             .opacity(0.16)
                     }
-                    VStack(alignment: .leading, spacing: 5) {
+                    VStack(alignment: .leading, spacing: 4) {
                         if !group.project.isEmpty {
                             Text(group.project)
                                 .font(.system(size: 11.5, weight: .semibold))
@@ -257,17 +292,13 @@ private struct GroupedEntriesList: View {
                                 .lineLimit(1)
                         }
                         ForEach(group.entries, id: \.id) { entry in
-                            HStack(spacing: 8) {
-                                Text(entry.title)
-                                    .font(.system(size: 13))
-                                    .lineLimit(1)
-                                Spacer(minLength: 10)
-                                if entry.draft {
-                                    Image(systemName: "pencil")
-                                        .font(.system(size: 11))
-                                        .foregroundStyle(.secondary)
+                            if let url = activityURL(scheme: urlScheme, projectId: entry.projectId, chatId: entry.chatId) {
+                                Link(destination: url) {
+                                    EntryRowContent(entry: entry)
                                 }
-                                EntryStatusDot(status: entry.status)
+                                .buttonStyle(.plain)
+                            } else {
+                                EntryRowContent(entry: entry)
                             }
                         }
                     }
@@ -293,10 +324,16 @@ private struct ExpandedEntriesView: View {
             Divider()
                 .opacity(0.18)
 
-            GroupedEntriesList(entries: context.state.entries, headline: context.state.headline)
+            GroupedEntriesList(
+                entries: context.state.entries,
+                headline: context.state.headline,
+                urlScheme: context.attributes.urlScheme
+            )
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 12)
+        .frame(minWidth: 288, alignment: .leading)
+        .padding(.horizontal, 20)
+        .padding(.vertical, 16)
+        .widgetURL(activityURL(scheme: context.attributes.urlScheme))
     }
 }
 
@@ -317,9 +354,13 @@ struct ClowdyLiveActivityWidget: Widget {
                     AllCountersView(state: context.state)
                 }
                 DynamicIslandExpandedRegion(.bottom) {
-                    GroupedEntriesList(entries: context.state.entries, headline: context.state.headline)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.top, 2)
+                    GroupedEntriesList(
+                        entries: context.state.entries,
+                        headline: context.state.headline,
+                        urlScheme: context.attributes.urlScheme
+                    )
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.top, 2)
                 }
             } compactLeading: {
                 ClowdyMark(size: 13, cColor: .white)

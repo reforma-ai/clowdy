@@ -167,6 +167,12 @@ export default {
                 'Clowdy listens only while you dictate a message, and recognizes speech on this Mac',
             NSSupportsLiveActivities: true,
             NSSupportsLiveActivitiesFrequentUpdates: true,
+            CFBundleURLTypes: [
+                {
+                    CFBundleURLName: 'app.clowdy.desktop',
+                    CFBundleURLSchemes: ['clowdy'],
+                },
+            ],
         },
     },
 
