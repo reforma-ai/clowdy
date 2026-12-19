@@ -419,8 +419,24 @@ describe('native activity tray', () => {
             drafts: 3,
         });
         expect(JSON.parse(updates[0].entriesJson)).toEqual([
-            { id: 'c2', title: 'Approve deploy', project: 'Clowdy', status: 'attention', draft: false },
-            { id: 'c1', title: 'Run tests', project: 'Clowdy', status: 'working', draft: true },
+            {
+                id: 'c2',
+                projectId: 'p1',
+                chatId: 'c2',
+                title: 'Approve deploy',
+                project: 'Clowdy',
+                status: 'attention',
+                draft: false,
+            },
+            {
+                id: 'c1',
+                projectId: 'p1',
+                chatId: 'c1',
+                title: 'Run tests',
+                project: 'Clowdy',
+                status: 'working',
+                draft: true,
+            },
         ]);
 
         expect(

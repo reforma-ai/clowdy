@@ -156,6 +156,8 @@ function liveActivityEntriesJson(groups: NativeActivitySnapshot['groups']): stri
             const status = rowStatus(entry) ?? 'idle';
             return {
                 id: entry.id,
+                projectId: entry.target.projectId,
+                chatId: entry.target.chatId,
                 title: entry.title,
                 project: group.name,
                 status,
@@ -166,7 +168,15 @@ function liveActivityEntriesJson(groups: NativeActivitySnapshot['groups']): stri
     );
     flattened.sort((a, b) => a.rank - b.rank);
     return JSON.stringify(
-        flattened.slice(0, 4).map(({ id, title, project, status, draft }) => ({ id, title, project, status, draft }))
+        flattened.slice(0, 4).map(({ id, projectId, chatId, title, project, status, draft }) => ({
+            id,
+            projectId,
+            chatId,
+            title,
+            project,
+            status,
+            draft,
+        }))
     );
 }
 

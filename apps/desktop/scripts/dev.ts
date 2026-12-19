@@ -185,7 +185,7 @@ async function prepareDevLiveActivityApp(target: 'darwin-arm64' | 'darwin-x64'):
     const devApp = path.join(runtimeDir, 'Clowdy Dev.app');
     const stampFile = path.join(runtimeDir, '.clowdy-dev-stamp');
     const appexBinary = path.join(appexSrc, 'Contents/MacOS/ClowdyLiveActivity');
-    const stamp = `${electronBinary}:${statSync(appexBinary).mtimeMs}`;
+    const stamp = `v3:${electronBinary}:${statSync(appexBinary).mtimeMs}`;
 
     try {
         if (existsSync(devApp) && existsSync(stampFile) && readFileSync(stampFile, 'utf8') === stamp) {
@@ -207,6 +207,12 @@ async function prepareDevLiveActivityApp(target: 'darwin-arm64' | 'darwin-x64'):
         .nothrow()
         .quiet();
     await $`/usr/libexec/PlistBuddy -c ${'Add :NSSupportsLiveActivitiesFrequentUpdates bool true'} ${infoPlist}`.quiet();
+    await $`/usr/libexec/PlistBuddy -c ${'Delete :CFBundleURLTypes'} ${infoPlist}`.nothrow().quiet();
+    await $`/usr/libexec/PlistBuddy -c ${'Add :CFBundleURLTypes array'} ${infoPlist}`.quiet();
+    await $`/usr/libexec/PlistBuddy -c ${'Add :CFBundleURLTypes:0 dict'} ${infoPlist}`.quiet();
+    await $`/usr/libexec/PlistBuddy -c ${`Add :CFBundleURLTypes:0:CFBundleURLName string ${DEV_APP_BUNDLE_ID}`} ${infoPlist}`.quiet();
+    await $`/usr/libexec/PlistBuddy -c ${'Add :CFBundleURLTypes:0:CFBundleURLSchemes array'} ${infoPlist}`.quiet();
+    await $`/usr/libexec/PlistBuddy -c ${'Add :CFBundleURLTypes:0:CFBundleURLSchemes:0 string clowdy-dev'} ${infoPlist}`.quiet();
 
     const plugInsDir = path.join(devApp, 'Contents/PlugIns');
     const devAppex = path.join(plugInsDir, 'ClowdyLiveActivity.appex');
@@ -218,6 +224,9 @@ async function prepareDevLiveActivityApp(target: 'darwin-arm64' | 'darwin-x64'):
     const devEntitlements = path.join(desktopRoot, 'build/entitlements.mac.inherit.plist');
     await $`codesign --force --sign - --entitlements ${appexEntitlements} ${devAppex}`.quiet();
     await $`codesign --force --sign - --entitlements ${devEntitlements} ${devApp}`.quiet();
+    await $`/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f ${devApp}`
+        .nothrow()
+        .quiet();
     await writeFile(stampFile, stamp, 'utf8');
     return devApp;
 }

@@ -134,6 +134,7 @@ const browserDownloads = new BrowserDownloads({
     },
 });
 let activityWindow: BrowserWindow | undefined;
+let pendingActivityUrlTarget: { projectId: string; chatId: string } | undefined;
 function showActivityWindow(options?: { settings?: 'notifications' }): void {
     const window = activityWindow;
     if (!window || window.isDestroyed()) return;
@@ -291,6 +292,11 @@ function start(): void {
             activityWindow = window;
             activityPopover.attachOwner(window);
             nativeActivity.update(snapshot);
+            if (pendingActivityUrlTarget && !window.isDestroyed()) {
+                const pending = pendingActivityUrlTarget;
+                pendingActivityUrlTarget = undefined;
+                window.webContents.send(IPC_CHANNELS.notificationClicked, pending);
+            }
             // Turning the setting off must not leave an unreachable hidden window.
             if (!snapshot.enabled && !window.isVisible()) window.close();
         });
@@ -376,6 +382,32 @@ function start(): void {
             window.show();
             window.focus();
         } else if (BrowserWindow.getAllWindows().every(candidate => activityPopover.isChild(candidate))) openWindow();
+    });
+
+    app.on('open-url', (event, rawUrl) => {
+        let parsed: URL;
+        try {
+            parsed = new URL(rawUrl);
+        } catch {
+            return;
+        }
+        if ((parsed.protocol !== 'clowdy:' && parsed.protocol !== 'clowdy-dev:') || parsed.hostname !== 'activity') {
+            return;
+        }
+        event.preventDefault();
+        const projectId = parsed.searchParams.get('projectId');
+        const chatId = parsed.searchParams.get('chatId');
+        if (activityWindow && !activityWindow.isDestroyed()) {
+            showActivityWindow();
+            if (projectId && chatId) {
+                activityWindow.webContents.send(IPC_CHANNELS.notificationClicked, { projectId, chatId });
+            }
+            return;
+        }
+        if (projectId && chatId) pendingActivityUrlTarget = { projectId, chatId };
+        if (firstWindowOpen && BrowserWindow.getAllWindows().every(candidate => activityPopover.isChild(candidate))) {
+            openWindow();
+        }
     });
 
     void app.whenReady().then(async () => {

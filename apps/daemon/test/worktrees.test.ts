@@ -6,6 +6,7 @@ import { executeCommandAsync } from '../src/commands';
 import { getChat } from '../src/db/chats';
 import { getWorkspace, insertWorkspace } from '../src/db/workspaces';
 import * as gitReads from '../src/domain/git';
+import { conflict } from '../src/errors';
 import { cleanTempDirs, git, makeRepo, ScriptEngine, scriptEngines, startHarness, tempDir, waitFor } from './helpers';
 
 import type {
@@ -690,14 +691,32 @@ describe('GET /v1/projects/:id/worktrees', () => {
         const path = found('feature');
 
         expect(await at(path)).toMatchObject({ merged: true });
+        expect((await at(path)).comparisonAhead).toBeUndefined();
 
         commit(path);
+        commit(folder, 'base.txt', 'Advance the base');
 
-        expect(await at(path)).toMatchObject({ merged: false, base: 'main' });
+        expect(await at(path)).toMatchObject({
+            merged: false,
+            base: 'main',
+            comparisonAhead: { base: 'main', count: 1 },
+        });
 
         git(folder, 'merge', '-q', '--no-ff', '-m', 'Merge the work', 'feature');
 
         expect(await at(path)).toMatchObject({ merged: true });
+        expect((await at(path)).comparisonAhead).toBeUndefined();
+    });
+
+    test('uses the worktree branch as the comparison fallback when the repository has no default branch', async () => {
+        const { at, found, folder } = await setup();
+        git(folder, 'branch', '-m', 'trunk');
+        const path = found('feature');
+        commit(path);
+
+        const row = await at(path);
+        expect(row).toMatchObject({ merged: false, base: 'trunk' });
+        expect(row.comparisonAhead).toBeUndefined();
     });
 
     test('reads a detached HEAD by its commit alone: merged at the base, not once it has commits of its own', async () => {
@@ -729,6 +748,23 @@ describe('GET /v1/projects/:id/worktrees', () => {
 
         // Made from `dev`, so its work is in `dev` and not in `main`, the default.
         expect(row).toMatchObject({ merged: true, base: 'dev' });
+
+        const hint = spyOn(h.daemon.services.pullRequests, 'baseHint').mockResolvedValue('main');
+        try {
+            expect(await at(chat.workspace!.path)).toMatchObject({ comparisonAhead: { base: 'main', count: 1 } });
+            expect(hint.mock.calls[0]?.[0].path).toBe(chat.workspace!.path);
+            hint.mockRejectedValueOnce(conflict('Cannot route this remote'));
+            expect((await at(chat.workspace!.path)).comparisonAhead).toBeUndefined();
+        } finally {
+            hint.mockRestore();
+        }
+
+        h.store.db.query('UPDATE workspaces SET comparison_base = ? WHERE id = ?').run('main', chat.workspace!.id);
+        expect(await at(chat.workspace!.path)).toMatchObject({
+            merged: true,
+            base: 'dev',
+            comparisonAhead: { base: 'main', count: 1 },
+        });
 
         h.store.db.query('UPDATE workspaces SET base = ? WHERE id = ?').run('main', chat.workspace!.id);
 

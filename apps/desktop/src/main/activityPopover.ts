@@ -29,10 +29,7 @@ export function computePopoverBounds(
     const width = contentSize.width + shadowPad * 2;
     const height = contentSize.height + shadowPad * 2;
 
-    const rawX =
-        anchor.source === 'notch'
-            ? Math.round(anchor.x + anchor.width / 2 - width / 2)
-            : Math.round(anchor.x + anchor.width - contentSize.width - shadowPad);
+    const rawX = Math.round(anchor.x + anchor.width / 2 - width / 2);
 
     const minX = workArea.x + SCREEN_MARGIN - shadowPad;
     const maxX = Math.max(minX, workArea.x + workArea.width - width + shadowPad - SCREEN_MARGIN);

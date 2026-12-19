@@ -4,9 +4,13 @@ import * as m from '@clowdy/i18n/messages';
 import { MergeInto, WorktreeFolder } from '@clowdy/icons/14';
 import { useCallback, useState } from 'react';
 
+import { baseDisplayName } from '../changes/baseName';
 import { type BranchPullRequestKey, useBranchPullRequests } from '../changes/branchPullRequests';
+import { CommitCountBadge } from '../changes/CommitCountBadge';
 import { useNearViewport } from '../changes/useNearViewport';
 import { openEffects } from '../openWith';
+
+import type { WorktreeInfo } from '@clowdy/protocol';
 
 /** Every chat observing the same branch shares its PR state and opens the latest open PR. */
 export function BranchPullRequestBadge({
@@ -15,6 +19,7 @@ export function BranchPullRequestBadge({
     crossWorktree,
     hoverOnly = false,
     className,
+    worktree,
 }: {
     branchKey?: BranchPullRequestKey;
     visible: boolean;
@@ -23,6 +28,7 @@ export function BranchPullRequestBadge({
     hoverOnly?: boolean;
     /** The room the row gives it, and the colours of its states (`data-pr-state`, `data-stale`). */
     className?: string;
+    worktree?: WorktreeInfo;
 }) {
     const [row, setRow] = useState<HTMLElement | null>(null);
     // Observe the row even before the badge has anything to render.
@@ -34,6 +40,26 @@ export function BranchPullRequestBadge({
     const target = fact?.visiblePullRequests[0];
     if (!visible) return null;
     const marker = branchKey && <span ref={setAnchor} hidden />;
+    const ahead = worktree?.comparisonAhead;
+    const branch = worktree?.branch;
+    if (!target && ahead && branch && (!branchKey || branchKey.branch === branch)) {
+        const label = m.desktop_workspace_comparison_base_ahead({
+            current: branch,
+            base: baseDisplayName(ahead.base),
+            ahead: m.desktop_settings_git_commit_count({ count: ahead.count }),
+        });
+
+        return (
+            <>
+                {marker}
+                <Tooltip content={label} nonInteractiveTrigger>
+                    <span className={className} data-comparison-ahead role="img" aria-label={label}>
+                        <CommitCountBadge ahead={ahead.count} />
+                    </span>
+                </Tooltip>
+            </>
+        );
+    }
     if (!target)
         return (
             <>

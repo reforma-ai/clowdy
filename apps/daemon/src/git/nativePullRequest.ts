@@ -342,6 +342,10 @@ export class PullRequests {
         this.#hints.clear();
     }
 
+    hasBaseHint(path: string): boolean {
+        return this.#hints.peek(path) !== undefined;
+    }
+
     /**
      * The base branch of the pull request this place was last found to have (`main`), for the git reads that compare a place with its base (`BaseOptions.base`). It is what
      * `read` last found for the branch the place has checked out now: it asks git for that branch and never runs `gh`, so the routes of status and changes can pass it freely.

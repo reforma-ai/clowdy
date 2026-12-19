@@ -2,6 +2,11 @@ import ActivityKit
 import AppKit
 import Foundation
 
+private func currentAttributes() -> ClowdyActivityAttributes {
+    let scheme = Bundle.main.bundleIdentifier == "app.clowdy.desktop.dev" ? "clowdy-dev" : "clowdy"
+    return ClowdyActivityAttributes(spaceName: "Clowdy", urlScheme: scheme)
+}
+
 @available(macOS 27.3, *)
 @MainActor
 private final class ClowdyLiveActivityCoordinator {
@@ -109,7 +114,7 @@ private final class ClowdyLiveActivityCoordinator {
                 self.scheduleTransientEndIfIdle()
                 return
             }
-            let attributes = ClowdyActivityAttributes(spaceName: "Clowdy")
+            let attributes = currentAttributes()
             do {
                 let created = try Activity.request(
                     attributes: attributes,
@@ -214,7 +219,7 @@ private final class ClowdyLiveActivityCoordinator {
             return
         }
 
-        let attributes = ClowdyActivityAttributes(spaceName: "Clowdy")
+        let attributes = currentAttributes()
         do {
             let created = try Activity.request(
                 attributes: attributes,

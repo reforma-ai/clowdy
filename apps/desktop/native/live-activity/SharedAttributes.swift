@@ -4,13 +4,25 @@ import Foundation
 public struct ClowdyActivityAttributes: ActivityAttributes {
     public struct Entry: Codable, Hashable {
         public var id: String
+        public var projectId: String
+        public var chatId: String
         public var title: String
         public var project: String
         public var status: String // "working", "inside", "unread", "attention", "idle"
         public var draft: Bool
 
-        public init(id: String, title: String, project: String, status: String, draft: Bool) {
+        public init(
+            id: String,
+            projectId: String = "",
+            chatId: String = "",
+            title: String,
+            project: String,
+            status: String,
+            draft: Bool
+        ) {
             self.id = id
+            self.projectId = projectId
+            self.chatId = chatId
             self.title = title
             self.project = project
             self.status = status
@@ -44,8 +56,10 @@ public struct ClowdyActivityAttributes: ActivityAttributes {
     }
 
     public var spaceName: String
+    public var urlScheme: String
 
-    public init(spaceName: String) {
+    public init(spaceName: String, urlScheme: String = "clowdy") {
         self.spaceName = spaceName
+        self.urlScheme = urlScheme
     }
 }

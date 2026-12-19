@@ -198,11 +198,11 @@ export function pickBase(
  * `defaultBranchOf`. Like it, a short name that whoever starts a worktree spells `refs/heads/<name>` or `refs/remotes/<name>`, nothing in a repository with no commit, and
  * no network.
  */
-export async function baseOf(folder: ProjectFolder): Promise<string | undefined> {
+export async function baseOf(folder: ProjectFolder, { includeHead = true } = {}): Promise<string | undefined> {
     const [remoteHead, branches, head] = await Promise.all([
         originHead(folder.path),
         readBranches(folder.path),
-        folderHead(folder.path),
+        includeHead ? folderHead(folder.path) : undefined,
     ]);
 
     return pickBase(folder.settings?.baseBranch, branches, () => pickDefaultBranch(remoteHead, branches, head));
