@@ -1,4 +1,6 @@
 // @vitest-environment happy-dom
+import { docToPlainText } from '@clowdy/components/RichInput';
+import * as m from '@clowdy/i18n/messages';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -109,7 +111,7 @@ describe('the commands of the Terminal tab', () => {
         expect(control('buzz-api', 'start')).not.toBeNull();
     });
 
-    it('opens the launch file from the Edit commands and links row while the list is empty', async () => {
+    it('opens the shared Edit menu from Edit commands and links and opens the launch file manually', async () => {
         await setup({ none: true });
         await draw();
 
@@ -117,7 +119,63 @@ describe('the commands of the Terminal tab', () => {
         expect(container.textContent).toBe('Edit commands and links');
 
         await press(container.querySelector('[role="row"]'));
+        await advance(0);
+
+        const openFileItem = [...container.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(item =>
+            item.textContent?.includes(m.desktop_workspace_commands_open_file())
+        );
+        expect(openFileItem).toBeDefined();
+        await press(openFileItem);
 
         expect(vi.mocked(openInFiles).mock.calls.map(call => call[3])).toEqual(['.clowdy/launch.json']);
+    });
+
+    it('opens a separate New chat draft when asking the agent from Terminal commands', async () => {
+        await setup({ none: true });
+        const close = await draw();
+
+        await press(container.querySelector('[role="row"]'));
+        await advance(20);
+
+        const firstItem = container.querySelector<HTMLElement>('[role="menuitem"]');
+        expect(firstItem?.dataset.focused).toBe('true');
+
+        const addLinkItem = [...container.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(item =>
+            item.textContent?.includes(m.desktop_workspace_commands_add_link())
+        );
+        await press(addLinkItem);
+
+        expect(close).toHaveBeenCalledOnce();
+        const ui = root.ui.forProject(FIXTURE_PROJECT_ID);
+        expect(ui.draft).toBe(true);
+        expect(docToPlainText(ui.newChatDrafts.get(ui.draftId!)!.doc)).toBe('Add a link to .clowdy/launch.json: ');
+    });
+
+    it('falls back to the folder checkout when asking the agent for an unready worktree', async () => {
+        await setup({ none: true });
+        place = {
+            folder: place.folder,
+            workspace: {
+                id: 'wks_unready',
+                folderId: place.folder.id,
+                path: '/Users/dev/Clowdy/workspaces/car-rental/pending/car-rental',
+                managed: true,
+                ready: false,
+            },
+        };
+        await draw();
+
+        await press(container.querySelector('[role="row"]'));
+        await advance(0);
+
+        const detectItem = [...container.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(item =>
+            item.textContent?.includes(m.desktop_workspace_commands_detect())
+        );
+        await press(detectItem);
+
+        const ui = root.ui.forProject(FIXTURE_PROJECT_ID);
+        expect(ui.draft).toBe(true);
+        expect(ui.draftWorkspace).toBeNull();
+        expect(ui.draftWorkspaceRow).toBeNull();
     });
 });

@@ -772,6 +772,16 @@ export class ProjectUi {
         this.openDraftId(this.newChatDrafts.forTask(taskId, doc, workspace, daemonId).id);
     }
 
+    openNewDraftWithDoc(
+        doc: ComposerDoc,
+        folderId: FolderId | null = null,
+        workspace: ChatWorkspaceChoice | null = null,
+        daemonId: string | null = null
+    ): void {
+        const draft = this.newChatDrafts.createWithDoc(folderId, workspace, doc, daemonId ?? undefined);
+        this.openDraftId(draft.id);
+    }
+
     openDraftId(id: string): void {
         const item = this.newChatDrafts.get(id);
         if (!item) return;

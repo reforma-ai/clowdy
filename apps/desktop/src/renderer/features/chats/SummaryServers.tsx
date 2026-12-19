@@ -8,13 +8,12 @@ import { AttentionCircle } from '@clowdy/icons/14';
 
 import { useProjectState, useRootStore } from '../../stores';
 import { openInFiles } from '../files/openInFiles';
-import { EDIT_LAUNCH_FILE_FAILURE } from '../servers/addServer';
+import { CommandsEditTrigger } from '../servers/CommandsEditMenu';
 import { ServerGridItem, type ServerHandlers } from '../servers/ServerRow';
 import { SERVERS_STALE_NOTE } from '../servers/serversStore';
 import { useServers } from '../servers/useServers';
 import { placePath } from '../sidePanel/currentPlace';
 import { ComposerBannerList } from './ComposerBanner';
-import { SummaryPackageScripts } from './SummaryPackageScripts';
 import { SummaryGroup } from './SummaryRow';
 import styles from './SummaryServers.module.css';
 
@@ -140,16 +139,17 @@ export function SummaryServers({ place }: { place: Place }) {
             title={m.desktop_conversation_commands_and_links()}
             summary={
                 canEdit && (
-                    <Button
-                        size="xs"
-                        variant="transparent"
-                        color="secondary"
-                        className={styles.textAction}
-                        aria-label={m.desktop_workspace_edit_commands_and_links()}
-                        onPress={() => void actions.addServer(EDIT_LAUNCH_FILE_FAILURE)}
-                    >
-                        {m.desktop_conversation_edit()}
-                    </Button>
+                    <CommandsEditTrigger place={place} servers={servers} actions={actions} isEmpty={servers.isEmpty}>
+                        <Button
+                            size="xs"
+                            variant="transparent"
+                            color="secondary"
+                            className={styles.textAction}
+                            aria-label={m.desktop_workspace_edit_commands_and_links()}
+                        >
+                            {m.desktop_conversation_edit()}
+                        </Button>
+                    </CommandsEditTrigger>
                 )
             }
         >
@@ -161,13 +161,10 @@ export function SummaryServers({ place }: { place: Place }) {
                     {SERVERS_STALE_NOTE}
                 </Text>
             )}
-            {canEdit && servers.settled && (
-                <SummaryPackageScripts
-                    key={`${servers.key.folderId}:${servers.key.workspaceId ?? ''}`}
-                    servers={servers}
-                    rows={rows}
-                    empty={servers.isEmpty}
-                />
+            {servers?.settled && servers.isEmpty && rows.length === 0 && problems.length === 0 && (
+                <Text variant="xs" color="secondary" className={styles.explanation}>
+                    {m.desktop_conversation_no_commands_or_links()}
+                </Text>
             )}
         </SummaryGroup>
     );

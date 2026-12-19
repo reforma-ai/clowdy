@@ -9,12 +9,12 @@ import { useEffect, useRef, useState } from 'react';
 
 import { useOptionalProjectState, useOptionalRootStore } from '../../stores/hooks';
 import { openInFiles } from '../files/openInFiles';
-import { EDIT_LAUNCH_FILE_FAILURE } from '../servers/addServer';
+import { CommandsEditTrigger } from '../servers/CommandsEditMenu';
 import { ServerGridItem, type ServerHandlers } from '../servers/ServerRow';
 import { serverType } from '../servers/serverRows';
 import { SERVERS_STALE_NOTE } from '../servers/serversStore';
 import { type ServersView, useServers } from '../servers/useServers';
-import { currentPlace, placePath } from '../sidePanel/currentPlace';
+import { currentPlace, type Place, placePath } from '../sidePanel/currentPlace';
 import styles from './BrowserServers.module.css';
 
 import type { ReactNode } from 'react';
@@ -22,6 +22,7 @@ import type { OpenMode } from '../servers/serverActions';
 
 /** The servers of the place the window works in (the open chat's folder or worktree), for a surface of the browser, and a way to open one of its launch files. Read it from inside an observer. */
 export interface BrowserServersView extends ServersView {
+    place: Place | undefined;
     /** Opens a launch file of the place in the Files tab, to read what is wrong with it. */
     openFile: (file: string) => Promise<void>;
     /** Where the place is on the disk, for the card of a row that says where its server runs. */
@@ -40,7 +41,7 @@ export function useBrowserServers(): BrowserServersView {
             toast.error({ message: m.desktop_connections_couldn_t_open_v0({ v0: file }) });
     };
 
-    return { ...view, openFile, folder: place ? placePath(place) : '' };
+    return { ...view, place, openFile, folder: place ? placePath(place) : '' };
 }
 
 /** A refusal of a start that the row would not show by itself: the server is where it was, and a toast alone is gone in a moment. */
@@ -80,7 +81,7 @@ export function BrowserServersCard({
     mode?: OpenMode;
     coversPage?: boolean;
 }) {
-    const { explanation, servers, actions, openFile, folder } = useBrowserServers();
+    const { explanation, servers, actions, place, openFile, folder } = useBrowserServers();
     const [refusal, setRefusal] = useState<Refusal>();
     const mounted = useRef(true);
     const refused =
@@ -206,29 +207,31 @@ export function BrowserServersCard({
             </>
         );
 
-        // The button is there whenever there is a launch file to open or to make: it adds the first server to a project that has none.
-        const settings = actions.canEdit !== false && (
-            <Button
-                variant="filling"
-                color="secondary"
-                size="sm"
-                iconOnly
-                aria-label={
-                    servers.isEmpty
-                        ? m.desktop_workspace_add_a_command_or_link()
-                        : m.desktop_workspace_edit_commands_and_links()
-                }
-                tooltip={
-                    servers.isEmpty
-                        ? m.desktop_workspace_add_a_command_or_link()
-                        : m.desktop_workspace_edit_commands_and_links()
-                }
-                onPress={() =>
-                    void (servers.isEmpty ? actions.addServer() : actions.addServer(EDIT_LAUNCH_FILE_FAILURE))
-                }
-            >
-                <Settings />
-            </Button>
+        // The button is there whenever there is a launch file to open or to configure: it opens the shared Edit menu.
+        const settings = actions.canEdit !== false && place && (
+            <CommandsEditTrigger place={place} servers={servers} actions={actions} isEmpty={servers.isEmpty}>
+                {isOpen => (
+                    <Button
+                        variant="filling"
+                        color="secondary"
+                        size="sm"
+                        iconOnly
+                        aria-label={
+                            servers.isEmpty
+                                ? m.desktop_workspace_add_a_command_or_link()
+                                : m.desktop_workspace_edit_commands_and_links()
+                        }
+                        tooltip={
+                            servers.isEmpty
+                                ? m.desktop_workspace_add_a_command_or_link()
+                                : m.desktop_workspace_edit_commands_and_links()
+                        }
+                        tooltipDisabled={isOpen}
+                    >
+                        <Settings />
+                    </Button>
+                )}
+            </CommandsEditTrigger>
         );
 
         hint =

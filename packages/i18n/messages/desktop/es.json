@@ -889,6 +889,12 @@
     "desktop_workspace_couldn_t_start_a_terminal": "No se pudo iniciar una terminal",
     "desktop_workspace_edit_commands_and_links": "Editar comandos y enlaces",
     "desktop_workspace_add_a_command_or_link": "Añadir un comando o enlace",
+    "desktop_workspace_commands_detect": "Detectar comandos y servidores",
+    "desktop_workspace_commands_add_server": "Añadir un servidor de desarrollo",
+    "desktop_workspace_commands_add_command": "Añadir un comando",
+    "desktop_workspace_commands_add_link": "Añadir un enlace",
+    "desktop_workspace_commands_add_from_package": "Añadir desde package.json",
+    "desktop_workspace_commands_open_file": "Editar archivo manualmente",
     "desktop_workspace_task_count": [
         {
             "declarations": ["input count", "local category = count: plural"],

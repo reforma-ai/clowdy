@@ -1,4 +1,6 @@
 // @vitest-environment happy-dom
+import { docToPlainText } from '@clowdy/components/RichInput';
+import * as m from '@clowdy/i18n/messages';
 import { observer } from 'mobx-react-lite';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
@@ -57,6 +59,9 @@ const controls = (name: string) =>
     }));
 const control = (name: string, action: string) =>
     rowOf(name)?.querySelector<HTMLButtonElement>(`[data-action="${action}"]`);
+
+const menuItem = (label: string) =>
+    [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(item => item.textContent?.includes(label));
 
 beforeEach(() => {
     vi.useFakeTimers();
@@ -218,14 +223,30 @@ describe('the empty tab card', () => {
         expect(container.querySelector('button[aria-label="Edit commands and links"]')).not.toBeNull();
     });
 
-    it('opens the launch file from the settings button next to the hint', async () => {
+    it('opens the shared Edit menu from the settings button next to the hint', async () => {
         await setup({ states: ['stopped', 'stopped'] });
         await render(<Card />);
         await advance(0);
 
         await press(container.querySelector('[aria-label="Edit commands and links"]'));
+        await advance(0);
+        await press(menuItem(m.desktop_workspace_commands_open_file()));
 
         expect(vi.mocked(openInFiles).mock.calls.map(call => call[3])).toEqual(['.clowdy/launch.json']);
+    });
+
+    it('opens a separate New chat draft when asking the agent from the Browser settings button', async () => {
+        await setup({ states: ['stopped', 'stopped'] });
+        await render(<Card />);
+        await advance(0);
+
+        await press(container.querySelector('[aria-label="Edit commands and links"]'));
+        await advance(0);
+        await press(menuItem(m.desktop_workspace_commands_add_link()));
+
+        const ui = root.ui.forProject(FIXTURE_PROJECT_ID);
+        expect(ui.draft).toBe(true);
+        expect(docToPlainText(ui.newChatDrafts.get(ui.draftId!)!.doc)).toBe('Add a link to .clowdy/launch.json: ');
     });
 
     it('opens a card with the address, the command and the state of a server when its row is hovered', async () => {
@@ -410,6 +431,8 @@ describe('the empty tab card', () => {
         ]);
 
         await press(container.querySelector('button[aria-label="Add a command or link"]'));
+        await advance(0);
+        await press(menuItem(m.desktop_workspace_commands_open_file()));
 
         expect(vi.mocked(openInFiles).mock.calls.map(call => call[3])).toEqual(['.clowdy/launch.json']);
     });

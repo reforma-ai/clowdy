@@ -8,6 +8,7 @@ import { observer } from 'mobx-react-lite';
 import { useState } from 'react';
 
 import { useOptionalProjectState } from '../../stores/hooks';
+import { CommandsEditMenu } from '../servers/CommandsEditMenu';
 import { ServerGridItem, type ServerHandlers } from '../servers/ServerRow';
 import { SERVERS_STALE_NOTE } from '../servers/serversStore';
 import { useServers } from '../servers/useServers';
@@ -28,6 +29,7 @@ export const TerminalCommandsContent = observer(function TerminalCommandsContent
 }) {
     const project = useOptionalProjectState();
     const { explanation, servers, actions } = useServers(project?.id, place);
+    const [editing, setEditing] = useState(false);
     const handlers: ServerHandlers = {
         start: row => {
             close();
@@ -54,6 +56,19 @@ export const TerminalCommandsContent = observer(function TerminalCommandsContent
 
     const rows = servers?.settled ? servers.rows.filter(row => row.server.kind === 'server') : [];
 
+    if (editing) {
+        return (
+            <CommandsEditMenu
+                place={place}
+                servers={servers}
+                actions={actions}
+                isEmpty={servers?.isEmpty}
+                autoFocus="first"
+                onClose={close}
+            />
+        );
+    }
+
     return (
         <GridList aria-label={m.desktop_workspace_commands()} size="sm" keyboardNavigationBehavior="tab">
             {rows.map(row => (
@@ -76,10 +91,7 @@ export const TerminalCommandsContent = observer(function TerminalCommandsContent
                     id="edit"
                     className={rows.length > 0 ? styles.editSeparated : undefined}
                     icon={<Settings />}
-                    onAction={() => {
-                        close();
-                        void actions.addServer('Couldn’t open the launch file');
-                    }}
+                    onAction={() => setEditing(true)}
                 >
                     {m.desktop_workspace_edit_commands_and_links()}
                 </GridListItem>

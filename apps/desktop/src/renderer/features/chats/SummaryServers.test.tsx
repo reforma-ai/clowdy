@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { docToPlainText, plainTextToDoc } from '@clowdy/components/RichInput';
 import { toast } from '@clowdy/components/Toast';
 import * as m from '@clowdy/i18n/messages';
 import { observer } from 'mobx-react-lite';
@@ -107,6 +108,10 @@ const control = (name: string, label: string) =>
     row(name).querySelector<HTMLButtonElement>(`button[aria-label="${label} ${name}"]`);
 const ui = () => root.ui.forProject(FIXTURE_PROJECT_ID);
 const listed = async (): Promise<ServerList> => transport.listServers(FIXTURE_PROJECT_ID, PLACE);
+const menuItem = (label: string) =>
+    [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(item => item.textContent?.includes(label));
+const editButton = () =>
+    group()?.querySelector<HTMLButtonElement>(`button[aria-label="${m.desktop_workspace_edit_commands_and_links()}"]`);
 
 beforeEach(() => {
     vi.useFakeTimers();
@@ -170,28 +175,97 @@ describe('what the group draws', () => {
         expect(rows()).toEqual([]);
     });
 
-    it.each([
-        ['a click', press],
-        ['Enter', pressEnter],
-    ] as const)('adds an offered script with %s without running it or opening the editor', async (_input, activate) => {
+    it('does not show inline package.json scripts in Info and keeps No commands or links when empty', async () => {
         await setup({ none: true });
         const files = transport.fileSystem(FIXTURE_PROJECT_ID, PLACE.folderId, PLACE.workspaceId);
         await files.write('package.json', '{ "packageManager": "bun@1.4.4", "scripts": { "dev": "vite" } }');
-        const start = vi.spyOn(transport, 'startServer');
 
         await draw();
-        const add = group()!.querySelector<HTMLElement>(
-            `[role="row"][aria-label="${m.desktop_conversation_add_script({ script: 'dev' })}"]`
-        )!;
-        await activate(add);
+        await advance(0);
 
-        const file = await files.read('.clowdy/launch.json');
-        expect(file.kind === 'text' && JSON.parse(file.text)).toEqual({
-            version: '0.0.1',
-            configurations: [{ name: 'dev', runtimeExecutable: 'bun', runtimeArgs: ['run', 'dev'] }],
+        expect(group()?.textContent).not.toContain('Scripts in package.json');
+        expect(group()?.textContent).toContain(m.desktop_conversation_no_commands_or_links());
+    });
+
+    it.each([
+        ['a click', press],
+        ['Enter', pressEnter],
+    ] as const)(
+        'adds an offered script from the Edit menu with %s without running it or opening the editor',
+        async (_input, activate) => {
+            await setup({ none: true });
+            const files = transport.fileSystem(FIXTURE_PROJECT_ID, PLACE.folderId, PLACE.workspaceId);
+            await files.write('package.json', '{ "packageManager": "bun@1.4.4", "scripts": { "dev": "vite" } }');
+            const start = vi.spyOn(transport, 'startServer');
+
+            await draw();
+            await press(editButton()!);
+            await advance(0);
+
+            const submenu = menuItem(m.desktop_workspace_commands_add_from_package())!;
+            expect(submenu).toBeDefined();
+            await act(async () => {
+                submenu.dispatchEvent(
+                    new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true })
+                );
+            });
+            await advance(0);
+
+            const add = document.querySelector<HTMLElement>(
+                `[aria-label="${m.desktop_conversation_package_scripts()}"] [role="menuitem"][data-key="dev"]`
+            )!;
+            expect(add).toBeDefined();
+            await activate(add);
+            await advance(0);
+
+            const file = await files.read('.clowdy/launch.json');
+            expect(file.kind === 'text' && JSON.parse(file.text)).toEqual({
+                version: '0.0.1',
+                configurations: [{ name: 'dev', runtimeExecutable: 'bun', runtimeArgs: ['run', 'dev'] }],
+            });
+            expect(start).not.toHaveBeenCalled();
+            expect(openInFiles).not.toHaveBeenCalled();
+        }
+    );
+
+    it('disables Add from package.json when reopened while a script write is in flight', async () => {
+        await setup({ none: true });
+        const files = transport.fileSystem(FIXTURE_PROJECT_ID, PLACE.folderId, PLACE.workspaceId);
+        await files.write('package.json', '{ "packageManager": "bun@1.4.4", "scripts": { "dev": "vite" } }');
+        const originalWrite = files.write.bind(files);
+        let releaseWrite!: () => void;
+        vi.spyOn(files, 'write').mockImplementation(
+            async (...args) =>
+                await new Promise<Awaited<ReturnType<typeof originalWrite>>>(resolve => {
+                    releaseWrite = () => void originalWrite(...args).then(resolve);
+                })
+        );
+
+        await draw();
+        await press(editButton()!);
+        await advance(0);
+
+        const submenu = menuItem(m.desktop_workspace_commands_add_from_package())!;
+        await act(async () => {
+            submenu.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true }));
         });
-        expect(start).not.toHaveBeenCalled();
-        expect(openInFiles).not.toHaveBeenCalled();
+        await advance(0);
+
+        const add = document.querySelector<HTMLElement>(
+            `[aria-label="${m.desktop_conversation_package_scripts()}"] [role="menuitem"][data-key="dev"]`
+        )!;
+        await press(add);
+        await advance(0);
+
+        await press(editButton()!);
+        await advance(0);
+        expect(menuItem(m.desktop_workspace_commands_add_from_package())?.getAttribute('aria-disabled')).toBe('true');
+
+        releaseWrite();
+        await advance(0);
+        expect(menuItem(m.desktop_workspace_commands_add_from_package())?.getAttribute('aria-disabled')).not.toBe(
+            'true'
+        );
     });
 
     it('offers Stop, and no Play, for a server that is starting', async () => {
@@ -555,17 +629,13 @@ describe('what the controls do', () => {
 });
 
 describe('the heading of the group', () => {
-    const edit = () =>
-        group()?.querySelector<HTMLButtonElement>(
-            `button[aria-label="${m.desktop_workspace_edit_commands_and_links()}"]`
-        );
-
-    it('opens the launch file from the heading’s edit action', async () => {
+    it('opens the launch file from the Edit menu', async () => {
         await setup();
 
         await draw();
-
-        await press(edit()!);
+        await press(editButton()!);
+        await advance(0);
+        await press(menuItem(m.desktop_workspace_commands_open_file())!);
 
         expect(vi.mocked(openInFiles).mock.calls.map(call => call[3])).toEqual(['.clowdy/launch.json']);
     });
@@ -575,12 +645,56 @@ describe('the heading of the group', () => {
         vi.mocked(openInFiles).mockResolvedValueOnce(false);
 
         await draw();
-        await press(edit()!);
+        await press(editButton()!);
+        await advance(0);
+        await press(menuItem(m.desktop_workspace_commands_open_file())!);
 
         expect(vi.mocked(toast.error)).toHaveBeenCalledWith(
             expect.objectContaining({ title: 'Couldn’t open the launch file' })
         );
     });
+
+    it.each([
+        [
+            'detect commands and servers',
+            () => m.desktop_workspace_commands_detect(),
+            'Inspect this project and configure its dev servers and commands in .clowdy/launch.json',
+        ],
+        [
+            'add a dev server',
+            () => m.desktop_workspace_commands_add_server(),
+            'Add a dev server to .clowdy/launch.json: ',
+        ],
+        ['add a command', () => m.desktop_workspace_commands_add_command(), 'Add a command to .clowdy/launch.json: '],
+        ['add a link', () => m.desktop_workspace_commands_add_link(), 'Add a link to .clowdy/launch.json: '],
+    ] as const)(
+        'opens a separate New chat draft without sending when asking agent to %s',
+        async (_name, getLabel, expectedPrompt) => {
+            await setup();
+            const existing = ui().newChatDrafts.createWithDoc(
+                null,
+                { mode: 'existing', path: '/Users/dev/Clowdy/workspaces/car-rental/ab12cd34/car-rental' },
+                plainTextToDoc('Keep this existing draft')
+            );
+            const createCommand = vi.spyOn(transport, 'command');
+            await draw();
+
+            await press(editButton()!);
+            await advance(0);
+            await press(menuItem(getLabel())!);
+
+            expect(ui().draft).toBe(true);
+            expect(ui().draftId).not.toBe(existing.id);
+            expect(ui().draftWorkspace).toEqual({
+                mode: 'existing',
+                path: '/Users/dev/Clowdy/workspaces/car-rental/ab12cd34/car-rental',
+            });
+            const created = ui().newChatDrafts.get(ui().draftId!)!;
+            expect(docToPlainText(created.doc)).toBe(expectedPrompt);
+            expect(docToPlainText(ui().newChatDrafts.get(existing.id)!.doc)).toBe('Keep this existing draft');
+            expect(createCommand).not.toHaveBeenCalled();
+        }
+    );
 });
 
 describe('the controls of a row', () => {

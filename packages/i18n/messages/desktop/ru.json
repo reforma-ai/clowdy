@@ -894,6 +894,12 @@
     "desktop_workspace_couldn_t_start_a_terminal": "Не удалось запустить терминал",
     "desktop_workspace_edit_commands_and_links": "Редактировать команды и ссылки",
     "desktop_workspace_add_a_command_or_link": "Добавить команду или ссылку",
+    "desktop_workspace_commands_detect": "Найти команды и серверы",
+    "desktop_workspace_commands_add_server": "Добавить dev-сервер",
+    "desktop_workspace_commands_add_command": "Добавить команду",
+    "desktop_workspace_commands_add_link": "Добавить ссылку",
+    "desktop_workspace_commands_add_from_package": "Добавить из package.json",
+    "desktop_workspace_commands_open_file": "Открыть файл вручную",
     "desktop_workspace_task_count": [
         {
             "declarations": ["input count", "local category = count: plural"],

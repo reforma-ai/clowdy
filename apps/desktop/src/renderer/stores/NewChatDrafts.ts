@@ -281,12 +281,21 @@ export class NewChatDrafts {
     createOrOpen(folderId: FolderId | null, workspace: ChatWorkspaceChoice | null, daemonId?: string): NewChatDraft {
         const existing = this.findPlace(folderId, workspace, daemonId);
         if (existing) return existing;
+        return this.createWithDoc(folderId, workspace, emptyComposerDoc(), daemonId);
+    }
+
+    createWithDoc(
+        folderId: FolderId | null,
+        workspace: ChatWorkspaceChoice | null,
+        doc: ComposerDoc,
+        daemonId?: string
+    ): NewChatDraft {
         const draft: NewChatDraft = {
             id: crypto.randomUUID(),
             ...(daemonId && { daemonId }),
             folderId,
             workspace,
-            doc: emptyComposerDoc(),
+            doc,
         };
         this.drafts = [...this.drafts, draft];
         this.persist();

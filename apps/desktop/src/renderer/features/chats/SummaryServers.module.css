@@ -37,37 +37,9 @@
     padding: var(--spacing-xs) var(--spacing-md);
 }
 
-.suggestions {
-    display: flex;
-    flex-direction: column;
-    align-items: flex-start;
-    gap: var(--spacing-xs);
-    padding-inline: calc(var(--spacing-xs) + var(--spacing-md));
-}
-
 .textAction {
     --clowdy-button-padding-inline: 0;
     --clowdy-button-border-width: 0;
     --clowdy-button-color: var(--color-secondary-muted-text);
     --clowdy-button-opacity--hover: 1;
-}
-
-.scripts {
-    --clowdy-listbox-gap: var(--spacing-xs);
-    --clowdy-listbox-item-height: var(--spacing-24);
-    --clowdy-listbox-item-padding: var(--spacing-xxs) var(--spacing-sm);
-    --clowdy-listbox-item-start-gap: var(--spacing-xxs);
-
-    flex-direction: row;
-    flex-wrap: wrap;
-}
-
-.script {
-    width: auto;
-    max-width: 100%;
-    border: 1px dotted var(--color-secondary-border);
-}
-
-.scriptIcon {
-    flex-shrink: 0;
 }
