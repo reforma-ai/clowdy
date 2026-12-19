@@ -960,6 +960,27 @@ describe('HttpTransport over the interactive socket', () => {
         }
     });
 
+    it('lets a new chat pull request read bypass an in-flight older snapshot', async () => {
+        const { transport, sockets } = setup();
+        const older = transport.getChatPullRequests('p', 'c');
+        const newer = transport.getChatPullRequests('p', 'c');
+        try {
+            for (const socket of sockets) socket.ready();
+            const sent = sockets.flatMap(socket => socket.sent.map(frame => ({ socket, frame })));
+            expect(sent.map(({ frame }) => [frame.path, frame.timeoutMs])).toEqual([
+                ['/v1/projects/p/chats/c/pull-requests', 180000],
+                ['/v1/projects/p/chats/c/pull-requests', 180000],
+            ]);
+            for (const { socket, frame } of sent) {
+                socket.reply({ type: 'response', id: frame.id, status: 200, body: { items: [] } });
+            }
+            await Promise.all([older, newer]);
+        } finally {
+            void Promise.allSettled([older, newer]);
+            transport.close();
+        }
+    });
+
     it('sends a write once: a socket that closes before the answer leaves it unknown', async () => {
         const { transport, sockets, http } = setup();
         const commit = transport.commitGit('p', { folderId: 'f' }, ['a.ts'], 'x');

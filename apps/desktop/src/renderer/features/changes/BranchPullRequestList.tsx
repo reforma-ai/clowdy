@@ -13,6 +13,7 @@ import type { GitChecks, GitPullRequest, GitPullRequestSummary } from '@clowdy/p
 export interface PullRequestRow extends GitPullRequestSummary {
     checks?: GitChecks;
     stale: boolean;
+    statusUnknown?: boolean;
     provider?: 'github' | 'gitlab';
     sourceLabel?: string;
     triagePausedReason?: string;
@@ -65,6 +66,7 @@ export function BranchPullRequestList({
             key={pr.url}
             pr={pr}
             stale={pr.stale}
+            statusUnknown={pr.statusUnknown}
             provider={pr.provider === 'gitlab' ? 'gitlab' : pr.provider === 'github' ? undefined : provider}
             sourceLabel={pr.sourceLabel}
             triagePausedReason={pr.triagePausedReason}

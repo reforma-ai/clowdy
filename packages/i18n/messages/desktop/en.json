@@ -3005,6 +3005,8 @@
     "desktop_git_request_existing": "A {request} already exists for this branch",
     "desktop_git_request_created": "{request} created",
     "desktop_git_request_open": "Open {request}",
+    "desktop_git_request_status_unknown": "Status unavailable",
+    "desktop_git_request_last_known_status": "Last known status",
     "desktop_git_request_create_failed": "Could not create {request}",
     "desktop_git_request_create_at": "Create {request} on {site}",
     "desktop_git_request_open_to_create": "Open {site} to create a {request}",

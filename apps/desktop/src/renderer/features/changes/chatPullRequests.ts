@@ -1,10 +1,12 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { makeAutoObservable, observableRef, runInAction } from 'mobx';
+import { useCallback, useEffect } from 'react';
 
 import { usePlaceTransport } from '../../daemon/usePlaceTransport';
 import { useRootStore } from '../../stores';
-import { pullRequestNumber } from './PullRequestChip';
+import { pullRequestNumber } from './forgeWords';
 
 import type { ChatId, ChatPullRequestItem, ProjectId } from '@clowdy/protocol';
+import type { Transport } from '../../daemon/transport';
 import type { ProjectState } from '../../stores/ProjectState';
 import type { PullRequestRow } from './BranchPullRequestList';
 
@@ -21,7 +23,123 @@ function rootChatIdOf(project: ProjectState | undefined, chatId: ChatId | undefi
     return current?.id ?? chatId;
 }
 
-/** Load pull requests linked to a root chat and allow removing a link. */
+type ChatPullRequestTransport = Pick<Transport, 'getChatPullRequests' | 'unlinkChatPullRequest'>;
+const MAX_IDLE = 32;
+
+class ChatPullRequestFact {
+    known: ChatPullRequestItem[] = [];
+    readonly unlinking = new Set<string>();
+    #pending?: { revision: number; request: Promise<void> };
+
+    constructor(
+        readonly projectId: ProjectId,
+        readonly chatId: ChatId,
+        private readonly transport: ChatPullRequestTransport
+    ) {
+        makeAutoObservable<this, 'transport'>(this, {
+            projectId: false,
+            chatId: false,
+            transport: false,
+            known: observableRef,
+        });
+    }
+
+    get items(): readonly ChatPullRequestItem[] {
+        return this.unlinking.size ? this.known.filter(item => !this.unlinking.has(item.link.url)) : this.known;
+    }
+
+    refresh(revision: number, force = false): Promise<void> {
+        if (!force && this.#pending?.revision === revision) return this.#pending.request;
+
+        const request = this.transport
+            .getChatPullRequests(this.projectId, this.chatId)
+            .then(({ items }) => {
+                if (this.#pending?.request !== request) return;
+
+                const previous = new Map(this.known.map(item => [item.link.url, item.pr]));
+                runInAction(() => {
+                    this.known = items.map(item => {
+                        const lastKnown = previous.get(item.link.url);
+                        return item.stale && lastKnown && (!item.pr?.base || lastKnown.updatedAt >= item.pr.updatedAt)
+                            ? { ...item, pr: lastKnown }
+                            : item;
+                    });
+                });
+            })
+            .catch(() => {
+                if (this.#pending?.request !== request || this.known.every(item => item.stale)) return;
+                runInAction(() => {
+                    this.known = this.known.map(item => (item.stale ? item : { ...item, stale: true }));
+                });
+            })
+            .finally(() => {
+                if (this.#pending?.request === request) this.#pending = undefined;
+            });
+        this.#pending = { revision, request };
+        return request;
+    }
+
+    async unlink(url: string, revision: number): Promise<void> {
+        if (typeof this.transport.unlinkChatPullRequest !== 'function' || this.unlinking.has(url)) return;
+
+        this.unlinking.add(url);
+        try {
+            await this.transport.unlinkChatPullRequest(this.projectId, this.chatId, url);
+            runInAction(() => {
+                this.known = this.known.filter(item => item.link.url !== url);
+                this.#pending = undefined;
+            });
+        } catch {
+            // Removing the pending mark restores the link if unlinking failed.
+        } finally {
+            runInAction(() => this.unlinking.delete(url));
+            await this.refresh(revision, true);
+        }
+    }
+}
+
+class ChatPullRequests {
+    readonly #slots = new Map<string, { fact: ChatPullRequestFact; observers: number }>();
+
+    constructor(private readonly transport: ChatPullRequestTransport) {}
+
+    of(projectId: ProjectId, chatId: ChatId): ChatPullRequestFact {
+        const key = JSON.stringify([projectId, chatId]);
+        let slot = this.#slots.get(key);
+        if (!slot) {
+            slot = { fact: new ChatPullRequestFact(projectId, chatId, this.transport), observers: 0 };
+            this.#slots.set(key, slot);
+        }
+        return slot.fact;
+    }
+
+    observe(fact: ChatPullRequestFact): () => void {
+        const key = JSON.stringify([fact.projectId, fact.chatId]);
+        const slot = this.#slots.get(key);
+        if (!slot) return () => {};
+        slot.observers++;
+        return () => {
+            if (--slot.observers > 0) return;
+
+            this.#slots.delete(key);
+            this.#slots.set(key, slot);
+            const idle = [...this.#slots].filter(([, entry]) => entry.observers === 0);
+            for (const [id] of idle.slice(0, Math.max(0, idle.length - MAX_IDLE))) this.#slots.delete(id);
+        };
+    }
+}
+
+const stores = new WeakMap<ChatPullRequestTransport, ChatPullRequests>();
+
+function chatPullRequestsOf(transport: ChatPullRequestTransport): ChatPullRequests {
+    let store = stores.get(transport);
+    if (!store) {
+        store = new ChatPullRequests(transport);
+        stores.set(transport, store);
+    }
+    return store;
+}
+
 export function useChatPullRequests({
     projectId,
     chatId,
@@ -36,70 +154,17 @@ export function useChatPullRequests({
     const project = root.projectState(projectId);
     const rootId = rootChatIdOf(project, chatId);
     const revision = rootId ? (project?.chatPullRequestsRevision(rootId) ?? 0) : 0;
-    const targetKey = chatId ? `${projectId}:${chatId}` : '';
+    const store = chatPullRequestsOf(transport);
+    const fact =
+        rootId && typeof transport.getChatPullRequests === 'function' ? store.of(projectId, rootId) : undefined;
 
-    const [state, setState] = useState<{ targetKey: string; items: ChatPullRequestItem[] }>({
-        targetKey,
-        items: [],
-    });
-    const requestRef = useRef(0);
-    const items = state.targetKey === targetKey ? state.items : [];
-
-    const load = useCallback(async () => {
-        if (!chatId || typeof transport.getChatPullRequests !== 'function') {
-            setState({ targetKey, items: [] });
-            return;
-        }
-        const requestId = ++requestRef.current;
-        try {
-            const response = await transport.getChatPullRequests(projectId, chatId);
-            if (requestRef.current === requestId) {
-                setState({ targetKey, items: response.items });
-            }
-        } catch {
-            // Keep existing rows for the active chat when a background refresh fails transiently.
-        }
-    }, [chatId, projectId, targetKey, transport]);
-
+    useEffect(() => (fact ? store.observe(fact) : undefined), [store, fact]);
     useEffect(() => {
-        setState(current => (current.targetKey === targetKey ? current : { targetKey, items: [] }));
-        if (!chatId || typeof transport.getChatPullRequests !== 'function') return;
+        if (fact) void fact.refresh(revision);
+    }, [fact, revision, refreshKey]);
 
-        let active = true;
-        const requestId = ++requestRef.current;
-        void (async () => {
-            try {
-                const response = await transport.getChatPullRequests(projectId, chatId);
-                if (active && requestRef.current === requestId) {
-                    setState({ targetKey, items: response.items });
-                }
-            } catch {
-                // Keep prior rows for the same target on transient errors.
-            }
-        })();
-        return () => {
-            active = false;
-        };
-    }, [chatId, projectId, targetKey, transport, revision, refreshKey]);
-
-    const unlink = useCallback(
-        async (url: string) => {
-            if (!chatId || typeof transport.unlinkChatPullRequest !== 'function') return;
-            setState(current => ({
-                targetKey,
-                items: current.targetKey === targetKey ? current.items.filter(item => item.link.url !== url) : [],
-            }));
-            try {
-                await transport.unlinkChatPullRequest(projectId, chatId, url);
-                await load();
-            } catch {
-                await load();
-            }
-        },
-        [chatId, load, projectId, targetKey, transport]
-    );
-
-    return { items, unlink };
+    const unlink = useCallback((url: string) => fact?.unlink(url, revision), [fact, revision]);
+    return { items: fact?.items ?? [], unlink };
 }
 
 /** Combine current-branch PR rows with deduplicated chat-linked PR rows. */
@@ -113,8 +178,14 @@ export function mergeChatPullRequestRows(
     const byUrl = new Map(linkedItems.map(item => [item.link.url, item]));
     const seen = new Set(branchRows.map(row => row.url));
     const merged = branchRows.map(row => {
-        const pausedReason = byUrl.get(row.url)?.link.triagePausedReason;
-        return pausedReason ? { ...row, triagePausedReason: pausedReason } : row;
+        const item = byUrl.get(row.url);
+        if (!item) return row;
+        const fresh = row.stale && !item.stale && item.pr;
+        return {
+            ...row,
+            ...(fresh && { ...fresh, checks: fresh.checks, stale: false }),
+            triagePausedReason: item.link.triagePausedReason,
+        };
     });
 
     for (const item of linkedItems) {
@@ -122,7 +193,9 @@ export function mergeChatPullRequestRows(
         seen.add(item.link.url);
 
         const provider = item.link.provider;
-        const summary = item.pr ?? {
+        // Older daemons represented an unresolved link as a stale open PR with an empty base.
+        const details = item.stale && !item.pr?.base ? undefined : item.pr;
+        const summary = details ?? {
             number: item.link.number,
             title: pullRequestNumber(item.link.number, provider === 'gitlab' ? 'gitlab' : undefined),
             url: item.link.url,
@@ -134,8 +207,10 @@ export function mergeChatPullRequestRows(
 
         merged.push({
             ...summary,
-            checks: item.pr?.checks,
+            url: item.link.url,
+            checks: details?.checks,
             stale: item.stale === true,
+            statusUnknown: !details,
             provider,
             sourceLabel: item.link.sourceTitle ?? item.link.branch,
             triagePausedReason: item.link.triagePausedReason,

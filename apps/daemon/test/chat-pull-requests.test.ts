@@ -218,12 +218,30 @@ describe('chat pull requests', () => {
             url: 'https://github.com/other-org/other-repo/pull/105',
             branch: child.workspace!.branch,
         });
+        linkChatPullRequest(h.store, {
+            chatId: root.id,
+            url: 'https://git.example.org/acme/car-rental/pull/105',
+            branch: child.workspace!.branch,
+        });
+        linkChatPullRequest(h.store, {
+            chatId: root.id,
+            url: 'https://github.com/Acme/Car-Rental/pull/0105',
+            branch: child.workspace!.branch,
+        });
         const afterCrossRepo = await listHydratedChatPullRequests(h.store, pullRequests, root.id);
         const foreign = afterCrossRepo.find(
             item => item.link.url === 'https://github.com/other-org/other-repo/pull/105'
         );
-        expect(foreign?.pr?.title).not.toBe('Child thread PR');
+        expect(foreign?.pr).toBeUndefined();
         expect(foreign?.stale).toBe(true);
+        expect(
+            afterCrossRepo.find(item => item.link.url === 'https://git.example.org/acme/car-rental/pull/105')
+        ).toMatchObject({
+            stale: true,
+        });
+        expect(
+            afterCrossRepo.find(item => item.link.url === 'https://github.com/Acme/Car-Rental/pull/0105')?.pr?.title
+        ).toBe('Child thread PR');
     });
 
     test('scopes chat.pullRequests.changed events to the chat owner', async () => {

@@ -42,6 +42,12 @@ export function forgeWords(provider: 'gitlab' | undefined): ForgeWords {
     return provider === 'gitlab' ? GITLAB : GITHUB;
 }
 
+/** The short name of a pull request: `PR #12`, or `MR !12` on GitLab. */
+export function pullRequestNumber(number: number, provider?: 'gitlab'): string {
+    const words = forgeWords(provider);
+    return `${words.short} ${words.reference(number)}`;
+}
+
 export interface RemoteRepository {
     url: string;
     provider?: 'GitHub' | 'GitLab';

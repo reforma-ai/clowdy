@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
-import { commitWebUrl, forgeWords, resolveRemoteRepository } from './forgeWords';
-import { pullRequestLabel, pullRequestNumber } from './PullRequestChip';
+import { commitWebUrl, forgeWords, pullRequestNumber, resolveRemoteRepository } from './forgeWords';
+import { pullRequestLabel } from './PullRequestChip';
 
 const pr = {
     number: 12,

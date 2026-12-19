@@ -464,7 +464,10 @@ export class HttpTransport implements Transport {
         const gitRead = isGitPlaceRead(method, url.pathname);
         const forgeRead =
             (gitRead && /\/pull-requests?$/.test(url.pathname)) ||
-            (method === 'GET' && (url.pathname === ROUTES.gitlab || url.pathname === ROUTES.gitLabAccount));
+            (method === 'GET' &&
+                (url.pathname === ROUTES.gitlab ||
+                    url.pathname === ROUTES.gitLabAccount ||
+                    /^\/v1\/projects\/[^/]+\/chats\/[^/]+\/pull-requests$/.test(url.pathname)));
         const socket = gitRead ? this.#git : lane === 'background' ? this.#background : this.#foreground;
         let body: unknown;
         if (init?.body !== undefined && init.body !== null) {
@@ -1090,7 +1093,8 @@ export class HttpTransport implements Transport {
     }
 
     getChatPullRequests(projectId: ProjectId, chatId: ChatId): Promise<{ items: ChatPullRequestItem[] }> {
-        return this.#read(ROUTES.projectChatPullRequests(projectId, chatId));
+        // The chat cache shares reads by link revision. A read after a link change must not reuse an older snapshot.
+        return this.#get(ROUTES.projectChatPullRequests(projectId, chatId));
     }
 
     linkChatPullRequest(

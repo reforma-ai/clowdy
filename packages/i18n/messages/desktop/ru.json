@@ -3087,6 +3087,8 @@
     "desktop_git_request_existing": "Для этой ветки уже есть {request}",
     "desktop_git_request_created": "{request} создан",
     "desktop_git_request_open": "Открыть {request}",
+    "desktop_git_request_status_unknown": "Статус недоступен",
+    "desktop_git_request_last_known_status": "Последний известный статус",
     "desktop_git_request_create_failed": "Не удалось создать {request}",
     "desktop_git_request_create_at": "Создать {request} на {site}",
     "desktop_git_request_open_to_create": "Открыть {site}, чтобы создать {request}",

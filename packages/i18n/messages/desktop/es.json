@@ -3006,6 +3006,8 @@
     "desktop_git_request_existing": "Esta rama ya tiene una {request}",
     "desktop_git_request_created": "Se creó {request}",
     "desktop_git_request_open": "Abrir {request}",
+    "desktop_git_request_status_unknown": "Estado no disponible",
+    "desktop_git_request_last_known_status": "Último estado conocido",
     "desktop_git_request_create_failed": "No se pudo crear {request}",
     "desktop_git_request_create_at": "Crear {request} en {site}",
     "desktop_git_request_open_to_create": "Abrir {site} para crear {request}",

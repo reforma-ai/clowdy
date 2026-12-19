@@ -1,9 +1,5 @@
 @reference '@clowdy/styles/rulesets';
 
-.row[data-stale] {
-    opacity: var(--opacity-inactive);
-}
-
 .row {
     /* A consistent height for the two-line rows. */
     --clowdy-listbox-item-height: var(--spacing-40);

@@ -3810,6 +3810,80 @@ describe('publishing a repository to GitLab', () => {
 });
 
 describe('chat linked pull requests', () => {
+    it('keeps the last known MR visible when returning to a chat with a slow or stale refresh', async () => {
+        await start({ tweak: noPullRequest, chatId: 'c-9' });
+        const url = 'https://git.example.org/acme/app/-/merge_requests/153';
+        const link = {
+            id: 'cpr_cached_mr',
+            projectId: FIXTURE_PROJECT_ID,
+            chatId: 'c-9',
+            provider: 'gitlab' as const,
+            number: 153,
+            url,
+            createdAt: Date.now(),
+        };
+        const response = {
+            items: [{ link, pr: { ...historyPr(153, 'open', 'Cached merge request'), url } }],
+        };
+        const read = vi.spyOn(transport, 'getChatPullRequests').mockResolvedValue(response);
+        act(() => gitFactsOf(transport).refresh(WORKTREE));
+        await settle();
+        await settle();
+        expect(container.textContent).toContain('Cached merge request');
+
+        read.mockResolvedValueOnce({ items: [] });
+        await draw(currentPlace, 'c-1');
+        expect(container.textContent).not.toContain('Cached merge request');
+
+        act(() => root.unmount());
+        root = createRoot(container);
+        const gate = Promise.withResolvers<typeof response>();
+        read.mockReturnValueOnce(gate.promise);
+        await draw(currentPlace, 'c-9');
+        expect(container.textContent).toContain('Cached merge request');
+
+        await act(async () => gate.reject(new Error('GitLab request timed out')));
+        await settle();
+        const row = container.querySelector('[role="row"][data-stale]');
+        expect(row?.textContent).toContain('Cached merge request');
+        expect(row?.getAttribute('aria-label')).toContain('Last known status');
+
+        read.mockResolvedValueOnce({ items: [{ link, stale: true }] });
+        act(() => gitFactsOf(transport).refresh(WORKTREE));
+        await settle();
+        expect(container.textContent).toContain('Cached merge request');
+    });
+
+    it('offers a linked MR even before GitLab provides its status', async () => {
+        await start({ tweak: noPullRequest, chatId: 'c-9' });
+        const url = 'https://git.example.org/acme/app/-/merge_requests/153';
+        vi.spyOn(transport, 'getChatPullRequests').mockResolvedValue({
+            items: [
+                {
+                    link: {
+                        id: 'cpr_unavailable_mr',
+                        projectId: FIXTURE_PROJECT_ID,
+                        chatId: 'c-9',
+                        provider: 'gitlab',
+                        number: 153,
+                        url,
+                        createdAt: Date.now(),
+                    },
+                    stale: true,
+                },
+            ],
+        });
+        act(() => gitFactsOf(transport).refresh(WORKTREE));
+        await settle();
+        await settle();
+
+        const row = container.querySelector('[role="row"][aria-label="Open MR !153, Status unavailable"]');
+        expect(row?.textContent).toContain('Status unavailable');
+        expect(row?.querySelector('[data-state="open"]')).toBeNull();
+        await press(row!);
+        expect(opened).toEqual([url]);
+    });
+
     it('shows linked PRs with their source and lets the user unlink them', async () => {
         await start({ tweak: noPullRequest, chatId: 'c-9' });
 

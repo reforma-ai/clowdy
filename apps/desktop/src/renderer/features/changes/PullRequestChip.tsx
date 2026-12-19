@@ -6,7 +6,7 @@ import { CircleCheck, CircleWarning, MergeCancel, MergeInto } from '@clowdy/icon
 import { Github, Gitlab } from '@clowdy/icons/logo';
 
 import { openEffects } from '../openWith';
-import { forgeWords } from './forgeWords';
+import { forgeWords, pullRequestNumber } from './forgeWords';
 import { PULL_REQUEST_STATE_LABEL } from './gitSummary';
 import styles from './PullRequestChip.module.css';
 
@@ -49,16 +49,10 @@ export function pullRequestLabel(pr: ChipPullRequest, provider?: 'gitlab'): stri
     return `Open ${words.request} ${pr.number} on ${words.site}: ${PULL_REQUEST_STATE_LABEL[pr.state]}, ${pr.title}${counts ? `, ${counts}` : ''}`;
 }
 
-/** The short name of a pull request: `PR #12`, or `MR !12` on GitLab. */
-export const pullRequestNumber = (number: number, provider?: 'gitlab'): string => {
-    const words = forgeWords(provider);
-
-    return `${words.short} ${words.reference(number)}`;
-};
-
 export function PullRequestChip({
     pr,
     stale,
+    statusUnknown,
     provider,
     sourceLabel,
     triagePausedReason,
@@ -67,6 +61,7 @@ export function PullRequestChip({
 }: {
     pr: ChipPullRequest;
     stale: boolean;
+    statusUnknown?: boolean;
     /** `gitlab` for a merge request. */
     provider?: 'gitlab';
     sourceLabel?: string;
@@ -78,6 +73,12 @@ export function PullRequestChip({
     const words = forgeWords(provider);
     const number = pullRequestNumber(pr.number, provider);
     const hasEndAffix = hasChecks(pr) || onUnlink !== undefined;
+    const statusNote = statusUnknown
+        ? m.desktop_git_request_status_unknown()
+        : stale
+          ? m.desktop_git_request_last_known_status()
+          : undefined;
+    const label = statusUnknown ? m.desktop_git_request_open({ request: number }) : pullRequestLabel(pr, provider);
 
     return (
         <GridListItem
@@ -85,7 +86,7 @@ export function PullRequestChip({
             textValue={`${pr.title} ${number}${sourceLabel ? ` ${sourceLabel}` : ''}`}
             className={styles.row}
             data-stale={stale || undefined}
-            aria-label={pullRequestLabel(pr, provider)}
+            aria-label={statusNote ? `${label}, ${statusNote}` : label}
             icon={
                 provider === 'gitlab' ? (
                     <Gitlab size={14} aria-hidden="true" />
@@ -124,9 +125,13 @@ export function PullRequestChip({
                 </Text>
                 <Text variant="xs" color="secondary" className={styles.metadata}>
                     {number}
-                    <span className={styles.status} data-state={pr.state}>
-                        <StatusIcon size={10} data-state={pr.state} aria-hidden="true" />
-                        {PULL_REQUEST_STATE_LABEL[pr.state]}
+                    <span
+                        className={styles.status}
+                        data-state={statusUnknown ? undefined : pr.state}
+                        title={statusNote}
+                    >
+                        {!statusUnknown && <StatusIcon size={10} data-state={pr.state} aria-hidden="true" />}
+                        {statusUnknown ? statusNote : PULL_REQUEST_STATE_LABEL[pr.state]}
                     </span>
                     {sourceLabel && (
                         <span className={styles.source} title={sourceLabel}>
