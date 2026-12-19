@@ -1,4 +1,4 @@
-import { afterAll, afterEach, describe, expect, test } from 'bun:test';
+import { afterAll, afterEach, describe, expect, spyOn, test } from 'bun:test';
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -26,7 +26,7 @@ afterEach(() => {
 class GitLabStandIn extends GlabStandIn {
     readonly pullRequests: PullRequests;
 
-    constructor(options: { installed?: boolean } = {}) {
+    constructor(options: ConstructorParameters<typeof GlabStandIn>[0] = {}) {
         super(options);
         this.pullRequests = new PullRequests({
             env: this.env,
@@ -58,6 +58,7 @@ withStandIns('authenticated host discovery before Changes', () => {
                 output: 'gitlab.com\n  x API call failed\ngit.flexbe.net\n  ✓ Logged in to git.flexbe.net as max (keyring)\ncode.example.org\n  ✓ Logged in to code.example.org as maria (config file)\n',
             })
         );
+        await machine.hosts.refresh();
         expect(await machine.pullRequests.read(place)).toMatchObject({
             provider: 'gitlab',
             access: 'ready',
@@ -70,7 +71,54 @@ withStandIns('authenticated host discovery before Changes', () => {
             JSON.stringify({ code: 1, output: 'git.flexbe.net\n  x API call failed\n' })
         );
         expect(await machine.pullRequests.read(place)).toMatchObject({ access: 'unknown_host' });
+        expect(machine.hosts.all()).toEqual(['gitlab.com', 'manual.example.org', 'code.example.org']);
+        await machine.hosts.refresh();
         expect(machine.hosts.all()).toEqual(['gitlab.com', 'manual.example.org']);
+    });
+
+    test('recognizes a signed-in GitLab repository when the all-host check times out', async () => {
+        const machine = new GitLabStandIn({ authStatusTimeoutMs: 250 });
+        const { place } = repoOn('https://git.flexbe.net/team/app.git');
+        machine.signIn('git.flexbe.net', 'max');
+        machine.reply('git.flexbe.net', LIST('team%2Fapp'), []);
+        machine.reply('git.flexbe.net', 'projects/team%2Fapp', { default_branch: 'main' });
+        writeFileSync(join(machine.state, 'auth.json'), JSON.stringify({ code: 1, output: '', delayMs: 5_000 }));
+        writeFileSync(
+            join(machine.state, 'auth-git.flexbe.net.json'),
+            JSON.stringify({ code: 0, output: 'git.flexbe.net\n  ✓ Logged in to git.flexbe.net as max (keyring)\n' })
+        );
+
+        await machine.hosts.refresh();
+        expect(machine.hosts.holds({ host: 'git.flexbe.net' })).toBe(false);
+        expect(await machine.pullRequests.read(place)).toMatchObject({
+            provider: 'gitlab',
+            access: 'ready',
+            gitLabCreate: true,
+        });
+        expect(machine.calls().filter(call => call.startsWith('auth '))).toEqual([
+            'auth status --all',
+            'auth status --hostname git.flexbe.net',
+        ]);
+    });
+
+    test('keeps targeted host changes when an older all-host scan finishes later', async () => {
+        const machine = new GitLabStandIn();
+        const scan = Promise.withResolvers<Array<{ host: string; login: string }>>();
+        const signedOut = { host: 'old.example.org', login: 'max' };
+        const signedIn = { host: 'new.example.org', login: 'maria' };
+        spyOn(machine.glab, 'authenticatedHosts')
+            .mockResolvedValueOnce([signedOut])
+            .mockReturnValueOnce(scan.promise)
+            .mockResolvedValueOnce([])
+            .mockResolvedValueOnce([signedIn]);
+
+        await machine.hosts.refresh();
+        const readingAll = machine.hosts.refresh();
+        await Promise.all([machine.hosts.refresh(signedOut.host), machine.hosts.refresh(signedIn.host)]);
+        scan.resolve([signedOut]);
+        await readingAll;
+
+        expect(machine.hosts.all()).toEqual(['gitlab.com', signedIn.host]);
     });
 
     test('skips glab auth status discovery when the host is already registered in custom hosts', async () => {
@@ -278,7 +326,7 @@ withStandIns('GitLab merge request of a branch', () => {
         expect([
             read.isRepository && [read.provider, read.access, read.pullRequest],
             unknown.isRepository && [unknown.provider, unknown.access],
-            gitlab.calls().filter(call => call !== 'auth status --all' && !call.includes('gitlab.example.com')),
+            gitlab.calls().filter(call => call.startsWith('api ') && !call.includes('gitlab.example.com')),
         ]).toEqual([['gitlab', 'ready', undefined], [undefined, 'no_gh'], []]);
     });
 

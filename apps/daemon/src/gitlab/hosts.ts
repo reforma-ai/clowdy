@@ -18,11 +18,12 @@ export function hostnameOf(repo: Pick<GitHubRepo, 'host'>): string {
 }
 
 /**
- * GitLab.com, explicitly registered hosts, and glab-authenticated configured hosts. Discovery stays in memory; arbitrary remotes never supply discovery candidates.
+ * GitLab.com, explicitly registered hosts, and hosts glab confirms are configured and signed in. Discovery stays in memory.
  */
 export class GitLabHosts {
-    #discovered: Array<{ host: string; login: string }> = [];
-    #refresh?: Promise<void>;
+    #discovered = new Map<string, string>();
+    readonly #refreshes = new Map<string | undefined, Promise<void>>();
+    #targetedDuringScan?: Set<string>;
 
     constructor(
         private readonly db: Database,
@@ -30,22 +31,47 @@ export class GitLabHosts {
         private readonly changed = () => {}
     ) {}
 
-    /** Refresh before classification, sharing concurrent reads but never retaining a stale discovery result. */
-    refresh(): Promise<void> {
+    /** Refresh the host of a place independently of the full list Settings discovers. */
+    refresh(host?: string): Promise<void> {
         const glab = this.glab;
         if (!glab) return Promise.resolve();
-        if (this.#refresh) return this.#refresh;
-        this.#refresh = (async () => {
-            const hosts = await glab.authenticatedHosts().catch(() => []);
-            if (JSON.stringify(hosts) !== JSON.stringify(this.#discovered)) {
-                this.#discovered = hosts;
-                glab.forget();
+        const pending = this.#refreshes.get(host);
+        if (pending) return pending;
+        if (host === undefined) {
+            this.#targetedDuringScan = new Set([...this.#refreshes.keys()].filter(name => name !== undefined));
+        } else {
+            this.#targetedDuringScan?.add(host);
+        }
+        const request = (async () => {
+            const hosts = await glab.authenticatedHosts(host).catch(() => undefined);
+            if (!host && !hosts) return;
+
+            const discovered = host ? new Map(this.#discovered) : new Map<string, string>();
+            if (host && !hosts?.length) discovered.delete(host);
+            for (const entry of hosts ?? []) discovered.set(entry.host, entry.login);
+            if (!host && this.#targetedDuringScan) {
+                // A full scan may finish after a newer targeted result for the same host.
+                for (const name of this.#targetedDuringScan) {
+                    const login = this.#discovered.get(name);
+                    if (login === undefined) discovered.delete(name);
+                    else discovered.set(name, login);
+                }
+            }
+
+            if (
+                [...discovered].some(([name, login]) => this.#discovered.get(name) !== login) ||
+                discovered.size !== this.#discovered.size
+            ) {
+                this.#discovered = discovered;
+                glab.forget(host);
                 this.changed();
             }
         })().finally(() => {
-            this.#refresh = undefined;
+            this.#refreshes.delete(host);
+            if (host === undefined) this.#targetedDuringScan = undefined;
         });
-        return this.#refresh;
+        this.#refreshes.set(host, request);
+        return request;
     }
 
     /** The self-managed hosts, in the order they were added. */
@@ -69,7 +95,7 @@ export class GitLabHosts {
 
     /** Every GitLab host: GitLab.com first. */
     all(): string[] {
-        return [...new Set([GITLAB_COM, ...this.custom(), ...this.#discovered.map(entry => entry.host)])];
+        return [...new Set([GITLAB_COM, ...this.custom(), ...this.#discovered.keys()])];
     }
 
     /** Whether the hostname (a port is ignored) is a GitLab host. */

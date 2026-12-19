@@ -244,7 +244,8 @@ export class CreatePullRequests {
         const address = await gitAnswer(place.path, ['remote', 'get-url', 'origin']);
         const repo = address && parseRemote(address);
         if (repo && repo.host !== 'github.com' && !this.gitlab?.hosts.isRegistered?.(repo)) {
-            await this.gitlab?.hosts.refresh?.();
+            await this.gitlab?.hosts.refresh?.(hostnameOf(repo).toLowerCase());
+            signal.throwIfAborted();
         }
         const gitlab = repo && this.gitlab?.hosts.holds(repo);
         if (!repo || (!gitlab && remoteAccess(repo))) throw invalid('Add a supported GitHub origin remote');

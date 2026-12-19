@@ -91,6 +91,24 @@ withStandIns('creating a GitLab merge request', () => {
         ]);
     });
 
+    test('checks only the repository host before creating an MR on a discovered instance', async () => {
+        const host = 'git.example.org';
+        const url = `https://${host}/acme/platform/app/-/merge_requests/3`;
+        git(path, 'remote', 'set-url', 'origin', `git@${host}:acme/platform/app.git`);
+        writeFileSync(
+            join(gitlab.state, `auth-${host}.json`),
+            JSON.stringify({ code: 0, output: `${host}\n  ✓ Logged in to ${host} as maria (keyring)\n` })
+        );
+        gitlab.reply(host, `projects/${PROJECT}/repository/branches/feature`, { commit: { id: head } });
+        gitlab.reply(host, `projects/${PROJECT}/repository/branches/main`, { commit: { id: base } });
+        gitlab.reply(host, OPEN, []);
+        gitlab.reply(host, `projects/${PROJECT}/merge_requests`, { iid: 3, web_url: url }, 201, 'POST');
+
+        expect(await service().create(place(), target(), new AbortController().signal)).toEqual({ url });
+        expect(gitlab.calls().filter(call => call.startsWith('auth '))).toEqual([`auth status --hostname ${host}`]);
+        expect(gitlab.posts()).toEqual([expect.objectContaining({ host })]);
+    });
+
     test('refuses when the branch already has an open merge request of its own, but not for a fork', async () => {
         gitlab.reply('gitlab.com', OPEN, [{ iid: 8, source_project_id: 9, target_project_id: 1 }]);
 

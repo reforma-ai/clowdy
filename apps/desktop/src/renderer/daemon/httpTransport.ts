@@ -156,6 +156,8 @@ export interface HttpTransportOptions {
 
 /** A background read waits this long at most, as the metadata reads did over HTTP. */
 export const BACKGROUND_TIMEOUT_MS = 30_000;
+/** Allow serial forge discovery, login, merge request, approval and pipeline reads without extending local Git reads. */
+const FORGE_TIMEOUT_MS = 180_000;
 /** A request body this close to the socket's frame limit goes over HTTP, as the contract says, with room for the envelope. */
 const ENVELOPE_BYTES = 4096;
 const COMMAND_ATTEMPTS = 3;
@@ -460,6 +462,9 @@ export class HttpTransport implements Transport {
         const method = (init?.method ?? 'GET') as InteractiveMethod;
         const lane = interactiveLane(method, url.pathname) as InteractiveLane;
         const gitRead = isGitPlaceRead(method, url.pathname);
+        const forgeRead =
+            (gitRead && /\/pull-requests?$/.test(url.pathname)) ||
+            (method === 'GET' && (url.pathname === ROUTES.gitlab || url.pathname === ROUTES.gitLabAccount));
         const socket = gitRead ? this.#git : lane === 'background' ? this.#background : this.#foreground;
         let body: unknown;
         if (init?.body !== undefined && init.body !== null) {
@@ -482,7 +487,11 @@ export class HttpTransport implements Transport {
                     method,
                     path: url.pathname + url.search,
                     ...(body !== undefined && { body }),
-                    timeoutMs: gitRead || lane === 'background' ? BACKGROUND_TIMEOUT_MS : MAX_INTERACTIVE_TIMEOUT_MS,
+                    timeoutMs: forgeRead
+                        ? FORGE_TIMEOUT_MS
+                        : gitRead || lane === 'background'
+                          ? BACKGROUND_TIMEOUT_MS
+                          : MAX_INTERACTIVE_TIMEOUT_MS,
                     ...(init?.signal && { signal: init.signal }),
                 })
             );

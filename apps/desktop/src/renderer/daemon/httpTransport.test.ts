@@ -829,6 +829,7 @@ describe('HttpTransport event feed', () => {
         const snapshot = transport.getRootSnapshot();
         const access = transport.getGitHubRepositoryAccess('p', place);
         const pullRequests = transport.getGitBranchPullRequests('p', place.folderId, 'feature');
+        const currentPullRequest = transport.getGitPullRequest('p', place);
         const status = transport.getGitStatus('p', place);
         const changes = transport.getGitChanges('p', place, 'all');
 
@@ -848,7 +849,8 @@ describe('HttpTransport event feed', () => {
                 ['interactive', '/v1/projects/p/git/status?folderId=f&workspaceId=w', 30000],
                 ['interactive', '/v1/projects/p/git/changes?folderId=f&workspaceId=w&scope=all', 30000],
                 ['background', '/v1/projects/p/git/github-access?folderId=f&workspaceId=w', 30000],
-                ['background', '/v1/projects/p/git/pull-requests?folderId=f&branch=feature', 30000],
+                ['background', '/v1/projects/p/git/pull-requests?folderId=f&branch=feature', 180000],
+                ['background', '/v1/projects/p/git/pull-request?folderId=f&workspaceId=w', 180000],
             ]);
             // The provider requests are still pending while the other reads finish.
             foreground.reply({
@@ -880,12 +882,23 @@ describe('HttpTransport event feed', () => {
                 status: 200,
                 body: { branch: 'feature', access: { state: 'not_github' }, pullRequests: [] },
             });
-            expect(await Promise.all([access, pullRequests])).toEqual([
+            git.reply({ type: 'response', id: git.sent[4]!.id, status: 200, body: { isRepository: false } });
+            expect(await Promise.all([access, pullRequests, currentPullRequest])).toEqual([
                 { state: 'not_github' },
                 { branch: 'feature', access: { state: 'not_github' }, pullRequests: [] },
+                { isRepository: false },
             ]);
         } finally {
-            void Promise.allSettled([servers, files, snapshot, access, pullRequests, status, changes]);
+            void Promise.allSettled([
+                servers,
+                files,
+                snapshot,
+                access,
+                pullRequests,
+                currentPullRequest,
+                status,
+                changes,
+            ]);
             transport.close();
         }
     });
@@ -925,6 +938,27 @@ describe('HttpTransport over the interactive socket', () => {
         });
         return { transport, sockets, http };
     }
+
+    it('lets GitLab setup and account reads wait for the remote host', async () => {
+        const { transport, sockets } = setup();
+        const setupRead = transport.getGitLabSetup();
+        const accountRead = transport.getGitLabAccount('git.example.org');
+        try {
+            for (const socket of sockets) socket.ready();
+            const sent = sockets.flatMap(socket => socket.sent.map(frame => ({ socket, frame })));
+            expect(sent.map(({ frame }) => [frame.path, frame.timeoutMs])).toEqual([
+                ['/v1/gitlab', 180000],
+                ['/v1/git/gitlab/account?host=git.example.org', 180000],
+            ]);
+            for (const { socket, frame } of sent) {
+                socket.reply({ type: 'response', id: frame.id, status: 200, body: {} });
+            }
+            await Promise.all([setupRead, accountRead]);
+        } finally {
+            void Promise.allSettled([setupRead, accountRead]);
+            transport.close();
+        }
+    });
 
     it('sends a write once: a socket that closes before the answer leaves it unknown', async () => {
         const { transport, sockets, http } = setup();
