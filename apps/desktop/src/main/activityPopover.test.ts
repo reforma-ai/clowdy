@@ -87,7 +87,20 @@ describe('activity popover', () => {
             height: 240,
         });
 
-        // Tray near right screen edge stays inside workArea.
+        // Tray anchors center beneath the icon when space allows, and clamp near the right screen edge.
+        const centeredTrayBounds = computePopoverBounds(
+            { x: 1300, y: 0, width: 40, height: 32, source: 'tray' },
+            { width: 288, height: 240 },
+            workArea,
+            0
+        );
+        expect(centeredTrayBounds).toEqual({
+            x: 1300 + 20 - 144,
+            y: 32 + 6,
+            width: 288,
+            height: 240,
+        });
+
         const trayBounds = computePopoverBounds(
             { x: 1690, y: 0, width: 34, height: 32, source: 'tray' },
             { width: 288, height: 240 },
