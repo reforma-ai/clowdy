@@ -93,11 +93,13 @@ export function AutopilotToggle({
                 data-level={effectivePolicy.level}
                 aria-label={name}
                 tooltip={
-                    <>
-                        <div className={styles.tooltipTitle}>{autopilotModeTitle(effectivePolicy.level)}</div>
-                        <div>{formatAutopilotPolicySummary(effectivePolicy)}</div>
-                        {appliesLater && <div>{m.desktop_conversation_a_change_applies_from_the_next_message()}</div>}
-                    </>
+                    <div className={styles.tooltip}>
+                        <span>{autopilotModeTitle(effectivePolicy.level)}</span>
+                        <span className={styles.tooltipDescription}>
+                            {formatAutopilotPolicySummary(effectivePolicy)}
+                        </span>
+                        {appliesLater && <span>{m.desktop_conversation_a_change_applies_from_the_next_message()}</span>}
+                    </div>
                 }
                 tooltipPlacement="top"
                 tooltipDisabled={isOpen}

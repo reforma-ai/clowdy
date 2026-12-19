@@ -65,6 +65,12 @@
     max-width: min(calc(100vw - var(--spacing-16)), 23rem);
 }
 
-.tooltipTitle {
-    font-weight: 500;
+.tooltip {
+    display: flex;
+    flex-direction: column;
+    gap: var(--spacing-xs);
+}
+
+.tooltipDescription {
+    opacity: var(--opacity-inactive);
 }
