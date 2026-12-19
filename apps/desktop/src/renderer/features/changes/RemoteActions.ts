@@ -3,6 +3,7 @@ import { errorMessage } from '@clowdy/lib';
 import { makeAutoObservable, observable, runInAction } from 'mobx';
 
 import { type Transport, TransportError } from '../../daemon/transport';
+import { refreshFolderGit } from '../openWith';
 import { type RemoteActionId, remoteNotice, syncBlock } from './changesActions';
 import { forgeWords } from './forgeWords';
 import { type PlaceFacts, placeRef } from './gitFacts';
@@ -244,6 +245,7 @@ export class RemoteActions {
         this.#requests.push(request);
         return outcome.finally(() => {
             runInAction(() => this.#requests.remove(request));
+            refreshFolderGit(this.facts.key.projectId, this.facts.key.folderId);
             this.refresh();
         });
     }

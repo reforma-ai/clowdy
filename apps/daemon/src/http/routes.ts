@@ -1044,7 +1044,8 @@ export function createRoutes(context: RouteContext): Route[] {
                         folderId !== null && path !== null
                             ? { folderId, path, workspaceId: url.searchParams.get('workspaceId') ?? undefined, fresh }
                             : undefined,
-                        actorOf(request)
+                        actorOf(request),
+                        gitBaseOf
                     )
                 );
             },

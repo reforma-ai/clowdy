@@ -3,6 +3,7 @@ import { errorMessage } from '@clowdy/lib';
 import { runInAction } from 'mobx';
 
 import { displayError } from '../../shared/i18nDaemon';
+import { refreshFolderGit } from '../openWith';
 import { showGitFailure } from './GitFailureDialog';
 import { gitFactsOf } from './gitFacts';
 import { remoteActionsOf } from './RemoteActions';
@@ -41,6 +42,7 @@ export async function changeComparisonBase(
         const result =
             root && transport === root.transport ? await root.command(input) : await transport.command(input);
         if (!result.ok) throw new Error(displayError(result.error));
+        refreshFolderGit(projectId, folderId);
         gitFacts.refresh(facts.key);
         await facts.status.refresh();
     } catch (error) {

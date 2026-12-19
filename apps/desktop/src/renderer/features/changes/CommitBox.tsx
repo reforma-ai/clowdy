@@ -20,7 +20,7 @@ import { type MouseEvent, type KeyboardEvent as ReactKeyboardEvent, useEffect, u
 import { usePlaceTransport } from '../../daemon/usePlaceTransport';
 import { useAgents, useProjectUi, useRootStore } from '../../stores';
 import { appendTextIntoComposer } from '../chats/composerBridge';
-import { PathMenu, placeTarget } from '../openWith';
+import { PathMenu, placeTarget, refreshFolderGit } from '../openWith';
 import { ChangeKindGlyph } from './ChangeKindGlyph';
 import styles from './CommitBox.module.css';
 import { commitDraftOf } from './CommitDraft';
@@ -315,6 +315,7 @@ const NativeCommitBox = observer(function NativeCommitBox({ model, place, refres
     const transport = usePlaceTransport();
     const [shiftHeld, setShiftHeld] = useState(false);
     const refresh = () => {
+        refreshFolderGit(model.facts.key.projectId, model.facts.key.folderId);
         gitFactsOf(transport).refresh(model.facts.key);
         onRefresh?.();
     };

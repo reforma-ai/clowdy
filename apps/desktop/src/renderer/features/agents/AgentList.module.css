@@ -107,6 +107,11 @@
     height: var(--spacing-6);
 }
 
+.pullRequests[data-comparison-ahead] {
+    width: auto;
+    min-width: var(--spacing-24);
+}
+
 /* Keep hidden tooltip anchors measurable while freeing the title's space. A sub-agent that can be archived has the same end as a chat's row. */
 :is(.chatRow, .archivable):not(:is(:hover, :focus-within, [data-hovered], [data-open], [data-renaming])) {
     & .rowAction {

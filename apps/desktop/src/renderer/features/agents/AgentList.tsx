@@ -1263,6 +1263,7 @@ export function AgentList({
                                     )}
                                     visible
                                     crossWorktree={false}
+                                    worktree={entry.card.actual}
                                 />
                             }
                             collapsed={entry.isCollapsed}

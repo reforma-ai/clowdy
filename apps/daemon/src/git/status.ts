@@ -117,22 +117,28 @@ export type MergeBase =
  * made from (`WorkspaceRecord.base`), the folder's own (`baseOf`: its configured base branch, else the default branch). A branch with no commit is `unborn`, a repository
  * with nothing to compare with is `no_base`, and a base that shares no history with HEAD is `no_merge_base`.
  */
-export async function mergeBaseOf(place: Place, options: BaseOptions = {}): Promise<MergeBase> {
+export async function mergeBaseOf(
+    place: Place,
+    options: BaseOptions = {},
+    listing?: { head: string; defaultBase?: string; resolve: (name: string) => Promise<ResolvedRef | undefined> }
+): Promise<MergeBase> {
     const cwd = place.path;
-    const head = await headCommit(cwd);
+    const head = listing?.head ?? (await headCommit(cwd));
 
     if (!head) return { state: 'unborn' };
 
+    const resolve = listing?.resolve ?? ((name: string) => resolveRef(cwd, name));
     const resolveBase = (name: string) => {
         const branch = name.replace(/^(?:refs\/remotes\/)?origin\//, '');
-        if (branch === options.localOnly) return resolveRef(cwd, `refs/heads/${branch}`);
-        return resolveRef(cwd, options.syncBase ? branch : name);
+        if (branch === options.localOnly) return resolve(`refs/heads/${branch}`);
+        return resolve(options.syncBase ? branch : name);
     };
+    const sharedCommit = (commit: string) => (commit === head ? head : gitAnswer(cwd, ['merge-base', commit, head]));
     const explicit = place.workspace?.comparisonBase;
     if (explicit) {
         const base = await resolveBase(explicit);
         if (!base) return { state: 'no_base', name: explicit };
-        const mergeBase = await gitAnswer(cwd, ['merge-base', base.commit, head]);
+        const mergeBase = await sharedCommit(base.commit);
         return mergeBase
             ? { state: 'ready', name: base.name, commit: base.commit, mergeBase, head }
             : { state: 'no_merge_base', name: base.name, commit: base.commit };
@@ -150,7 +156,7 @@ export async function mergeBaseOf(place: Place, options: BaseOptions = {}): Prom
 
     if (!base) {
         // The folder's own base reads the repository's branches, which a worktree shares with its folder: the place's path is read, so a folder that moved does not matter.
-        const fallback = await baseOf({ ...place.folder, path: cwd });
+        const fallback = listing ? listing.defaultBase : await baseOf({ ...place.folder, path: cwd });
 
         if (fallback && !asked.includes(fallback)) base = await resolveBase(fallback);
 
@@ -161,7 +167,7 @@ export async function mergeBaseOf(place: Place, options: BaseOptions = {}): Prom
         }
     }
 
-    const mergeBase = await gitAnswer(cwd, ['merge-base', base.commit, head]);
+    const mergeBase = await sharedCommit(base.commit);
 
     return mergeBase
         ? { state: 'ready', name: base.name, commit: base.commit, mergeBase, head }

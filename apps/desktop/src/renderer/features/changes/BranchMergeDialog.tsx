@@ -18,6 +18,7 @@ import { type Transport, TransportError } from '../../daemon/transport';
 import { type PickerOption, PickerPopover } from '../../shared/PickerPopover';
 import { CommitList } from '../chats/CommitList';
 import { SummaryGroup } from '../chats/SummaryRow';
+import { refreshFolderGit } from '../openWith';
 import styles from './BranchMergeDialog.module.css';
 import { cachedBranchListing, readBranchListing } from './branchListings';
 import { SYNC_WORDS } from './changesActions';
@@ -489,6 +490,7 @@ function BranchMergeDialog({
                     : cause
             );
         } finally {
+            refreshFolderGit(placeKey.projectId, placeKey.folderId);
             gitFactsOf(transport).refreshFolder(placeKey);
             setPending(undefined);
             setSyncPhase(undefined);
@@ -687,6 +689,7 @@ function BranchMergeDialog({
                         },
                     });
             } finally {
+                refreshFolderGit(placeKey.projectId, placeKey.folderId);
                 gitFactsOf(transport).refreshFolder(placeKey);
                 progress.close();
                 notice?.();

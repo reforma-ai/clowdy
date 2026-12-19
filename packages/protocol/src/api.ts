@@ -463,6 +463,8 @@ export interface WorktreeInfo {
     merged?: boolean;
     /** The ref `merged` was checked against (`origin/main`): the base the worktree was made from, else the folder's own. Absent with `merged`. */
     base?: string;
+    /** Commits ahead of the comparison base for a present, named worktree branch, when there are any. */
+    comparisonAhead?: { base: string; count: number };
     /** The record Clowdy keeps of it (`Chat.workspace.id`), when a chat has worked in it or the new-chat page opened it. */
     workspaceId?: WorkspaceId;
     /** A nonterminal run has its working directory in this worktree, including an explicit thread directory. */

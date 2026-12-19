@@ -2687,6 +2687,16 @@ describe('a chat that works in a worktree', () => {
         };
         const transport = new FixtureTransport({ data });
         const reads = vi.spyOn(transport, 'getGitBranchPullRequests');
+        const readWorktrees = transport.getProjectWorktrees.bind(transport);
+        let comparisonAhead: { base: string; count: number } | undefined = { base: 'origin/main', count: 2 };
+        vi.spyOn(transport, 'getProjectWorktrees').mockImplementation(async (...args) =>
+            (await readWorktrees(...args)).map(folder => ({
+                ...folder,
+                worktrees: folder.worktrees.map(tree =>
+                    tree.path === first.workspace!.path ? { ...tree, comparisonAhead } : tree
+                ),
+            }))
+        );
 
         act(() => reactRoot.unmount());
         store.dispose();
@@ -2712,6 +2722,8 @@ describe('a chat that works in a worktree', () => {
         await draw(() => ui().setGroupByWorktree(true));
         const cardKey = chatWorktreeKey(first)!;
         await vi.waitFor(() => expect(badge(cardKey)?.getAttribute('data-pr-state')).toBe('open'));
+        const aheadBadge = () => rowOf(cardKey).querySelector('[data-comparison-ahead]');
+        expect(aheadBadge()).toBeNull();
         await press(badge(cardKey)!);
         expect(openUrl).toHaveBeenLastCalledWith('https://github.com/acme/car-rental/pull/11', '_blank', 'noopener');
         expect(ui().chatId).toBe(selectedBefore);
@@ -2805,6 +2817,14 @@ describe('a chat that works in a worktree', () => {
         expect(badge(cardKey)).toBeNull();
         expect(badge(first.id)).toBeNull();
         expect(badge(second.id)).toBeNull();
+        expect(aheadBadge()?.querySelector('[data-commit-count="up"]')?.textContent).toBe('2');
+        expect(aheadBadge()?.getAttribute('aria-label')).toBe(
+            `Comparison branch: ${branch} is 2 commits ahead of main`
+        );
+
+        comparisonAhead = undefined;
+        await act(async () => refreshFolderGit(FIXTURE_PROJECT_ID, folderId));
+        await vi.waitFor(() => expect(aheadBadge()).toBeNull());
 
         // The recorded ChatWorkspace branch remains the original name after an external checkout.
         // ProjectInfo says what the worktree is actually on now.

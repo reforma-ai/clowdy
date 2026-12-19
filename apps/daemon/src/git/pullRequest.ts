@@ -255,8 +255,10 @@ export class PullRequests {
      * while ago (`HINT_TTL_MS`).
      */
     async baseHint(place: Place): Promise<string | undefined> {
-        if (this.options.native && !(await this.options.useApp!(place))) return this.options.native.baseHint(place);
         const hint = this.#hints.peek(place.path);
+        const native = this.options.native;
+        if (!hint && !native?.hasBaseHint(place.path)) return undefined;
+        if (native && !(await this.options.useApp!(place))) return native.baseHint(place);
 
         // Most places have none: git is not asked for those.
         if (!hint) return undefined;
