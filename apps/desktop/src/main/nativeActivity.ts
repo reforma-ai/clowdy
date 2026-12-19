@@ -105,6 +105,7 @@ export interface LiveActivityAddon {
     update: (payload: LiveActivityUpdatePayload) => void;
     notify?: (payload: LiveActivityNotifyPayload) => boolean;
     watchAvailability?: (listener: (available: boolean) => void) => (() => void) | undefined;
+    dismiss?: (source: 'alert' | 'island') => void;
     end: (blocking?: boolean) => void;
 }
 
@@ -285,6 +286,16 @@ export class NativeActivity {
 
     refreshLocale(): void {
         if (this.#snapshot) this.update(this.#snapshot);
+    }
+
+    dismissLiveActivity(source: 'alert' | 'island'): void {
+        const liveAddon = this.#resolveLiveActivityAddon();
+        if (!liveAddon?.dismiss) return;
+        try {
+            liveAddon.dismiss(source);
+        } catch (error) {
+            console.warn('Could not dismiss macOS Live Activity:', error);
+        }
     }
 
     get enabled(): boolean {

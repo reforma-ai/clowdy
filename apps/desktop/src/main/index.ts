@@ -138,6 +138,7 @@ let pendingActivityUrlTarget: { projectId: string; chatId: string } | undefined;
 function showActivityWindow(options?: { settings?: 'notifications' }): void {
     const window = activityWindow;
     if (!window || window.isDestroyed()) return;
+    if (process.platform === 'darwin') app.focus({ steal: true });
     if (window.isMinimized()) window.restore();
     window.show();
     window.focus();
@@ -395,6 +396,10 @@ function start(): void {
             return;
         }
         event.preventDefault();
+        const source = parsed.searchParams.get('source');
+        if (source === 'alert' || source === 'island') {
+            nativeActivity.dismissLiveActivity(source);
+        }
         const projectId = parsed.searchParams.get('projectId');
         const chatId = parsed.searchParams.get('chatId');
         if (activityWindow && !activityWindow.isDestroyed()) {

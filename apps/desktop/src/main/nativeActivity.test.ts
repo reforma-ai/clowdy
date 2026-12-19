@@ -350,6 +350,7 @@ describe('native activity tray', () => {
             entriesJson: string;
         }> = [];
         const ends: boolean[] = [];
+        const dismisses: string[] = [];
         const liveNotifies: Array<{ title: string; body: string; projectName?: string }> = [];
 
         const native = new NativeActivity(
@@ -366,6 +367,7 @@ describe('native activity tray', () => {
                     liveNotifies.push(payload);
                     return true;
                 },
+                dismiss: source => dismisses.push(source),
                 end: (blocking = false) => ends.push(blocking),
             })
         );
@@ -469,6 +471,10 @@ describe('native activity tray', () => {
             projectId: 'p1',
             chatId: 'c2',
         });
+
+        native.dismissLiveActivity('alert');
+        native.dismissLiveActivity('island');
+        expect(dismisses).toEqual(['alert', 'island']);
 
         // Idle or drafts-only with hideWhenIdle stops displaying the Live Activity while keeping native mode enabled.
         native.update({ ...snapshot({ drafts: 2 }), placement: 'dynamic-island', hideWhenIdle: true });

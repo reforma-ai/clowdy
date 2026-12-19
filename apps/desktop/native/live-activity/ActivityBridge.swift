@@ -28,6 +28,7 @@ private final class ClowdyLiveActivityCoordinator {
     private var syncTaskToken: UInt64 = 0
     private var needsSync = false
     private var needsAlertEnd = false
+    private var needsMainCollapse = false
     private var generation: UInt64 = 0
     private var alertGeneration: UInt64 = 0
     private var didRegisterObserver = false
@@ -194,8 +195,23 @@ private final class ClowdyLiveActivityCoordinator {
         alertEndTask = nil
         pendingAlert = nil
         needsAlertEnd = true
+        needsMainCollapse = false
         desiredState = nil
         needsSync = true
+    }
+
+    func dismissInteraction(source: String) {
+        if source == "alert" {
+            alertGeneration &+= 1
+            alertEndTask?.cancel()
+            alertEndTask = nil
+            pendingAlert = nil
+            needsAlertEnd = true
+            scheduleSync()
+            return
+        }
+        needsMainCollapse = true
+        scheduleSync()
     }
 
     func endImmediately() {
@@ -233,10 +249,19 @@ private final class ClowdyLiveActivityCoordinator {
     }
 
     private func drainSyncWork() async {
-        while needsSync || pendingAlert != nil || needsAlertEnd {
+        while needsSync || pendingAlert != nil || needsAlertEnd || needsMainCollapse {
             if needsAlertEnd {
                 needsAlertEnd = false
                 await endAllAlertActivities()
+            }
+            if needsMainCollapse {
+                needsMainCollapse = false
+                let collapseGeneration = generation
+                await endAllMainActivities()
+                try? await Task.sleep(nanoseconds: 100_000_000)
+                if !Task.isCancelled, generation == collapseGeneration, desiredState != nil {
+                    needsSync = true
+                }
             }
             if let queuedAlert = pendingAlert {
                 pendingAlert = nil
@@ -465,6 +490,23 @@ public func clowdyLiveActivityNotify(
         }
     }
     return true
+}
+
+@_cdecl("clowdy_live_activity_dismiss")
+public func clowdyLiveActivityDismiss(sourcePtr: UnsafePointer<CChar>?) {
+    guard #available(macOS 27.3, *) else { return }
+    let source = sourcePtr.map { String(cString: $0) } ?? "island"
+    if Thread.isMainThread {
+        MainActor.assumeIsolated {
+            ClowdyLiveActivityCoordinator.shared.dismissInteraction(source: source)
+        }
+    } else {
+        DispatchQueue.main.async {
+            MainActor.assumeIsolated {
+                ClowdyLiveActivityCoordinator.shared.dismissInteraction(source: source)
+            }
+        }
+    }
 }
 
 @_cdecl("clowdy_live_activity_end")

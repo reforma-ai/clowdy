@@ -240,15 +240,25 @@ private func groupedEntries(_ entries: [ClowdyActivityAttributes.Entry]) -> [Ent
     return order.map { EntryGroup(project: $0, entries: byProject[$0] ?? []) }
 }
 
-private func activityURL(scheme: String, projectId: String? = nil, chatId: String? = nil) -> URL? {
+private func activityURL(
+    scheme: String,
+    projectId: String? = nil,
+    chatId: String? = nil,
+    source: String? = nil
+) -> URL? {
     var components = URLComponents()
     components.scheme = scheme.isEmpty ? "clowdy" : scheme
     components.host = "activity"
+    var queryItems: [URLQueryItem] = []
+    if let source, !source.isEmpty {
+        queryItems.append(URLQueryItem(name: "source", value: source))
+    }
     if let projectId, !projectId.isEmpty, let chatId, !chatId.isEmpty {
-        components.queryItems = [
-            URLQueryItem(name: "projectId", value: projectId),
-            URLQueryItem(name: "chatId", value: chatId),
-        ]
+        queryItems.append(URLQueryItem(name: "projectId", value: projectId))
+        queryItems.append(URLQueryItem(name: "chatId", value: chatId))
+    }
+    if !queryItems.isEmpty {
+        components.queryItems = queryItems
     }
     return components.url
 }
@@ -299,7 +309,12 @@ private struct GroupedEntriesList: View {
                                 .frame(height: 20, alignment: .leading)
                         }
                         ForEach(group.entries, id: \.id) { entry in
-                            if let url = activityURL(scheme: urlScheme, projectId: entry.projectId, chatId: entry.chatId) {
+                            if let url = activityURL(
+                                scheme: urlScheme,
+                                projectId: entry.projectId,
+                                chatId: entry.chatId,
+                                source: "island"
+                            ) {
                                 Link(destination: url) {
                                     EntryRowContent(entry: entry)
                                 }
@@ -350,7 +365,12 @@ private struct AlertNotificationBody: View {
     }
 
     var body: some View {
-        if let url = activityURL(scheme: urlScheme, projectId: alert.projectId, chatId: alert.chatId) {
+        if let url = activityURL(
+            scheme: urlScheme,
+            projectId: alert.projectId,
+            chatId: alert.chatId,
+            source: "alert"
+        ) {
             Link(destination: url) {
                 row
             }
@@ -405,7 +425,7 @@ private struct ExpandedEntriesView: View {
         .frame(minWidth: 320, alignment: .leading)
         .padding(.horizontal, 22)
         .padding(.vertical, 18)
-        .widgetURL(activityURL(scheme: context.attributes.urlScheme))
+        .widgetURL(activityURL(scheme: context.attributes.urlScheme, source: "island"))
     }
 }
 
@@ -430,7 +450,8 @@ private struct ExpandedAlertView: View {
             activityURL(
                 scheme: context.attributes.urlScheme,
                 projectId: context.state.projectId,
-                chatId: context.state.chatId
+                chatId: context.state.chatId,
+                source: "alert"
             )
         )
     }
@@ -493,7 +514,7 @@ struct ClowdyLiveActivityWidget: Widget {
                 }
             }
             .keylineTint(Tone.brandAccent)
-            .widgetURL(activityURL(scheme: context.attributes.urlScheme))
+            .widgetURL(activityURL(scheme: context.attributes.urlScheme, source: "island"))
         }
     }
 }
@@ -534,7 +555,8 @@ struct ClowdyAlertWidget: Widget {
                 activityURL(
                     scheme: context.attributes.urlScheme,
                     projectId: context.state.projectId,
-                    chatId: context.state.chatId
+                    chatId: context.state.chatId,
+                    source: "alert"
                 )
             )
         }

@@ -30,6 +30,7 @@ bool clowdy_live_activity_notify(
     int32_t drafts,
     const char *headline,
     const char *entriesJson);
+void clowdy_live_activity_dismiss(const char *source);
 void clowdy_live_activity_end(bool blocking);
 }
 
@@ -192,6 +193,29 @@ static napi_value WatchAvailability(napi_env env, napi_callback_info info) {
     return stopFn;
 }
 
+static napi_value Dismiss(napi_env env, napi_callback_info info) {
+    size_t argc = 1;
+    napi_value argv[1];
+    napi_get_cb_info(env, info, &argc, argv, nullptr, nullptr);
+    std::string source = "island";
+    if (argc >= 1) {
+        napi_valuetype kind;
+        if (napi_typeof(env, argv[0], &kind) == napi_ok && kind == napi_string) {
+            size_t len = 0;
+            napi_get_value_string_utf8(env, argv[0], nullptr, 0, &len);
+            if (len > 0) {
+                std::string buf(len + 1, '\0');
+                size_t copied = 0;
+                napi_get_value_string_utf8(env, argv[0], &buf[0], buf.size(), &copied);
+                buf.resize(copied);
+                source = std::move(buf);
+            }
+        }
+    }
+    clowdy_live_activity_dismiss(source.c_str());
+    return nullptr;
+}
+
 static napi_value End(napi_env env, napi_callback_info info) {
     size_t argc = 1;
     napi_value argv[1];
@@ -203,16 +227,18 @@ static napi_value End(napi_env env, napi_callback_info info) {
 }
 
 static napi_value Init(napi_env env, napi_value exports) {
-    napi_value isAvailableFn, updateFn, notifyFn, watchFn, endFn;
+    napi_value isAvailableFn, updateFn, notifyFn, watchFn, dismissFn, endFn;
     napi_create_function(env, "isAvailable", NAPI_AUTO_LENGTH, IsAvailable, nullptr, &isAvailableFn);
     napi_create_function(env, "update", NAPI_AUTO_LENGTH, Update, nullptr, &updateFn);
     napi_create_function(env, "notify", NAPI_AUTO_LENGTH, Notify, nullptr, &notifyFn);
     napi_create_function(env, "watchAvailability", NAPI_AUTO_LENGTH, WatchAvailability, nullptr, &watchFn);
+    napi_create_function(env, "dismiss", NAPI_AUTO_LENGTH, Dismiss, nullptr, &dismissFn);
     napi_create_function(env, "end", NAPI_AUTO_LENGTH, End, nullptr, &endFn);
     napi_set_named_property(env, exports, "isAvailable", isAvailableFn);
     napi_set_named_property(env, exports, "update", updateFn);
     napi_set_named_property(env, exports, "notify", notifyFn);
     napi_set_named_property(env, exports, "watchAvailability", watchFn);
+    napi_set_named_property(env, exports, "dismiss", dismissFn);
     napi_set_named_property(env, exports, "end", endFn);
     return exports;
 }
