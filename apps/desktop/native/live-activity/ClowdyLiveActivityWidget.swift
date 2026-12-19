@@ -168,7 +168,7 @@ private struct CounterPill: View {
                     .frame(width: 8, height: 8)
             }
             Text(item.count > 99 ? "99+" : "\(item.count)")
-                .font(.system(size: 13, weight: .medium))
+                .font(.system(size: 13, weight: .semibold))
                 .monospacedDigit()
         }
     }
@@ -323,7 +323,7 @@ struct ClowdyLiveActivityWidget: Widget {
                     ClowdyMark(size: 13, cColor: .white)
                     if items.isEmpty {
                         Text("0")
-                            .font(.system(size: 13, weight: .medium))
+                            .font(.system(size: 13, weight: .semibold))
                             .monospacedDigit()
                             .foregroundStyle(.secondary)
                     } else {
@@ -334,6 +334,7 @@ struct ClowdyLiveActivityWidget: Widget {
                         }
                     }
                 }
+                .padding(.leading, 5)
             } minimal: {
                 if context.state.working > 0 {
                     Circle().fill(Tone.working).frame(width: 8, height: 8)
