@@ -3973,5 +3973,7 @@
     "desktop_settings_worktrees": "Worktrees",
     "desktop_workspace_comparison_base_ahead": "Comparison branch: {current} is {ahead} ahead of {base}",
     "desktop_workspace_comparison_base_behind": "Comparison branch: {current} is {behind} behind {base}",
-    "desktop_workspace_comparison_base_diverged": "Comparison branch: {current} is {behind} behind and {ahead} ahead of {base}"
+    "desktop_workspace_comparison_base_diverged": "Comparison branch: {current} is {behind} behind and {ahead} ahead of {base}",
+    "desktop_workspace_comparison_base_synced": "Synced",
+    "desktop_workspace_comparison_base_in_sync": "Comparison branch: {current} is in sync with {base}"
 }

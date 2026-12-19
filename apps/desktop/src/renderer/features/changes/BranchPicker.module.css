@@ -8,7 +8,7 @@
     justify-content: flex-start;
     min-width: 0;
     max-width: 100%;
-    padding-inline: var(--spacing-6);
+    padding-inline: var(--branch-picker-padding-inline, var(--spacing-6));
 }
 
 .content {

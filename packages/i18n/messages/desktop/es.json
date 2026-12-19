@@ -3974,5 +3974,7 @@
     "desktop_settings_worktrees": "Worktrees",
     "desktop_workspace_comparison_base_ahead": "Rama de comparación: {current} está {ahead} delante de {base}",
     "desktop_workspace_comparison_base_behind": "Rama de comparación: {current} está {behind} detrás de {base}",
-    "desktop_workspace_comparison_base_diverged": "Rama de comparación: {current} está {behind} detrás y {ahead} delante de {base}"
+    "desktop_workspace_comparison_base_diverged": "Rama de comparación: {current} está {behind} detrás y {ahead} delante de {base}",
+    "desktop_workspace_comparison_base_synced": "Sincronizada",
+    "desktop_workspace_comparison_base_in_sync": "Rama de comparación: {current} está sincronizada con {base}"
 }

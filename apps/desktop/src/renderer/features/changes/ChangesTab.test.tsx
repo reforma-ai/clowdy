@@ -777,6 +777,37 @@ describe('comparison base', () => {
         expect(document.querySelector('[role="menuitem"][data-key="change-base"]')).toBeNull();
     });
 
+    it('shows Synced for an even comparison and hides it if the comparison becomes stale', async () => {
+        let failStatus = false;
+        await start({
+            wrap: base =>
+                overrideTransport(base, {
+                    getGitStatus: async (...args) => {
+                        if (failStatus) throw new Error('Git status unavailable');
+                        const status = await base.getGitStatus(...args);
+                        if (!status.isRepository || status.base.state !== 'ready') return status;
+                        return { ...status, base: { ...status.base, ahead: 0, behind: 0 } };
+                    },
+                }),
+        });
+        await draw();
+
+        const badge = () => button('Comparison base: main').nextElementSibling;
+        expect(badge()?.textContent).toBe('Synced');
+        expect(badge()?.getAttribute('aria-label')).toBe('Comparison branch: clowdy/ab12cd34 is in sync with main');
+
+        failStatus = true;
+        act(() =>
+            gitFactsOf(transport).refresh({
+                projectId: FIXTURE_PROJECT_ID,
+                folderId: 'fld_car_rental',
+                workspaceId: 'wks_ab12cd34',
+            })
+        );
+        await settle();
+        expect(badge()).toBeNull();
+    });
+
     it('hides the redundant comparison base line when the current branch matches its base', async () => {
         await start({ chat: null });
         await draw();

@@ -4080,5 +4080,7 @@
     "desktop_settings_worktrees": "Worktrees",
     "desktop_workspace_comparison_base_ahead": "Ветка сравнения: {current} опережает {base} на {ahead}",
     "desktop_workspace_comparison_base_behind": "Ветка сравнения: {current} отстаёт от {base} на {behind}",
-    "desktop_workspace_comparison_base_diverged": "Ветка сравнения: {current} отстаёт от {base} на {behind} и опережает на {ahead}"
+    "desktop_workspace_comparison_base_diverged": "Ветка сравнения: {current} отстаёт от {base} на {behind} и опережает на {ahead}",
+    "desktop_workspace_comparison_base_synced": "Совпадает",
+    "desktop_workspace_comparison_base_in_sync": "Ветка сравнения: {current} и {base} указывают на один коммит"
 }

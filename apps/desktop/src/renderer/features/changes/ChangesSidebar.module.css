@@ -10,12 +10,15 @@
 
 /* Compact branch and comparison base rows separated above the Sync split button. */
 .branchRows {
+    /* The picker border takes 1px of the remaining space before the text. */
+    --branch-picker-padding-inline: calc(var(--spacing-4) - 1px);
+
     display: flex;
     flex-direction: column;
     align-items: flex-start;
     flex-shrink: 0;
     min-width: 0;
-    padding: var(--spacing-8) var(--spacing-12);
+    padding: var(--spacing-8);
     border-bottom: 1px solid var(--color-surface-border);
 }
 
@@ -46,7 +49,7 @@
     gap: var(--spacing-2);
     min-width: 0;
     max-width: 100%;
-    padding-inline-start: var(--spacing-6);
+    padding-inline-start: var(--spacing-4);
 }
 
 /* The branch facts and commit box sit below the header. */

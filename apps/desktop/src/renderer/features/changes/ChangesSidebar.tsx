@@ -95,7 +95,9 @@ const ComparisonBaseControl = observer(function ComparisonBaseControl({
               ? m.desktop_workspace_comparison_base_behind({ current, base: baseLabel, behind: commitsWords(behind) })
               : ahead > 0
                 ? m.desktop_workspace_comparison_base_ahead({ current, base: baseLabel, ahead: commitsWords(ahead) })
-                : undefined;
+                : base?.state === 'ready' && !facts.status.stale && ahead === 0 && behind === 0
+                  ? m.desktop_workspace_comparison_base_in_sync({ current, base: baseLabel })
+                  : undefined;
 
     return (
         <div className={styles.baseRow}>
@@ -144,7 +146,11 @@ const ComparisonBaseControl = observer(function ComparisonBaseControl({
                         tabIndex={0}
                         aria-label={comparison}
                     >
-                        <CommitCountBadge ahead={ahead} behind={behind} />
+                        <CommitCountBadge
+                            ahead={ahead}
+                            behind={behind}
+                            zeroLabel={m.desktop_workspace_comparison_base_synced()}
+                        />
                     </span>
                 </Tooltip>
             )}
