@@ -169,7 +169,7 @@ describe('Space folders', () => {
         /** Starts the clone of `REPOSITORY` from the dialog and leaves it running. */
         const startClone = async () => {
             await press('Clone repository…');
-            type(document.body.querySelector<HTMLInputElement>('input[aria-label="Repository address"]')!, REPOSITORY);
+            type(document.body.querySelector<HTMLInputElement>('input[aria-label="Repository URL"]')!, REPOSITORY);
             await settle(450);
             await press('Clone');
         };

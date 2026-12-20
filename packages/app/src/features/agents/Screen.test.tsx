@@ -1706,7 +1706,7 @@ describe('the heading', () => {
             await vi.waitFor(() => expect(inDialog('Clone repository…')).toBeTruthy());
             await press(inDialog('Clone repository…')!);
             await vi.waitFor(() =>
-                expect(document.body.querySelector('input[aria-label="Repository address"]')).not.toBeNull()
+                expect(document.body.querySelector('input[aria-label="Repository URL"]')).not.toBeNull()
             );
             expect(inDialog('Add folders…') ?? inDialog('Add folder')).toBeDefined();
         } finally {
