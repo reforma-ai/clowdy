@@ -10,7 +10,7 @@ import {
 import { FixtureTransport } from '../daemon/fixtureTransport';
 import { overrideTransport } from '../daemon/testing';
 import { Backends } from '../features/backends/backendsStore';
-import { LOCAL, mockBackends, ok } from '../features/backends/testing';
+import { LOCAL, mockBackends, ok, TEAM_BACKEND } from '../features/backends/testing';
 import { BANNER_DELAY_MS, RootStore } from './RootStore';
 
 import type { ClowdyEvent } from '@clowdy/protocol';
@@ -771,5 +771,152 @@ describe('RootStore resync', () => {
             },
         ]);
         root.dispose();
+    });
+
+    it('defers linked Desktop Space board loading behind the open chat stream and never fetches background Spaces', async () => {
+        const base = new FixtureTransport();
+        let releaseStream!: () => void;
+        const streamGate = new Promise<void>(resolve => {
+            releaseStream = resolve;
+        });
+        const transport = overrideTransport(base, {
+            getItems: async (target, afterSeq) => {
+                await streamGate;
+                return base.getItems(target, afterSeq);
+            },
+            getBackendWorker: async () => ({
+                memberships: [],
+                links: [
+                    { projectId: FIXTURE_PROJECT_ID, backendId: 'backend_team', spaceId: 'space_active' },
+                    { projectId: FIXTURE_EMPTY_PROJECT_ID, backendId: 'backend_team', spaceId: 'space_bg' },
+                ],
+            }),
+        });
+        const backends = new Backends();
+        const bridge = mockBackends([TEAM_BACKEND], {
+            'GET /v1/spaces/space_active/tasks': ok({
+                space: { id: 'space_active', teamId: 'team', name: 'Active' },
+                prefix: 'ACT',
+                revision: 1,
+                statuses: [{ id: 'st_todo', name: 'Todo', category: 'todo' }],
+                labels: [],
+                tasks: [],
+            }),
+            'GET /v1/spaces/space_active/revision': ok({ revision: 1 }),
+            'GET /v1/spaces/space_active/folders': ok([]),
+            'GET /v1/spaces/space_active/assignees': ok([]),
+            'GET /v1/spaces/space_bg/tasks': ok({
+                space: { id: 'space_bg', teamId: 'team', name: 'Background' },
+                prefix: 'BG',
+                revision: 1,
+                statuses: [],
+                labels: [],
+                tasks: [],
+            }),
+            'GET /v1/machines': ok([]),
+        });
+        await backends.start(bridge, transport).loaded;
+        await backends.refreshWorker();
+
+        const storage = memoryStorage({
+            [`clowdy:ui:${FIXTURE_PROJECT_ID}`]: JSON.stringify({ chatId: 'c-1' }),
+        });
+        const root = new RootStore(transport, { storage, backends });
+        const stopLinks = root.watchLinks();
+        try {
+            await root.load();
+            await settle();
+
+            // Background Space prepared without selection must not fetch /tasks.
+            root.prepareProject(FIXTURE_EMPTY_PROJECT_ID);
+            await settle();
+
+            const activeTasksCalls = () =>
+                bridge.request.mock.calls.filter(([req]) => req.path === '/v1/spaces/space_active/tasks');
+            const bgTasksCalls = () =>
+                bridge.request.mock.calls.filter(([req]) => req.path === '/v1/spaces/space_bg/tasks');
+
+            expect(root.openChatSettled(FIXTURE_PROJECT_ID)).toBe(false);
+            expect(activeTasksCalls()).toHaveLength(0);
+            expect(bgTasksCalls()).toHaveLength(0);
+
+            // Start loading the open chat's stream; tasks remain deferred until it settles.
+            const streamLoad = root.streams.of('r-orch-1').load();
+            await settle();
+            expect(activeTasksCalls()).toHaveLength(0);
+
+            releaseStream();
+            await streamLoad;
+            await settle();
+
+            expect(root.openChatSettled(FIXTURE_PROJECT_ID)).toBe(true);
+            expect(activeTasksCalls()).toHaveLength(1);
+            expect(bgTasksCalls()).toHaveLength(0);
+
+            // Switching away and back to the already-loaded Space polls /revision instead of wiping loaded or re-fetching /tasks.
+            root.selectProject(FIXTURE_PERSONAL_PROJECT_ID, { instant: true });
+            await settle();
+            root.selectProject(FIXTURE_PROJECT_ID, { instant: true });
+            await settle();
+
+            expect(root.selectedProject?.source?.loaded).toBe(true);
+            expect(activeTasksCalls()).toHaveLength(1);
+            expect(
+                bridge.request.mock.calls.filter(([req]) => req.path === '/v1/spaces/space_active/revision')
+            ).toHaveLength(1);
+        } finally {
+            stopLinks();
+            root.dispose();
+        }
+    });
+
+    it('loads a deferred linked Space board immediately when the Tasks side panel tab opens', async () => {
+        const base = new FixtureTransport();
+        const transport = overrideTransport(base, {
+            getBackendWorker: async () => ({
+                memberships: [],
+                links: [{ projectId: FIXTURE_PROJECT_ID, backendId: 'backend_team', spaceId: 'space_active' }],
+            }),
+        });
+        const backends = new Backends();
+        const bridge = mockBackends([TEAM_BACKEND], {
+            'GET /v1/spaces/space_active/tasks': ok({
+                space: { id: 'space_active', teamId: 'team', name: 'Active' },
+                prefix: 'ACT',
+                revision: 1,
+                statuses: [],
+                labels: [],
+                tasks: [],
+            }),
+            'GET /v1/spaces/space_active/folders': ok([]),
+            'GET /v1/spaces/space_active/assignees': ok([]),
+            'GET /v1/machines': ok([]),
+        });
+        await backends.start(bridge, transport).loaded;
+        await backends.refreshWorker();
+
+        const storage = memoryStorage({
+            [`clowdy:ui:${FIXTURE_PROJECT_ID}`]: JSON.stringify({ chatId: 'c-1' }),
+        });
+        const root = new RootStore(transport, { storage, backends });
+        const stopLinks = root.watchLinks();
+        try {
+            await root.load();
+            await settle();
+
+            const activeTasksCalls = () =>
+                bridge.request.mock.calls.filter(([req]) => req.path === '/v1/spaces/space_active/tasks');
+            expect(root.openChatSettled(FIXTURE_PROJECT_ID)).toBe(false);
+            expect(activeTasksCalls()).toHaveLength(0);
+
+            root.ui.forProject(FIXTURE_PROJECT_ID).openSidePanelTab('tasks');
+            await settle();
+
+            expect(activeTasksCalls()).toHaveLength(1);
+            expect(root.selectedProject?.source?.loaded).toBe(true);
+        } finally {
+            stopLinks();
+            root.dispose();
+        }
     });
 });

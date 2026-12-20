@@ -18,7 +18,15 @@ import { SubtaskCard } from './SubtaskCard';
 import { StatusIcon } from './status';
 import { attachmentSize } from './TaskAttachments';
 import { ALL_DRAFT_FIELDS, TaskComposer } from './TaskComposer';
-import { canCreate, createCommand, emptyDraft, nextDraft, sameDraft, type TaskDraft } from './taskDraft';
+import {
+    canCreate,
+    createCommand,
+    emptyDraft,
+    firstOpenStatus,
+    nextDraft,
+    sameDraft,
+    type TaskDraft,
+} from './taskDraft';
 import { createdTaskId } from './taskView';
 
 import type { TaskId } from '@clowdy/protocol';
@@ -39,6 +47,7 @@ export interface CreateTaskDialogProps {
  * `onClose` runs when the dialog is closed, however it was: the window hands focus back after it, so a caller that wants it elsewhere acts a tick later.
  */
 export function openCreateTask(props: CreateTaskDialogProps, { onClose }: { onClose?: () => void } = {}): void {
+    void props.project.source?.ensureLoaded();
     // The form says what becomes of its work once the window is gone, however it went: an outside click keeps it as the draft.
     const session: DialogSession = {};
 
@@ -109,6 +118,18 @@ function CreateTaskForm({ root, project, ui, parentId, session }: CreateTaskDial
     const picker = useRef<HTMLInputElement>(null);
     const cardHasWork = card !== null && !sameDraft(card.draft, emptyDraft(project.statuses));
     const hasWork = !sameDraft(draft, baseline) || subtasks.length > 0 || files.length > 0 || cardHasWork;
+
+    // Ensure deferred backend task boards hydrate statuses/labels when the dialog opens directly.
+    useEffect(() => {
+        void project.source?.ensureLoaded();
+    }, [project.source]);
+
+    const defaultStatusId = firstOpenStatus(project.statuses);
+    useEffect(() => {
+        if (defaultStatusId === undefined) return;
+        setBaseline(prev => (prev.statusId === undefined ? { ...prev, statusId: defaultStatusId } : prev));
+        setDraft(prev => (prev.statusId === undefined ? { ...prev, statusId: defaultStatusId } : prev));
+    }, [defaultStatusId]);
 
     // Files of a draft read after a restart are gone: said once, when the draft comes back.
     useEffect(() => {

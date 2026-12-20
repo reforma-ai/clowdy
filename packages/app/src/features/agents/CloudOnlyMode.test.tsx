@@ -762,6 +762,124 @@ describe('cloudOnly workspace UI', () => {
         expect(serversSpy).toHaveBeenCalled();
     });
 
+    it('defers backend /tasks board hydration until the open chat stream settles in cloudOnly mode', async () => {
+        act(() => reactRoot.unmount());
+        container.remove();
+        root.dispose();
+        backends.start(undefined, undefined);
+
+        container = document.createElement('div');
+        document.body.append(container);
+        reactRoot = createRoot(container);
+        backends = new Backends();
+
+        let releaseStream!: () => void;
+        const streamGate = new Promise<void>(resolve => {
+            releaseStream = resolve;
+        });
+
+        const remoteTransport = new FixtureTransport();
+        const remoteRootSnap = await remoteTransport.getRootSnapshot();
+        const remoteProjectId = remoteRootSnap.projects.find(p => !p.personal)!.id;
+        const remoteProjectSnap = await remoteTransport.getProjectSnapshot(remoteProjectId);
+        const activeChat = remoteProjectSnap.chats.find(chat => chat.orchestratorRunId)!;
+        vi.spyOn(remoteTransport, 'getRootSnapshot').mockResolvedValue({
+            ...remoteRootSnap,
+            spaceLinks: [{ projectId: remoteProjectId, backendId: 'backend_cloud', spaceId: 'spc_1' }],
+        });
+        const originalGetItems = remoteTransport.getItems.bind(remoteTransport);
+        vi.spyOn(remoteTransport, 'getItems').mockImplementation(async (target, afterSeq) => {
+            await streamGate;
+            return originalGetItems(target, afterSeq);
+        });
+
+        const routes: Record<string, unknown> = {
+            '/v1/identity': {
+                backendId: 'backend_cloud',
+                protocol: 1,
+                principal: { backendId: 'backend_cloud', kind: 'client', userId: 'usr_1' },
+                user: { id: 'usr_1', name: 'Ada', disabled: false },
+            },
+            '/v1/machines': [
+                {
+                    id: 'mach_1',
+                    name: 'Studio Mac',
+                    platform: 'darwin',
+                    ownerUserId: 'usr_1',
+                    online: true,
+                    spaceIds: ['spc_1'],
+                    createdAt: 1,
+                    workspace: { access: 'owner' },
+                },
+            ],
+            '/v1/teams': [{ id: 'team_1', name: 'Core', role: 'owner', createdAt: 1 }],
+            '/v1/spaces': [{ id: 'spc_1', name: 'Cloud App', teamId: 'team_1', createdAt: 1 }],
+            '/v1/spaces/spc_1/tasks': { revision: 1, statuses: [], tasks: [], labels: [], links: [] },
+            '/v1/spaces/spc_1/folders': [],
+            '/v1/spaces/spc_1/assignees': [],
+            '/v1/machines/mach_1/daemon/v1/health': { ok: true },
+            '/v1/machines/mach_1/spaces/spc_1/ensure': {
+                spaceId: 'spc_1',
+                projectId: remoteProjectId,
+                folders: [],
+            },
+        };
+
+        let taskFetches = 0;
+        const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+            const url = new URL(String(input));
+            if (url.pathname === '/v1/spaces/spc_1/tasks') taskFetches++;
+            const body = routes[url.pathname];
+            if (body !== undefined) return Response.json(body);
+            return Response.json({ error: 'not_found' }, { status: 404 });
+        }) as unknown as typeof fetch;
+
+        const { bridge } = createWebBackendsBridge({
+            origin: 'https://cloud.clowdy.app',
+            getToken: () => 'live-token',
+            fetch: fetchMock,
+        });
+
+        const storage = memoryStorage();
+        root = new RootStore(createUnavailableTransport('Local daemon is unavailable', false), {
+            storage,
+            backends,
+            ensureWorkspace: bridge.ensureWorkspace,
+            createEnrolledTransport: () => remoteTransport,
+            cloudOnly: true,
+        });
+        root.watchLinks();
+        await backends.start(bridge, undefined).loaded;
+        await backends.refresh();
+        const conn = backends.connections[0]!;
+        const spaceProjectId = JSON.stringify([conn.id, conn.backendId, 'usr_1', 'spc_1']);
+        storage.setItem(`clowdy:ui:${spaceProjectId}`, JSON.stringify({ chatId: activeChat.id }));
+        await root.load();
+        await root.refreshSharedSpaces(true);
+
+        await act(async () => {
+            reactRoot.render(
+                <RootStoreProvider value={root}>
+                    <Shell />
+                </RootStoreProvider>
+            );
+        });
+        await act(async () => {
+            await new Promise(resolve => setTimeout(resolve, 50));
+        });
+
+        expect(root.openChatSettled(root.selectedProjectId)).toBe(false);
+        expect(taskFetches).toBe(0);
+
+        await act(async () => {
+            releaseStream();
+            await new Promise(resolve => setTimeout(resolve, 50));
+        });
+
+        expect(root.openChatSettled(root.selectedProjectId)).toBe(true);
+        expect(taskFetches).toBe(1);
+    });
+
     it('renders header UsageStatus badges from the connected cloud device in cloudOnly mode', async () => {
         act(() => reactRoot.unmount());
         container.remove();
