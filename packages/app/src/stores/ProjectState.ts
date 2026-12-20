@@ -446,7 +446,7 @@ export class ProjectState implements TaskHost {
             return;
         }
 
-        if (this.archivedKnown.delete(task.id)) this.archiveRevision++;
+        if (this.archivedKnown.delete(task.id) || !this.tasks.has(task.id)) this.archiveRevision++;
 
         this.tasks.set(task.id, task);
         this.backendExtras.set(task.id, extras);

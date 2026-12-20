@@ -42,9 +42,28 @@ import type { CommandInput } from '../../daemon/transport';
 export const POLL_INTERVAL_MS = 3000;
 /** Minimum interval between unchanged-revision side-list reads (`/folders`, `/assignees`, `/v1/machines`). */
 export const SIDE_LIST_TTL_MS = 60_000;
+/** Brief shared-read window so a Space shell and enrolled peer states for the same Space reuse one `/tasks` read. */
+const SHARED_BOARD_TTL_MS = 5_000;
 /** The worker normally answers within 15 seconds, including when a write times out. */
 const TASK_UPDATE_TIMEOUT_MS = 20_000;
 type AgentTaskUpdate = Extract<EventData, { type: 'backend.taskUpdate' }>;
+
+interface SharedBoardEntry {
+    inFlight?: Promise<BackendTaskBoard>;
+    board?: BackendTaskBoard;
+    expiresAt: number;
+}
+
+const sharedBoardCache = new WeakMap<Backends, Map<string, SharedBoardEntry>>();
+
+function sharedBoardsOf(backends: Backends): Map<string, SharedBoardEntry> {
+    let entries = sharedBoardCache.get(backends);
+    if (!entries) {
+        entries = new Map();
+        sharedBoardCache.set(backends, entries);
+    }
+    return entries;
+}
 
 export interface AttachTaskSourceOptions {
     deferInitialRefresh?: boolean;
@@ -390,9 +409,15 @@ export class BackendTaskSource {
         const run = async () => {
             try {
                 const connection = this.connection;
-                const board = await this.#request<BackendTaskBoard>('GET', '/tasks');
+                const board = await this.#readBoard(options?.force);
 
-                if (read !== this.#reads || this.#disposed) return;
+                if (
+                    read !== this.#reads ||
+                    this.#disposed ||
+                    this.connection?.id !== connection?.id ||
+                    this.connection?.user?.id !== connection?.user?.id
+                )
+                    return;
 
                 const mapped = mapBoard(board, this.target.uiProjectId);
 
@@ -424,6 +449,63 @@ export class BackendTaskSource {
         this.#reading = reading;
 
         return reading;
+    }
+
+    #sharedBoardKey(account: SourceAccount | undefined): string | undefined {
+        return account ? `${account.connectionId}\0${account.userId ?? ''}\0${this.target.spaceId}` : undefined;
+    }
+
+    #invalidateSharedBoard(): void {
+        const cache = sharedBoardCache.get(this.backends);
+        if (!cache) return;
+        const current = this.#sharedBoardKey(this.#currentAccount());
+        const board = this.#sharedBoardKey(this.#boardAccount);
+        if (current) cache.delete(current);
+        if (board) cache.delete(board);
+    }
+
+    async #readBoard(force = false): Promise<BackendTaskBoard> {
+        if (this.#disposed) throw new BackendRequestError('Space unavailable', 0);
+        const reason = this.unreachable;
+        const connection = this.connection;
+
+        if (reason !== undefined || !connection)
+            throw new BackendRequestError(reason ?? m.desktop_connections_backend_unavailable(), 0);
+
+        const key = `${connection.id}\0${connection.user?.id ?? ''}\0${this.target.spaceId}`;
+        const cache = sharedBoardsOf(this.backends);
+        if (force) {
+            cache.delete(key);
+        } else if (!this.loaded) {
+            const existing = cache.get(key);
+            if (existing?.board && Date.now() < existing.expiresAt) return existing.board;
+            if (existing?.inFlight) return await existing.inFlight;
+        }
+
+        const entry: SharedBoardEntry = { expiresAt: 0 };
+        const promise = this.backends
+            .request<BackendTaskBoard>(
+                connection.id,
+                'GET',
+                `/v1/spaces/${encodeURIComponent(this.target.spaceId)}/tasks`
+            )
+            .then(
+                board => {
+                    if (cache.get(key) === entry) {
+                        entry.inFlight = undefined;
+                        entry.board = board;
+                        entry.expiresAt = Date.now() + SHARED_BOARD_TTL_MS;
+                    }
+                    return board;
+                },
+                error => {
+                    if (cache.get(key) === entry) cache.delete(key);
+                    throw error;
+                }
+            );
+        entry.inFlight = promise;
+        cache.set(key, entry);
+        return await promise;
     }
 
     /** The folders (names for references) and the people who may be assigned; a failure leaves them as they were. */
@@ -505,6 +587,8 @@ export class BackendTaskSource {
             (error.status !== 401 && error.status !== 403 && error.status !== 404)
         )
             return;
+
+        this.#invalidateSharedBoard();
 
         this.failure = error.message;
         this.#clearPendingStatuses();
@@ -820,6 +904,7 @@ export class BackendTaskSource {
     /** A board read that began before a write answered may bring the board without it: that read is dropped and the board is read again. */
     #supersedeReads(): void {
         this.#readingInvalidated = true;
+        this.#invalidateSharedBoard();
         if (this.#reading) void this.refresh({ force: true });
     }
 

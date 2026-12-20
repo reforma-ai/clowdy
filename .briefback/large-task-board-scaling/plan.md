@@ -62,12 +62,12 @@
 
 **This stage:** Stop firing duplicate `/tasks` requests on `RootStore.selectProject`, coalesce overlapping `BackendTaskSource.refresh()` calls, defer initial board hydration until the active Space's open chat stream settles (or on demand when `Tasks` / mentions / dialogs open), throttle side-list polling, and avoid full-board refreshes after single archive/unarchive writes.
 
-- [ ] Complete
-  - [ ] `RootStore.selectProject()` no longer triggers a second `refresh()` resetting `source.loaded = false` after `prepareProject()`
-  - [ ] `BackendTaskSource` coalesces concurrent same-account `refresh()` calls (`ensureLoaded()`) and supports deferred attachment (`deferInitialRefresh`) used by `RootStore` for both Web `cloudOnly` and Desktop linked Spaces
-  - [ ] Opening `Tasks` tab, `@` task mention search, `CreateTaskDialog`, or `ManageLabelsDialog` eagerly triggers `source.ensureLoaded()`; otherwise initial load triggers once the selected Space's open chat settles
-  - [ ] `BackendTaskSource.poll()` throttles `#readSideLists()` when revision is unchanged, and `task.archive`/`task.unarchive` update `ProjectState` from the response (`reply.archived` / `reply.restored`) without triggering a full-board `refresh()`
-  - [ ] Focused unit/integration tests pass and code review finds no defects
+- [x] Complete
+  - [x] `RootStore.selectProject()` no longer triggers a second `refresh()` resetting `source.loaded = false` after `prepareProject()`
+  - [x] `BackendTaskSource` coalesces concurrent same-account `refresh()` calls (`ensureLoaded()`) and supports deferred attachment (`deferInitialRefresh`) used by `RootStore` for both Web `cloudOnly` and Desktop linked Spaces
+  - [x] Opening `Tasks` tab, `@` task mention search, `CreateTaskDialog`, or `ManageLabelsDialog` eagerly triggers `source.ensureLoaded()`; otherwise initial load triggers once the selected Space's open chat settles
+  - [x] `BackendTaskSource.poll()` throttles `#readSideLists()` when revision is unchanged, and `task.archive`/`task.unarchive` update `ProjectState` from the response (`reply.archived` / `reply.restored`) without triggering a full-board `refresh()`
+  - [x] Focused unit/integration tests pass and code review finds no defects
 
 **Read**
 
@@ -90,6 +90,7 @@
 
 **Done when:** Web and Desktop startups load Spaces -> Machines -> Chats -> Open chat messages without competing `/tasks` traffic or double-refreshes, while `Tasks` / mentions / `TasksBanner` still populate cleanly and side-list polling avoids 3-second churn.
 **Verify:** `bun run --cwd packages/app test -- src/features/backends/taskSource.test.ts src/stores/RootStore.test.ts src/features/agents/CloudOnlyMode.test.tsx src/features/tasks/ScreenBackend.test.tsx && bun run --cwd packages/app typecheck`
+**Commits:** `b5fba72d5` (`perf(app): defer startup task hydration, coalesce reads, and throttle side-list polling`) + Stage 2 review fixes (enrolled peer `source` hydration, shared unloaded-source board coalescing, no retry after revocation, `archiveRevision` bump on unarchive) — `taskSource.test.ts`, `RootStore.test.ts`, `CloudOnlyMode.test.tsx`, `ScreenBackend.test.tsx`, `sharedSpaceNavigation.test.ts`, `ProjectState.test.ts` (157/157 + 141/141 passed), `packages/app` typecheck + Biome exit 0.
 
 ## Stage 3 — Virtualized Board columns and memoized TaskTree computations
 

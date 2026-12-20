@@ -762,24 +762,35 @@ export class RootStore {
                 { fireImmediately: true }
             )
         );
-        // Hydrate the active Space's deferred backend task board once Tasks is open or the open chat stream settles.
+        // Hydrate the active Space's deferred backend task board (and active peer place's source when hosting chats) once Tasks is open or the open chat stream settles.
         this.#disposeCallbacks.add(
             reaction(
                 () => {
                     const projectId = this.selectedProjectId;
-                    if (!projectId) return undefined;
-                    const state = this.selectedProject;
-                    const source = state?.source;
-                    if (!source || source.loaded) return undefined;
+                    if (!projectId) return [] as BackendTaskSource[];
                     const ui = this.ui.forProject(projectId);
                     const tasksVisible = ui.sidePanelOpen && ui.sidePanelTab === 'tasks';
-                    if (!tasksVisible && !this.openChatSettled(projectId)) return undefined;
-                    return source;
+                    if (!tasksVisible && !this.openChatSettled(projectId)) return [] as BackendTaskSource[];
+                    const seen = new Set<BackendTaskSource>();
+                    const candidates = [
+                        this.selectedProject?.source,
+                        this.activePlaceBinding(projectId)?.state?.source,
+                    ];
+                    const pending: BackendTaskSource[] = [];
+                    for (const source of candidates) {
+                        if (!source || source.loaded || source.failure !== '' || seen.has(source)) continue;
+                        seen.add(source);
+                        pending.push(source);
+                    }
+                    return pending;
                 },
-                source => {
-                    if (source) void source.ensureLoaded();
+                sources => {
+                    for (const source of sources) void source.ensureLoaded();
                 },
-                { fireImmediately: true }
+                {
+                    fireImmediately: true,
+                    equals: (a, b) => a.length === b.length && a.every((source, i) => source === b[i]),
+                }
             )
         );
         this.#unsubscribeCommunication = transport.subscribeCommunication?.(status => {
@@ -1836,8 +1847,10 @@ export class RootStore {
         const from = this.selectedProjectId;
         const state = this.prepareProject(projectId);
         if (!state) return;
-        if (from !== projectId && state.source?.loaded) {
-            void state.source.poll();
+        if (from !== projectId) {
+            if (state.source?.loaded) void state.source.poll();
+            const peerSource = this.activePlaceBinding(projectId)?.state?.source;
+            if (peerSource && peerSource !== state.source && peerSource.loaded) void peerSource.poll();
         }
 
         const resolvedDaemon = daemonId ?? this.#projectDaemons.get(projectId) ?? this.daemons.primaryId;

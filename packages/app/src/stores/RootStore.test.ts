@@ -10,7 +10,9 @@ import {
 import { FixtureTransport } from '../daemon/fixtureTransport';
 import { overrideTransport } from '../daemon/testing';
 import { Backends } from '../features/backends/backendsStore';
+import { BackendTaskSource } from '../features/backends/taskSource';
 import { LOCAL, mockBackends, ok, TEAM_BACKEND } from '../features/backends/testing';
+import { ProjectState } from './ProjectState';
 import { BANNER_DELAY_MS, RootStore } from './RootStore';
 
 import type { ClowdyEvent } from '@clowdy/protocol';
@@ -916,6 +918,86 @@ describe('RootStore resync', () => {
             expect(root.selectedProject?.source?.loaded).toBe(true);
         } finally {
             stopLinks();
+            root.dispose();
+        }
+    });
+
+    it('hydrates an enrolled peer BackendTaskSource when active in the selected Space without extra retry after revocation', async () => {
+        const transport = new FixtureTransport();
+        const backends = new Backends();
+        const bridge = mockBackends([TEAM_BACKEND], {
+            'GET /v1/spaces/space_active/tasks': ok({
+                space: { id: 'space_active', teamId: 'team', name: 'Active' },
+                prefix: 'ACT',
+                revision: 1,
+                statuses: [{ id: 'st_todo', name: 'To do', category: 'todo' }],
+                labels: [],
+                tasks: [],
+            }),
+            'GET /v1/spaces/space_active/folders': ok([]),
+            'GET /v1/spaces/space_active/assignees': ok([]),
+            'GET /v1/machines': ok([]),
+        });
+        await backends.start(bridge, transport).loaded;
+
+        const root = new RootStore(transport, { storage: memoryStorage(), backends });
+        try {
+            await root.load();
+            root.selectProject(FIXTURE_PROJECT_ID, { instant: true });
+            await settle();
+
+            // Simulate an enrolled peer hosting a Space-linked project with its own deferred BackendTaskSource.
+            const peerState = new ProjectState(transport, {
+                ...root.projectById(FIXTURE_PROJECT_ID)!,
+                id: 'p-peer',
+            });
+            peerState.status = 'ready';
+            const peerSource = new BackendTaskSource(
+                {
+                    backendId: 'backend_team',
+                    spaceId: 'space_active',
+                    uiProjectId: FIXTURE_PROJECT_ID,
+                },
+                backends
+            );
+            peerState.useSource(peerSource, { deferInitialRefresh: true });
+            const bindingSpy = vi.spyOn(root, 'activePlaceBinding').mockImplementation(() => ({
+                daemonId: 'enrolled:conn:m1',
+                isLocal: false,
+                projectId: 'p-peer',
+                project: peerState.project,
+                status: 'connected',
+                state: peerState,
+                transport,
+            }));
+
+            // Force reaction re-evaluation when activePlaceBinding resolves to peerState.
+            root.ui.forProject(FIXTURE_PROJECT_ID).openSidePanelTab('tasks');
+            await settle();
+
+            expect(peerSource.loaded).toBe(true);
+
+            // Simulating 403 revocation drops loaded -> false and sets failure: must NOT re-trigger an extra GET /tasks.
+            const beforeRevoke = bridge.request.mock.calls.filter(
+                ([req]) => req.path === '/v1/spaces/space_active/tasks'
+            ).length;
+            bridge.request.mockImplementation(async req => {
+                if (req.path === '/v1/spaces/space_active/tasks')
+                    return { ok: false, status: 403, error: 'forbidden', message: 'Revoked' };
+                return ok([]);
+            });
+            await peerSource.refresh({ force: true });
+            await settle();
+
+            const afterRevoke = bridge.request.mock.calls.filter(
+                ([req]) => req.path === '/v1/spaces/space_active/tasks'
+            ).length;
+            expect(peerSource.loaded).toBe(false);
+            expect(peerSource.failure).toBe('Revoked');
+            expect(afterRevoke).toBe(beforeRevoke + 1);
+            bindingSpy.mockRestore();
+            peerSource.dispose();
+        } finally {
             root.dispose();
         }
     });
