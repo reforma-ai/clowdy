@@ -1,7 +1,7 @@
 import { afterAll, afterEach, describe, expect, test } from 'bun:test';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
-import { STOPPED_TOOL } from '@clowdy/protocol';
+import { STOPPED_TOOL, STOPPED_TOOL_MESSAGE } from '@clowdy/protocol';
 
 import { getChat } from '../src/db/chats';
 import { listItems } from '../src/db/items';
@@ -926,6 +926,7 @@ describe('stop and send for an agent that cannot steer', () => {
             input: { command: 'sleep 60' },
             state: 'error',
             error: STOPPED_TOOL,
+            errorMessage: STOPPED_TOOL_MESSAGE,
         });
         expect(bodies(runId).some(body => body.kind === 'error')).toBe(false);
         expect(trail(h, runId)).not.toContain('failed');
