@@ -59,10 +59,12 @@ export type BackendAuditActor = { kind: 'admin' } | { kind: 'user'; userId: Back
 export type BackendAuditAction =
     | 'invitation.issued'
     | 'invitation.accepted'
+    | 'invitation.declined'
     | 'invitation.revoked'
     | 'invitation.expired'
     | 'space.created'
     | 'space.updated'
+    | 'space.moved'
     | 'organization.created'
     | 'membership.set'
     | 'membership.removed'
@@ -106,6 +108,8 @@ export interface BackendSpace {
     id: BackendSpaceId;
     teamId: BackendTeamId;
     name: string;
+    personal?: boolean;
+    iconUpdatedAt?: number | null;
 }
 export type BackendPrincipal =
     | { backendId: BackendId; kind: 'client'; userId: BackendUserId }
@@ -424,6 +428,7 @@ export interface BackendTaskDetail {
     dependents: string[];
 }
 export interface BackendSpaceImport {
+    mode?: 'initial' | 'merge';
     prefix: string;
     nextNumber: number;
     statuses: { id: string; name: string; category: TaskStatusCategory; position: number }[];
@@ -462,6 +467,8 @@ export interface BackendSpaceImport {
 export interface BackendSpaceImportResult {
     imported: number;
     skipped: boolean;
+    merged?: boolean;
+    importedTaskIds?: string[];
 }
 /**
  * Task fields. `status` is a status id, name or category. Tasks are named by id or key (`CLW-3`). `labels` are names and are
@@ -484,7 +491,10 @@ export interface BackendTaskInput {
  * `{ error: 'unauthorized' | 'forbidden' | 'invalid' | 'not_found' | 'conflict', message? }`.
  */
 export interface BackendTaskRoutes {
-    'GET /v1/spaces': { response: BackendSpace[] };
+    'GET /v1/spaces': { query?: { archived?: string }; response: BackendSpace[] };
+    'GET /v1/spaces/:id/icon': { response: Uint8Array };
+    'PUT /v1/spaces/:id/icon': { response: { iconUpdatedAt: number } };
+    'DELETE /v1/spaces/:id/icon': { response: { ok: true } };
     'GET /v1/spaces/:space/assignees': { response: TaskAssignee[] };
     'GET /v1/spaces/:space/ai-members': { response: AiMember[] };
     'POST /v1/spaces/:space/ai-members': { body: AiMember; response: AiMember };
@@ -607,9 +617,43 @@ export interface BackendRoutes {
         query: { teamId?: BackendTeamId; after?: number; limit?: number };
         response: { events: BackendAuditEvent[]; nextAfter: number | null };
     };
-    /** An administrator of the Organization. */
-    'POST /v1/spaces': { body: { teamId: BackendTeamId; name: string }; response: BackendSpace };
+    /** An administrator of the Organization, or canonical Personal Space for the user's Personal organization. */
+    'POST /v1/spaces': {
+        body: { teamId: BackendTeamId; name: string; personal?: boolean };
+        response: BackendSpace;
+    };
     'GET /v1/spaces/:id': { response: BackendSpace };
+    'PATCH /v1/spaces/:id': {
+        body: { name?: string; archived?: boolean; teamId?: BackendTeamId };
+        response: BackendSpace;
+    };
+    'GET /v1/directory': { response: BackendBrowserDirectory };
+    'GET /v1/organizations': { response: BackendBrowserOrganization[] };
+    'POST /v1/organizations': { body: { name: string }; response: BackendBrowserOrganization };
+    'GET /v1/profile': { response: BackendBrowserProfile };
+    'POST /v1/profile': {
+        body: { name?: string; avatar?: BackendProfileAvatarUpdate };
+        response: BackendBrowserProfile;
+    };
+    'GET /v1/credentials': { response: { id: string; expiresAt: number | null }[] };
+    'POST /v1/credentials/revoke': { body: { id: string }; response: { ok: true } };
+    'GET /v1/invitations': { query: { teamId: BackendTeamId }; response: BackendInvitation[] };
+    'POST /v1/invitations': {
+        body: BackendInvitationInput;
+        response: BackendInvitation & { token: string };
+    };
+    'POST /v1/invitations/revoke': { body: { teamId: BackendTeamId; id: string }; response: { ok: true } };
+    'GET /v1/invitations/mine': { response: BackendInvitation[] };
+    'POST /v1/invitations/:id/accept': { response: { ok: true } };
+    'POST /v1/invitations/:id/decline': { response: { ok: true } };
+    'GET /v1/members': {
+        query: { teamId: BackendTeamId };
+        response: { users: BackendUser[]; memberships: BackendMembership[] };
+    };
+    'POST /v1/members': {
+        body: { teamId: BackendTeamId; userId: BackendUserId; membership: BackendMembershipInput | null };
+        response: { ok: true };
+    };
     /** Client: a pairing code for a machine of the caller. Admin: for the user named in `ownerUserId`. */
     'POST /v1/pairings': { body: { ownerUserId?: BackendUserId }; response: BackendPairing };
     /**
@@ -729,6 +773,7 @@ export type BackendDesktopPoll =
 export interface BackendBrowserOrganization extends BackendTeam {
     /** Stable browser route identifier: exactly six lowercase alphanumeric characters, unique on this backend */
     shortId: string;
+    personal?: boolean;
 }
 
 /** Only the signed-in account and its currently permitted Organizations and Spaces. */
@@ -737,6 +782,7 @@ export interface BackendBrowserDirectory {
     account: BackendUser & { email?: string | null };
     organizations: BackendBrowserOrganization[];
     spaces: BackendSpace[];
+    pendingInvitations?: BackendInvitation[];
 }
 /**
  * What the browser boundary offers at the origin that asked (`GET /auth/capabilities`, no session). Email flows are
@@ -865,9 +911,9 @@ export interface BackendAuthRoutes {
     'POST /auth/organizations': { body: { name: string }; response: BackendBrowserOrganization };
     'GET /auth/ai-members': { query: { spaceId: string }; response: AiMember[] };
     'POST /auth/ai-members': { body: { spaceId: string; profile: AiMember }; response: AiMember };
-    'POST /auth/spaces': { body: { teamId: string; name: string }; response: BackendSpace };
+    'POST /auth/spaces': { body: { teamId: string; name: string; personal?: boolean }; response: BackendSpace };
     'POST /auth/spaces/update': {
-        body: { teamId: string; spaceId: string; name?: string; archived?: boolean };
+        body: { teamId: string; spaceId: string; name?: string; archived?: boolean; targetTeamId?: string };
         response: BackendSpace;
     };
     'GET /auth/space-settings': { query: { spaceId: string }; response: BackendResolvedSettings };
@@ -891,7 +937,8 @@ export interface BackendAuthRoutes {
     'POST /auth/invitations': { body: BackendInvitationInput; response: BackendInvitation & { token: string } };
     'GET /auth/invitations': { query: { teamId: string }; response: BackendInvitation[] };
     'POST /auth/invitations/revoke': { body: { teamId: string; id: string }; response: { ok: true } };
-    'POST /auth/invitations/accept': { body: { token: string }; response: { ok: true } };
+    'POST /auth/invitations/accept': { body: { token: string } | { id: string }; response: { ok: true } };
+    'POST /auth/invitations/decline': { body: { id: string }; response: { ok: true } };
     'POST /auth/invitations/register': {
         body: { token: string; name: string; login: string; password: string };
         response: { ok: true };
@@ -953,14 +1000,18 @@ export interface BackendInvitationInput {
     role: BackendRole;
     spaceAccess: BackendSpaceAccess;
     spaceIds?: string[];
+    /** Optional email address to notify the recipient inside Clowdy */
+    email?: string;
     /** Milliseconds, one minute to seven days; defaults to one day */
     expiresIn?: number;
 }
-export interface BackendInvitation extends Omit<BackendInvitationInput, 'expiresIn'> {
+export interface BackendInvitation extends Omit<BackendInvitationInput, 'expiresIn' | 'email'> {
     id: string;
     expiresAt: number;
     state: 'pending' | 'accepted' | 'revoked' | 'expired';
     acceptedUserId: string | null;
+    inviteeEmail?: string | null;
+    organization?: { id: string; name: string };
 }
 
 export type BackendProfileAvatar =

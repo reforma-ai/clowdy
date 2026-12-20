@@ -402,11 +402,13 @@ export class BackendAuthHttp {
                 organizations.sort(
                     (a, b) => Number(b.id === personalOrganizationId) - Number(a.id === personalOrganizationId)
                 );
+                const pendingInvitations = await write(async tx => invitations.mine(tx, actor));
                 return reply({
                     account,
                     personalOrganizationId,
                     organizations,
                     spaces: await read(async tx => this.auth.store.spaces(tx, actor, true)),
+                    ...(pendingInvitations.length > 0 && { pendingInvitations }),
                 });
             }
             if (path === '/auth/preferences')
@@ -506,9 +508,16 @@ export class BackendAuthHttp {
                 );
             }
             if (path === '/auth/spaces') {
-                if (Object.keys(body).some(key => !['teamId', 'name'].includes(key))) throw new BackendError('invalid');
+                if (Object.keys(body).some(key => !['teamId', 'name', 'personal'].includes(key)))
+                    throw new BackendError('invalid');
+                if (body.personal !== undefined && typeof body.personal !== 'boolean')
+                    throw new BackendError('invalid');
                 return reply(
-                    await write(async tx => this.auth.store.createSpace(tx, actor, string('teamId'), string('name')))
+                    await write(async tx =>
+                        this.auth.store.createSpace(tx, actor, string('teamId'), string('name'), {
+                            ...(body.personal === true && { personal: true }),
+                        })
+                    )
                 );
             }
             if (path === '/auth/spaces/update') {
@@ -587,8 +596,16 @@ export class BackendAuthHttp {
                     await this.accounts.createOrganization(origin, session.userId, body.name, validateSession)
                 );
             }
-            if (path === '/auth/invitations/accept')
+            if (path === '/auth/invitations/accept') {
+                if (typeof body.id === 'string' && body.id)
+                    return reply(
+                        await write(async tx => invitations.acceptById(tx, session.userId, body.id as string))
+                    );
                 return reply(await write(async tx => invitations.accept(tx, session.userId, string('token'))));
+            }
+            if (path === '/auth/invitations/decline') {
+                return reply(await write(async tx => invitations.declineById(tx, session.userId, string('id'))));
+            }
             if (path === '/auth/invitations')
                 return reply(
                     await write(async tx =>

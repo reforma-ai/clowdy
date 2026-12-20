@@ -43,10 +43,23 @@ export class BackendAccess {
     async spacesOf(tx: BackendTransaction, userId: string): Promise<BackendSpace[]> {
         return (
             (await tx.all(
-                `SELECT spaces.id, spaces."teamId", spaces.name, spaces."archivedAt" FROM spaces WHERE ${spaceAccessSql('$1', 'spaces.id', 'spaces."teamId"')} ORDER BY spaces.id`,
+                `SELECT spaces.id, spaces."teamId", spaces.name, spaces."archivedAt",
+                    (ps."spaceId" IS NOT NULL) AS personal,
+                    si."updatedAt" AS "iconUpdatedAt"
+                 FROM spaces
+                 LEFT JOIN personal_spaces ps ON ps."spaceId"=spaces.id AND ps."userId"=$1
+                 LEFT JOIN space_icons si ON si."spaceId"=spaces.id
+                 WHERE ${spaceAccessSql('$1', 'spaces.id', 'spaces."teamId"')} ORDER BY spaces.id`,
                 [userId]
-            )) as BackendSpace[]
-        ).map(space => ({ ...space, archivedAt: space.archivedAt == null ? null : databaseNumber(space.archivedAt) }));
+            )) as Array<BackendSpace & { personal?: boolean | number; iconUpdatedAt?: number | bigint | null }>
+        ).map(space => ({
+            id: space.id,
+            teamId: space.teamId,
+            name: space.name,
+            archivedAt: space.archivedAt == null ? null : databaseNumber(space.archivedAt),
+            ...(Boolean(space.personal) && { personal: true }),
+            ...(space.iconUpdatedAt != null && { iconUpdatedAt: databaseNumber(space.iconUpdatedAt) }),
+        }));
     }
     /** IDs of the Spaces of one Organization the user reaches now. */
     async spaceIdsIn(tx: BackendTransaction, teamId: string, userId: string): Promise<Set<string>> {

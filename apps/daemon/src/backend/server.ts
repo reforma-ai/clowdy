@@ -20,12 +20,13 @@ import { AUTH_RATE_ACCOUNT_LIMIT, AUTH_RATE_PEER_LIMIT, AUTH_RATE_WINDOW_MS, Bac
 import { BackendGitHub } from './github';
 import { EphemeralGitChannel, validRemoteBranchName } from './githubChannel';
 import { createTeamPullRequest } from './githubOperations';
+import { BackendInvitations } from './invitations';
 import { BackendMachines } from './machines';
 import { BackendProfiles } from './profiles';
-import { BackendPublicAccounts } from './publicAccounts';
+import { BackendPublicAccounts, OWN_ORGANIZATION_LIMIT } from './publicAccounts';
 import { BackendSettingsService } from './settings';
 import { BackendSocialAuth, SOCIAL_START_PEER_LIMIT } from './social';
-import { BackendError, type BackendStore, digest } from './store';
+import { BackendError, type BackendStore, digest, MAX_SPACE_ICON_BYTES } from './store';
 import { BackendTaskFileEffects, BackendTasks } from './tasks';
 import { TunnelSocketBridge, type TunnelSocketMode } from './workspace/socket';
 import { BackendDaemonTunnel } from './workspace/tunnel';
@@ -62,6 +63,8 @@ const isSpaceImportRoute = (method: string, pathname: string) =>
     method === 'POST' && /^\/v1\/spaces\/[^/]+\/import$/.test(pathname);
 const isTaskAttachmentUploadRoute = (method: string, pathname: string) =>
     method === 'POST' && /^\/v1\/spaces\/[^/]+\/tasks\/[^/]+\/attachments$/.test(pathname);
+const isSpaceIconUploadRoute = (method: string, pathname: string) =>
+    method === 'PUT' && /^\/v1\/spaces\/[^/]+\/icon$/.test(pathname);
 const taskRoute = /^\/v1\/spaces\/([^/]+)\/tasks\/([^/]+)$/;
 const githubExecuteRoute = /^\/v1\/spaces\/([^/]+)\/github\/execute$/;
 
@@ -387,13 +390,16 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
     if ((hostname === '0.0.0.0' || hostname === '::') && !allowedHosts.length)
         throw new Error('A backend on every address needs the host names it is reached by');
     const auth = new BackendAuth(store);
+    const publicAccounts = publicAuth && new BackendPublicAccounts(auth, publicAuth.config, publicAuth.mailer);
     const browserAuth = new BackendAuthHttp(
         auth,
         undefined,
-        publicAuth && new BackendPublicAccounts(auth, publicAuth.config, publicAuth.mailer),
+        publicAccounts,
         publicAuth?.config.social && new BackendSocialAuth(auth, publicAuth.config, publicAuth.social)
     );
     const github = new BackendGitHub(store);
+    const invitations = new BackendInvitations(store);
+    const profiles = new BackendProfiles(store);
     const machines = new BackendMachines(store);
     const tasks = new BackendTasks(store, machines);
     const settings = new BackendSettingsService(store);
@@ -589,6 +595,167 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
         ],
         ['GET', /^\/v1\/teams$/, ({ tx, actor }) => store.teams(tx, actor)],
         [
+            'GET',
+            /^\/v1\/organizations$/,
+            async ({ tx, actor }) => {
+                if (actor.kind !== 'client') throw new BackendError('forbidden');
+                const teams = await store.teams(tx, actor);
+                const orgs = await Promise.all(teams.map(team => store.browserOrganization(tx, team)));
+                orgs.sort((a, b) => Number(Boolean(b.personal)) - Number(Boolean(a.personal)));
+                return orgs;
+            },
+        ],
+        [
+            'POST',
+            /^\/v1\/organizations$/,
+            async ({ tx, actor, body }) => {
+                if (actor.kind !== 'client') throw new BackendError('forbidden');
+                if (
+                    publicAccounts &&
+                    publicAuth &&
+                    !publicAccounts.capabilities(publicAuth.config.publicOrigin ?? '').organizationCreation
+                )
+                    throw new BackendError('not_found');
+                if (Object.keys(body).some(key => key !== 'name')) throw new BackendError('invalid');
+                return await store.createClientOrganization(tx, actor.userId, body.name, {
+                    requireVerifiedEmail: Boolean(publicAuth),
+                    maxOwned: publicAuth ? OWN_ORGANIZATION_LIMIT : undefined,
+                });
+            },
+        ],
+        [
+            'GET',
+            /^\/v1\/directory$/,
+            async ({ tx, actor }) => {
+                if (actor.kind !== 'client') throw new BackendError('forbidden');
+                const account = await profiles.get(tx, actor.userId);
+                let teams = await store.teams(tx, actor);
+                let organizations = await Promise.all(teams.map(team => store.browserOrganization(tx, team)));
+                if (publicAccounts && !organizations.some(org => org.personal)) {
+                    await publicAccounts.personalOrganization(tx, actor.userId);
+                    teams = await store.teams(tx, actor);
+                    organizations = await Promise.all(teams.map(team => store.browserOrganization(tx, team)));
+                }
+                organizations.sort((a, b) => Number(Boolean(b.personal)) - Number(Boolean(a.personal)));
+                const personalOrg = organizations.find(org => org.personal);
+                const spaces = await store.spaces(tx, actor, true);
+                const pendingInvitations = await invitations.mine(tx, actor);
+                return {
+                    account,
+                    ...(personalOrg && { personalOrganizationId: personalOrg.id }),
+                    organizations,
+                    spaces,
+                    ...(pendingInvitations.length > 0 && { pendingInvitations }),
+                };
+            },
+            'write',
+        ],
+        [
+            'GET',
+            /^\/v1\/profile$/,
+            ({ tx, actor }) => {
+                if (actor.kind !== 'client') throw new BackendError('forbidden');
+                return profiles.get(tx, actor.userId);
+            },
+        ],
+        [
+            'POST',
+            /^\/v1\/profile$/,
+            ({ tx, actor, body }) => {
+                if (actor.kind !== 'client') throw new BackendError('forbidden');
+                if (Object.keys(body).some(key => !['name', 'avatar', 'preferredLocale'].includes(key)))
+                    throw new BackendError('invalid');
+                return profiles.update(tx, actor.userId, body);
+            },
+        ],
+        [
+            'GET',
+            /^\/v1\/credentials$/,
+            ({ tx, actor }) => {
+                if (actor.kind !== 'client') throw new BackendError('forbidden');
+                return auth.credentials(tx, actor.userId);
+            },
+        ],
+        [
+            'POST',
+            /^\/v1\/credentials\/revoke$/,
+            async ({ tx, actor, body }) => {
+                if (actor.kind !== 'client') throw new BackendError('forbidden');
+                if (typeof body.id !== 'string' || !body.id) throw new BackendError('invalid');
+                await auth.revokeCredential(tx, actor.userId, body.id);
+                return { ok: true };
+            },
+        ],
+        [
+            'GET',
+            /^\/v1\/invitations$/,
+            ({ tx, actor, query }) => invitations.list(tx, actor, query.get('teamId') ?? ''),
+            'write',
+        ],
+        [
+            'POST',
+            /^\/v1\/invitations$/,
+            ({ tx, actor, body }) =>
+                invitations.issue(tx, actor, body as unknown as import('@clowdy/protocol').BackendInvitationInput),
+        ],
+        [
+            'POST',
+            /^\/v1\/invitations\/revoke$/,
+            async ({ tx, actor, body }) => {
+                if (typeof body.teamId !== 'string' || typeof body.id !== 'string') throw new BackendError('invalid');
+                await invitations.revoke(tx, actor, body.teamId, body.id);
+                return { ok: true };
+            },
+        ],
+        ['GET', /^\/v1\/invitations\/mine$/, ({ tx, actor }) => invitations.mine(tx, actor), 'write'],
+        [
+            'POST',
+            /^\/v1\/invitations\/([^/]+)\/accept$/,
+            ({ tx, actor, params: [id] }) => {
+                if (actor.kind !== 'client') throw new BackendError('forbidden');
+                return invitations.acceptById(tx, actor.userId, id);
+            },
+        ],
+        [
+            'POST',
+            /^\/v1\/invitations\/([^/]+)\/decline$/,
+            ({ tx, actor, params: [id] }) => {
+                if (actor.kind !== 'client') throw new BackendError('forbidden');
+                return invitations.declineById(tx, actor.userId, id);
+            },
+        ],
+        [
+            'GET',
+            /^\/v1\/members$/,
+            async ({ tx, actor, query }) => {
+                const teamId = query.get('teamId') ?? '';
+                const memberships = await store.memberships(tx, actor, teamId);
+                const users = await Promise.all(
+                    (await store.users(tx, actor, teamId)).map(async user => ({
+                        ...user,
+                        avatar: await profiles.avatar(tx, user.id),
+                    }))
+                );
+                return { memberships, users };
+            },
+        ],
+        [
+            'POST',
+            /^\/v1\/members$/,
+            async ({ tx, actor, body }) => {
+                if (typeof body.teamId !== 'string' || typeof body.userId !== 'string')
+                    throw new BackendError('invalid');
+                await store.setMembership(
+                    tx,
+                    actor,
+                    body.teamId,
+                    body.userId,
+                    body.membership as Parameters<typeof store.setMembership>[4]
+                );
+                return { ok: true };
+            },
+        ],
+        [
             'POST',
             /^\/v1\/teams$/,
             async ({ tx, actor, body }) => {
@@ -734,16 +901,47 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
             ({ tx, actor, params: [machine, request] }) => machines.getRequest(tx, actor, machine, request),
             'write',
         ],
-        ['GET', /^\/v1\/spaces$/, ({ tx, actor }) => tasks.spaces(tx, actor)],
+        ['GET', /^\/v1\/spaces$/, ({ tx, actor, query }) => store.spaces(tx, actor, query.get('archived') === '1')],
         [
             'POST',
             /^\/v1\/spaces$/,
             async ({ tx, actor, body }) => {
+                if (Object.keys(body).some(key => !['teamId', 'name', 'personal'].includes(key)))
+                    throw new BackendError('invalid');
                 if (typeof body.teamId !== 'string') throw new BackendError('invalid');
-                return store.createSpace(tx, actor, body.teamId, body.name as string);
+                if (body.personal !== undefined && typeof body.personal !== 'boolean')
+                    throw new BackendError('invalid');
+                if (body.name !== undefined || !body.personal) {
+                    if (typeof body.name !== 'string' || !body.name.trim()) throw new BackendError('invalid');
+                }
+                return store.createSpace(tx, actor, body.teamId, (body.name as string | undefined) ?? 'Personal', {
+                    ...(body.personal && { personal: true }),
+                });
             },
         ],
         ['GET', /^\/v1\/spaces\/([^/]+)$/, ({ tx, actor, params: [space] }) => store.space(tx, actor, space)],
+        [
+            'PATCH',
+            /^\/v1\/spaces\/([^/]+)$/,
+            async ({ tx, actor, params: [spaceId], body }) => {
+                if (Object.keys(body).some(key => !['name', 'archived', 'teamId'].includes(key)))
+                    throw new BackendError('invalid');
+                const current = await store.space(tx, actor, spaceId);
+                const changes: Record<string, unknown> = {};
+                if (body.name !== undefined) changes.name = body.name;
+                if (body.archived !== undefined) changes.archived = body.archived;
+                if (body.teamId !== undefined) changes.targetTeamId = body.teamId;
+                return store.updateSpace(tx, actor, current.teamId, spaceId, changes);
+            },
+        ],
+        [
+            'DELETE',
+            /^\/v1\/spaces\/([^/]+)\/icon$/,
+            async ({ tx, actor, params: [spaceId] }) => {
+                await store.clearSpaceIcon(tx, actor, spaceId);
+                return { ok: true };
+            },
+        ],
         [
             'GET',
             /^\/v1\/spaces\/([^/]+)\/folders$/,
@@ -1017,6 +1215,34 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
             );
             return Response.json(attachment);
         }
+        const spaceIconMatch = /^\/v1\/spaces\/([^/]+)\/icon$/.exec(url.pathname);
+        if (spaceIconMatch && request.method === 'PUT') {
+            const spaceId = decode(spaceIconMatch[1]!);
+            const bytes = await readBytes(request, MAX_SPACE_ICON_BYTES);
+            return Response.json(
+                await store.db.write(async tx =>
+                    store.setSpaceIcon(tx, await store.authenticate(tx, token), spaceId, {
+                        bytes,
+                        mediaType: request.headers.get('content-type'),
+                    })
+                )
+            );
+        }
+        if (spaceIconMatch && request.method === 'GET') {
+            const spaceId = decode(spaceIconMatch[1]!);
+            const icon = await store.db.read(async tx =>
+                store.spaceIcon(tx, await store.authenticate(tx, token), spaceId)
+            );
+            if (!icon) throw new BackendError('not_found');
+            return new Response(Buffer.from(icon.bytes), {
+                headers: {
+                    'content-type': icon.mediaType,
+                    'x-content-type-options': 'nosniff',
+                    'content-security-policy': "default-src 'none'; sandbox",
+                    'cache-control': 'no-store',
+                },
+            });
+        }
         const readAttachmentMatch = /^\/v1\/spaces\/([^/]+)\/tasks\/([^/]+)\/attachments\/([^/]+)$/.exec(url.pathname);
         if (readAttachmentMatch && request.method === 'GET') {
             const spaceId = decode(readAttachmentMatch[1]!);
@@ -1147,7 +1373,9 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
                         ? MAX_IMPORT_JSON_BODY
                         : isTaskAttachmentUploadRoute(request.method, ratePath)
                           ? MAX_ATTACHMENT_BYTES
-                          : MAX_JSON_BODY;
+                          : isSpaceIconUploadRoute(request.method, ratePath)
+                            ? MAX_SPACE_ICON_BYTES
+                            : MAX_JSON_BODY;
                     if (!largeBodyRoute && Number(request.headers.get('content-length') ?? 0) > routeLimit)
                         throw new BackendError('too_large');
                     const credentialRoute =

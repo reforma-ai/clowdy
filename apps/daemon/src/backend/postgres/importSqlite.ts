@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { SQL } from 'bun';
 
+import { SCHEMA_VERSION } from '../sqlite';
 import { INSERTION_ORDER_TABLES, initializePostgres, SQLITE_SCHEMA, TABLES } from './schema';
 
 const quote = (name: string) => `"${name.replaceAll('"', '""')}"`;
@@ -76,8 +77,8 @@ export async function importSqliteSnapshot(sql: SQL, snapshotPath: string): Prom
         db = new Database(snapshotPath, { readonly: true, safeIntegers: true });
         db.exec('BEGIN');
         const version = db.query('PRAGMA user_version').get() as { user_version: bigint };
-        if (version.user_version !== 29n)
-            refuse('snapshot_version', 'Expected SQLite schema 29; use a matching importer');
+        if (version.user_version !== BigInt(SCHEMA_VERSION))
+            refuse('snapshot_version', `Expected SQLite schema ${SCHEMA_VERSION}; use a matching importer`);
         if ((db.query('PRAGMA integrity_check').get() as { integrity_check: string }).integrity_check !== 'ok')
             refuse('snapshot_integrity', 'SQLite integrity check failed; recover a healthy snapshot');
         if (db.query('PRAGMA foreign_key_check').all().length)
@@ -91,12 +92,15 @@ export async function importSqliteSnapshot(sql: SQL, snapshotPath: string): Prom
             if (!canonical || canonical.type !== object.type || normalize(canonical.sql) !== normalize(object.sql))
                 refuse(
                     'schema_drift',
-                    'Snapshot schema differs from the schema 29 baseline; compare its DDL before retrying'
+                    `Snapshot schema differs from the schema ${SCHEMA_VERSION} baseline; compare its DDL before retrying`
                 );
             expected.delete(object.name);
         }
         if (expected.size)
-            refuse('schema_drift', 'Snapshot is missing schema 29 objects; use a complete backend snapshot');
+            refuse(
+                'schema_drift',
+                `Snapshot is missing schema ${SCHEMA_VERSION} objects; use a complete backend snapshot`
+            );
         const source = db;
         stage = 'checking destination';
         await sql.begin(async tx => {

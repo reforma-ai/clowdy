@@ -6,7 +6,7 @@ import { databaseNumber } from './database';
 import { type MailLocale } from './locale';
 import { renderLetterHtml } from './mailLetter';
 import { backendAuthMode, SOCIAL_PROVIDERS } from './publicAuthConfig';
-import { allocateOrganizationRoute, BackendError, digest, nameOf } from './store';
+import { BackendError, digest, nameOf } from './store';
 
 import type { BackendAuthCapabilities, BackendBrowserAccount, BackendBrowserOrganization } from '@clowdy/protocol';
 import type { BackendAuth } from './auth';
@@ -572,37 +572,12 @@ export class BackendPublicAccounts {
         validateSession?: (tx: BackendTransaction) => Promise<unknown>
     ): Promise<BackendBrowserOrganization> {
         this.require(origin, 'organizations');
-        const display = nameOf(name as string);
         return await this.db.write(async tx => {
             await validateSession?.(tx);
-            if (!(await this.auth.store.isActiveUser(tx, userId))) throw new BackendError('unauthorized');
-            if (!(await one(tx, 'SELECT 1 FROM account_emails WHERE "userId"=$1', [userId])))
-                throw new BackendError('forbidden', 'Verify your email to create an organization', {
-                    key: 'daemon_d4eea2f86f57',
-                });
-            const created = (await one(tx, 'SELECT count(*) AS n FROM organization_creators WHERE "userId"=$1', [
-                userId,
-            ])) as { n: number };
-            if (created.n >= OWN_ORGANIZATION_LIMIT)
-                throw new BackendError('conflict', "You've reached the limit of organizations you can create", {
-                    key: 'daemon_0a1dcc128ffb',
-                });
-            const team = { id: crypto.randomUUID(), name: display };
-            await tx.execute('INSERT INTO teams VALUES ($1,$2)', [team.id, team.name]);
-            await allocateOrganizationRoute(tx, team.id);
-            await tx.execute('INSERT INTO organization_creators VALUES ($1,$2,$3)', [team.id, userId, Date.now()]);
-            await this.auth.store.audit(tx, this.actor(userId), 'organization.created', team.id, null, {
-                name: team.name,
+            return await this.auth.store.createClientOrganization(tx, userId, name, {
+                requireVerifiedEmail: true,
+                maxOwned: OWN_ORGANIZATION_LIMIT,
             });
-            // The same write path an accepted invitation uses; only this account, only this new Organization.
-            await this.auth.store.setMembership(
-                tx,
-                { kind: 'admin', backendId: this.auth.store.backendId },
-                team.id,
-                userId,
-                { role: 'admin' }
-            );
-            return await this.auth.store.browserOrganization(tx, team);
         });
     }
 }
