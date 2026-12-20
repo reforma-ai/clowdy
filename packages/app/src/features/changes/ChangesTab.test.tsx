@@ -810,14 +810,18 @@ describe('comparison base', () => {
         expect(baseButton().hasAttribute('aria-describedby')).toBe(false);
     });
 
-    it('can change the comparison base while it matches the current branch', async () => {
+    it('can change the default base from the compact picker while checked out on it', async () => {
         await start({ chat: null });
         await draw();
 
         expect(button('Current branch: main')).toBeTruthy();
         expect(button('Current branch: main').textContent).toBe('main');
-        await press(button('Comparison base: main'));
+        const base = button('Comparison base: main');
+        expect(base.textContent).toBe('');
+        expect(base.hasAttribute('aria-describedby')).toBe(false);
+        await press(base);
         await vi.waitFor(() => expect(document.querySelector('[role="option"][data-key="dev"]')).toBeTruthy());
+        expect(document.querySelector('[role="option"][data-key="main"]')).not.toBeNull();
         await press(document.querySelector('[role="option"][data-key="dev"]')!);
         await vi.waitFor(() => expect(button('Comparison base: dev')).toBeTruthy());
     });

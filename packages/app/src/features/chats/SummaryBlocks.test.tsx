@@ -25,6 +25,7 @@ import { overrideTransport } from '../../daemon/testing';
 import { type Transport, TransportError } from '../../daemon/transport';
 import { tildePath } from '../../shared/displayPath';
 import { RootStore, RootStoreProvider } from '../../stores';
+import { readBranchListing } from '../changes/branchListings';
 import { branchPullRequestsOf } from '../changes/branchPullRequests';
 import { changesSummary } from '../changes/changesStage';
 import { gitFactsOf } from '../changes/gitFacts';
@@ -302,6 +303,29 @@ describe('the environment block', () => {
         expect(text('Workspace')).toContain('Main worktree');
         expect(block('Workspace')?.firstElementChild?.textContent).toBe('WorkspaceMain worktree');
         expect(text('Workspace')).not.toContain('Parent:');
+    });
+
+    it('opens the merge dialog from Info with the main worktree branch selected', async () => {
+        await start({
+            tweak: data => {
+                placeOf(data, FIXTURE_WORKSPACE_CHAT_ID).workspace!.comparisonBase = 'dev';
+            },
+        });
+        const place = { folderId: 'fld_car_rental', workspaceId: 'wks_ab12cd34' };
+        const branches = await store.transport.getGitBranches(FIXTURE_PROJECT_ID, place);
+        if (!branches.isRepository) throw new Error('Expected a worktree');
+        vi.spyOn(store.transport, 'getGitBranches').mockResolvedValueOnce({
+            ...branches,
+            local: branches.local.filter(branch => branch.name !== 'main'),
+        });
+        await readBranchListing(store.transport, { ...place, projectId: FIXTURE_PROJECT_ID });
+        await open();
+        const row = rowIn('Workspace', 'Compared with dev');
+        await press(row.querySelector('button[aria-label="Merge into branch…"]')!);
+        await vi.waitFor(() =>
+            expect(document.querySelector('[role="dialog"] h2')?.textContent).toBe('Merge clowdy/ab12cd34 into main')
+        );
+        expect(store.ui.forProject(FIXTURE_PROJECT_ID).sidePanelTab).toBe('info');
     });
 
     it('opens a parent only for a subthread', async () => {
@@ -1167,11 +1191,12 @@ describe('the rows of the environment', () => {
         expect(document.querySelector('input[placeholder="Filter branches"]')).toBeNull();
     });
 
-    it('offers comparison base selection for the main folder', async () => {
+    it('omits comparison rows at the default base', async () => {
         await start({ chat: CHECKOUT_CHAT_ID });
         await open();
-        await press(rowIn('Workspace', 'Comparison base'));
-        expect(document.querySelector('input[placeholder="Filter branches"]')).not.toBeNull();
+        expect(rowIn('Workspace', 'Branch main')).not.toBeNull();
+        expect(rowIn('Workspace', 'Comparison base')).toBeNull();
+        expect(rowIn('Workspace', 'Compared with')).toBeNull();
     });
 
     it('switches the chat worktree and leaves the main checkout alone', async () => {

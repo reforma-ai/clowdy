@@ -6,7 +6,7 @@ import { Scrollable } from '@clowdy/components/Scrollable';
 import { Text } from '@clowdy/components/Text';
 import * as m from '@clowdy/i18n/messages';
 import { ChevronDown } from '@clowdy/icons/8';
-import { Globe } from '@clowdy/icons/14';
+import { Globe, MergeBase } from '@clowdy/icons/14';
 import { Github, Gitlab } from '@clowdy/icons/logo';
 import { cn } from '@clowdy/lib';
 import { observer } from 'mobx-react-lite';
@@ -68,9 +68,11 @@ type ChangesSidebarProps = {
 const ComparisonBaseControl = observer(function ComparisonBaseControl({
     facts,
     current,
+    compact,
 }: {
     facts: PlaceFacts;
     current: string;
+    compact?: boolean;
 }) {
     const root = useRootStore();
     const [isOpen, setIsOpen] = useState(false);
@@ -92,20 +94,21 @@ const ComparisonBaseControl = observer(function ComparisonBaseControl({
                 : base?.state === 'ready' && !facts.status.stale
                   ? m.desktop_workspace_comparison_relation_up_to_date()
                   : undefined;
-    const comparison = relation === undefined ? undefined : `${current} ${relation} ${baseLabel}`;
+    const comparison = !compact && relation !== undefined ? `${current} ${relation} ${baseLabel}` : undefined;
 
     return (
         <div className={styles.baseControl}>
-            {relation && (
+            {!compact && relation && (
                 <Text color="secondary" truncate className={styles.baseRelation}>
                     {relation}
                 </Text>
             )}
             <PopoverTrigger isOpen={isOpen} onOpenChange={setIsOpen}>
                 <Button
-                    variant="inline"
+                    variant={compact ? 'filling' : 'inline'}
                     color="secondary"
-                    size="unset"
+                    size={compact ? 'xs' : 'unset'}
+                    iconOnly={compact}
                     truncate
                     className={branchStyles.trigger}
                     contentClassName={branchStyles.content}
@@ -119,10 +122,16 @@ const ComparisonBaseControl = observer(function ComparisonBaseControl({
                     tooltipPlacement="bottom"
                     tooltipDisabled={isOpen}
                 >
-                    <Text weight="medium" truncate className={branchStyles.label}>
-                        {baseLabel}
-                    </Text>
-                    <ChevronDown size={8} aria-hidden="true" className={branchStyles.chevron} />
+                    {compact ? (
+                        <MergeBase aria-hidden="true" />
+                    ) : (
+                        <>
+                            <Text weight="medium" truncate className={branchStyles.label}>
+                                {baseLabel}
+                            </Text>
+                            <ChevronDown size={8} aria-hidden="true" className={branchStyles.chevron} />
+                        </>
+                    )}
                 </Button>
                 <Popover
                     placement="bottom start"
@@ -303,7 +312,13 @@ const NativeChangesSidebar = observer(function NativeChangesSidebar({
                                 )}
                             </div>
                         )}
-                        {canPickBranch && <ComparisonBaseControl facts={facts} current={branchName ?? branch} />}
+                        {canPickBranch && (
+                            <ComparisonBaseControl
+                                facts={facts}
+                                current={branchName ?? branch}
+                                compact={status.atDefaultBase}
+                            />
+                        )}
                     </div>
                 )}
 
@@ -316,7 +331,6 @@ const NativeChangesSidebar = observer(function NativeChangesSidebar({
                                 checkoutBranch={git?.checkoutBranch}
                                 protectedBranch={place.folder.settings?.baseBranch}
                                 folderPath={place.folder.path}
-                                model={model}
                                 github={provider === 'GitHub' ? github : undefined}
                             />
                         )}
