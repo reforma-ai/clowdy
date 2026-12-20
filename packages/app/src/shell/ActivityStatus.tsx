@@ -71,14 +71,19 @@ export function ActivityMenuBody({ onSelect }: { onSelect: () => void }) {
         >
             <Menu aria-label={m.desktop_settings_copy_activity()} size="sm">
                 {activity.status === 'loading' && !activity.draftTotal ? (
-                    <MenuItem id="loading" text={m.desktop_settings_activity_loading()} isDisabled />
+                    <MenuItem key="loading" id="loading" text={m.desktop_settings_activity_loading()} isDisabled />
                 ) : activity.status === 'unavailable' && !activity.draftTotal ? (
-                    <MenuItem id="unavailable" text={m.desktop_settings_activity_unavailable()} isDisabled />
+                    <MenuItem
+                        key="unavailable"
+                        id="unavailable"
+                        text={m.desktop_settings_activity_unavailable()}
+                        isDisabled
+                    />
                 ) : activity.total === 0 &&
                   activity.unreadTotal === 0 &&
                   activity.attentionTotal === 0 &&
                   activity.draftTotal === 0 ? (
-                    <MenuItem id="empty" text={m.desktop_settings_activity_empty()} isDisabled />
+                    <MenuItem key="empty" id="empty" text={m.desktop_settings_activity_empty()} isDisabled />
                 ) : (
                     root.projects.map(project => {
                         const space = activity.spaces.find(candidate => candidate.projectId === project.id);

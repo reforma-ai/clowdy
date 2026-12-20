@@ -9,6 +9,12 @@ import { RootStore, RootStoreProvider } from '../../stores';
 import { notificationPreferences } from '../notifications/notificationPreferences';
 import { NativeActivityPopover } from './ActivityPopover';
 
+vi.mock('../../shell/ActivityStatus', async importOriginal => {
+    const { ActivityMenuBody } = await importOriginal<typeof import('../../shell/ActivityStatus')>();
+    const { observer } = await import('mobx-react-lite');
+    return { ActivityMenuBody: observer(ActivityMenuBody) };
+});
+
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 let host: HTMLDivElement;
@@ -84,9 +90,20 @@ describe('NativeActivityPopover', () => {
             extraStylesheet!.dispatchEvent(new popup!.Event('error'));
         });
         expect(popup.document.querySelector('[role="menu"]')).not.toBeNull();
+        expect(popup.document.querySelector('[role="menuitem"]')?.textContent).toBe('Loading activity');
         expect(setPopoverSize).toHaveBeenLastCalledWith({ width: 288, height: 48 });
         expect(popup.document.body.textContent).not.toContain('Open');
         expect(openApp).not.toHaveBeenCalled();
+
+        await act(async () => {
+            store.activity.applySnapshot({ chats: [], runs: [] }, [], 0);
+        });
+        expect(popup.document.querySelector('[role="menuitem"]')?.textContent).toBe('No activity');
+
+        await act(async () => {
+            store.handleFeedStatus('reconnecting');
+        });
+        expect(popup.document.querySelector('[role="menuitem"]')?.textContent).toBe('Activity unavailable');
 
         await act(async () => {
             popup!.dispatchEvent(new popup!.KeyboardEvent('keydown', { key: 'Escape' }));
