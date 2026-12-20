@@ -112,17 +112,16 @@ describe('FileChip', () => {
         ]);
     });
 
-    it('keeps the written path for missing, external and unavailable files', async () => {
+    it('shows the file name before resolving the full path on demand', async () => {
         const resolve = vi.spyOn(store.transport, 'resolvePath');
-        resolve.mockResolvedValueOnce({ path: '/project/.reforma/db.sql', kind: null, relative: '.reforma/db.sql' });
-        await draw('.reforma/db.sql');
-        expect(chip().textContent).toBe('.reforma/db.sql');
         resolve.mockResolvedValueOnce({ path: '/elsewhere/db.sql', kind: 'file', relative: null });
         await draw('/elsewhere/db.sql');
-        expect(chip().textContent).toBe('/elsewhere/db.sql');
-        resolve.mockRejectedValueOnce(new Error('offline'));
-        await draw('../other/db.sql');
-        expect(chip().textContent).toBe('../other/db.sql');
+        expect(chip().textContent).toBe('db.sql');
+        expect(chip().getAttribute('aria-label')).toBe('Open /elsewhere/db.sql');
+        expect(resolve).not.toHaveBeenCalled();
+
+        await press();
+        expect(resolve).toHaveBeenCalledWith(FIXTURE_PROJECT_ID, { folderId: FOLDER.id }, '/elsewhere/db.sql');
     });
 
     it('opens the file in the Files tab when it is pressed, and shows no menu', async () => {

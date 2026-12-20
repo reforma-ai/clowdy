@@ -10,7 +10,6 @@ import { Folder, Globe } from '@clowdy/icons/14';
 import { use, useEffect, useState } from 'react';
 
 import { isWebPage } from '../../bridge/browser';
-import { usePlaceTransport } from '../../daemon/usePlaceTransport';
 import { useOpenFileInBrowser } from '../../features/browser/useOpenFileInBrowser';
 import { openInFiles } from '../../features/files/openInFiles';
 import {
@@ -30,7 +29,6 @@ import { useProjectState, useProjectUi, useRootStore } from '../../stores';
 import { StreamLinksContext } from '../StreamLinks';
 import { findChipFiles, useFoundFiles } from './chipFind';
 import { chipLabelFromPath, isDirectoryPath, normalizeChipPath } from './chipPath';
-import { resolveCandidate } from './pathCandidate';
 import { useSelectionPress } from './selectionPress';
 
 import type { PressEvent } from 'react-aria-components';
@@ -225,35 +223,8 @@ function MachineFileChip({ path, lines, className }: FileChipProps) {
     const { onPressStart, isSelectionPress } = useSelectionPress();
     const clean = normalizeChipPath(path);
     const written = path.trim();
-    const transport = usePlaceTransport();
     const current = currentPlace(project, ui);
-    const key = JSON.stringify([project.id, current.folder.id, current.workspace?.id, written]);
-    const [resolvedKey, setResolvedKey] = useState<string>();
-    useEffect(() => {
-        const controller = new AbortController();
-        let timer: ReturnType<typeof setTimeout> | undefined;
-        const lookup = async () => {
-            const result = await resolveCandidate(
-                transport,
-                project.id,
-                { folderId: current.folder.id, workspaceId: current.workspace?.id },
-                written,
-                controller.signal
-            );
-            if (controller.signal.aborted) return;
-            if (result === undefined) {
-                timer = setTimeout(() => void lookup(), 250);
-                return;
-            }
-            setResolvedKey(result?.kind && result.relative !== null ? key : undefined);
-        };
-        void lookup();
-        return () => {
-            controller.abort();
-            if (timer !== undefined) clearTimeout(timer);
-        };
-    }, [transport, project.id, current.folder.id, current.workspace?.id, written, key]);
-    const name = resolvedKey === key ? chipLabelFromPath(clean) : written;
+    const name = chipLabelFromPath(clean) || written;
     const label = lines ? `${name} (${lines})` : name;
 
     const open = async (event: PressEvent) => {

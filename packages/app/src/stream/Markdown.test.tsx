@@ -233,11 +233,11 @@ describe('Markdown', () => {
             taskOfKey: key => (key === 'CAR-24' ? { id: 't-24', key, title: 'Rebuild the form' } : undefined),
         };
 
-        it('draws a path in code as a file chip named by the whole path', () => {
+        it('shows the file name in a chip with the whole path as its accessible name', () => {
             const out = html('Edit `src/booking/price.ts` next.');
 
             expect(out).toContain('data-streamdown="inline-code-chip"');
-            expect(out).toContain('>src/booking/price.ts<');
+            expect(out).toContain('>price.ts<');
             expect(out).toContain('aria-label="Open src/booking/price.ts"');
         });
 
@@ -262,7 +262,7 @@ describe('Markdown', () => {
             const out = html('```12:20:src/booking/price.ts\nconst a = 1;\n```');
 
             expect(out).toContain('data-streamdown="code-block-header"');
-            expect(out).toContain('src/booking/price.ts (12-20)');
+            expect(out).toContain('>price.ts (12-20)<');
             expect(out).toContain('aria-label="Copy code"');
         });
 
@@ -274,9 +274,9 @@ describe('Markdown', () => {
             expect(out).not.toContain('[blocked]');
             expect(out.match(/data-streamdown="inline-code-chip"/g)).toHaveLength(4);
             expect(out).toContain('aria-label="Open /Users/dev/clowdy/antigravity.ts"');
-            expect(out).toContain('/Users/dev/clowdy/antigravity.ts (10-20)');
+            expect(out).toContain('>antigravity.ts (10-20)<');
             expect(out).toContain('aria-label="Open /Users/dev/Application Support/Clowdy Dev/SKILL.md"');
-            expect(out).toContain('C:/Users/dev/notes.md (5)');
+            expect(out).toContain('>notes.md (5)<');
             expect(out).toContain('root');
 
             const person = html(
@@ -327,8 +327,8 @@ describe('Markdown', () => {
 
                 expect(out.match(/data-streamdown="inline-code-chip"/g)).toHaveLength(3);
                 expect(out).toContain('aria-label="Open /tmp/clowdy-worktrees-space-picker.png"');
-                expect(out).toContain('/Users/dev/My Notes/note#1.md (12)');
-                expect(out).toContain('C:/Users/dev/notes.md (5-9)');
+                expect(out).toContain('>note#1.md (12)<');
+                expect(out).toContain('>notes.md (5-9)<');
                 expect(out.replace(/<[^>]*>/g, '')).toContain('web relative');
                 expect(out).toContain('href="https://example.com/readme.md"');
             }
