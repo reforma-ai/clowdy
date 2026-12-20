@@ -1,13 +1,14 @@
 import { Button } from '@clowdy/components/Button';
 import * as m from '@clowdy/i18n/messages';
 import { Search } from '@clowdy/icons/14';
+import { observer } from 'mobx-react-lite';
 
 import { openQuickSearch, QUICK_SEARCH_COMMAND } from '../features/quickSearch';
 import { commandTooltip } from '../hotkeys';
 import { useRootStore } from '../stores';
 
 /** Opens the quick search palette from the title band. It stays in its place, but unavailable, while Settings is over the project's screen, so the band does not shift. */
-export function SearchButton() {
+export const SearchButton = observer(function SearchButton() {
     const root = useRootStore();
 
     return (
@@ -24,4 +25,4 @@ export function SearchButton() {
             <Search aria-hidden />
         </Button>
     );
-}
+});
