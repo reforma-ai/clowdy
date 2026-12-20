@@ -19,6 +19,7 @@ import {
     gateEngines,
     git,
     makeRepo,
+    REAL_GIT,
     restartHarness,
     startHarness,
     tempDir,
@@ -2092,11 +2093,9 @@ describe('GET /v1/projects/info', () => {
             const bin = tempDir('slow-git');
             const path = process.env.PATH;
 
-            writeFileSync(
-                join(bin, 'git'),
-                `#!/bin/sh\n[ "$1" = remote ] && sleep 0.3\nexec ${Bun.which('git')} "$@"\n`,
-                { mode: 0o755 }
-            );
+            writeFileSync(join(bin, 'git'), `#!/bin/sh\n[ "$1" = remote ] && sleep 0.3\nexec '${REAL_GIT}' "$@"\n`, {
+                mode: 0o755,
+            });
             process.env.PATH = `${bin}:${path}`;
 
             try {

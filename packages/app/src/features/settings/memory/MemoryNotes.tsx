@@ -11,39 +11,24 @@ import { observer } from 'mobx-react-lite';
 import { useEffect, useState } from 'react';
 
 import { useRootStore } from '../../../stores';
-import { reasonOf } from '../../remote/remoteActions';
 import { ReadFailed } from '../ReadFailed';
 import { MemoryNoteForm } from './MemoryNoteDialog';
 import styles from './MemoryPage.module.css';
 import { MemoryNotes, type MemoryScope, typeLabel } from './memoryStore';
 
-import type { MemoryNote, MemoryNoteSummary } from '@clowdy/protocol';
+import type { MemoryNoteSummary } from '@clowdy/protocol';
 
 /** The notes of one scope, over the Memory page: a note is made and edited in a dialog, and deleted after a confirmation. */
 export const MemoryNotesPage = observer(function MemoryNotesPage({ scope }: { scope: MemoryScope }) {
     const { backends } = useRootStore();
     const [store] = useState(() => new MemoryNotes(backends!, scope));
-    /** The note whose full text is being read before its dialog opens. */
-    const [reading, setReading] = useState<string>();
 
     useEffect(() => {
         void store.load();
     }, [store]);
 
-    const openDialog = (note?: MemoryNote) => {
-        openFormDialog({ width: 560, component: <MemoryNoteForm store={store} note={note} /> });
-    };
-
-    const edit = async (summary: MemoryNoteSummary) => {
-        setReading(summary.id);
-
-        try {
-            openDialog(await store.read(summary.id));
-        } catch (error) {
-            toast.error({ message: m.desktop_memory_couldnt_read_note({ error: reasonOf(error) }) });
-        } finally {
-            setReading(undefined);
-        }
+    const openDialog = (summary?: MemoryNoteSummary) => {
+        openFormDialog({ width: 560, component: <MemoryNoteForm store={store} summary={summary} /> });
     };
 
     const confirmRemove = (note: MemoryNoteSummary) => {
@@ -100,9 +85,7 @@ export const MemoryNotesPage = observer(function MemoryNotesPage({ scope }: { sc
                                     <NoteRow
                                         key={note.id}
                                         note={note}
-                                        writtenLine={store.writtenLine(note)}
-                                        isReading={reading === note.id}
-                                        onEdit={() => void edit(note)}
+                                        onEdit={() => openDialog(note)}
                                         onRemove={() => confirmRemove(note)}
                                     />
                                 ))}
@@ -116,20 +99,8 @@ export const MemoryNotesPage = observer(function MemoryNotesPage({ scope }: { sc
     );
 });
 
-/** One note: its name and type, its line, who wrote it and when, then Edit and Delete. */
-function NoteRow({
-    note,
-    writtenLine,
-    isReading,
-    onEdit,
-    onRemove,
-}: {
-    note: MemoryNoteSummary;
-    writtenLine: string;
-    isReading: boolean;
-    onEdit: () => void;
-    onRemove: () => void;
-}) {
+/** One note: its name and type over its line, then Edit and Delete. Who wrote it and when is in its Edit dialog. */
+function NoteRow({ note, onEdit, onRemove }: { note: MemoryNoteSummary; onEdit: () => void; onRemove: () => void }) {
     return (
         <SettingsLayout.Block as="li" className={styles.row}>
             <div className={styles.body}>
@@ -144,15 +115,11 @@ function NoteRow({
                 <Text variant="sm" color="secondary" className={styles.summary}>
                     {note.description}
                 </Text>
-                <Text variant="xs" color="secondary">
-                    {writtenLine}
-                </Text>
             </div>
             <SettingsLayout.RowActions>
                 <Button
                     variant="ghost"
                     size="sm"
-                    isPending={isReading}
                     onPress={onEdit}
                     aria-label={m.desktop_edit_name({ name: note.name })}
                 >
@@ -164,7 +131,6 @@ function NoteRow({
                     size="sm"
                     iconOnly
                     tooltip={m.desktop_memory_delete()}
-                    isDisabled={isReading}
                     onPress={onRemove}
                     aria-label={m.desktop_memory_delete_named({ name: note.name })}
                 >

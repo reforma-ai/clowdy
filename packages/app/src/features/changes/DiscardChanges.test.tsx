@@ -786,6 +786,19 @@ describe('the focus after a discard', () => {
         }
     );
 
+    it('goes to the Filter files toggle when the only card went while the filter was shut', async () => {
+        await start();
+        await chooseScope('uncommitted');
+        // Uncommitted shows only what can be discarded, so the cards go one by one, with the filter shut throughout.
+        for (const path of ['notes.md', 'src/booking/price.ts']) await discardThrough(cardButton(path)!);
+        await discardThrough(cardButton('src/limits.ts')!);
+
+        expect(cardPaths()).toEqual([]);
+        expect(container.querySelector('[data-changes-filter]')).toBeNull();
+        expect(document.activeElement).toBe(container.querySelector('[data-changes-filter-toggle]'));
+        expect(document.activeElement?.getAttribute('aria-label')).toBe('Filter files');
+    });
+
     it('returns focus to the surviving card when its discard button goes', async () => {
         await start();
         await discardThrough(cardButton('src/booking/price.ts'));

@@ -385,7 +385,17 @@
     "desktop_conversation_selected_text": "Выделенный текст",
     "desktop_conversation_send": "Отправить",
     "desktop_conversation_several_files_match": "Найдено несколько подходящих файлов",
-    "desktop_conversation_showing_the_first_files": "Показаны первые файлы",
+    "desktop_conversation_show_first_files": [
+        {
+            "declarations": ["input count", "local category = count: plural"],
+            "selectors": ["category"],
+            "match": {
+                "category=one": "Показать первые {count} файл",
+                "category=few": "Показать первые {count} файла",
+                "category=*": "Показать первые {count} файлов"
+            }
+        }
+    ],
     "desktop_conversation_space_menu": "Меню Space",
     "desktop_conversation_spaces": "Spaces",
     "desktop_conversation_star_on_github": "Поставить звезду на GitHub",
@@ -1625,7 +1635,6 @@
     "desktop_connections_read_server_file": "Не удалось прочитать {file}",
     "desktop_connections_import_storage_plain": "{summary}. Импортировано записей хранилища сайтов: {count}.",
     "desktop_connections_disconnect_to_edit": "Отключитесь для изменения",
-    "desktop_connections__v0_refused_the_credential_v1": "{v0} отклонил учётные данные{v1}",
     "desktop_connections_can_t_reach_v0_v1": "Не удаётся подключиться к {v0}{v1}",
     "desktop_connections_ssh_host_key_changed": "{v0} предоставил другой ключ вместо доверенного, поэтому Clowdy отказывается подключаться. Возможно, сервер переустановлен или кто-то перехватывает соединение. Проверьте новый ключ у администратора сервера. Чтобы доверять ему, удалите окружение и добавьте его снова.",
     "desktop_connections_couldn_t_confirm_machine_sharing_refresh_machine_settings": "Не удалось подтвердить общий доступ; обновите настройки машины",
@@ -4218,6 +4227,7 @@
     "desktop_memory_about_you": "О вас",
     "desktop_memory_about_you_description": "Заметки о вас для всех Space",
     "desktop_memory_loading": "Загрузка заметок",
+    "desktop_memory_loading_note": "Загружается заметка",
     "desktop_memory_couldnt_read": "Не удалось прочитать заметки: {error}",
     "desktop_memory_couldnt_read_note": "Не удалось прочитать заметку: {error}",
     "desktop_memory_unavailable": "Память недоступна на этом бэкенде",

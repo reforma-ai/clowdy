@@ -2,7 +2,6 @@ import { SettingsLayout, type SettingsNavItem, useSettingsLayout } from '@clowdy
 import * as m from '@clowdy/i18n/messages';
 import {
     Book,
-    Brain,
     Business,
     Desktop,
     Devices,
@@ -11,6 +10,7 @@ import {
     Info,
     Lock,
     Mcp,
+    MemoryCard,
     Message,
     Page,
     PaintBucket,
@@ -240,7 +240,7 @@ const PAGES: readonly PageView[] = [
         get group() {
             return m.desktop_conversation_agents();
         },
-        icon: <Brain />,
+        icon: <MemoryCard />,
         render: () => <MemoryPage />,
     },
     {

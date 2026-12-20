@@ -338,6 +338,7 @@ export class HttpTransport implements Transport {
     readonly #watchTimers = new Map<symbol, ReturnType<typeof setTimeout>>();
     /** The bodies of the shared reads under way, by route (`#shared`). */
     readonly #underWay = new Map<string, Promise<string>>();
+    #omitTasksSupported = true;
     readonly #foreground: InteractiveSocket;
     readonly #background: InteractiveSocket;
     readonly #git: InteractiveSocket;
@@ -637,6 +638,7 @@ export class HttpTransport implements Transport {
         if (isLocal !== undefined) this.#isLocal = isLocal;
         // A refresh must never share a read that belonged to the previous daemon address.
         this.#underWay.clear();
+        this.#omitTasksSupported = true;
         this.#foreground.reset();
         this.#background.reset();
         this.#git.reset();
@@ -648,6 +650,7 @@ export class HttpTransport implements Transport {
         this.#token = token;
         this.#headers = headersFor(token, this.#backendTunnel);
         this.#underWay.clear();
+        this.#omitTasksSupported = true;
         this.#foreground.reset();
         this.#background.reset();
         this.#git.reset();
@@ -1174,9 +1177,22 @@ export class HttpTransport implements Transport {
         return this.#get(ROUTES.chatWorkspace(chatId));
     }
 
-    getProjectSnapshot(projectId: ProjectId, query?: ProjectSnapshotQuery): Promise<ProjectSnapshot> {
-        const suffix = query?.omitTasks ? '?omitTasks=1' : '';
-        return this.#shared(`${ROUTES.projectSnapshot(projectId)}${suffix}`);
+    async getProjectSnapshot(projectId: ProjectId, query?: ProjectSnapshotQuery): Promise<ProjectSnapshot> {
+        const route = ROUTES.projectSnapshot(projectId);
+        if (!query?.omitTasks || !this.#omitTasksSupported) return this.#shared(route);
+        try {
+            return await this.#shared(`${route}?omitTasks=1`);
+        } catch (error) {
+            if (
+                error instanceof TransportError &&
+                (error.status === 400 || error.status === 403) &&
+                /not supported/i.test(error.message)
+            ) {
+                this.#omitTasksSupported = false;
+                return this.#shared(route);
+            }
+            throw error;
+        }
     }
 
     getPromptSuggestion(runId: string): Promise<RunPromptSuggestion | null> {

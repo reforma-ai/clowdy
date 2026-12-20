@@ -17,7 +17,6 @@ import {
     Autopilot,
     Block,
     Book,
-    Brain,
     Broom,
     Cloud,
     Commit,
@@ -36,6 +35,7 @@ import {
     Link,
     List,
     Mcp,
+    MemoryCard,
     Merge,
     MergeBase,
     MergeCancel,
@@ -132,7 +132,7 @@ export function activityIcon(group: string): ComponentType<SVGProps<SVGSVGElemen
         case 'workflow':
             return Autopilot;
         case 'memory':
-            return Brain;
+            return MemoryCard;
         default:
             return Cloud;
     }

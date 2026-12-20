@@ -60,6 +60,13 @@
 }
 
 /* The note is the main field of its dialog: room for a few paragraphs before it scrolls. */
-.noteBody [contenteditable='true'] {
+.noteBody [contenteditable] {
     min-height: 10rem;
+}
+
+/* Holds the editor's place while the note's body is read: the plate's shape, its compact toolbar (33px), page padding and least height. */
+.noteBodySkeleton {
+    height: calc(10rem + 2 * var(--spacing-md) + 35px);
+    border-radius: calc(var(--radius-lg) * var(--squircle-radius-factor));
+    corner-shape: superellipse(var(--squircle-value));
 }

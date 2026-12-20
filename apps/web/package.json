@@ -12,7 +12,7 @@
         "lint:fix": "biome check --write",
         "typecheck": "tsc --noEmit",
         "clean": "rm -rf node_modules/{*,.*} .turbo dist 2>/dev/null || true",
-        "test": "vitest run"
+        "test": "bun ../../scripts/vitest.ts run"
     },
     "dependencies": {
         "@clowdy/app": "workspace:*",
