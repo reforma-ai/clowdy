@@ -350,6 +350,7 @@ export class FixtureTransport implements Transport {
     readonly #folderRemovalTokens = new Map<string, { key: string; token: string }>();
     #systemSkillsEnabled = true;
     #delegation: NonNullable<RootSnapshot['delegation']> = {};
+    #memory: NonNullable<RootSnapshot['memory']> = { enabled: true, personalBackendId: null };
     #workflowMaxConcurrentAgents = 8;
     #threadLimits: NonNullable<RootSnapshot['threadLimits']> = {
         maxThreadDepth: 3,
@@ -545,6 +546,7 @@ export class FixtureTransport implements Transport {
             worktreeStart: this.#worktreeStart,
             autopilotProfiles: this.#autopilotProfiles,
             delegation: this.#delegation,
+            memory: this.#memory,
             threadLimits: this.#threadLimits,
             workflowMaxConcurrentAgents: this.#workflowMaxConcurrentAgents,
         });
@@ -4308,6 +4310,15 @@ export class FixtureTransport implements Transport {
                 return ok({ profiles: structuredClone(this.#autopilotProfiles) });
             case 'settings.setBranchPrefix':
                 return ok({ prefix: branchPrefixOf(command.prefix) });
+            case 'settings.setMemory':
+                this.#memory = {
+                    enabled: command.enabled ?? this.#memory.enabled,
+                    personalBackendId:
+                        command.personalBackendId === undefined
+                            ? this.#memory.personalBackendId
+                            : command.personalBackendId,
+                };
+                return ok({ memory: { ...this.#memory } });
             case 'agents.setPermission': {
                 this.#globalPermission = command.preset;
                 data.agents.forEach(agent => this.#settlePermissions(agent));

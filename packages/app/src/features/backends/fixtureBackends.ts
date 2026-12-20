@@ -1,5 +1,8 @@
+import { MEMORY_LIMITS, MEMORY_NAME_PATTERN, MEMORY_NOTE_TYPES } from '@clowdy/protocol';
+
 import type {
     AiMember,
+    BackendActor,
     BackendMachineView,
     BackendResolvedSettings,
     BackendSettingsDocument,
@@ -10,6 +13,8 @@ import type {
     BackendTaskComment,
     BackendTaskInput,
     BackendTeam,
+    MemoryNote,
+    MemoryNoteInput,
 } from '@clowdy/protocol';
 import type { BackendConnection, BackendRequest, BackendResponse, BackendsBridge } from '../../bridge/backends';
 
@@ -357,7 +362,169 @@ function fixtureBoard() {
     };
 }
 
+const MEMORY_SEEDS: Record<string, Record<string, Array<MemoryNoteInput & { author?: BackendActor }>>> = {
+    local: {
+        personal: [
+            {
+                name: 'prefers-short-replies',
+                description: 'Wants short answers without filler',
+                type: 'feedback',
+                body: 'Keep replies short and lead with the result.',
+            },
+            {
+                name: 'role',
+                description: 'Frontend engineer who owns the design system',
+                type: 'user',
+                body: 'Works mostly on the design system and the desktop app.',
+            },
+        ],
+    },
+    team: {
+        'space:space_site': [
+            {
+                name: 'deploy-target',
+                description: 'The site deploys from main to the static host',
+                type: 'project',
+                body: 'Every merge to `main` publishes the site.',
+                author: { kind: 'agent', machineId: 'machine_mac', ownerUserId: 'user_max', chatId: 'chat_1' },
+            },
+        ],
+    },
+};
+
+/**
+ * The agent memory of one fixture backend: personal notes of its user and notes per Space, with the routes of the backend. Answers
+ * `undefined` for a path that is not a memory route.
+ */
+function fixtureMemory(connectionId: string) {
+    const scopes = new Map<string, MemoryNote[]>();
+    let ids = 0;
+    const create = (input: MemoryNoteInput, author: BackendActor = ME_ACTOR): MemoryNote => {
+        const now = Date.now();
+
+        return { ...input, id: `mem_${connectionId}_${++ids}`, revision: 1, author, createdAt: now, updatedAt: now };
+    };
+
+    for (const [scope, notes] of Object.entries(MEMORY_SEEDS[connectionId] ?? {}))
+        scopes.set(
+            scope,
+            notes.map(({ author, ...input }) => create(input, author))
+        );
+
+    const valid = (input: Partial<MemoryNoteInput>) =>
+        (input.name === undefined ||
+            (input.name.length <= MEMORY_LIMITS.name && MEMORY_NAME_PATTERN.test(input.name))) &&
+        (input.description === undefined ||
+            (input.description.trim() !== '' &&
+                !input.description.includes('\n') &&
+                input.description.length <= MEMORY_LIMITS.description)) &&
+        (input.type === undefined || MEMORY_NOTE_TYPES.includes(input.type)) &&
+        (input.body === undefined || input.body.length <= MEMORY_LIMITS.body);
+    const notesOf = (scope: string) => {
+        let notes = scopes.get(scope);
+
+        if (!notes) {
+            notes = [];
+            scopes.set(scope, notes);
+        }
+
+        return notes;
+    };
+    const sorted = (notes: MemoryNote[]) =>
+        [...notes]
+            .sort(
+                (a, b) =>
+                    MEMORY_NOTE_TYPES.indexOf(a.type) - MEMORY_NOTE_TYPES.indexOf(b.type) ||
+                    a.name.localeCompare(b.name)
+            )
+            .map(({ body: _body, ...summary }) => summary);
+
+    return (method: string, path: string, body: unknown): unknown => {
+        if (method === 'GET' && path === '/v1/memory/summary')
+            return {
+                personal: notesOf('personal').length,
+                spaces: SPACES.map(space => ({ spaceId: space.id, count: notesOf(`space:${space.id}`).length })),
+            };
+
+        const match = /^\/v1\/(?:spaces\/([^/]+)\/)?memory(?:\/([^/]+))?$/.exec(path);
+
+        if (!match) return undefined;
+
+        const notes = notesOf(match[1] ? `space:${decodeURIComponent(match[1])}` : 'personal');
+        const id = match[2] && decodeURIComponent(match[2]);
+
+        if (!id && method === 'GET') return { notes: sorted(notes) };
+
+        if (!id && method === 'POST') {
+            const input = body as MemoryNoteInput;
+
+            if (!valid(input) || notes.length >= MEMORY_LIMITS.notes) return 'invalid';
+
+            if (notes.some(note => note.name === input.name)) return 'conflict';
+
+            const note = create(input);
+            notes.push(note);
+
+            return note;
+        }
+
+        if (id === 'import' && method === 'POST') {
+            const skipped: string[] = [];
+            let imported = 0;
+            const inputs = (body as { notes: MemoryNoteInput[] }).notes;
+
+            // Over the limit or with one invalid note, the whole import is refused.
+            if (inputs.length > MEMORY_LIMITS.notes || !inputs.every(valid)) return 'invalid';
+
+            for (const input of inputs) {
+                if (notes.some(note => note.name === input.name) || notes.length >= MEMORY_LIMITS.notes)
+                    skipped.push(input.name);
+                else {
+                    notes.push(create(input));
+                    imported++;
+                }
+            }
+
+            return { imported, skipped };
+        }
+
+        const note = notes.find(candidate => candidate.id === id || candidate.name === id);
+
+        if (!note) return undefined;
+
+        if (method === 'GET') return note;
+
+        if (method === 'DELETE') {
+            notes.splice(notes.indexOf(note), 1);
+
+            return { noteId: note.id };
+        }
+
+        if (method === 'PATCH') {
+            const { expectedRevision, ...input } = body as Partial<MemoryNoteInput> & { expectedRevision?: number };
+
+            if (!valid(input)) return 'invalid';
+
+            // A patch must change something.
+            if (!(Object.keys(input) as Array<keyof MemoryNoteInput>).some(key => input[key] !== note[key]))
+                return 'invalid';
+
+            if (expectedRevision !== undefined && expectedRevision !== note.revision) return 'conflict';
+
+            if (input.name !== undefined && notes.some(other => other !== note && other.name === input.name))
+                return 'conflict';
+
+            Object.assign(note, input, { revision: note.revision + 1, updatedAt: Date.now(), author: ME_ACTOR });
+
+            return note;
+        }
+
+        return undefined;
+    };
+}
+
 export function fixtureBackends(): BackendsBridge {
+    const memories = new Map<string, ReturnType<typeof fixtureMemory>>();
     const boards = new Map<string, ReturnType<typeof fixtureBoard>>();
     const documents = new Map<string, BackendSettingsDocument>();
     const doc = (id: string, scope: BackendSettingsScope): BackendSettingsDocument =>
@@ -440,6 +607,19 @@ export function fixtureBackends(): BackendsBridge {
             }
             if (target) return answer(target);
         }
+
+        let memory = memories.get(connectionId);
+        if (!memory) {
+            memory = fixtureMemory(connectionId);
+            memories.set(connectionId, memory);
+        }
+        const remembered = memory(method, path, body);
+
+        if (remembered === 'conflict') return { ok: false, status: 409, error: 'conflict' };
+
+        if (remembered === 'invalid') return { ok: false, status: 400, error: 'invalid' };
+
+        if (remembered !== undefined) return answer(structuredClone(remembered));
 
         let board = boards.get(connectionId);
         if (!board) {

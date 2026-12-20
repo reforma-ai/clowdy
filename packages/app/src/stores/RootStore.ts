@@ -16,6 +16,7 @@ import { keepEqual } from '../features/changes/keepEqual';
 import { currentPullRequestAttribution, syncGitAutoSync } from '../features/changes/sourceControlPreferences';
 import { branchPrefix } from '../features/chats/branchPrefix';
 import { readAutopilotProfiles } from '../features/chats/chatModeMemory';
+import { MemorySettingsStore } from '../features/memory/memoryDelivery';
 import { thisComputerName } from '../features/remote/remoteView';
 import { blobToBinary, dataUrlToBinary } from '../features/settings/projects/spaceIconCodec';
 import { isSideChat, sideChatsOf } from '../features/sideChats/sideChatsStore';
@@ -544,6 +545,8 @@ export class RootStore {
     readonly gitlab: GitLabStore;
     /** The daemon's browser settings, with the switch that turns the built-in browser off. The one reader of them: a second one would fence the first one's writes. */
     readonly browserSettings: BrowserSettingsStore;
+    /** Agent memory on the daemon: the switch, and the home of the user's personal notes that the window keeps it told of. */
+    readonly memory: MemorySettingsStore;
     /** Back and forward through what the window showed. */
     readonly history: NavHistory;
     readonly #states = observable.map<ProjectId, ProjectState>({}, { deep: false });
@@ -637,6 +640,7 @@ export class RootStore {
             createEnrolledTransport,
         });
         this.browserSettings = new BrowserSettingsStore(transport, storage, { forcedDisabled: this.cloudOnly });
+        this.memory = new MemorySettingsStore(backends);
         this.ui = new UiStore(
             storage,
             initialUi,
@@ -722,6 +726,7 @@ export class RootStore {
             projectIcons: false,
             github: false,
             browserSettings: false,
+            memory: false,
             history: false,
             projects: observableRef,
             agents: observableRef,
@@ -1506,6 +1511,7 @@ export class RootStore {
                 }
             }
             this.#connectBranchPrefix(snapshot.branchPrefix, prefixRevision);
+            this.memory.connect(snapshot.memory, this.transport);
             this.#follow(snapshot.cursor);
             void this.refreshAgents();
 
@@ -2885,6 +2891,7 @@ export class RootStore {
         this.disposed = true;
         for (const callback of this.#disposeCallbacks) callback();
         this.#disposeCallbacks.clear();
+        this.memory.dispose();
         this.#activityRefreshId++;
         clearTimeout(this.#activityRetryTimer);
         this.activity.dispose();
@@ -2911,6 +2918,7 @@ export class RootStore {
         if (status === 'connected') {
             if (this.syncStatus === 'reconnecting' && !this.activity.resyncing) void this.#refreshActivity();
             void branchPrefix.flush();
+            if (this.memory.supported) void this.memory.deliver();
             clearTimeout(this.#bannerTimer);
             this.syncStatus = 'connected';
             this.bannerVisible = false;
@@ -3092,6 +3100,7 @@ export class RootStore {
             const snapshot = await this.transport.getRootSnapshot();
 
             this.#connectBranchPrefix(snapshot.branchPrefix, prefixRevision);
+            this.memory.connect(snapshot.memory, this.transport);
             homeFolder.set(snapshot.home);
             homeFolder.setFor(this.transport, snapshot.home);
             // A project removed while the feed was away has no snapshot to load.

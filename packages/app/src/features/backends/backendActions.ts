@@ -1,6 +1,7 @@
 import * as m from '@clowdy/i18n/messages';
 import { BACKEND_WORKSPACE_CONFIRMATION, folderNames, NO_PROJECT_ICON } from '@clowdy/protocol';
 
+import { copyNotes } from '../memory/memoryApi';
 import { reasonOf } from '../remote/remoteActions';
 import { blobToBinary, dataUrlToBinary } from '../settings/projects/spaceIconCodec';
 import { isConnected, membershipOn } from './backendsView';
@@ -732,6 +733,13 @@ export async function migrateSpaceToBackend(
                 );
             }
         }
+
+        // The Space's agent memory goes with it; a backend without memory routes has none to give or take.
+        await copyNotes(
+            store,
+            { connectionId: sourceConnection.id, spaceId: sourceLink.spaceId },
+            { connectionId: targetConnection.id, spaceId: createdSpace.id }
+        );
 
         if (!isPersonal && localProject?.settings?.icon !== NO_PROJECT_ICON) {
             try {
