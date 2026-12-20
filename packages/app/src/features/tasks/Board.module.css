@@ -55,3 +55,19 @@
     border-color: var(--color-primary-muted-border);
     background-color: var(--color-primary-muted-light);
 }
+
+.virtualSpace {
+    position: relative;
+    flex-shrink: 0;
+    width: 100%;
+}
+
+.virtualItem {
+    position: absolute;
+    inset-inline: 0;
+    top: 0;
+}
+
+.virtualItem > * {
+    content-visibility: visible;
+}
