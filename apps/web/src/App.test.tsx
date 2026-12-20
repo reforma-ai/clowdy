@@ -854,7 +854,7 @@ it('shows error and cancel action when desktop grant fails', async () => {
     expect(host.textContent).toContain('Cancel desktop request');
 });
 
-it('renders styled desktop completion page after loopback redirect and continues cleanly', async () => {
+it('ends desktop sign-in in the browser without sending the user to the web app', async () => {
     window.history.replaceState(null, '', '/desktop-authorize?completed=1');
     vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
     vi.stubGlobal('fetch', async (path: string) =>
@@ -876,9 +876,8 @@ it('renders styled desktop completion page after loopback redirect and continues
     expect(host.textContent).toContain('Clowdy desktop is signed in');
     expect(host.textContent).toContain('You can close this page and return to Clowdy');
     expect(host.querySelector('canvas')).not.toBeNull();
-    const cont = Array.from(host.querySelectorAll('button')).find(button => button.textContent === 'Continue');
-    await act(async () => cont!.click());
-    expect(window.location.pathname).toBe('/organizations');
+    expect(host.querySelector('button, a[href]')).toBeNull();
+    expect(window.location.pathname).toBe('/desktop-authorize');
 });
 
 it('renders styled desktop failure page after failed loopback redirect', async () => {
