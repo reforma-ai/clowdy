@@ -1387,7 +1387,7 @@ describe('FixtureTransport projects', () => {
         expect(info.map(entry => entry.projectId)).toEqual([FIXTURE_PROJECT_ID]);
     });
 
-    it('refuses to rename the personal space or give it other folders, and takes its settings', async () => {
+    it('refuses to rename the personal space, and takes its folders and settings', async () => {
         const { transport } = await connected();
 
         expect(
@@ -1399,7 +1399,7 @@ describe('FixtureTransport projects', () => {
                 projectId: FIXTURE_PERSONAL_PROJECT_ID,
                 folders: [{ path: '/elsewhere' }],
             })
-        ).toMatchObject({ ok: false, error: { code: 'conflict' } });
+        ).toMatchObject({ ok: true, data: { project: { folders: [{ path: '/elsewhere' }] } } });
         expect(
             await transport.command({
                 type: 'project.update',
