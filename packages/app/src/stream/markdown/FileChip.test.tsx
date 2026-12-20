@@ -5,10 +5,16 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { FIXTURE_PROJECT_ID } from '../../daemon/fixtureData';
+import {
+    createFixtureData,
+    FIXTURE_PROJECT_ID,
+    FIXTURE_WORKSPACE_CHAT_ID,
+    withFixtureWorkspace,
+} from '../../daemon/fixtureData';
 import { FixtureTransport } from '../../daemon/fixtureTransport';
 import { openInFiles } from '../../features/files/openInFiles';
 import { RootStore, RootStoreProvider } from '../../stores';
+import { Markdown } from '../Markdown';
 import { FileChip } from './FileChip';
 
 const toasts = vi.hoisted(() => ({ error: vi.fn(), success: vi.fn() }));
@@ -165,6 +171,33 @@ describe('FileChip', () => {
         );
         expect(items()).toEqual([]);
         expect(writeText).not.toHaveBeenCalled();
+    });
+
+    it('opens a relative Markdown link at the first cited line in the chat worktree', async () => {
+        store.dispose();
+        store = new RootStore(new FixtureTransport({ data: withFixtureWorkspace(createFixtureData()) }));
+        await store.load();
+        store.selectProject(FIXTURE_PROJECT_ID);
+        const project = store.selectedProject!;
+        const chat = project.chats.get(FIXTURE_WORKSPACE_CHAT_ID)!;
+        store.projectUi(project.id).openChat(chat.id);
+
+        act(() =>
+            root.render(
+                <RootStoreProvider value={store}>
+                    <Markdown text="[Price](src/booking/price.ts:12-20)" />
+                </RootStoreProvider>
+            )
+        );
+        await press();
+
+        expect(openInFiles).toHaveBeenCalledExactlyOnceWith(
+            store,
+            FIXTURE_PROJECT_ID,
+            { folder: FOLDER, workspace: chat.workspace },
+            'src/booking/price.ts',
+            { selection: { from: { line: 12, column: 1 } } }
+        );
     });
 
     it('asks whether a web page opens in the Files tab or in the Browser tab, and opens it in the one chosen', async () => {
