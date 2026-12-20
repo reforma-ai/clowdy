@@ -65,11 +65,11 @@ Personal scope owner: a client principal is its own user; a worker is the chat o
 
 **This stage:** Adds the storage and the routes of the Contract to the collaboration backend, for SQLite and PostgreSQL alike, so the daemon, the app and the Sync copy all have one store to talk to. Notes go with their Space (deleted with it, kept when it is archived, writes refused in an archived Space like task writes) and with their user. Nothing calls it yet besides tests.
 
-- [ ] Complete
-  - [ ] Table `memory_notes (id, scope, subjectId, name, description, type, body, revision, author, createdAt, updatedAt)`, unique `(scope, subjectId, name)`, in the SQLite schema with a version bump and in the Postgres twin
-  - [ ] Routes of the Contract with access checks, limits, 409 conflicts, import and summary
-  - [ ] Cascade on Space and user deletion
-  - [ ] Backend README documents the routes and the table
+- [ ] Complete (built and committed; awaits the grouped review)
+  - [x] Table `memory_notes (id, scope, subjectId, name, description, type, body, revision, author, createdAt, updatedAt)`, unique `(scope, subjectId, name)`, in the SQLite schema with a version bump and in the Postgres twin
+  - [x] Routes of the Contract with access checks, limits, 409 conflicts, import and summary
+  - [x] Cascade on Space and user deletion: dropped, the backend never deletes Spaces or accounts (archive and disable only); the README says a future deletion path must remove the subject's notes
+  - [x] Backend README documents the routes and the table
 
 **Read**
 
@@ -92,7 +92,8 @@ Personal scope owner: a client principal is its own user; a worker is the chat o
 
 **Done when:** a test backend stores, lists, edits, conflicts, imports and deletes notes in both scopes for client and worker principals, refuses writes it must refuse, and the Postgres catalog snapshot matches.
 **Verify:** `bun test apps/daemon/test/backend-memory.test.ts apps/daemon/test/backend-postgres-import.test.ts --timeout 20000` from `apps/daemon` (the Postgres part needs a disposable PostgreSQL; say so when skipped)
-**Commits:** None yet.
+**Commits:**
+- `df26ff006` feat(backend): store agent memory notes per user and per space. checked: backend-memory, backend-postgres-import, backend-upgrade, backend-tasks, backend-tasks-runtime, backend-chat-visibility, backend-settings, backend-space-archive, backend-store-runtime: 118 pass, 0 fail (SQLite and a throwaway PostgreSQL); Biome clean. not checked: daemon typecheck (one error in test/context.test.ts from parallel work, unrelated).
 
 ## Stage 2 — Agents read and write memory
 
