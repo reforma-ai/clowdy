@@ -379,3 +379,18 @@ describe('inputText', () => {
         );
     });
 });
+
+describe('describeTool for Computer Use calls', () => {
+    it('uses the app icon and Computer Use fallback verb instead of the browser globe', () => {
+        expect(describeTool('browser', { title: 'Calculate', surface: 'computer' })).toEqual({
+            icon: 'app',
+            verb: 'Calculate',
+            shownKeys: ['title', 'url', 'pageTitle', 'operations', 'surface'],
+        });
+        expect(describeTool('browser', { surface: 'computer' })).toEqual({
+            icon: 'app',
+            verb: 'Using Computer Use',
+            shownKeys: ['title', 'url', 'pageTitle', 'operations', 'surface'],
+        });
+    });
+});

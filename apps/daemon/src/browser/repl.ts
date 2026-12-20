@@ -413,8 +413,21 @@ export interface BrowserReplResult {
     uiImage?: BrowserImage;
     /** The distinct things the call did, in the order it first did them. */
     operations: BrowserOperation[];
+    /** True when the script invoked an embedded browser action rather than only native macOS app controls. */
+    usedBrowser: boolean;
     /** The page the call opened last, when it opened one: where the chat offers to open the site, and the desktop tab it is in when the desktop named it. */
     navigation?: { url: string; title: string; tabId?: string };
+}
+
+/** Preserves partial operations and whether the embedded browser was touched when a script throws. */
+export class BrowserReplError extends Error {
+    constructor(
+        message: string,
+        readonly operations: BrowserOperation[],
+        readonly usedBrowser: boolean
+    ) {
+        super(message);
+    }
 }
 
 /** The sandbox actions that never touch the built-in browser: what `computer_js` keeps when the browser is turned off. */
@@ -508,6 +521,7 @@ export class BrowserRepl {
         let handedOff = false;
         let handoffText = '';
         let timedOut = false;
+        let usedBrowser = false;
         const operations: BrowserOperation[] = [];
         let navigation: BrowserReplResult['navigation'];
         const note = (operation: BrowserOperation | undefined) => {
@@ -644,8 +658,10 @@ ${MANUAL.replace(
         ): Promise<string> => {
             if (handedOff) throw new Error('Browser control was handed to the user');
             // Native apps, screenshots of them and a plain delay do not need the browser; every other action does.
-            if (!BROWSER_FREE_ACTIONS.has(raw.type as string) && !this.browserEnabled())
-                throw new Error(BROWSER_DISABLED_MESSAGE);
+            if (!BROWSER_FREE_ACTIONS.has(raw.type as string)) {
+                if (!this.browserEnabled()) throw new Error(BROWSER_DISABLED_MESSAGE);
+                usedBrowser = true;
+            }
             if (raw.type === 'cuaEmitImage') {
                 if (
                     typeof raw.data !== 'string' ||
@@ -1277,15 +1293,18 @@ ${MANUAL.replace(
                 ...(images.length > 0 && { image: images[0], images }),
                 ...(uiImage && { uiImage }),
                 operations,
+                usedBrowser,
                 ...(navigation && { navigation }),
             };
         } catch (error) {
-            if (refused) throw new Error(output([refusal, manual]));
+            const fail = (msg: string) => new BrowserReplError(msg, operations, usedBrowser);
+            if (refused) throw fail(output([refusal, manual]));
             if (handedOff)
                 return {
                     text: output([manual, handoffText, logs.trimEnd()]),
                     display: output([handoffText, logs.trimEnd()]),
                     operations,
+                    usedBrowser,
                 };
             let diff = '';
             if (
@@ -1300,16 +1319,15 @@ ${MANUAL.replace(
                 try {
                     diff = await action({ type: 'observe' }, controller.signal);
                 } catch {
-                    if (refused) throw new Error(output([refusal, manual]));
+                    if (refused) throw fail(output([refusal, manual]));
                     /* Keep the script failure when a fresh observation is unavailable. */
                 }
             }
-            if (signal.aborted)
-                throw new Error(output([error instanceof Error ? error.message : String(error), manual]));
+            if (signal.aborted) throw fail(output([error instanceof Error ? error.message : String(error), manual]));
             const message = timedOut
                 ? 'Browser call timed out'
                 : (leaseStop ?? (error instanceof Error ? error.message : String(error)));
-            throw new Error(output([manual, message, logs.trimEnd(), diff], true));
+            throw fail(output([manual, message, logs.trimEnd(), diff], true));
         } finally {
             clearTimeout(timer);
             unwatch();

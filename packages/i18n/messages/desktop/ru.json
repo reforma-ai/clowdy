@@ -3272,6 +3272,7 @@
     "desktop_reasoning_level_max": "Max",
     "desktop_reasoning_level_ultra": "Ultra",
     "desktop_tool_verb_browser": "Работа в браузере",
+    "desktop_tool_verb_computer": "Управление компьютером",
     "desktop_tool_verb_workspace_preparing": "Готовим рабочую папку",
     "desktop_tool_verb_workspace_prepare": "Подготовить рабочую папку",
     "desktop_tool_verb_workspace_prepared": "Рабочая папка готова",
@@ -3721,6 +3722,28 @@
                 "category=one": "использовал {count} процесс",
                 "category=few": "использовал {count} процесса",
                 "category=*": "использовал {count} процессов"
+            }
+        }
+    ],
+    "desktop_tool_group_computer_js": [
+        {
+            "declarations": ["input count", "local category = count: plural"],
+            "selectors": ["category"],
+            "match": {
+                "category=one": "использовал управление компьютером",
+                "category=few": "использовал управление компьютером {count} раза",
+                "category=*": "использовал управление компьютером {count} раз"
+            }
+        }
+    ],
+    "desktop_tool_group_computer_cleanup": [
+        {
+            "declarations": ["input count", "local category = count: plural"],
+            "selectors": ["category"],
+            "match": {
+                "category=one": "удалил {count} скриншот",
+                "category=few": "удалил {count} скриншота",
+                "category=*": "удалил {count} скриншотов"
             }
         }
     ],

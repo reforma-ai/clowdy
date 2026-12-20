@@ -3190,6 +3190,7 @@
     "desktop_reasoning_level_max": "Max",
     "desktop_reasoning_level_ultra": "Ultra",
     "desktop_tool_verb_browser": "Using browser",
+    "desktop_tool_verb_computer": "Using Computer Use",
     "desktop_tool_verb_workspace_preparing": "Preparing workspace",
     "desktop_tool_verb_workspace_prepare": "Prepare workspace",
     "desktop_tool_verb_workspace_prepared": "Prepared workspace",
@@ -3608,6 +3609,26 @@
             "match": {
                 "category=one": "used {count} workflow",
                 "category=*": "used {count} workflows"
+            }
+        }
+    ],
+    "desktop_tool_group_computer_js": [
+        {
+            "declarations": ["input count", "local category = count: plural"],
+            "selectors": ["category"],
+            "match": {
+                "category=one": "used Computer Use",
+                "category=*": "used Computer Use {count} times"
+            }
+        }
+    ],
+    "desktop_tool_group_computer_cleanup": [
+        {
+            "declarations": ["input count", "local category = count: plural"],
+            "selectors": ["category"],
+            "match": {
+                "category=one": "cleaned up {count} screenshot",
+                "category=*": "cleaned up {count} screenshots"
             }
         }
     ],

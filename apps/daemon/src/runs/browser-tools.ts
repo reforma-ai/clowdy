@@ -1,7 +1,7 @@
 import { BROWSER_DISABLED_MESSAGE, BROWSER_ERROR } from '@clowdy/protocol';
 import { z } from 'zod';
 
-import { BrowserRepl } from '../browser/repl';
+import { BrowserRepl, BrowserReplError } from '../browser/repl';
 import { withResultImages } from '../engine/tool-result';
 import { beginBrowserCall, finishBrowserCall } from './browser-history';
 import { defineTool } from './tool-kit';
@@ -45,7 +45,8 @@ export function browserTools(
         (cli: boolean) =>
         async ({ code, title }: z.infer<typeof schema>, signal: AbortSignal) => {
             if (!cli && !browserEnabled()) throw new Error(BROWSER_DISABLED_MESSAGE);
-            const started = store && beginBrowserCall(store, run.id, title, cli ? code : undefined);
+            const started =
+                store && beginBrowserCall(store, run.id, title, cli ? code : undefined, cli ? 'computer' : undefined);
             try {
                 const result = await repl.execute(code, signal, title, cli, computerSkillAvailable);
                 if (signal.aborted) throw new Error('Browser call was cancelled');
@@ -57,6 +58,7 @@ export function browserTools(
                     const screenshot = result.uiImage ?? result.images?.at(-1);
                     finishBrowserCall(store, started, {
                         state: 'done',
+                        ...(cli && { surface: result.usedBrowser ? 'browser' : 'computer' }),
                         ...(cli && { output: result.display }),
                         ...(screenshot && { screenshot }),
                         ...(navigationUrl && {
@@ -70,6 +72,7 @@ export function browserTools(
                 return outgoing;
             } catch (error) {
                 const message = error instanceof Error ? error.message : '';
+                const replError = error instanceof BrowserReplError ? error : undefined;
                 const reason = signal.aborted
                     ? 'cancelled'
                     : message.startsWith('Site access was denied')
@@ -79,7 +82,13 @@ export function browserTools(
                         : message === BROWSER_ERROR.paused
                           ? 'paused'
                           : 'failed';
-                if (store && started) finishBrowserCall(store, started, { state: 'error', reason });
+                if (store && started)
+                    finishBrowserCall(store, started, {
+                        state: 'error',
+                        reason,
+                        ...(cli && { surface: replError?.usedBrowser ? 'browser' : 'computer' }),
+                        ...(replError?.operations.length && { operations: replError.operations }),
+                    });
                 throw error;
             }
         };
