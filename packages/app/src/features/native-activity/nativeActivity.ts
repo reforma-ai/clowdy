@@ -43,7 +43,7 @@ export function nativeActivitySnapshot(
             attention: ready ? activity.attentionTotal : 0,
             drafts: activity.draftTotal,
         },
-        groups: root.projects.flatMap(project => {
+        groups: (root.navigationProjects ?? root.projects).flatMap(project => {
             const space = spaces.find(space => space.projectId === project.id);
             if (!space) return [];
             const entries = space.entries
