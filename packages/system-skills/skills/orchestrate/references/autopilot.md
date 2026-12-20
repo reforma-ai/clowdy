@@ -13,4 +13,6 @@ Honor the chat's **Review** gates:
 
 Honor the chat's **Delivery** mode (`Keep here`, `Merge into target branch`, or `Open PR` with optional `Triage PR` and `Merge when ready`).
 
+For substantial work, research the current behavior and constraints before settling the design. Follow the project's decision workflow, such as Briefback Grill. In Safe or Full with Grill enabled, take open decisions to the user after checking the facts. With Grill disabled, settle those decisions within the request and use an `advisor` sub-agent or thread to challenge material choices when useful. Record settled decisions and assumptions for the plan and working threads.
+
 In Safe and Full, set up [tracked planning](plan-and-sizing.md) before implementing a multi-stage plan. Link the feature and every stage task to the coordinating chat even if threads or a workflow will do the work. Keep the plan and task statuses current during the run. Before resuming, read the linked tasks and plan to recover settled decisions, recorded checks, active assignments, and the next ready stage.

@@ -12,36 +12,44 @@ Research → Grill → Plan → Stage → Review → Commit
                           └──── Ready stages ───┘
 ```
 
-Skip Research when the area is already clear. Use Plan only when sequencing,
-scope tracking, or handoff needs a durable artifact. Obvious work that fits one
-or two compact stages skips Plan, even when it crosses backend and frontend;
-keep the confirmed reading in chat and offer implementation. Run Handoff only
-when unfinished work moves to a fresh context. Run Document when the work
-should become a project page.
+Start substantial work with Research. Reuse findings that still apply and
+investigate what is missing. A quick fix can proceed when the relevant code and
+behavior are already clear. Save a plan for multi-stage work and link it to the
+Clowdy task tree. Run Handoff when unfinished work moves to a fresh context.
+Run Document when the work should become a project page.
 
-## 1. Research (optional)
+## 1. Research
 
-Explore the area before proposing the change. Run `briefback research` when
-findings must survive this chat. The investigation runs in a subagent.
+Run `briefback research` before settling the design of substantial work. Use
+research subagents or threads for independent questions and consolidate their
+findings. Check the current implementation and behavior where practical. Record
+the relevant paths, constraints, ways to verify the change, and questions that
+still affect scope or design.
 
-**Done when:** the agent can name what it will change, or the step was skipped
-because that is already known.
+**Done when:** another chat can use the research to explain the current
+behavior, the relevant constraints, and what still needs a decision. If a
+missing fact could change implementation, resolve it before planning or editing
+the affected stage.
 
 Artifacts: `.briefback/<feature>/research/`.
 
 ## 2. Grill
 
-Run `briefback grill`. Settle assumptions, scope, and how the result will be
-checked.
+Run `briefback grill` using the research. Settle assumptions, scope, and how
+the result will be checked. Ask the user when the chat's Grill setting enables
+questions. In Safe or Full without Grill, resolve decisions within the
+authorized scope and use an advisor subagent or thread to challenge material
+choices when useful. Record the decisions and assumptions in either case.
 
-**Done when:** the user confirmed the settled list and no open decision can
-change how the work will be done.
+**Done when:** no open decision can change how the work will be done. Apply
+the chat's confirmation rules before proceeding.
 
 ## 3. Plan (larger work)
 
 Run `briefback plan` when the confirmed work needs durable coordination across
-several stages, non-obvious dependencies, or a likely context handoff. Compact,
-obvious work continues at step 4 without a plan file.
+several stages, non-obvious dependencies, or a likely context handoff. For
+multi-stage work, link the feature and each stage task to the coordinating chat
+and add the plan and applicable research to their references.
 
 **Done when:** `.briefback/<feature>/plan.md` exists with the settled list and
 unchecked stages with dependencies and work boundaries, or the plan was skipped
@@ -49,21 +57,25 @@ because the confirmed scope is compact and clear in the conversation.
 
 ## 4. Execute authorized stages
 
-Follow the skill's execution rules to select ready stages within the user's
-authorized scope and coordinate any subagents or parallel work. Without a plan,
-use the confirmed reading and keep the work reviewable. Load project craft
-skills named in `AGENTS.md`. Run `briefback tdd` for test-first work.
+Delegate ready, substantial stages with clear boundaries to linked threads. Run
+compatible independent stages in parallel. Handle compact work directly,
+including work without a plan. Give each thread the research, settled decisions,
+owned paths, and checks for its stage. It keeps responsibility through review and
+fixes. The coordinating chat tracks dependencies, integrates the results, and
+owns the final checks on the combined change. Send stage fixes back to the same
+thread and handle small integration fixes directly. Load project craft skills
+named in `AGENTS.md` and run `briefback tdd` for test-first work.
 
 **Done when:** each implemented stage meets its verification checks and is ready
 for review.
 
 ## 5. Review
 
-Run `briefback review` on the completed stage. The review runs in a subagent
-with what changed and why. It fixes defects and performs behavior-preserving
-refactors across the affected stage, including multi-file changes. Anything
-left unfixed needs a product decision, contract change, unrelated subsystem, or
-cannot be verified safely.
+Run `briefback review` on the completed stage. Brief an independent reviewer
+with the scope, intent, and checks. Give the reviewer a read-only brief for a
+delegated stage. The coordinating chat sends valid findings to the thread that
+owns the stage and can apply a small fix directly when that is simpler.
+Verify the fixes and record issues that need a separate decision or change.
 
 **Done when:** avoidable production structure is gone, defects are fixed, and
 every unfixed problem is in front of the user with how to fix it.

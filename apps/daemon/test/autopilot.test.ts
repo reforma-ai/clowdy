@@ -893,6 +893,8 @@ describe('granular Autopilot policies', () => {
         expect(safeWithGrill).toContain('instead of deciding internally');
         expect(safeWithGrill).toContain('once settled, proceed');
         expect(safeWithGrill).toContain('Treat actionable suggestions');
+        expect(safeWithGrill).toContain('Start substantial work with research');
+        expect(safeWithGrill).not.toContain('settle open decisions internally');
 
         const fullWithGrill = systemPrompt('autopilot', project, '/tmp/demo', undefined, undefined, undefined, {
             ...defaultAutopilotPolicy('full'),
@@ -903,6 +905,9 @@ describe('granular Autopilot policies', () => {
         expect(fullWithGrill).toContain('full tool and delivery authority');
         expect(fullWithGrill).toContain('Treat actionable suggestions');
 
+        expect(safePrompt).toContain('Start substantial work with research');
+        expect(safePrompt).toContain('settle open decisions internally');
+        expect(fullPrompt).toContain('settle open decisions internally');
         expect(safePrompt).toContain('to challenge choices');
         expect(safePrompt).toContain('Treat actionable suggestions');
         expect(safePrompt).not.toContain('for a grill');
