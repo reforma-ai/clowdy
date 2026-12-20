@@ -64,7 +64,7 @@ describe('decideContinue', () => {
 
         expect(decideContinue(stopped({ tasks }))).toEqual({ send: true, keys: ['CLO-1', 'CLO-2'] });
         expect(continueText(['CLO-1', 'CLO-2'])).toBe(
-            'Your tasks CLO-1, CLO-2 are still open. Continue, or mark a task Blocked with a comment if it waits on user.'
+            'Your tasks CLO-1, CLO-2 are still open. Read them and follow any plan references before resuming. Continue ready work and keep assigned stages with their threads. Mark a task Blocked with a comment if it waits on the user.'
         );
     });
 
@@ -826,6 +826,7 @@ describe('granular Autopilot policies', () => {
             defaultAutopilotPolicy('safe')
         );
         expect(safePrompt).toContain('Autopilot Safe mode');
+        expect(safePrompt).toContain('one child task per planned stage');
         expect(safePrompt).toContain('Code review enabled');
         expect(safePrompt).toContain('Visual review disabled');
         expect(safePrompt).toContain('Open PR');
@@ -841,6 +842,7 @@ describe('granular Autopilot policies', () => {
             defaultAutopilotPolicy('full')
         );
         expect(fullPrompt).toContain('Autopilot Full mode');
+        expect(fullPrompt).toContain('one child task per planned stage');
         expect(fullPrompt).toContain('Visual review enabled');
         expect(fullPrompt).toContain('Open PR');
         expect(fullPrompt).toContain('merge when ready: enabled');

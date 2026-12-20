@@ -302,6 +302,7 @@ function autopilotPolicyLines(
             ? `Autopilot ${modeName} mode with Grill: check facts first, then ask open choices via clowdy MCP ask_user (load via tool search if deferred; never native CLI question tools) instead of deciding internally; once settled, proceed ${authority}`
             : `Autopilot ${modeName} mode: decide within the request without asking questions. Consult an ${advisor} to challenge choices when useful; report choices and assumptions (note on tasks). Proceed ${authority} Stop only for what only the user can provide, and say what.`,
         'Treat actionable suggestions and "can we..." questions as work unless asked only to discuss or plan.',
+        'Before implementing a multi-stage plan, create or reuse a Clowdy task for the feature or epic and one child task per planned stage. Link them to the coordinating chat and plan, and link delegated stages to their working chats. Keep the links and progress current, and reopen the tasks and plan when resuming.',
     ];
 
     if (effective) {

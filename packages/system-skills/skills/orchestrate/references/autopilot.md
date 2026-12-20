@@ -11,4 +11,6 @@ Honor the chat's **Review** gates:
 - **Code review:** Run an independent `review` role sub-agent or thread on completed changes and fix valid issues before delivery.
 - **Visual review:** Verify affected UI in the live app or browser using `design` or `qa` roles. Follow the [visual review guide](visual-review.md). When disabled, do not open the browser autonomously; note unchecked UI surfaces in your report unless the user explicitly asked to check a URL.
 
-Honor the chat's **Delivery** mode (`Keep here`, `Merge into target branch`, or `Open PR` with optional `Triage PR` and `Merge when ready`). For nontrivial work, use tasks, threads, or workflows where coordination or independent checking pays off.
+Honor the chat's **Delivery** mode (`Keep here`, `Merge into target branch`, or `Open PR` with optional `Triage PR` and `Merge when ready`).
+
+In Safe and Full, set up [tracked planning](plan-and-sizing.md) before implementing a multi-stage plan. Link the feature and every stage task to the coordinating chat even if threads or a workflow will do the work. Keep the plan and task statuses current during the run. Before resuming, read the linked tasks and plan to recover settled decisions, recorded checks, active assignments, and the next ready stage.

@@ -2,6 +2,8 @@
 
 Follow @BRIEFBACK.md for delivery and @GITFLOW.md for Git.
 
+For a multi-stage delivery plan, track the feature or epic in Clowdy and create or reuse one child task per planned stage. Record the keys in the plan, reference the plan from the tasks, and link the tasks to the coordinating and working chats before implementation. Keep these links current as the plan changes.
+
 Maintain `CHANGELOG.md` when a major user-facing feature is implemented, grouped by calendar date rather than shell version. Mark features awaiting integration accordingly and update their status when they land. Omit routine fixes, styling tweaks, refactors and individual commit entries. Keep the README feature overview current and distinguish previews from available features.
 
 Write repository content in English, including specs, documentation, plans, research notes, code comments, identifiers, test titles, and commit messages. Use the user’s preferred language for chat titles, questions, progress updates, and replies. If they haven’t specified a preference, use the language they’re writing in.
