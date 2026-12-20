@@ -21,10 +21,10 @@
 
 **Depends on** None.
 
-- [ ] Complete
-  - [ ] The daemon starts a fresh provider session on send without duplicating chat or history.
-  - [ ] The composer stages a cross-provider pick and the stream displays the transition.
-  - [ ] Focused checks cover history access, repeated switches and recoverable failures.
+- [x] Complete
+  - [x] The daemon starts a fresh provider session on send without duplicating chat or history.
+  - [x] The composer stages a cross-provider pick and the stream displays the transition.
+  - [x] Focused checks cover history access, repeated switches and recoverable failures.
 
 **Read** `research/index.md`, `apps/daemon/AGENTS.md`, and `packages/components/AGENTS.md`.
 
@@ -34,7 +34,7 @@
 
 **Verify** Focused daemon and app tests and affected package type checks.
 
-**Commits** None yet.
+**Commits** `43f516f52` switches providers within a conversation. Daemon chat model, edit, and fork suites passed with 109 checks. Four handoff cases passed again after the history reference was updated. ComposerModel, ModelPicker, ComposerRenderCount, app handoff, app fork, protocol command, and focused divider checks passed. App, protocol, and daemon type checks passed. The broader StreamView suite reported a separate question callback assertion failure. Live visual behavior and real provider sessions were not exercised.
 
 ## Stage 2 — Renew a large idle session on send
 
@@ -42,10 +42,10 @@
 
 **Depends on** Stage 1.
 
-- [ ] Complete
-  - [ ] Add the opt-in and editable threshold in chat settings.
-  - [ ] A qualifying send uses the same session handoff and the stream shows a context refresh.
-  - [ ] An updated context reading after native compaction prevents renewal below the threshold.
+- [x] Complete
+  - [x] Add the opt-in and editable threshold in chat settings.
+  - [x] A qualifying send uses the same session handoff and the stream shows a context refresh.
+  - [x] An updated context reading after native compaction prevents renewal below the threshold.
 
 **Read** `apps/daemon/src/runs/driver.ts`, `packages/app/src/features/settings/ChatPage.tsx`, and `packages/app/src/features/chats/ConversationView.tsx`.
 
@@ -55,4 +55,6 @@
 
 **Verify** Focused settings, daemon context and session handoff tests.
 
-**Commits** None yet.
+**Verification** All 48 daemon context checks, 143 app checks for settings, composer, remote transport and handoff, and 71 protocol command checks passed. Affected package types and changed-file Biome checks passed. Independent review verified that a cold large send can refresh while native compaction is unfinished, and that a completed compaction or a reading under the threshold preserves the session. Remote use requires updated server and worker versions. Live provider calls and visual behavior were not exercised.
+
+**Commits** Recorded on CLO-737.

@@ -314,6 +314,7 @@ export const chatHandlers: Pick<Handlers, ChatCommand> = {
             annotationRevision: command.annotationRevision,
             reply: command.reply,
             sessionHandoff: command.sessionHandoff,
+            idleContextThreshold: command.idleContextThreshold,
             handoffs: command.handoffs,
             handoffDoc: command.handoffDoc,
         });

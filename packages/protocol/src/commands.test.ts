@@ -54,6 +54,16 @@ describe('chat.send provider handoff', () => {
     });
 });
 
+test('chat.send accepts a positive integer idle context threshold', () => {
+    const send = { ...base, type: 'chat.send', chatId: 'c1', text: 'Continue' };
+
+    expect(
+        [200_000, 0, 3.5].map(
+            idleContextThreshold => commandSchema.safeParse({ ...send, idleContextThreshold }).success
+        )
+    ).toEqual([true, false, false]);
+});
+
 describe('agent.maintain installation mode', () => {
     const install = { ...base, type: 'agent.maintain', id: 'codex', action: 'install' };
     test('accepts only the explicit global installation mode', () => {

@@ -1,3 +1,4 @@
+import { Input } from '@clowdy/components/Input';
 import { ListBoxItem } from '@clowdy/components/List';
 import { Select } from '@clowdy/components/Select';
 import { SettingsLayout } from '@clowdy/components/SettingsLayout';
@@ -18,6 +19,7 @@ import {
     SUMMARY_BLOCKS,
     type SummaryBlock,
 } from '../chats/composerBannerPreferences';
+import { idleContextPreference } from '../chats/idleContextPreference';
 import { newChatDefaults } from '../chats/newChatDefaults';
 import { recapPreference } from '../chats/recapPreference';
 import { swipeToReply } from '../chats/swipeReplyPreference';
@@ -182,6 +184,39 @@ export function ChatPage() {
                             onChange={enabled => recapPreference.setEnabled(enabled)}
                         />
                     </SettingsLayout.Row>
+                </SettingsLayout.Card>
+            </SettingsLayout.Section>
+
+            <SettingsLayout.Section title={m.desktop_settings_chat_context()}>
+                <SettingsLayout.Card divided>
+                    <SettingsLayout.Row
+                        title={m.desktop_settings_chat_idle_context()}
+                        description={m.desktop_settings_chat_idle_context_description()}
+                    >
+                        <Switch
+                            aria-label={m.desktop_settings_chat_idle_context()}
+                            size="sm"
+                            isSelected={idleContextPreference.enabled}
+                            onChange={enabled => idleContextPreference.setEnabled(enabled)}
+                        />
+                    </SettingsLayout.Row>
+                    {idleContextPreference.enabled && (
+                        <SettingsLayout.Row
+                            title={m.desktop_settings_chat_idle_context_threshold()}
+                            description={m.desktop_settings_chat_idle_context_threshold_description()}
+                            controlWidth
+                        >
+                            <Input
+                                aria-label={m.desktop_settings_chat_idle_context_threshold()}
+                                size="sm"
+                                type="number"
+                                minValue={1}
+                                maxValue={Number.MAX_SAFE_INTEGER}
+                                value={idleContextPreference.threshold}
+                                onChange={value => idleContextPreference.setThreshold(value)}
+                            />
+                        </SettingsLayout.Row>
+                    )}
                 </SettingsLayout.Card>
             </SettingsLayout.Section>
 

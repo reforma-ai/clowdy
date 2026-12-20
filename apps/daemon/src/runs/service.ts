@@ -1582,7 +1582,7 @@ export class RunService {
     }
 
     /** Changes the provider session behind the same stream and task links, keeping accrued usage. */
-    handOffSession(runId: string, choice: Pick<Run, 'engine' | 'model' | 'effort' | 'fast'>): Run {
+    handOffSession(runId: string, choice?: Pick<Run, 'engine' | 'model' | 'effort' | 'fast'>): Run {
         this.update(runId, run => {
             const { sessionId: _session, context: _context, ...rest } = run;
             return { ...rest, ...choice };
@@ -1592,7 +1592,7 @@ export class RunService {
             nextAttachments: null,
             lostBackground: null,
             pendingEditItemId: null,
-            strictModel: null,
+            ...(choice && { strictModel: null }),
         });
         this.store.afterCommit(() => this.grants.delete(runId));
         return this.require(runId);

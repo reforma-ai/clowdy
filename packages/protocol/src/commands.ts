@@ -909,6 +909,7 @@ export const commandSchema = z.discriminatedUnion('type', [
                     fast: z.boolean().optional(),
                 })
                 .optional(),
+            idleContextThreshold: z.number().int().positive().optional(),
             editorContext: editorContext.optional(),
             browserContext: browserContext.optional(),
             reply: replyReference.optional(),

@@ -243,6 +243,17 @@ export function listRunningTools(db: Database, runId: string): StreamItem[] {
     ).map(row => toItem(row, false));
 }
 
+/** Whether a completed call of this tool began after the given time. */
+export function hasCompletedToolAfter(db: Database, runId: string, name: string, after: number): boolean {
+    return (
+        db
+            .query(
+                "SELECT 1 FROM stream_items WHERE run_id = ? AND at > ? AND json_extract(body, '$.kind') = 'tool' AND json_extract(body, '$.name') = ? AND json_extract(body, '$.state') = 'done' LIMIT 1"
+            )
+            .get(runId, after, name) !== null
+    );
+}
+
 /** The thoughts of a run's stream that are still open (`done: false`), which only a crash leaves behind. */
 export function listOpenThoughts(db: Database, runId: string): StreamItem[] {
     return (

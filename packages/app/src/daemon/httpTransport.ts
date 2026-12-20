@@ -1,3 +1,4 @@
+import * as m from '@clowdy/i18n/messages';
 import {
     BACKEND_PROTOCOL_VERSION,
     INTERACTIVE_SOCKET_PATH,
@@ -1660,7 +1661,10 @@ export class HttpTransport implements Transport {
 
     async command(command: CommandInput): Promise<CommandResult> {
         // One id for the whole user action: a retry after a lost response must not act twice.
-        const body = JSON.stringify({ ...command, requestId: command.requestId ?? crypto.randomUUID() });
+        const requestId = command.requestId ?? crypto.randomUUID();
+        const body = JSON.stringify({ ...command, requestId });
+        const needsSessionHandoff =
+            command.type === 'chat.send' && (command.mode === 'handoff' || command.idleContextThreshold !== undefined);
         let failure: unknown;
 
         const attempts = command.type === 'workspace.remove' && command.expectedOrigin ? 1 : COMMAND_ATTEMPTS;
@@ -1679,6 +1683,24 @@ export class HttpTransport implements Transport {
 
                 // The daemon refused the command (400, 404, 409 ...) with a result; that is an answer, not a failure.
                 if (isCommandResult(result)) return result;
+
+                // An older workspace tunnel rejects the new fields before forwarding the message. Restore the draft and let the user change the choice.
+                if (
+                    needsSessionHandoff &&
+                    response.status === 400 &&
+                    result &&
+                    typeof result === 'object' &&
+                    'error' in result &&
+                    result.error === 'invalid' &&
+                    'message' in result &&
+                    result.message === 'This daemon request body is not supported'
+                ) {
+                    return {
+                        ok: false,
+                        requestId,
+                        error: { code: 'unavailable', message: m.desktop_conversation_update_remote_session_handoff() },
+                    };
+                }
 
                 failure = new TransportError(`The daemon answered ${response.status}`, response.status);
             } catch (error) {

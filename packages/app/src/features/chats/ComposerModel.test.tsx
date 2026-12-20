@@ -10,6 +10,7 @@ import { Composer } from './Composer';
 import { readRememberedMode, writeRememberedMode } from './chatModeMemory';
 import { annotationsOf } from './composerAnnotations';
 import { newChatDraftKey, saveDraft } from './composerDrafts';
+import { idleContextPreference } from './idleContextPreference';
 import { readRemembered, writeRemembered } from './modelSelection';
 import { type ModelStoreOptions, modelStore } from './modelTestKit';
 
@@ -1089,6 +1090,49 @@ describe('in a chat', () => {
         expect(tabNames()).toEqual([]);
         await press(optionNamed('Fable 5.2'));
         expect(sent).toEqual([{ type: 'chat.setModel', chatId: chat.id, model: 'fable', effort: 'high' }]);
+    });
+
+    it('includes the configured idle threshold on a regular send only while enabled', async () => {
+        const chat = chatOn();
+        await mount({ chat, run: runOf() });
+        try {
+            type('Continue normally');
+            await pressEnter();
+            idleContextPreference.setEnabled(true);
+            idleContextPreference.setThreshold(250_000);
+            type('Continue with context renewal enabled');
+            await pressEnter();
+
+            expect(sent).toHaveLength(2);
+            expect(sent[0]).not.toHaveProperty('idleContextThreshold');
+            expect(sent[1]).toMatchObject({ type: 'chat.send', chatId: chat.id, idleContextThreshold: 250_000 });
+        } finally {
+            idleContextPreference.setEnabled(false);
+            idleContextPreference.setThreshold(200_000);
+        }
+    });
+
+    it('can retry an undelivered message after idle renewal is turned off', async () => {
+        const chat = chatOn();
+        const { update } = await mount({ chat, run: runOf(), answer: () => ({ ...refused, requestId: 'unsent' }) });
+        idleContextPreference.setEnabled(true);
+        try {
+            type('Keep this message');
+            await pressEnter();
+            expect(sent[0]).toHaveProperty('idleContextThreshold', 200_000);
+
+            idleContextPreference.setEnabled(false);
+            await update({ answer: () => accepted() });
+            await pressEnter();
+            expect(sent[1]).toMatchObject({
+                chatId: chat.id,
+                text: 'Keep this message',
+                requestId: sent[0]?.requestId,
+            });
+            expect(sent[1]).not.toHaveProperty('idleContextThreshold');
+        } finally {
+            idleContextPreference.setEnabled(false);
+        }
     });
 
     it('keeps a handoff message in the draft until the current turn finishes', async () => {

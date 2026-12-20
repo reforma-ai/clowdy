@@ -276,6 +276,11 @@ export class AgentRegistry {
         return this.spec(id)?.compact;
     }
 
+    /** How long the provider declares that its prompt cache is warm. */
+    promptCacheTtl(id: string): number | undefined {
+        return this.spec(id)?.promptCacheTtlMs;
+    }
+
     /** The door the agent uses for the task tools (`AgentSpec.taskTools`, or `CustomAgent.taskTools` for an agent the person added); the shell for every agent that does not say otherwise. */
     taskChannel(id: string): TaskChannel {
         return this.spec(id)?.taskTools ?? this.stored.agents.find(agent => agent.id === id)?.taskTools ?? 'cli';

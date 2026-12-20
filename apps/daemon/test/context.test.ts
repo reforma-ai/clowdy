@@ -1,4 +1,4 @@
-import { afterAll, afterEach, describe, expect, test } from 'bun:test';
+import { afterAll, afterEach, describe, expect, spyOn, test } from 'bun:test';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { commandSchema } from '@clowdy/protocol';
@@ -114,6 +114,56 @@ const storedStream = (h: Harness, runId: string) =>
         .query('SELECT body FROM stream_items WHERE run_id = ? ORDER BY seq')
         .all(runId)
         .map(row => JSON.parse((row as { body: string }).body));
+
+describe('automatic context refresh on send', () => {
+    const hour = 3_600_000;
+    const usage: Reading = [250_000, 1_000_000];
+
+    test('a large cold chat starts one fresh session and the next prompt resumes that session', async () => {
+        const { h, claude, project } = await setup(reporting(usage));
+        const { chat, runId } = await start(h, project.id);
+        await turnEnded(h, claude, runId, 1);
+        const realNow = Date.now.bind(Date);
+        const clock = spyOn(Date, 'now').mockImplementation(() => realNow() + hour + 60_000);
+
+        try {
+            const send = (text: string) => h.ok('chat.send', { chatId: chat.id, text, idleContextThreshold: 200_000 });
+            expect(send('continue after inactivity')).toEqual({ chatId: chat.id, runId });
+            await turnEnded(h, claude, runId, 2);
+            expect(send('and keep going')).toEqual({ chatId: chat.id, runId });
+            await turnEnded(h, claude, runId, 3);
+
+            expect(claude.turns.map(turn => turn.resumeSessionId)).toEqual([undefined, undefined, 's2']);
+            expect(claude.turns[1]?.prompt).toContain('clowdy chat read');
+            expect(storedStream(h, runId).filter(item => item.kind === 'session-handoff')).toMatchObject([
+                { reason: 'idle', engine: 'claude' },
+            ]);
+        } finally {
+            clock.mockRestore();
+        }
+    });
+
+    test.each([
+        ['a warm cache', 0, 200_000],
+        ['the option off', hour + 60_000, undefined],
+        ['the context equal to the threshold', hour + 60_000, usage[0]],
+    ])('resumes the existing native session with %s', async (_scenario, idle, threshold) => {
+        const { h, claude, project } = await setup(reporting(usage));
+        const { chat, runId } = await start(h, project.id);
+        await turnEnded(h, claude, runId, 1);
+        const realNow = Date.now.bind(Date);
+        const clock = spyOn(Date, 'now').mockImplementation(() => realNow() + idle);
+
+        try {
+            h.ok('chat.send', { chatId: chat.id, text: 'continue', idleContextThreshold: threshold });
+            await turnEnded(h, claude, runId, 2);
+            expect(claude.turns[1]?.resumeSessionId).toBe('s1');
+            expect(storedStream(h, runId).map(item => item.kind)).toEqual(['user', 'user']);
+        } finally {
+            clock.mockRestore();
+        }
+    });
+});
 
 describe('Claude idle sessions', () => {
     test('retains one idle session at a process limit of one and evicts it for new work', async () => {
@@ -482,10 +532,11 @@ describe('Claude idle sessions', () => {
         expect(claude.closedAt[0]).toBeDefined();
     });
 
-    test('records compaction after the answer and closes before the next message starts', async () => {
+    test('records idle compaction and keeps the session when its context is now below the refresh threshold', async () => {
         const compact = latch();
         const { h, claude, project } = await setup(async function* (turn) {
             yield session(turn);
+            if (turn.number === 1) yield context(250_000, 1_000_000);
             yield { type: 'done', result: 'answer' };
             if (turn.number === 1 && (await turn.hold(compact))) {
                 yield { type: 'tool', toolCallId: 'idle-compact', name: 'compact', input: {}, state: 'running' };
@@ -502,11 +553,62 @@ describe('Claude idle sessions', () => {
         compact.release();
         await waitFor(() => h.run(runId).context?.used === 100_000, 'idle compaction');
         expect(storedStream(h, runId).some(item => item.kind === 'tool' && item.name === 'compact')).toBe(true);
-        h.ok('chat.send', { chatId: chat.id, text: 'next' });
-        await turnEnded(h, claude, runId, 2);
-        expect(claude.closedAt[0]).toBeLessThanOrEqual(claude.startedAt[1]);
-        expect(claude.turns[1]?.prompt.startsWith('next\n\n')).toBe(true);
+        const realNow = Date.now.bind(Date);
+        const clock = spyOn(Date, 'now').mockImplementation(() => realNow() + 61 * 60_000);
+        try {
+            h.ok('chat.send', { chatId: chat.id, text: 'next', idleContextThreshold: 200_000 });
+            await turnEnded(h, claude, runId, 2);
+            expect(claude.closedAt[0]).toBeLessThanOrEqual(claude.startedAt[1]);
+            expect(claude.turns[1]?.resumeSessionId).toBe('s1');
+            expect(claude.turns[1]?.prompt.startsWith('next\n\n')).toBe(true);
+        } finally {
+            clock.mockRestore();
+        }
     });
+
+    test.each([
+        ['running', undefined, 1],
+        ['done', 's1', 0],
+    ] as const)(
+        'applies the refresh policy with a recent native compaction in state %s',
+        async (state, resumeSessionId, handoffCount) => {
+            const compact = latch();
+            const { h, claude, project } = await setup(async function* (turn) {
+                yield session(turn);
+                yield context(250_000, 1_000_000);
+                yield { type: 'done', result: 'answer' };
+                if (turn.number === 1 && (await turn.hold(compact))) {
+                    yield { type: 'tool', toolCallId: 'idle-compact', name: 'compact', input: {}, state: 'running' };
+                    if (state === 'done')
+                        yield { type: 'tool', toolCallId: 'idle-compact', name: 'compact', input: {}, state };
+                    await turn.hold(latch());
+                }
+            });
+            const original = claude.start.bind(claude);
+            claude.start = options => Object.assign(original(options), { retainIdle: () => true });
+            const { chat, runId } = await start(h, project.id);
+            await turnEnded(h, claude, runId, 1);
+            const realNow = Date.now.bind(Date);
+            const clock = spyOn(Date, 'now').mockImplementation(() => realNow() + 61 * 60_000);
+            try {
+                compact.release();
+                await waitFor(
+                    () =>
+                        storedStream(h, runId).some(
+                            item => item.kind === 'tool' && item.name === 'compact' && item.state === state
+                        ),
+                    'the native compaction update'
+                );
+
+                h.ok('chat.send', { chatId: chat.id, text: 'continue', idleContextThreshold: 200_000 });
+                await turnEnded(h, claude, runId, 2);
+                const handoffs = storedStream(h, runId).filter(item => item.kind === 'session-handoff');
+                expect([claude.turns[1]?.resumeSessionId, handoffs.length]).toEqual([resumeSessionId, handoffCount]);
+            } finally {
+                clock.mockRestore();
+            }
+        }
+    );
 
     test('archiving a completed chat closes its idle session', async () => {
         const { h, claude, project } = await setup(async function* (turn) {

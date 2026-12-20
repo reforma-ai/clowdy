@@ -638,6 +638,24 @@ describe('HttpTransport commands', () => {
         expect(sleeps).toEqual([500, 1000]);
     });
 
+    it('reports a session handoff refused before reaching an older remote machine', async () => {
+        const { fetchImpl, calls } = scriptedFetch([
+            json({ error: 'invalid', message: 'This daemon request body is not supported' }, 400),
+        ]);
+        const transport = new TestHttpTransport({ url: 'http://d', token: 't', fetch: fetchImpl });
+        const result = await transport.command({
+            type: 'chat.send',
+            chatId: 'c1',
+            text: 'Continue',
+            requestId: 'session-handoff-1',
+            mode: 'handoff',
+            sessionHandoff: { engine: 'antigravity' },
+        });
+
+        expect(result).toMatchObject({ ok: false, requestId: 'session-handoff-1', error: { code: 'unavailable' } });
+        expect(calls).toHaveLength(1);
+    });
+
     it('reuses a caller-supplied request id after the caller restarts', async () => {
         const answer = (call: FetchCall) =>
             json({ ok: true, requestId: JSON.parse(String(call.init.body)).requestId, data: {} });

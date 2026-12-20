@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
 import { Modal } from '@clowdy/components/Modal';
+import * as m from '@clowdy/i18n/messages';
 import { observer } from 'mobx-react-lite';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
@@ -16,6 +17,7 @@ import {
     SUMMARY_BLOCKS,
     type SummaryBlock,
 } from '../chats/composerBannerPreferences';
+import { IdleContextPreference, idleContextPreference } from '../chats/idleContextPreference';
 import { newChatDefaults } from '../chats/newChatDefaults';
 import { RecapPreference, recapPreference } from '../chats/recapPreference';
 import { swipeToReply } from '../chats/swipeReplyPreference';
@@ -82,6 +84,8 @@ function reset() {
     for (const block of SUMMARY_BLOCKS) composerBannerPreferences.setVisibility(block, 'always');
     swipeToReply.setEnabled(true);
     recapPreference.setEnabled(true);
+    idleContextPreference.setEnabled(false);
+    idleContextPreference.setThreshold(200_000);
     newChatDefaults.setEngine(undefined);
     newChatDefaults.setMode(undefined);
     chatListPreferences.setShowFinishedThreads(true);
@@ -120,6 +124,24 @@ afterEach(async () => {
 });
 
 describe('ChatPage', () => {
+    it('saves an opt-in threshold for refreshing an idle context', async () => {
+        const toggle = named<HTMLInputElement>(container, 'input', m.desktop_settings_chat_idle_context())!;
+        const threshold = () =>
+            named<HTMLInputElement>(container, 'input', m.desktop_settings_chat_idle_context_threshold());
+
+        expect([toggle.checked, threshold()]).toEqual([false, null]);
+        await act(async () => toggle.click());
+        await act(async () => {
+            threshold()!.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', shiftKey: true, bubbles: true }));
+        });
+
+        const reloaded = new IdleContextPreference(window.localStorage);
+        expect({ enabled: reloaded.enabled, threshold: reloaded.threshold }).toEqual({
+            enabled: true,
+            threshold: 200_010,
+        });
+    });
+
     it('changes next-message suggestions globally', async () => {
         await vi.waitFor(() => expect(store.agentsStatus).toBe('ready'));
         const input = container.querySelector<HTMLInputElement>('input[aria-label="Suggest next messages"]')!;

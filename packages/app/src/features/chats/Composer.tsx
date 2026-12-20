@@ -122,6 +122,7 @@ import { useDictationTarget } from './dictation/useDictationTarget';
 import { isDraftSending, setDraftSending, useDraftSending } from './draftSending';
 import { visibleEditorContext } from './editorContext';
 import { existingState, transitionExisting } from './existingChatJournal';
+import { idleContextPreference } from './idleContextPreference';
 import { MentionChip } from './MentionChip';
 import { ModelPicker, ModelPickerOff } from './ModelPicker';
 import { openMessage } from './messageNavigation';
@@ -800,7 +801,11 @@ export function Composer({
         if (!pending || isDraftSending(chatKey)) return;
         setDraftSending(chatKey, true);
         try {
-            const result = await perform(root, pending.command);
+            const command = { ...pending.command };
+            // An older tunnel can reject the optional threshold before delivery. Turning the option off
+            // lets the user retry the same message and retain its original deduplication key.
+            if (!idleContextPreference.enabled) delete command.idleContextThreshold;
+            const result = await perform(root, command);
             if (!result.ok && result.requestId === 'unsent') return;
             if (pending.command.annotationRevision !== undefined) await refreshComments(chatKey);
             const current = existingState(chatKey);
@@ -1012,6 +1017,9 @@ export function Composer({
                 ...(annotationRevision !== undefined && { annotationRevision }),
                 mode: model.handoff ? ('handoff' as const) : sendMode(busyEnter.mode, mod),
                 ...(model.handoff && { sessionHandoff: model.handoff }),
+                ...(chat.orchestratorRunId &&
+                    !model.handoff &&
+                    idleContextPreference.enabled && { idleContextThreshold: idleContextPreference.threshold }),
                 ...(editorContext && { editorContext }),
                 ...(browserContext && { browserContext }),
                 ...(handoffs.length && {

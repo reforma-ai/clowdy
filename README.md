@@ -61,6 +61,7 @@ Give one agent a goal and let it assemble a cross-provider team. Imagine Codex i
 - **Forked threads (awaiting integration):** With a provider that supports chat forks, an agent can start a thread with the conversation through a selected answer and give it a new assignment.
 - **No provider lock-in:** Hand off a conversation to a different model or provider, even from an earlier answer, without starting from scratch.
 - **Switch providers within a chat (awaiting integration):** Choose another provider in the model picker and continue with the same conversation, worktree and task links.
+- **Refresh context after inactivity (awaiting integration):** Set a token threshold to continue a large idle chat in a fresh session with access to earlier messages.
 
 ![Demo of opening delegated Codex and Claude agent chats and returning to the orchestrator](./assets/readme-orchestration.gif)
 
