@@ -107,7 +107,7 @@ const ComparisonBaseControl = observer(function ComparisonBaseControl({
                     color="secondary"
                     size="unset"
                     truncate
-                    className={styles.baseTrigger}
+                    className={branchStyles.trigger}
                     contentClassName={branchStyles.content}
                     isPending={facts.changingBase}
                     isDisabled={facts.switching || facts.creatingPullRequest}
@@ -119,7 +119,7 @@ const ComparisonBaseControl = observer(function ComparisonBaseControl({
                     tooltipPlacement="bottom"
                     tooltipDisabled={isOpen}
                 >
-                    <Text weight="medium" truncate className={cn(branchStyles.label, styles.baseLabel)}>
+                    <Text weight="medium" truncate className={branchStyles.label}>
                         {baseLabel}
                     </Text>
                     <ChevronDown size={8} aria-hidden="true" className={branchStyles.chevron} />

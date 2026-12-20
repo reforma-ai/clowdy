@@ -117,9 +117,10 @@ export const BranchPickerView = observer(function BranchPickerView({
     };
     const trigger = (
         <Button
-            variant="filling"
+            variant="inline"
             color="secondary"
-            size="xs"
+            size="unset"
+            truncate
             className={styles.trigger}
             contentClassName={styles.content}
             isPending={model.running !== undefined}

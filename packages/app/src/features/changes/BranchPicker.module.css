@@ -1,14 +1,7 @@
 @reference '@clowdy/styles/rulesets';
 
-/* Compact trigger button for `BranchPicker` and `ComparisonBaseControl` in the Changes sidebar. */
-.trigger[data-size][data-variant] {
-    --clowdy-button-justify: flex-start;
-
-    flex: 0 1 auto;
-    justify-content: flex-start;
-    min-width: 0;
-    max-width: 100%;
-    padding-inline: var(--branch-picker-padding-inline, var(--spacing-6));
+.trigger[data-hovered='true'] .label {
+    text-decoration: underline;
 }
 
 .content {
