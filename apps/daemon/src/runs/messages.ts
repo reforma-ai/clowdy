@@ -91,14 +91,15 @@ export function requireEnabled(agents: AgentRegistry, engine: string): void {
 const canHandOff = (run: Run): boolean =>
     isTerminalRunStatus(run.status) && run.statusReason !== STOPPED_TO_SEND_REASON;
 
+const DEFAULT_CONTEXT_IDLE_MS = 30 * 60_000;
+
 /** A cold, large native session can be replaced without waiting for the provider to summarize it. */
 function shouldRefreshContext(deps: MessageDeps, run: Run, threshold: number, now: number): boolean {
     const { store, agents, driver } = deps;
-    const ttl = agents.promptCacheTtl(run.engine);
+    const idleLimit = agents.promptCacheTtl(run.engine) ?? DEFAULT_CONTEXT_IDLE_MS;
     if (
-        ttl === undefined ||
         run.finishedAt === undefined ||
-        now - run.finishedAt < ttl ||
+        now - run.finishedAt < idleLimit ||
         !run.context ||
         run.context.used <= threshold ||
         !run.sessionId ||
@@ -112,7 +113,7 @@ function shouldRefreshContext(deps: MessageDeps, run: Run, threshold: number, no
 
     // Claude can compact its idle session after the last user turn. Only a completed compaction
     // is evidence of a newer warm cache: sending ends any idle compaction still in progress.
-    return !hasCompletedToolAfter(store.db, run.id, COMPACT_TOOL, now - ttl);
+    return !hasCompletedToolAfter(store.db, run.id, COMPACT_TOOL, now - idleLimit);
 }
 
 /**

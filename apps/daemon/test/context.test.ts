@@ -145,6 +145,7 @@ describe('automatic context refresh on send', () => {
 
     test.each([
         ['a warm cache', 0, 200_000],
+        ['Claude’s cache after 31 minutes', 31 * 60_000, 200_000],
         ['the option off', hour + 60_000, undefined],
         ['the context equal to the threshold', hour + 60_000, usage[0]],
     ])('resumes the existing native session with %s', async (_scenario, idle, threshold) => {
@@ -159,6 +160,30 @@ describe('automatic context refresh on send', () => {
             await turnEnded(h, claude, runId, 2);
             expect(claude.turns[1]?.resumeSessionId).toBe('s1');
             expect(storedStream(h, runId).map(item => item.kind)).toEqual(['user', 'user']);
+        } finally {
+            clock.mockRestore();
+        }
+    });
+
+    test.each([
+        ['before', 29, 's1', ['user', 'user']],
+        ['after', 31, undefined, ['user', 'session-handoff', 'user']],
+    ] as const)('handles an Antigravity send %s the default idle limit', async (_when, minutes, sessionId, kinds) => {
+        const antigravity = new ScriptEngine(reporting(usage));
+        const h = await startHarness({ engine: 'antigravity' }, { engines: new Map([['antigravity', antigravity]]) });
+        harnesses.push(h);
+        const { chat, runId } = await start(h, h.openRepo().id, 'antigravity');
+        await turnEnded(h, antigravity, runId, 1);
+        const realNow = Date.now.bind(Date);
+        const clock = spyOn(Date, 'now').mockImplementation(() => realNow() + minutes * 60_000);
+
+        try {
+            h.ok('chat.send', { chatId: chat.id, text: 'continue', idleContextThreshold: 200_000 });
+            await turnEnded(h, antigravity, runId, 2);
+            expect([antigravity.turns[1]?.resumeSessionId, storedStream(h, runId).map(item => item.kind)]).toEqual([
+                sessionId,
+                kinds,
+            ]);
         } finally {
             clock.mockRestore();
         }

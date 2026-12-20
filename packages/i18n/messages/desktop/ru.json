@@ -198,7 +198,7 @@
     "desktop_settings_copy_messages": "Сообщения",
     "desktop_settings_chat_context": "Контекст",
     "desktop_settings_chat_idle_context": "Обновлять контекст после простоя",
-    "desktop_settings_chat_idle_context_description": "Начинает новый сеанс при отправке сообщения, если срок действия кэша провайдера, вероятно, истёк. Агент может дочитать переписку по необходимости, а сжатие на стороне провайдера продолжает работать.",
+    "desktop_settings_chat_idle_context_description": "Начинает новый сеанс при отправке сообщения после истечения срока жизни кэша провайдера или после 30 минут простоя, если срок неизвестен. Агент по-прежнему может читать предыдущую переписку.",
     "desktop_settings_chat_idle_context_threshold": "Порог контекста в токенах",
     "desktop_settings_chat_idle_context_threshold_description": "Обновляет контекст, только если последний известный объём превышает этот порог",
     "desktop_settings_copy_suggest_next_messages": "Подсказывать, что написать",

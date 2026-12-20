@@ -196,7 +196,7 @@
     "desktop_settings_copy_messages": "Messages",
     "desktop_settings_chat_context": "Context",
     "desktop_settings_chat_idle_context": "Refresh context after inactivity",
-    "desktop_settings_chat_idle_context_description": "Start a fresh session on the next message when the provider’s prompt cache has likely expired. The agent can read the earlier conversation as needed, and provider-managed compaction still works.",
+    "desktop_settings_chat_idle_context_description": "Start a fresh session on the next message after the provider’s cache lifetime, or after 30 minutes of inactivity if it’s unknown. The agent can still read the earlier conversation.",
     "desktop_settings_chat_idle_context_threshold": "Context threshold (tokens)",
     "desktop_settings_chat_idle_context_threshold_description": "Refresh only when the latest reported context exceeds this number of tokens",
     "desktop_settings_copy_suggest_next_messages": "Suggest next messages",

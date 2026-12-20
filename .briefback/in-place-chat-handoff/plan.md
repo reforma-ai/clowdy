@@ -11,7 +11,7 @@
 - Reuse the new-chat model picker in existing chats. A cross-provider pick is staged until the next message. A same-provider model pick continues to use the existing model-change command.
 - Apply an explicit handoff at a turn boundary. A current answer must finish or be stopped before the handoff proceeds.
 - Use a durable, muted stream divider before the message that starts the new session.
-- Refresh automatically only when enabled, when the provider's declared cache lifetime has elapsed, and when the latest known context exceeds the configured threshold. Default to disabled and 200,000 tokens. Claude's native idle compaction continues independently.
+- Refresh automatically only when enabled and the latest known context exceeds the configured threshold. Use the provider's declared cache lifetime, or 30 minutes of inactivity when the provider declares none. Default to disabled and 200,000 tokens. Claude's native idle compaction continues independently.
 - Keep a single transcript, chat ID, worktree, task links, and message IDs. Provider-native rewind and fork points from an earlier session cannot be used in the new session.
 - Treat excerpts as historical reference and cap their size. Reuse the history tools with the previous message as an exclusive boundary for new turns. The tools check access and allow legitimate updates to earlier question cards.
 

@@ -196,7 +196,7 @@
     "desktop_settings_copy_messages": "Mensajes",
     "desktop_settings_chat_context": "Contexto",
     "desktop_settings_chat_idle_context": "Renovar el contexto tras la inactividad",
-    "desktop_settings_chat_idle_context_description": "Inicia una sesión nueva con el siguiente mensaje si es probable que haya caducado la caché del proveedor. El agente puede consultar la conversación anterior y la compactación del proveedor sigue funcionando.",
+    "desktop_settings_chat_idle_context_description": "Inicia una sesión nueva con el siguiente mensaje cuando vence la caché del proveedor o tras 30 minutos de inactividad si se desconoce su duración. El agente puede seguir consultando la conversación anterior.",
     "desktop_settings_chat_idle_context_threshold": "Umbral de contexto (tokens)",
     "desktop_settings_chat_idle_context_threshold_description": "Solo renueva el contexto si el último recuento supera este número de tokens",
     "desktop_settings_copy_suggest_next_messages": "Sugerir el siguiente mensaje",
