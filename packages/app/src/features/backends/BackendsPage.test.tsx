@@ -170,7 +170,7 @@ describe('Cloud section', () => {
         expect(text(row('Clowdy Cloud'))).toContain(
             'Keep Spaces and tasks synced across devices, and open chats on your online computers from anywhere'
         );
-        expect(text(row('Clowdy Cloud'))).not.toContain('clowdy.max.reforma.dev');
+        expect(text(row('Clowdy Cloud'))).not.toContain('cloud.clowdy.app');
         expect(buttonNamed(row('Clowdy Cloud'), 'Sign in')).toBeDefined();
         expect(buttonNamed(row('Clowdy Cloud'), 'Manage account')).toBeUndefined();
 
@@ -180,7 +180,7 @@ describe('Cloud section', () => {
         expect(text(row('Clowdy Cloud'))).toContain('Connected');
         expect(text(row('Clowdy Cloud'))).toContain('Max');
         expect(text(row('Clowdy Cloud'))).toContain('max@example.com');
-        expect(text(row('Clowdy Cloud'))).not.toContain('clowdy.max.reforma.dev');
+        expect(text(row('Clowdy Cloud'))).not.toContain('cloud.clowdy.app');
         expect(row('Clowdy Cloud').querySelector('svg')).not.toBeNull();
         expect(buttonNamed(row('Clowdy Cloud'), 'Manage account')).toBeDefined();
         expect(buttonNamed(row('Clowdy Cloud'), 'Sign out')).toBeDefined();

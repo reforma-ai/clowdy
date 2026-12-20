@@ -94,4 +94,4 @@ jobs:
                   ssh -T -p "$port" "${ssh_opts[@]}" -- "${USER}@${HOST}" \
                       "sh -c 'd=\"\$HOME/.cache/clowdy-server-deploy\"; trap \"rm -rf \\\"\$d\\\"\" EXIT; cd \"\$d\" && \"\$HOME/.local/bin/clowdy-server\" upgrade \"$tarball\"'"
 
-                  curl -fsS -H "sec-fetch-site: same-origin" "https://clowdy.max.reforma.dev/auth/capabilities" > /dev/null
+                  curl -fsS -H "sec-fetch-site: same-origin" "https://cloud.clowdy.app/auth/capabilities" > /dev/null
