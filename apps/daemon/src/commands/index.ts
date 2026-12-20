@@ -12,6 +12,7 @@ import {
     writeAutopilotProfiles,
     writeBranchPrefix,
     writeDelegation,
+    writeMemorySettings,
     writeThreadLimit,
     writeWorktreeStart,
 } from '../db/appSettings';
@@ -44,6 +45,12 @@ const handlers: Handlers = {
     'settings.setThreadLimit': ({ store }, { key, value }) => ({ value: writeThreadLimit(store.db, key, value) }),
     'settings.setDelegation': ({ store }, { settings }) => ({ settings: writeDelegation(store.db, settings) }),
     'settings.setBranchPrefix': ({ store }, { prefix }) => ({ prefix: writeBranchPrefix(store.db, prefix) }),
+    'settings.setMemory': ({ store }, { enabled, personalBackendId }) => ({
+        settings: writeMemorySettings(store.db, {
+            ...(enabled !== undefined && { enabled }),
+            ...(personalBackendId !== undefined && { personalBackendId }),
+        }),
+    }),
     'settings.setWorktreeStart': ({ store }, { value }) => {
         const saved = writeWorktreeStart(store.db, value);
         for (const project of listProjects(store.db)) {

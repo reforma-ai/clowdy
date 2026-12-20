@@ -23,7 +23,7 @@ import {
 import { conflict, invalid } from '../errors';
 
 import type { Database } from 'bun:sqlite';
-import type { ContextPolicyRecord, ContextRecord, ToolDenyRecord } from '@clowdy/protocol';
+import type { ContextPolicyRecord, ContextRecord, MemorySettings, ToolDenyRecord } from '@clowdy/protocol';
 
 const ATTRIBUTION_CONFLICT = 'PR attribution preferences conflict; resolve this in Source Control settings';
 
@@ -169,6 +169,40 @@ export function writeBranchPrefix(db: Database, text: string): string {
         "INSERT INTO app_settings (key, value) VALUES ('branchPrefix', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value"
     ).run(prefix);
     return prefix;
+}
+
+/**
+ * Agent memory on this daemon (`app_settings` key `memory`, JSON): on until the app turns it off, and no personal home until the app names
+ * the backend membership that holds the user's personal notes. A damaged value reads as the default, so memory never fails a turn.
+ */
+export function readMemorySettings(db: Database): MemorySettings {
+    const value = db.query<{ value: string }, []>("SELECT value FROM app_settings WHERE key = 'memory'").get()?.value;
+    let parsed: unknown;
+    try {
+        parsed = value === undefined ? undefined : JSON.parse(value);
+    } catch {
+        parsed = undefined;
+    }
+    const record = parsed && typeof parsed === 'object' ? (parsed as Partial<MemorySettings>) : {};
+    return {
+        enabled: typeof record.enabled === 'boolean' ? record.enabled : true,
+        personalBackendId:
+            typeof record.personalBackendId === 'string' && record.personalBackendId ? record.personalBackendId : null,
+    };
+}
+
+/** Stores the given fields and keeps the others; answers the whole setting. */
+export function writeMemorySettings(db: Database, update: Partial<MemorySettings>): MemorySettings {
+    const current = readMemorySettings(db);
+    const next: MemorySettings = {
+        enabled: update.enabled ?? current.enabled,
+        personalBackendId:
+            update.personalBackendId === undefined ? current.personalBackendId : update.personalBackendId,
+    };
+    db.query(
+        "INSERT INTO app_settings (key, value) VALUES ('memory', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value"
+    ).run(JSON.stringify(next));
+    return next;
 }
 
 const AUTOPILOT_LEVELS: readonly AutopilotLevel[] = ['off', 'safe', 'full'];

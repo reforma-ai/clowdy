@@ -9,11 +9,12 @@ import {
     TASK_LABEL_COLORS,
 } from '@clowdy/protocol';
 
+import { workerStoreFor } from '../src/backend/client';
 import { flagsOf } from '../src/cli/args';
 import { EXAMPLES } from '../src/cli/clowdy';
 import { parseGitCommitInvocation } from '../src/cli/git-wrapper';
 import { CLI_ENTRY, installShim } from '../src/cli/shim';
-import { writeGitAutoSync } from '../src/db/appSettings';
+import { writeGitAutoSync, writeMemorySettings } from '../src/db/appSettings';
 import { getChat } from '../src/db/chats';
 import { listItems } from '../src/db/items';
 import { listLabels } from '../src/db/taskLabels';
@@ -21,6 +22,7 @@ import { appendItem, cutStream, updateItem } from '../src/domain/items';
 import { taskCommentsPage } from '../src/domain/taskComments';
 import { linkRunTask } from '../src/domain/tasks';
 import { ToolBridge } from '../src/engine/acp/bridge';
+import { memoryTools } from '../src/runs/memory-tools';
 import { toolsFor } from '../src/runs/tools';
 import { worktreeNameTool } from '../src/runs/worktree-tools';
 import { collect, FAKE_AGENT, PROTOCOLS, rig, textOf, tool } from './acp-helpers';
@@ -1583,12 +1585,22 @@ describe("clowdy in an agent's shell, against a daemon", () => {
         expect(JSON.parse(ended.stdout)).toMatchObject({ ok: false, error: { code: 'unreachable' } });
     });
 
-    test("the help's examples use only commands and options the task, thread, workflow and worktree tools have", async () => {
+    test("the help's examples use only commands and options the task, thread, workflow, memory and worktree tools have", async () => {
         const { h, store, chat, tools } = await setup();
         const { runs, threads } = h.daemon.services;
+        // The memory tools are there only when a scope is reachable: a personal home that is a membership of this daemon is one.
+        workerStoreFor(h.config.dataDir).saveMembership({
+            backendId: 'home',
+            url: 'http://127.0.0.1:9',
+            machineId: 'm',
+            token: 't',
+            ca: null,
+        });
+        writeMemorySettings(store.db, { personalBackendId: 'home' });
         // `worktree_name` is there only for a chat whose worktree is its own and has no name yet; its definition is the same whichever chat asks.
         const all = [
             ...tools,
+            ...memoryTools(toolDeps(h.daemon.services), h.run(chat.orchestratorRunId as string), 'write'),
             worktreeNameTool(toolDeps(h.daemon.services), h.run(chat.orchestratorRunId as string), chat.id),
         ];
         const commands = new Map(
@@ -1610,6 +1622,10 @@ describe("clowdy in an agent's shell, against a daemon", () => {
             'git_pr_attribution',
             'lock_acquire',
             'lock_release',
+            'memory_delete',
+            'memory_list',
+            'memory_read',
+            'memory_write',
             'task_archive',
             'task_assignees',
             'task_attach',

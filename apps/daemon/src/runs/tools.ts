@@ -12,6 +12,7 @@ import { browserTools, computerCleanupTool } from './browser-tools';
 import { chatContactTools, chatPullRequestTools, chatReadTool } from './chat-tools';
 import { coordinationTools } from './coordination-tools';
 import { gitTools } from './git-tools';
+import { memoryRoleOf, memoryTools } from './memory-tools';
 import { computerSkillAvailable } from './prompts';
 import { askUserTool } from './run-tools';
 import { orchestratorTaskTools } from './task-tools';
@@ -38,7 +39,7 @@ const asMcp = ({ cli: _shell, ...tool }: ToolDefinition): ToolDefinition => tool
  * reads, creates and changes tasks (`task_*`), starts and drives threads (`thread_*`, for a run with a chat), validates, starts, reads and stops workflows (`workflow_*`, likewise), names the branch of its worktree once (`worktree_name`, for a chat
  * whose worktree is its own and whose branch has no name yet), reads another chat in the project (`chat_read`), submits its result (`workflow_result`, for a worker
  * of a workflow call that asks for a structured one), and asks the user (`ask_user`) only in chats in the default mode. The task tools are shell commands (`clowdy task`) for an agent that uses the `cli` door and MCP tools for one that uses `mcp`
- * (`AgentSpec.taskTools`); chat, thread and workflow tools are shell commands for every agent.
+ * (`AgentSpec.taskTools`), and so are the memory tools (`memory_*`, see `memory-tools.ts`); chat, thread and workflow tools are shell commands for every agent.
  */
 export function toolsFor(deps: ToolDeps, run: Run, mode: ChatMode, taskChannel: TaskChannel = 'cli'): ToolDefinition[] {
     // A delegated chat's role may deny Clowdy tools (`DelegationSnapshot.deny`). They are left out of the session: the bridge lists and calls only the
@@ -121,6 +122,9 @@ function allTools(deps: ToolDeps, run: Run, mode: ChatMode, taskChannel: TaskCha
     const link = backendLinkOf(deps.config.dataDir, run.projectId);
     const tasks = link ? linkedTaskTools(deps, run, link) : orchestratorTaskTools(deps, run);
     const chat = run.chatId ? getChat(deps.store.db, run.chatId) : undefined;
+    // Memory: a root chat reads and writes, a thread reads, a workflow worker gets none; off, or with no scope reachable, none at all.
+    const role = memoryRoleOf(chat);
+    const memory = role ? memoryTools(deps, run, role) : [];
     const allowAskUser =
         !chat?.parentChatId &&
         Boolean(resolveAutopilotPolicy(chat?.autopilotPolicy, mode, readAutopilotProfiles(deps.store.db)).grill);
@@ -140,6 +144,7 @@ function allTools(deps: ToolDeps, run: Run, mode: ChatMode, taskChannel: TaskCha
               ).filter(tool => tool.name !== 'browser' || deps.browser?.connected)
             : []),
         ...(taskChannel === 'mcp' ? tasks.map(asMcp) : tasks),
+        ...(taskChannel === 'mcp' ? memory.map(asMcp) : memory),
         ...(run.chatId
             ? [
                   ...threadTools(deps, run),

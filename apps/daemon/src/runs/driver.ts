@@ -11,6 +11,7 @@ import {
 } from '@clowdy/protocol';
 
 import { messageWithFiles } from '../attachments/message';
+import { cachedMemoryIndex, memoryTargets, readMemoryIndex } from '../backend/worker/memory';
 import {
     getDelegationSnapshot,
     readBrowserEnabled,
@@ -42,6 +43,7 @@ import { isBelow } from '../fs/paths';
 import { TurnSnapshots, type TurnTrees } from '../git/snapshot';
 import { conversationRecord, sessionHandoffRecord } from './history';
 import { backoffDelay, engineName, formatMoment, parseLimit, sleep } from './limits';
+import { memoryExecutionOf, memoryRoleOf } from './memory-tools';
 import { NativeAgents } from './native';
 import { describeProcess, killSurvivor, mayBeSameProcess } from './processes';
 import {
@@ -52,6 +54,7 @@ import {
     computerUsePrompt,
     FORKED_THREAD_ASSIGNMENT,
     lostBackgroundMessage,
+    memoryPrompt,
     PULL_REQUEST_ATTRIBUTION_TURN,
     skillAvailable,
     skillPrompt,
@@ -794,7 +797,8 @@ export class RunDriver {
         work: RunWork,
         ownChat: Chat | undefined,
         chat: PromptChat | undefined,
-        gitDir: string | undefined
+        gitDir: string | undefined,
+        memory = ''
     ) {
         const { runs, config } = this.deps;
         const project = runs.projectOf(run);
@@ -856,6 +860,7 @@ export class RunDriver {
                     readGitAutoSync(this.deps.store.db),
                     nativeSubagents
                 ),
+                memory,
                 !readClowdyWorkflowsEnabled(this.deps.store.db) &&
                     'Clowdy workflows are disabled. Do not start workflows or follow instructions recommending them. Existing workflows may still be inspected or cancelled. Use enabled delegation mechanisms or work directly.',
                 this.deps.agents.setting(run.engine, 'nativeWorkflows') === false &&
@@ -881,6 +886,28 @@ export class RunDriver {
                 .join('\n\n'),
             tools,
         };
+    }
+
+    /**
+     * The memory block of a run's system prompt (`memoryPrompt`): the indexes of the scopes its chat can reach, read now with a short timeout, or the
+     * last good ones (`cached` reads only those, without a request). Empty for a workflow worker, with memory off, and when nothing could be read: it
+     * never fails a turn.
+     */
+    private async memoryBlock(run: Run, cached = false): Promise<string> {
+        const { store, config } = this.deps;
+        try {
+            const role = memoryRoleOf(run.chatId ? getChat(store.db, run.chatId) : undefined);
+            if (!role) return '';
+            const targets = memoryTargets(store.db, config.dataDir, run.projectId, memoryExecutionOf(this.deps, run));
+            if (targets.length === 0) return '';
+            const index = cached
+                ? cachedMemoryIndex(config.dataDir, targets)
+                : await readMemoryIndex(config.dataDir, targets);
+            return memoryPrompt(index, role === 'write');
+        } catch (error) {
+            console.warn(`[clowdy] Could not read the memory index for run ${run.id}`, error);
+            return '';
+        }
     }
 
     /**
@@ -924,7 +951,14 @@ export class RunDriver {
         const ownChat = run.chatId ? getChat(store.db, run.chatId) : undefined;
         const policy = runs.policyOf(run);
         const { sessionId } = await engine.fork({
-            ...this.surroundings(run, getRunWork(store.db, runId), ownChat, {}, gitDir),
+            ...this.surroundings(
+                run,
+                getRunWork(store.db, runId),
+                ownChat,
+                {},
+                gitDir,
+                await this.memoryBlock(run, true)
+            ),
             ...(policy.level !== 'off' && { permissionOverride: autopilotPermissionTier(policy) }),
             ...(policy.permissions && { permissionPreset: policy.permissions }),
             sessionId: run.sessionId,
@@ -960,6 +994,7 @@ export class RunDriver {
         await this.prepareWorkspace(runId, signal);
 
         const gitDir = await this.worktreeGitDir(runs.require(runId));
+        const memory = await this.memoryBlock(runs.require(runId));
 
         this.measureStart(runId, live);
 
@@ -1023,7 +1058,7 @@ export class RunDriver {
         const ownChat = run.chatId ? getChat(store.db, run.chatId) : undefined;
         const delegated =
             ownChat?.workflowRunId !== undefined || (ownChat?.parentChatId !== undefined && work.strictModel);
-        const surroundings = this.surroundings(run, work, ownChat, promptChat(store, ownChat), gitDir);
+        const surroundings = this.surroundings(run, work, ownChat, promptChat(store, ownChat), gitDir, memory);
         const composed = this.compose(work, run.engine);
         const pendingAnswers = listPendingQuestionAnswers(store.db, runId).flatMap(item =>
             item.body.kind === 'question' && item.body.answer !== undefined ? [item.body] : []

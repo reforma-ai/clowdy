@@ -3,7 +3,13 @@ import { BACKEND_PROTOCOL_VERSION, messageDescriptorSchema } from '@clowdy/proto
 import { CommandError } from '../errors';
 import { WorkerStore } from './worker/store';
 
-import type { BackendTaskAttachment, ErrorCode } from '@clowdy/protocol';
+import type {
+    BackendTaskAttachment,
+    ErrorCode,
+    MemoryNote,
+    MemoryNoteInput,
+    MemoryNoteSummary,
+} from '@clowdy/protocol';
 
 /** A daemon project whose tasks live on a collaboration backend Space, reached with this machine's membership there. */
 export interface BackendTaskLink {
@@ -88,7 +94,7 @@ export async function readBackendResponse(response: Response): Promise<unknown> 
 export class BackendTaskClient {
     constructor(
         private readonly link: BackendTaskLink,
-        private readonly execution: { chatId?: string; runId?: string; ownerUserId?: string } = {}
+        private readonly execution: BackendExecution = {}
     ) {}
 
     get spaceId(): string {
@@ -100,7 +106,7 @@ export class BackendTaskClient {
         return this.execution.chatId;
     }
 
-    async request<T>(method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE', path: string, body?: unknown): Promise<T> {
+    async request<T>(method: BackendMethod, path: string, body?: unknown): Promise<T> {
         return this.#send<T>(method, path, {
             contentType: 'application/json',
             payload: body === undefined ? undefined : JSON.stringify(body),
@@ -119,62 +125,146 @@ export class BackendTaskClient {
     }
 
     async #send<T>(
-        method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE',
+        method: BackendMethod,
         path: string,
         options: { contentType: string; payload: string | Uint8Array | undefined }
     ): Promise<T> {
-        let response: Response;
-        try {
-            response = await fetch(`${this.link.url}/v1/spaces/${encodeURIComponent(this.link.spaceId)}${path}`, {
+        return backendFetch<T>(
+            this.link,
+            `/v1/spaces/${encodeURIComponent(this.link.spaceId)}${path}`,
+            this.execution,
+            {
                 method,
-                redirect: 'error',
-                headers: {
-                    authorization: `Bearer ${this.link.token}`,
-                    'x-clowdy-backend-protocol': String(BACKEND_PROTOCOL_VERSION),
-                    'content-type': options.contentType,
-                    ...(this.execution.chatId && { 'x-clowdy-chat': this.execution.chatId }),
-                    ...(this.execution.runId && { 'x-clowdy-run': this.execution.runId }),
-                    ...(this.execution.ownerUserId && { 'x-clowdy-chat-owner': this.execution.ownerUserId }),
-                },
-                body: options.payload as BodyInit | undefined,
-                signal: AbortSignal.timeout(15_000),
-                ...(this.link.ca && { tls: { ca: this.link.ca } }),
-            });
-        } catch {
-            // A timeout can come after the backend committed: say so, the caller reads the task again before retrying.
-            throw new CommandError(
-                'unavailable',
-                'The collaboration backend did not answer; read the task again before retrying a change'
-            );
-        }
-        const result = await readBackendResponse(response);
-        if (!response.ok) {
-            const body =
-                result && typeof result === 'object'
-                    ? (result as { error?: unknown; message?: unknown; messageDescriptor?: unknown })
-                    : {};
-            const nested =
-                body.error && typeof body.error === 'object'
-                    ? (body.error as {
-                          code?: unknown;
-                          message?: unknown;
-                          details?: unknown;
-                          messageDescriptor?: unknown;
-                      })
-                    : undefined;
-            const rawCode = nested?.code ?? body.error;
-            const code = typeof rawCode === 'string' ? rawCode : undefined;
-            const message = nested?.message ?? body.message;
-            const descriptor = messageDescriptorSchema.safeParse(nested?.messageDescriptor ?? body.messageDescriptor);
-            throw new CommandError(
-                code && Object.hasOwn(CODES, code) ? CODES[code]! : 'unavailable',
-                typeof message === 'string'
-                    ? message
-                    : `The collaboration backend refused the request (${code ?? response.status})`,
-                nested?.details,
-                descriptor.success ? descriptor.data : undefined
-            );
-        }
-        return result as T;
+                ...options,
+                // A timeout can come after the backend committed: say so, the caller reads the task again before retrying.
+                unreachable: 'The collaboration backend did not answer; read the task again before retrying a change',
+            }
+        );
+    }
+}
+
+type BackendMethod = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
+
+/** What a request names besides the credential: the execution the worker acts for. */
+interface BackendExecution {
+    chatId?: string;
+    runId?: string;
+    ownerUserId?: string;
+}
+
+/** One request to a backend with this machine's membership there; a refusal is a `CommandError` with the backend's code and message. */
+async function backendFetch<T>(
+    target: { url: string; token: string; ca?: string | null },
+    path: string,
+    execution: BackendExecution,
+    options: {
+        method: BackendMethod;
+        contentType: string;
+        payload: string | Uint8Array | undefined;
+        unreachable: string;
+        timeoutMs?: number;
+    }
+): Promise<T> {
+    let response: Response;
+    try {
+        response = await fetch(`${target.url}${path}`, {
+            method: options.method,
+            redirect: 'error',
+            headers: {
+                authorization: `Bearer ${target.token}`,
+                'x-clowdy-backend-protocol': String(BACKEND_PROTOCOL_VERSION),
+                'content-type': options.contentType,
+                ...(execution.chatId && { 'x-clowdy-chat': execution.chatId }),
+                ...(execution.runId && { 'x-clowdy-run': execution.runId }),
+                ...(execution.ownerUserId && { 'x-clowdy-chat-owner': execution.ownerUserId }),
+            },
+            body: options.payload as BodyInit | undefined,
+            signal: AbortSignal.timeout(options.timeoutMs ?? 15_000),
+            ...(target.ca && { tls: { ca: target.ca } }),
+        });
+    } catch {
+        throw new CommandError('unavailable', options.unreachable);
+    }
+    const result = await readBackendResponse(response);
+    if (!response.ok) {
+        const body =
+            result && typeof result === 'object'
+                ? (result as { error?: unknown; message?: unknown; messageDescriptor?: unknown })
+                : {};
+        const nested =
+            body.error && typeof body.error === 'object'
+                ? (body.error as {
+                      code?: unknown;
+                      message?: unknown;
+                      details?: unknown;
+                      messageDescriptor?: unknown;
+                  })
+                : undefined;
+        const rawCode = nested?.code ?? body.error;
+        const code = typeof rawCode === 'string' ? rawCode : undefined;
+        const message = nested?.message ?? body.message;
+        const descriptor = messageDescriptorSchema.safeParse(nested?.messageDescriptor ?? body.messageDescriptor);
+        throw new CommandError(
+            code && Object.hasOwn(CODES, code) ? CODES[code]! : 'unavailable',
+            typeof message === 'string'
+                ? message
+                : `The collaboration backend refused the request (${code ?? response.status})`,
+            nested?.details,
+            descriptor.success ? descriptor.data : undefined
+        );
+    }
+    return result as T;
+}
+
+/**
+ * Agent memory of one scope on one backend: a Space's notes through the Space's link, or the user's personal notes through the membership
+ * of their personal home. Every request names the execution, so a worker writes personal notes for the chat's owner and Space notes as an agent.
+ */
+export class BackendMemoryClient {
+    private constructor(
+        private readonly target: { url: string; token: string; ca?: string | null },
+        private readonly prefix: string,
+        private readonly execution: BackendExecution
+    ) {}
+
+    static space(link: BackendTaskLink, execution: BackendExecution = {}): BackendMemoryClient {
+        return new BackendMemoryClient(link, `/v1/spaces/${encodeURIComponent(link.spaceId)}/memory`, execution);
+    }
+
+    static personal(
+        membership: { url: string; token: string; ca?: string | null },
+        execution: BackendExecution = {}
+    ): BackendMemoryClient {
+        return new BackendMemoryClient(membership, '/v1/memory', execution);
+    }
+
+    list(timeoutMs?: number): Promise<{ notes: MemoryNoteSummary[] }> {
+        return this.#send('GET', '', undefined, timeoutMs);
+    }
+
+    read(noteId: string): Promise<MemoryNote> {
+        return this.#send('GET', `/${encodeURIComponent(noteId)}`);
+    }
+
+    create(input: MemoryNoteInput): Promise<MemoryNote> {
+        return this.#send('POST', '', input);
+    }
+
+    update(noteId: string, patch: Partial<MemoryNoteInput> & { expectedRevision?: number }): Promise<MemoryNote> {
+        return this.#send('PATCH', `/${encodeURIComponent(noteId)}`, patch);
+    }
+
+    remove(noteId: string): Promise<{ noteId: string }> {
+        return this.#send('DELETE', `/${encodeURIComponent(noteId)}`);
+    }
+
+    #send<T>(method: BackendMethod, path: string, body?: unknown, timeoutMs?: number): Promise<T> {
+        return backendFetch<T>(this.target, `${this.prefix}${path}`, this.execution, {
+            method,
+            contentType: 'application/json',
+            payload: body === undefined ? undefined : JSON.stringify(body),
+            unreachable: 'The collaboration backend did not answer; list the notes again before retrying a change',
+            ...(timeoutMs !== undefined && { timeoutMs }),
+        });
     }
 }
