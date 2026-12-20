@@ -961,4 +961,42 @@ describe('Machines page', () => {
         expect(ssh.uninstall).toHaveBeenCalledExactlyOnceWith(BUILD.id, true);
         expect(ssh.remove).toHaveBeenCalledExactlyOnceWith(BUILD.id);
     });
+
+    it('opens scoped Sharing dialog for owned paired remote machines', async () => {
+        await draw([CLOUD_IN], [OTHER], []);
+        bridge.request.mockImplementation(async req => {
+            if (req.method === 'GET' && req.path === '/v1/teams') {
+                return ok([
+                    { id: 'team_personal', name: 'Personal', role: 'owner' },
+                    { id: 'team_acme', name: 'Acme', role: 'admin' },
+                ]);
+            }
+            if (req.method === 'GET' && req.path === '/v1/machines') {
+                return ok([OTHER]);
+            }
+            if (req.method === 'GET' && req.path.startsWith('/v1/machines/machine_other/workspace-grants')) {
+                return ok([]);
+            }
+            if (req.method === 'GET' && req.path.startsWith('/v1/members')) {
+                return ok({ users: [], memberships: [] });
+            }
+            return ok({});
+        });
+        await store().refreshDirectory(CLOUD_IN);
+
+        const row = container.querySelector('[aria-label="Build box"]') as HTMLElement;
+        await press(buttonNamed(row, 'Build box actions'));
+        await settle();
+
+        const sharingItem = Array.from(document.body.querySelectorAll('[role="menuitem"]')).find(node =>
+            node.textContent?.includes(m.desktop_connections_scoped_sharing())
+        );
+        expect(sharingItem).not.toBeUndefined();
+        await press(sharingItem);
+        await settle();
+
+        const dialog = document.body.querySelector('[role="dialog"]')!;
+        expect(text(dialog)).toContain('Build box');
+        expect(text(dialog)).toContain('Full workspace access');
+    });
 });

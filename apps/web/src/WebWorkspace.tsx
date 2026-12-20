@@ -2,6 +2,7 @@ import { App as ClowdyWorkspaceApp } from '@clowdy/app/App';
 import { createWebBackendsBridge } from '@clowdy/app/features/backends';
 import { createWebRoot } from '@clowdy/app/root';
 import { Spinner } from '@clowdy/components/Spinner';
+import { reaction } from 'mobx';
 import { useEffect, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 
@@ -20,7 +21,7 @@ export interface WebWorkspaceProps {
     onAccountChange: () => void;
 }
 
-const ORG_ADMIN_ROUTE = /^\/o\/([a-z0-9]{6})\/(spaces(?:\/([A-Za-z0-9_-]+))?|people)$/;
+const ORG_ADMIN_ROUTE = /^\/o\/([a-z0-9]{6})\/(?:(spaces)(?:\/([A-Za-z0-9_-]+))?|(people))$/;
 
 export function WebWorkspace({
     session,
@@ -66,7 +67,12 @@ export function WebWorkspace({
                 const store = rootRef.current;
                 if (!store || !isCurrentSession()) return;
                 if (scope?.organizationId) {
-                    store.ui.openOrganizationSettings(scope.organizationId, 'organization', scope.spaceId ?? null);
+                    store.setActiveOrganization(scope.organizationId);
+                    store.ui.openOrganizationSettings(
+                        scope.organizationId,
+                        scope.spaceId ? 'projects' : 'organization',
+                        scope.spaceId ?? null
+                    );
                 } else {
                     store.ui.openSettings('account');
                 }
@@ -134,9 +140,27 @@ export function WebWorkspace({
             return;
         }
         appliedRouteRef.current = location.pathname;
-        const [, shortId, section, spaceId] = match;
-        root.ui.openOrganizationSettings(shortId!, section === 'people' ? 'people' : 'organization', spaceId ?? null);
+        const [, shortId, spacesSection, spaceId] = match;
+        root.ui.openOrganizationSettings(
+            shortId!,
+            spacesSection ? 'projects' : 'organization',
+            spacesSection ? (spaceId ?? null) : null
+        );
     }, [root, location.pathname, navigate]);
+
+    useEffect(() => {
+        if (!root) return;
+        const match = ORG_ADMIN_ROUTE.exec(location.pathname);
+        if (!match) return;
+        const shortId = match[1]!;
+        return reaction(
+            () => root.organizations.find(org => org.shortId === shortId)?.id ?? null,
+            orgId => {
+                if (orgId) root.setActiveOrganization(orgId);
+            },
+            { fireImmediately: true }
+        );
+    }, [root, location.pathname]);
 
     if (!root) {
         return (

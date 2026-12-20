@@ -300,6 +300,136 @@ describe('migrateSpaceToBackend', () => {
         stop();
     });
 
+    it('merges Personal Space into canonical backend Personal Space, deduplicates folders, and skips duplicate attachments', async () => {
+        const spacePayloads: unknown[] = [];
+        const createdFolders: unknown[] = [];
+        const importedPayloads: unknown[] = [];
+        const uploadedPaths: string[] = [];
+
+        const bridge = mockBackends([LOCAL, TEAM_BACKEND], {
+            'GET /v1/spaces/s_local/tasks': ok({
+                prefix: 'PER',
+                statuses: [{ id: 'st_todo', name: 'Todo', category: 'todo' }],
+                labels: [],
+                tasks: [
+                    {
+                        id: 'tsk_existing',
+                        number: 1,
+                        title: 'Already on cloud',
+                        statusId: 'st_todo',
+                        createdAt: 1,
+                        updatedAt: 1,
+                        locations: [],
+                    },
+                    {
+                        id: 'tsk_new',
+                        number: 2,
+                        title: 'New on this Mac',
+                        statusId: 'st_todo',
+                        createdAt: 2,
+                        updatedAt: 2,
+                        locations: [],
+                    },
+                ],
+                counts: { active: 2, archived: 0 },
+            }),
+            'GET /v1/spaces/s_local/ai-members': ok([]),
+            'GET /v1/spaces/s_local/folders': ok([{ id: 'bf_src', name: 'Notes', git: null }]),
+            'GET /v1/spaces/s_local/archive?limit=100': ok({ tasks: [], nextCursor: null }),
+            'GET /v1/spaces/s_local/tasks/tsk_existing': ok({
+                task: {
+                    id: 'tsk_existing',
+                    number: 1,
+                    title: 'Already on cloud',
+                    statusId: 'st_todo',
+                    createdAt: 1,
+                    updatedAt: 1,
+                    locations: [],
+                },
+                comments: [],
+                attachments: [{ id: 'att_old', name: 'dup.png', mediaType: 'image/png', bytes: 2 }],
+            }),
+            'GET /v1/spaces/s_local/tasks/tsk_new': ok({
+                task: {
+                    id: 'tsk_new',
+                    number: 2,
+                    title: 'New on this Mac',
+                    statusId: 'st_todo',
+                    createdAt: 2,
+                    updatedAt: 2,
+                    locations: [],
+                },
+                comments: [],
+                attachments: [{ id: 'att_new', name: 'fresh.png', mediaType: 'image/png', bytes: 2 }],
+            }),
+            'GET /v1/teams': ok([
+                { id: 't_team', name: 'Reforma', role: 'admin' },
+                { id: 't_personal', name: 'Personal', role: 'admin' },
+            ]),
+            'POST /v1/spaces': req => {
+                spacePayloads.push(req.body);
+                return ok({ id: 's_cloud_personal', teamId: 't_personal', name: 'Personal', personal: true });
+            },
+            'GET /v1/machines': ok([{ id: 'm_mac', ownerUserId: 'user_max', name: 'Mac' }]),
+            'POST /v1/machines/m_mac/spaces': ok({ ok: true }),
+            'GET /v1/spaces/s_cloud_personal/folders': ok([{ id: 'bf_existing', name: 'notes', git: null }]),
+            'POST /v1/spaces/s_cloud_personal/folders': req => {
+                createdFolders.push(req.body);
+                return ok({ id: 'bf_created', name: 'other', git: null });
+            },
+            'POST /v1/spaces/s_cloud_personal/import': req => {
+                importedPayloads.push(req.body);
+                return ok({ imported: 1, skipped: false, merged: true, importedTaskIds: ['tsk_new'] });
+            },
+            'POST /v1/spaces/s_cloud_personal/tasks/tsk_new/attachments?name=fresh.png': req => {
+                uploadedPaths.push(req.path);
+                return ok({ id: 'att_2', name: 'fresh.png', mediaType: 'image/png', bytes: 2 });
+            },
+            'PATCH /v1/spaces/s_local': ok({ id: 's_local', archivedAt: 1234 }),
+        });
+        bridge.readBinary.mockResolvedValue({
+            ok: true,
+            status: 200,
+            mediaType: 'image/png',
+            bytes: new Uint8Array([1, 2]).buffer,
+        });
+
+        const daemon = mockDaemon({
+            memberships: [
+                { backendId: LOCAL.backendId!, url: LOCAL.url, machineId: 'm_mac', pinnedCa: false },
+                { backendId: TEAM_BACKEND.backendId!, url: TEAM_BACKEND.url, machineId: 'm_mac', pinnedCa: false },
+            ],
+            links: [{ projectId: 'p_personal', backendId: LOCAL.backendId!, spaceId: 's_local' }],
+        });
+        Object.assign(daemon.transport, {
+            getRootSnapshot: vi.fn(async () => ({
+                projects: [{ id: 'p_personal', name: 'Personal', personal: true, folders: [] }],
+                chats: [],
+                runs: [],
+                settings: {},
+            })),
+        });
+
+        const store = new Backends();
+        const { stop, loaded } = store.start(bridge, daemon.transport);
+        await loaded;
+        await store.refreshWorker();
+
+        const result = await migrateSpaceToBackend(store, {
+            projectId: 'p_personal',
+            projectName: 'Personal',
+            targetConnection: TEAM_BACKEND,
+            teamId: 't_team',
+        });
+
+        expect(result).toEqual({ ok: true });
+        expect(spacePayloads).toEqual([{ teamId: 't_personal', name: 'Personal', personal: true }]);
+        expect(createdFolders).toEqual([]);
+        expect((importedPayloads[0] as { mode?: string }).mode).toBe('merge');
+        expect(uploadedPaths).toEqual(['/v1/spaces/s_cloud_personal/tasks/tsk_new/attachments?name=fresh.png']);
+        stop();
+    });
+
     it('excludes orphaned unlinked Spaces on the local backend from sharedSpaces', async () => {
         const bridge = mockBackends([LOCAL, TEAM_BACKEND], {
             'GET /v1/spaces': req =>

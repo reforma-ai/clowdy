@@ -54,8 +54,7 @@ export const Shell = observer(function Shell() {
     useCommands(
         'app',
         quickSearchCommands({
-            available: () =>
-                root.showsProjectScreen && (!root.backendOnlySelected || Boolean(root.panelPlaceBinding()?.state)),
+            available: () => root.showsProjectScreen && root.hasActivePlace,
             open: tab => openQuickSearch(root, tab),
         })
     );

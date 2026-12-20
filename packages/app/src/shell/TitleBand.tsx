@@ -2,6 +2,7 @@ import { Button } from '@clowdy/components/Button';
 import { Separator } from '@clowdy/components/Separator';
 import * as m from '@clowdy/i18n/messages';
 import { ChevronLeft, ChevronRight } from '@clowdy/icons/16';
+import { observer } from 'mobx-react-lite';
 
 import { SpaceSwitcher } from '../features/agents/SpaceSwitcher';
 import { spaceSwitcher } from '../features/agents/spaceSwitcherPreference';
@@ -9,6 +10,7 @@ import { notificationPreferences } from '../features/notifications/notificationP
 import { commandTooltip } from '../hotkeys';
 import { useRootStore } from '../stores';
 import { ActivityStatus } from './ActivityStatus';
+import { OrganizationSwitcher } from './OrganizationSwitcher';
 import { SearchButton } from './SearchButton';
 import styles from './TitleBand.module.css';
 import { UsageStatus } from './UsageStatus';
@@ -18,7 +20,7 @@ import { UsageStatus } from './UsageStatus';
  * On macOS the traffic lights sit at the left, then come back and forward; on Windows the caption buttons sit at the right, over the rail and a part of the band, and the
  * band leaves room for that part. Search, optional space tabs and agent activity follow navigation; usage sits at the right edge.
  */
-export function TitleBand() {
+export const TitleBand = observer(function TitleBand() {
     const root = useRootStore();
     const { history } = root;
 
@@ -51,7 +53,8 @@ export function TitleBand() {
                         >
                             <ChevronRight />
                         </Button>
-                        {root.projectScreenReady && !root.backendOnlySelected && <SearchButton />}
+                        {root.projectScreenReady && root.hasActivePlace && <SearchButton />}
+                        <OrganizationSwitcher />
                     </div>
                     {spaceSwitcher.mode === 'tabs' && (
                         <>
@@ -67,4 +70,4 @@ export function TitleBand() {
             )}
         </header>
     );
-}
+});

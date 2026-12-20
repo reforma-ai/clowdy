@@ -311,3 +311,81 @@ it('never leaks a new account apiToken into an outgoing workspace on 401 refresh
     // Only the newly mounted usr_2 workspace (not usr_1's retry) may use token_usr_2.
     expect(callsFromUser1Retry).toHaveLength(1);
 }, 15_000);
+
+it('deep-links /o/:shortId/spaces/:spaceId into that Space detail pane and selects the Organization', async () => {
+    window.history.replaceState(null, '', '/o/ref002/spaces/spc_ref');
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+    vi.stubGlobal('fetch', async (input: RequestInfo | URL) => {
+        const path = new URL(String(input), window.location.origin).pathname;
+        if (path === '/auth/capabilities') {
+            return Response.json({
+                mode: 'public',
+                publicOrigin: window.location.origin,
+                providers: [],
+            });
+        }
+        if (path === '/auth/session') {
+            return Response.json({
+                backendId: 'backend_1',
+                userId: 'usr_1',
+                csrf: 'csrf_1',
+                expiresAt: Date.now() + 3600_000,
+                apiToken: 'live-token',
+            });
+        }
+        if (path === '/auth/directory') {
+            return Response.json({
+                account: { id: 'usr_1', name: 'Ada' },
+                organizations: [
+                    { id: 'org_per', shortId: 'per001', name: 'Personal', role: 'admin', personal: true },
+                    { id: 'org_ref', shortId: 'ref002', name: 'Reforma', role: 'admin' },
+                ],
+                spaces: [{ id: 'spc_ref', teamId: 'org_ref', name: 'Reforma Core', createdAt: 2 }],
+            });
+        }
+        if (path === '/v1/identity') {
+            return Response.json({
+                backendId: 'backend_1',
+                protocol: 1,
+                principal: { backendId: 'backend_1', kind: 'client', userId: 'usr_1' },
+                user: { id: 'usr_1', name: 'Ada', disabled: false },
+            });
+        }
+        if (path === '/v1/organizations') {
+            return Response.json([
+                { id: 'org_per', shortId: 'per001', name: 'Personal', role: 'admin', personal: true },
+                { id: 'org_ref', shortId: 'ref002', name: 'Reforma', role: 'admin' },
+            ]);
+        }
+        if (path === '/v1/teams') {
+            return Response.json([
+                { id: 'org_per', name: 'Personal', role: 'admin', createdAt: 1 },
+                { id: 'org_ref', name: 'Reforma', role: 'admin', createdAt: 2 },
+            ]);
+        }
+        if (path === '/v1/spaces') {
+            return Response.json([{ id: 'spc_ref', teamId: 'org_ref', name: 'Reforma Core', createdAt: 2 }]);
+        }
+        if (path.includes('/tasks')) {
+            return Response.json({ revision: 1, statuses: [], tasks: [], labels: [], links: [] });
+        }
+        if (path.includes('/ai-members') || path.endsWith('/folders') || path.endsWith('/assignees')) {
+            return Response.json([]);
+        }
+        return Response.json([]);
+    });
+
+    const host = document.createElement('div');
+    document.body.append(host);
+    const root = createRoot(host);
+    dispose = () => act(() => root.unmount());
+
+    await act(async () => {
+        root.render(<App />);
+    });
+    await waitUntil(() => (document.body.textContent ?? '').includes('spc_ref'), 5000);
+
+    expect(document.body.textContent).toContain('Reforma Core');
+    expect(document.body.textContent).toContain('spc_ref');
+    expect(document.body.querySelector('button[aria-label="Organization: Reforma"]')).not.toBeNull();
+}, 15_000);

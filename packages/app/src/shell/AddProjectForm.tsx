@@ -30,7 +30,7 @@ import type { BackendSpace, Project } from '@clowdy/protocol';
 import type { Transport } from '../daemon/transport';
 import type { RootStore } from '../stores';
 
-function CloudSpaceCreateForm({ root }: { root: RootStore }) {
+const CloudSpaceCreateForm = observer(function CloudSpaceCreateForm({ root }: { root: RootStore }) {
     const { modal } = useModalContext();
     const { data, organization, error: directoryError } = useOrganizationDirectory(root.webAuth);
     const adminOrgs = (data?.organizations ?? []).filter(org => org.role === 'admin');
@@ -47,8 +47,12 @@ function CloudSpaceCreateForm({ root }: { root: RootStore }) {
         };
     }, []);
 
+    const activeOrg = root.activeOrganizationId
+        ? adminOrgs.find(org => org.id === root.activeOrganizationId)
+        : undefined;
     const targetOrg =
         adminOrgs.find(org => org.id === selectedOrgId) ??
+        activeOrg ??
         (organization?.role === 'admin' ? organization : adminOrgs[0]);
 
     const submit = async (event: FormEvent) => {
@@ -62,10 +66,10 @@ function CloudSpaceCreateForm({ root }: { root: RootStore }) {
                 teamId: targetOrg.id,
                 name: name.trim(),
             });
-            await backends.refresh();
+            await (root.backends ?? backends).refresh();
             await root.refreshSharedSpaces(true);
             if (!alive.current) return;
-            const added = root.sharedSpaces.find(choice => choice.space.id === created.id);
+            const added = root.allSharedSpaces.find(choice => choice.space.id === created.id);
             if (added) root.selectProject(keyOf(added));
             modal.cancel();
         } catch (cause) {
@@ -152,7 +156,7 @@ function CloudSpaceCreateForm({ root }: { root: RootStore }) {
             )}
         </form>
     );
-}
+});
 
 /**
  * "Add project": a name and the folders, the first of which is the main one, where the agents work. The name follows the main folder

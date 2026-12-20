@@ -19,6 +19,9 @@ export interface WebAuthCapabilities {
     emailVerification: boolean;
     passwordRecovery: boolean;
     canCreateOrganization: boolean;
+    /** False on Desktop where password/OAuth/cookie flows live in the browser at `externalAccountUrl`. */
+    browserAccount?: boolean;
+    externalAccountUrl?: string;
 }
 
 /** Browser session (`/auth/*`) bridge passed from `apps/web` to shared Settings views in `@clowdy/app`. */

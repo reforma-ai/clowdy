@@ -52,6 +52,8 @@ export interface ShellCommandsRoot
         | 'backendOnlySelected'
         | 'ui'
     > {
+    hasActivePlace?: RootStore['hasActivePlace'];
+    activePlaceBinding?: RootStore['activePlaceBinding'];
     navigationProjects?: RootStore['navigationProjects'];
     history: Pick<NavHistory, 'back' | 'forward' | 'canGoBack' | 'canGoForward' | 'canSwitchChat' | 'switchChat'>;
 }
@@ -92,7 +94,7 @@ export function shellCommands(root: ShellCommandsRoot): ScopedCommand[] {
             group: 'Agents',
             keys: '$mod+n',
             inInputs: true,
-            when: () => root.selectedProjectId !== null && !root.backendOnlySelected,
+            when: () => root.selectedProjectId !== null && (root.hasActivePlace ?? !root.backendOnlySelected),
             handler: () => {
                 newChatFromShell(root);
             },
@@ -132,7 +134,7 @@ export function shellCommands(root: ShellCommandsRoot): ScopedCommand[] {
             group: 'Agents',
             keys: SIDE_CHATS_KEYS,
             inInputs: true,
-            when: () => root.showsProjectScreen && !root.backendOnlySelected,
+            when: () => root.showsProjectScreen && (root.hasActivePlace ?? !root.backendOnlySelected),
             handler: () => {
                 if (!root.selectedProjectId) return;
                 const store = sideChatsOf(root.selectedProjectId);
@@ -150,7 +152,7 @@ export function shellCommands(root: ShellCommandsRoot): ScopedCommand[] {
             keys: SIDE_PANEL_KEYS,
             inInputs: true,
             // Only where the panel and its rail are: a window that shows no project has none, and the key then reaches the page.
-            when: () => root.showsProjectScreen && !root.backendOnlySelected,
+            when: () => root.showsProjectScreen && (root.hasActivePlace ?? !root.backendOnlySelected),
             handler: () => {
                 if (root.selectedProjectId) root.ui.forProject(root.selectedProjectId).toggleSidePanel();
             },
@@ -165,7 +167,7 @@ export function shellCommands(root: ShellCommandsRoot): ScopedCommand[] {
             // And not on a tab that is full already (Tasks).
             when: () =>
                 root.showsProjectScreen &&
-                !root.backendOnlySelected &&
+                (root.hasActivePlace ?? !root.backendOnlySelected) &&
                 root.selectedProjectUi?.sidePanelOpen === true &&
                 !root.selectedProjectUi.sidePanelTabIsFull &&
                 root.selectedProjectUi.sidePanelTab !== 'info',
@@ -178,7 +180,7 @@ export function shellCommands(root: ShellCommandsRoot): ScopedCommand[] {
             keys: TERMINAL_KEYS,
             // From a text field too, and from the terminal itself, which hands the key on (`isAppShortcut`).
             inInputs: true,
-            when: () => root.showsProjectScreen && !root.backendOnlySelected,
+            when: () => root.showsProjectScreen && (root.hasActivePlace ?? !root.backendOnlySelected),
             handler: () => {
                 if (root.selectedProjectId) root.ui.forProject(root.selectedProjectId).toggleSidePanelTab('terminal');
             },
@@ -190,7 +192,7 @@ export function shellCommands(root: ShellCommandsRoot): ScopedCommand[] {
             group: 'General',
             keys: sidePanelTabKeys(tab),
             inInputs: true,
-            when: () => root.showsProjectScreen && !root.backendOnlySelected,
+            when: () => root.showsProjectScreen && (root.hasActivePlace ?? !root.backendOnlySelected),
             handler: () => {
                 if (root.selectedProjectId) root.ui.forProject(root.selectedProjectId).toggleSidePanelTab(tab);
             },
@@ -245,7 +247,19 @@ export function shellCommands(root: ShellCommandsRoot): ScopedCommand[] {
 
 /** Starts the shell's New chat action from a registered key or a focused native page. */
 export function newChatFromShell(root: ShellCommandsRoot) {
-    if (!root.selectedProjectId || root.selectedProject?.backendOnly) return;
+    if (!root.selectedProjectId) return;
+    if (root.selectedProject?.backendOnly) {
+        const placeBinding = root.activePlaceBinding?.(root.selectedProjectId);
+        if (placeBinding?.status !== 'connected' || !placeBinding.state) return;
+        root.ui.closeSettings();
+        openNewChat(
+            placeBinding.state,
+            root.ui.forProject(root.selectedProjectId),
+            undefined,
+            placeBinding.isLocal ? null : placeBinding.daemonId
+        );
+        return;
+    }
     root.ui.closeSettings();
     openNewChat(root.selectedProject, root.ui.forProject(root.selectedProjectId));
 }

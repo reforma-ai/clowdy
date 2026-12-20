@@ -1,3 +1,5 @@
+import { Alert, AlertAction, AlertDescription } from '@clowdy/components/Alert';
+import { Button } from '@clowdy/components/Button';
 import { ContentColumn } from '@clowdy/components/ContentColumn';
 import { Text } from '@clowdy/components/Text';
 import * as m from '@clowdy/i18n/messages';
@@ -54,6 +56,7 @@ export function DraftChat({
     machineStatusError,
     onPickMachine,
     onEnsureFolder,
+    onRetryMachine,
     noMachineReason,
 }: {
     missing: ReadonlySet<FolderId>;
@@ -67,6 +70,7 @@ export function DraftChat({
     machineStatusError?: string | null;
     onPickMachine?: (choice: DaemonMachineChoice) => void;
     onEnsureFolder?: (folder: ProjectFolder) => void;
+    onRetryMachine?: () => void;
     noMachineReason?: string;
 }) {
     const project = useProjectState();
@@ -74,7 +78,9 @@ export function DraftChat({
         return (
             <DisabledDraftChat
                 reason={noMachineReason ?? m.desktop_conversation_no_machine_is_available_for_this_space_yet()}
+                ensuringMachine={ensuringMachine}
                 machineStatusError={machineStatusError}
+                onRetryMachine={onRetryMachine}
             />
         );
     }
@@ -91,11 +97,38 @@ export function DraftChat({
             machineStatusError={machineStatusError}
             onPickMachine={onPickMachine}
             onEnsureFolder={onEnsureFolder}
+            onRetryMachine={onRetryMachine}
         />
     );
 }
 
-function DisabledDraftChat({ reason, machineStatusError }: { reason: string; machineStatusError?: string | null }) {
+function MachineErrorBanner({ error, busy, onRetry }: { error?: string | null; busy?: boolean; onRetry?: () => void }) {
+    if (!error) return null;
+    return (
+        <Alert color="danger" className={styles.machineError} role="status">
+            <AlertDescription>{error}</AlertDescription>
+            {onRetry && (
+                <AlertAction>
+                    <Button size="sm" variant="bordered" onPress={onRetry} isDisabled={busy}>
+                        {m.web_try_again()}
+                    </Button>
+                </AlertAction>
+            )}
+        </Alert>
+    );
+}
+
+function DisabledDraftChat({
+    reason,
+    ensuringMachine,
+    machineStatusError,
+    onRetryMachine,
+}: {
+    reason: string;
+    ensuringMachine?: string | null;
+    machineStatusError?: string | null;
+    onRetryMachine?: () => void;
+}) {
     const root = useRootStore();
     const project = useProjectState();
 
@@ -120,16 +153,12 @@ function DisabledDraftChat({ reason, machineStatusError }: { reason: string; mac
                             waiting: reason,
                             onStarted: () => false,
                         }}
-                        controls={
-                            <>
-                                <Text color="secondary">{reason}</Text>
-                                {machineStatusError && (
-                                    <Text color="danger" role="status">
-                                        {machineStatusError}
-                                    </Text>
-                                )}
-                            </>
-                        }
+                        controls={<Text color="secondary">{reason}</Text>}
+                    />
+                    <MachineErrorBanner
+                        error={machineStatusError}
+                        busy={Boolean(ensuringMachine)}
+                        onRetry={onRetryMachine}
                     />
                 </ContentColumn>
             </div>
@@ -149,6 +178,7 @@ function ActiveDraftChat({
     machineStatusError,
     onPickMachine,
     onEnsureFolder,
+    onRetryMachine,
 }: {
     missing: ReadonlySet<FolderId>;
     sidebarWorktrees?: readonly FolderWorktrees[];
@@ -161,6 +191,7 @@ function ActiveDraftChat({
     machineStatusError?: string | null;
     onPickMachine?: (choice: DaemonMachineChoice) => void;
     onEnsureFolder?: (folder: ProjectFolder) => void;
+    onRetryMachine?: () => void;
 }) {
     const root = useRootStore();
     const project = useProjectState();
@@ -452,13 +483,13 @@ function ActiveDraftChat({
                                     {locked && !sending && (
                                         <Text color="secondary">{m.desktop_conversation_message_ready_to_retry()}</Text>
                                     )}
-                                    {machineStatusError && (
-                                        <Text color="danger" role="status">
-                                            {machineStatusError}
-                                        </Text>
-                                    )}
                                 </>
                             }
+                        />
+                        <MachineErrorBanner
+                            error={machineStatusError}
+                            busy={Boolean(ensuringMachine)}
+                            onRetry={onRetryMachine}
                         />
                     </ContentColumn>
                 </div>

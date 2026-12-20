@@ -1,6 +1,6 @@
 import { backends } from './backendsStore';
 
-import type { BackendSpace } from '@clowdy/protocol';
+import type { BackendBrowserOrganization, BackendInvitation, BackendSpace, BackendTeam } from '@clowdy/protocol';
 import type { BackendConnection } from '../../bridge/backends';
 
 export interface SharedSpace {
@@ -8,24 +8,59 @@ export interface SharedSpace {
     space: BackendSpace;
 }
 
-export async function readSharedSpaces(store = backends): Promise<{ spaces: SharedSpace[]; warning: string }> {
+export async function readSharedSpaces(store = backends): Promise<{
+    spaces: SharedSpace[];
+    allSpaces: Map<string, BackendSpace>;
+    organizations: BackendBrowserOrganization[];
+    pendingInvitations: BackendInvitation[];
+    warning: string;
+}> {
+    const connections = store.connected.filter(
+        connection =>
+            connection.kind !== 'local' && store.connectionOfBackend(connection.backendId!)?.id === connection.id
+    );
     const results = await Promise.allSettled(
-        store.connected
-            .filter(
-                connection =>
-                    connection.kind !== 'local' &&
-                    store.connectionOfBackend(connection.backendId!)?.id === connection.id
+        connections.map(async connection => {
+            const [rawSpaces, rawOrgs, rawInvitations] = await Promise.all([
+                store.request<BackendSpace[]>(connection.id, 'GET', '/v1/spaces'),
+                store
+                    .request<BackendBrowserOrganization[]>(connection.id, 'GET', '/v1/organizations')
+                    .then(orgs => (Array.isArray(orgs) ? orgs : null))
+                    .catch(() => null)
+                    .then(async orgs => {
+                        if (orgs) return orgs;
+                        const teams = await store
+                            .request<BackendTeam[]>(connection.id, 'GET', '/v1/teams')
+                            .catch(() => []);
+                        return (Array.isArray(teams) ? teams : []).map(team => ({
+                            ...team,
+                            shortId: team.id,
+                            ...(team.name === 'Personal' && { personal: true }),
+                        }));
+                    }),
+                store.request<BackendInvitation[]>(connection.id, 'GET', '/v1/invitations/mine').catch(() => []),
+            ]);
+            const spaces = Array.isArray(rawSpaces) ? rawSpaces : [];
+            const orgsResult = Array.isArray(rawOrgs) ? rawOrgs : [];
+            const pendingInvitations = Array.isArray(rawInvitations) ? rawInvitations : [];
+            const current = store.connectionOf(connection.id);
+            if (
+                current?.backendId !== connection.backendId ||
+                current?.user?.id !== connection.user?.id ||
+                !store.connected.includes(current)
             )
-            .map(async connection => {
-                const spaces = await store.request<BackendSpace[]>(connection.id, 'GET', '/v1/spaces');
-                const current = store.connectionOf(connection.id);
-                if (
-                    current?.backendId !== connection.backendId ||
-                    current?.user?.id !== connection.user?.id ||
-                    !store.connected.includes(current)
-                )
-                    return [];
-                return spaces
+                return {
+                    spaces: [] as SharedSpace[],
+                    rawSpaces: [] as BackendSpace[],
+                    organizations: [] as BackendBrowserOrganization[],
+                    pendingInvitations: [] as BackendInvitation[],
+                };
+            return {
+                connection,
+                rawSpaces: spaces,
+                organizations: orgsResult,
+                pendingInvitations,
+                spaces: spaces
                     .filter(space => !space.archivedAt)
                     .filter(
                         space =>
@@ -33,11 +68,33 @@ export async function readSharedSpaces(store = backends): Promise<{ spaces: Shar
                                 link => link.backendId === connection.backendId && link.spaceId === space.id
                             )
                     )
-                    .map(space => ({ connection, space }));
-            })
+                    .map(space => ({ connection, space })),
+            };
+        })
+    );
+    const allSpaces = new Map<string, BackendSpace>();
+    const orgsById = new Map<string, BackendBrowserOrganization>();
+    const pendingById = new Map<string, BackendInvitation>();
+    const spaces: SharedSpace[] = [];
+    for (const result of results) {
+        if (result.status !== 'fulfilled') continue;
+        const conn = result.value.connection;
+        for (const raw of result.value.rawSpaces) {
+            if (conn?.backendId) allSpaces.set(`${conn.backendId}:${raw.id}`, raw);
+        }
+        for (const org of result.value.organizations) orgsById.set(org.id, org);
+        for (const inv of result.value.pendingInvitations) pendingById.set(inv.id, inv);
+        spaces.push(...result.value.spaces);
+    }
+    spaces.sort((a, b) => Number(Boolean(b.space.personal)) - Number(Boolean(a.space.personal)));
+    const organizations = [...orgsById.values()].sort(
+        (a, b) => Number(Boolean(b.personal)) - Number(Boolean(a.personal))
     );
     return {
-        spaces: results.flatMap(result => (result.status === 'fulfilled' ? result.value : [])),
+        spaces,
+        allSpaces,
+        organizations,
+        pendingInvitations: [...pendingById.values()],
         warning: results.some(result => result.status === 'rejected') ? "Couldn't read spaces from every backend" : '',
     };
 }

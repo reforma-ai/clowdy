@@ -1,11 +1,14 @@
 import * as m from '@clowdy/i18n/messages';
+import { NO_PROJECT_ICON } from '@clowdy/protocol';
 import { makeAutoObservable, observable, observableRef, reaction, runInAction, when } from 'mobx';
 
 import { enrolledDaemonId, isValidDaemonId, LOCAL_DAEMON_ID, parseEnrolledDaemonId } from '../bridge/daemons';
 import { DaemonRegistry } from '../daemon/registry';
 import { chatOfRun, visibleChats } from '../features/agents/agentTree';
 import { prepareLocalSpace, prepareRemoteSpace, prepareSpaceForMachine } from '../features/backends/backendActions';
+import { BackendRequestError } from '../features/backends/backendsStore';
 import { isConnected } from '../features/backends/backendsView';
+import { createCloudWebAuth } from '../features/backends/cloudWebAuth';
 import { keyOf, readSharedSpaces, type SharedSpace } from '../features/backends/sharedSpaceDirectory';
 import { portableGitUrl, syncLocalSpaceFolders } from '../features/backends/spaceSync';
 import { BackendTaskSource, isTaskCommand } from '../features/backends/taskSource';
@@ -14,6 +17,7 @@ import { currentPullRequestAttribution, syncGitAutoSync } from '../features/chan
 import { branchPrefix } from '../features/chats/branchPrefix';
 import { readAutopilotProfiles } from '../features/chats/chatModeMemory';
 import { thisComputerName } from '../features/remote/remoteView';
+import { blobToBinary, dataUrlToBinary } from '../features/settings/projects/spaceIconCodec';
 import { isSideChat, sideChatsOf } from '../features/sideChats/sideChatsStore';
 import { panelPlace, placeKey } from '../features/sidePanel/currentPlace';
 import { panelOrder } from '../features/sidePanel/panelOrder';
@@ -34,6 +38,9 @@ import { type InitialProjectUi, type ProjectUi, UiStore } from './UiStore';
 import type {
     AgentInfo,
     AutopilotLevelProfiles,
+    BackendBrowserOrganization,
+    BackendInvitation,
+    BackendSpace,
     BackendSpaceEnsureResult,
     Chat,
     ChatId,
@@ -56,6 +63,7 @@ import type { Backends } from '../features/backends/backendsStore';
 export const BANNER_DELAY_MS = 3000;
 const RESYNC_RETRY_MS = 2000;
 const SELECTED_PROJECT_KEY = 'clowdy:selected-project';
+const SELECTED_ORG_PREFIX = 'clowdy:selected-organization:';
 
 export type RootPhase = 'loading' | 'ready' | 'unreachable';
 export type SyncStatus = 'connected' | 'reconnecting';
@@ -218,39 +226,43 @@ export class RootStore {
     worktreeStartRevision = 0;
     autopilotProfiles: Partial<AutopilotLevelProfiles> = {};
     autopilotProfilesRevision = 0;
-    sharedSpaces: SharedSpace[] = [];
+    allSharedSpaces: SharedSpace[] = [];
+    private readonly allBackendSpaces = new Map<string, BackendSpace>();
+    organizations: BackendBrowserOrganization[] = [];
+    pendingInvitations: BackendInvitation[] = [];
+    activeOrganizationId: string | null = null;
     #sharedRead = 0;
     #sharedReading: Promise<void> | undefined;
-    /** Connected enrolled peer projects that are not already represented by a local Space or shared Space entry. */
-    get extraEnrolledProjects(): Project[] {
-        const extraEnrolled: Project[] = [];
-        for (const peer of this.enrolled.values()) {
-            for (const project of peer.projects) {
-                if (project.personal) continue;
-                const link = peer.spaceLinks.find(candidate => candidate.projectId === project.id);
-                const represented =
-                    this.projects.some(candidate => candidate.id === project.id) ||
-                    (link !== undefined &&
-                        (this.projects.some(local => {
-                            const own = this.#backends?.linkOf(local.id);
-                            return own?.backendId === link.backendId && own?.spaceId === link.spaceId;
-                        }) ||
-                            this.sharedSpaces.some(
-                                choice =>
-                                    choice.connection.backendId === link.backendId && choice.space.id === link.spaceId
-                            )));
-                if (!represented) extraEnrolled.push(project);
-            }
-        }
-        return extraEnrolled;
+
+    get activeOrganization(): BackendBrowserOrganization | undefined {
+        return this.organizations.find(org => org.id === this.activeOrganizationId) ?? this.organizations[0];
+    }
+
+    get sharedSpaces(): SharedSpace[] {
+        if (this.organizations.length < 2 || !this.activeOrganizationId) return this.allSharedSpaces;
+        return this.allSharedSpaces.filter(choice => choice.space.teamId === this.activeOrganizationId);
+    }
+
+    set sharedSpaces(choices: SharedSpace[]) {
+        this.allSharedSpaces = choices;
     }
 
     get navigationProjects(): Project[] {
-        return [
-            ...this.projects,
-            ...this.sharedSpaces.map(choice => this.sharedProject(choice)),
-            ...this.extraEnrolledProjects,
-        ];
+        const shared = this.sharedSpaces.map(choice => this.sharedProject(choice));
+        if (this.organizations.length < 2 || !this.activeOrganizationId) {
+            return [...this.projects, ...shared];
+        }
+        const activeOrg = this.activeOrganization;
+        const localBackendId = this.#backends?.connections.find(c => c.kind === 'local')?.backendId;
+        const scopedLocal = this.projects.filter(project => {
+            const link = this.#backends?.linkOf(project.id);
+            if (link && link.backendId !== localBackendId) {
+                const space = this.allBackendSpaces.get(`${link.backendId}:${link.spaceId}`);
+                if (space) return space.teamId === this.activeOrganizationId;
+            }
+            return activeOrg?.personal !== false;
+        });
+        return [...scopedLocal, ...shared];
     }
 
     setWorktreeStart(value: WorktreeStart, expectedRevision?: number): void {
@@ -282,6 +294,7 @@ export class RootStore {
         return {
             id: keyOf(choice),
             name: choice.space.name,
+            ...(choice.space.personal && { personal: true }),
             folders: [],
             taskPrefix: '',
             settings: {},
@@ -294,7 +307,7 @@ export class RootStore {
         const backends = this.#backends;
         if (!backends) return Promise.resolve();
         if (this.#sharedReading && !replace) return this.#sharedReading;
-        const current = this.sharedSpaces.filter(
+        const current = this.allSharedSpaces.filter(
             ({ connection, space }) =>
                 backends.connected.some(
                     c =>
@@ -306,11 +319,37 @@ export class RootStore {
                     link => link.backendId === connection.backendId && link.spaceId === space.id
                 )
         );
-        if (current.length !== this.sharedSpaces.length) this.#applySharedSpaces(current);
+        if (!backends.connected.some(c => c.kind !== 'local')) {
+            if (
+                this.allSharedSpaces.length > 0 ||
+                this.allBackendSpaces.size > 0 ||
+                this.organizations.length > 0 ||
+                this.pendingInvitations.length > 0 ||
+                this.activeOrganizationId !== null
+            ) {
+                this.#applySharedSpaces({
+                    spaces: [],
+                    allSpaces: new Map(),
+                    organizations: [],
+                    pendingInvitations: [],
+                });
+            }
+        } else if (current.length !== this.allSharedSpaces.length) {
+            this.#applySharedSpaces({
+                spaces: current,
+                allSpaces: new Map(this.allBackendSpaces),
+                organizations: this.organizations,
+                pendingInvitations: this.pendingInvitations,
+            });
+        }
         const read = ++this.#sharedRead;
         const pending = readSharedSpaces(backends)
-            .then(({ spaces }) => {
-                if (read === this.#sharedRead && !this.disposed) runInAction(() => this.#applySharedSpaces(spaces));
+            .then(({ spaces, allSpaces, organizations, pendingInvitations }) => {
+                if (read === this.#sharedRead && !this.disposed) {
+                    runInAction(() =>
+                        this.#applySharedSpaces({ spaces, allSpaces, organizations, pendingInvitations })
+                    );
+                }
             })
             .finally(() => {
                 if (this.#sharedReading === pending) this.#sharedReading = undefined;
@@ -319,10 +358,40 @@ export class RootStore {
         return pending;
     }
 
-    #applySharedSpaces(spaces: SharedSpace[]): void {
-        this.sharedSpaces = spaces;
+    #applySharedSpaces({
+        spaces,
+        allSpaces,
+        organizations,
+        pendingInvitations,
+    }: {
+        spaces: SharedSpace[];
+        allSpaces: Map<string, BackendSpace>;
+        organizations: BackendBrowserOrganization[];
+        pendingInvitations: BackendInvitation[];
+    }): void {
+        this.allSharedSpaces = [...spaces].sort(
+            (a, b) => Number(Boolean(b.space.personal)) - Number(Boolean(a.space.personal))
+        );
+        if (allSpaces !== this.allBackendSpaces) {
+            this.allBackendSpaces.clear();
+            for (const [key, space] of allSpaces) this.allBackendSpaces.set(key, space);
+        }
+        this.organizations = organizations;
+        this.pendingInvitations = pendingInvitations;
+
+        const backendId = this.#backends?.activeRemote?.backendId ?? this.webAuth?.session.backendId;
+        if (organizations.length === 0) {
+            this.activeOrganizationId = null;
+        } else if (!this.activeOrganizationId || !organizations.some(org => org.id === this.activeOrganizationId)) {
+            const storedOrg =
+                backendId !== undefined ? readStored(this.#storage, `${SELECTED_ORG_PREFIX}${backendId}`) : undefined;
+            const matched = typeof storedOrg === 'string' ? organizations.find(org => org.id === storedOrg) : undefined;
+            this.activeOrganizationId =
+                matched?.id ?? organizations.find(org => org.personal)?.id ?? organizations[0]!.id;
+        }
+
         for (const state of this.#states.values()) {
-            if (state.backendOnly && !spaces.some(choice => keyOf(choice) === state.id)) {
+            if (state.backendOnly && !this.allSharedSpaces.some(choice => keyOf(choice) === state.id)) {
                 state.forgetBackendData();
                 this.#states.delete(state.id);
                 this.ui.forgetProject(state.id);
@@ -335,7 +404,7 @@ export class RootStore {
             !this.#states.has(this.#pendingSelection.projectId) &&
             !this.#enrolledUiStates.has(this.#pendingSelection.projectId) &&
             this.daemons.entryOf(this.#pendingSelection.daemonId)?.status !== 'connecting' &&
-            spaces.some(choice => keyOf(choice) === this.#pendingSelection!.projectId)
+            this.sharedSpaces.some(choice => keyOf(choice) === this.#pendingSelection!.projectId)
         ) {
             this.selectProject(this.#pendingSelection.projectId, {
                 instant: true,
@@ -359,6 +428,56 @@ export class RootStore {
             const restored = stored && this.sharedSpaces.find(choice => keyOf(choice) === stored.projectId);
             this.selectProject(keyOf(restored ?? this.sharedSpaces[0]), { instant: true });
         }
+    }
+
+    setActiveOrganization(organizationId: string | null): void {
+        if (organizationId && !this.organizations.some(org => org.id === organizationId)) return;
+        this.activeOrganizationId = organizationId;
+        const backendId = this.#backends?.activeRemote?.backendId ?? this.webAuth?.session.backendId;
+        if (backendId && organizationId) {
+            writeStored(this.#storage, `${SELECTED_ORG_PREFIX}${backendId}`, organizationId);
+        }
+        if (this.ui.settingsOpen) this.ui.setSettingsOrganization(organizationId);
+        if (
+            !this.selectedProjectId ||
+            !this.navigationProjects.some(project => project.id === this.selectedProjectId)
+        ) {
+            this.selectedProjectId = null;
+            this.#pendingSelection = null;
+            const first = this.navigationProjects[0];
+            if (first) this.selectProject(first.id, { instant: true });
+        }
+    }
+
+    /** Records directory Spaces (including archived ones) so their uploaded icons resolve cleanly in Settings. */
+    recordDirectorySpaces(backendId: string, spaces: readonly BackendSpace[]): void {
+        if (!backendId) return;
+        for (const space of spaces) {
+            this.allBackendSpaces.set(`${backendId}:${space.id}`, space);
+        }
+    }
+
+    async acceptInvitation(invitation: BackendInvitation): Promise<void> {
+        const auth = this.webAuth;
+        if (!auth) throw new Error('Cloud connection is required');
+        await auth.request('invitations/accept', { id: invitation.id });
+        runInAction(() => {
+            this.pendingInvitations = this.pendingInvitations.filter(item => item.id !== invitation.id);
+        });
+        await this.#backends?.refresh().catch(() => undefined);
+        await this.refreshSharedSpaces(true).catch(() => undefined);
+        if (this.organizations.some(org => org.id === invitation.teamId)) {
+            this.setActiveOrganization(invitation.teamId);
+        }
+    }
+
+    async declineInvitation(invitation: BackendInvitation): Promise<void> {
+        const auth = this.webAuth;
+        if (!auth) throw new Error('Cloud connection is required');
+        await auth.request('invitations/decline', { id: invitation.id });
+        runInAction(() => {
+            this.pendingInvitations = this.pendingInvitations.filter(item => item.id !== invitation.id);
+        });
     }
     selectedProjectId: ProjectId | null = null;
     syncStatus: SyncStatus = 'connected';
@@ -414,6 +533,7 @@ export class RootStore {
     readonly #peerAgentsScheduled = new Set<string>();
     readonly #peerResyncSeq = new Map<string, number>();
     readonly #syncedSpaceFolders = new Map<string, string>();
+    readonly #syncedSpaceIcons = new Set<string>();
     readonly #pendingSpaceEnsure = new Map<
         string,
         Map<
@@ -451,7 +571,8 @@ export class RootStore {
     #feedCursor = 0;
     disposed = false;
     readonly cloudOnly: boolean;
-    readonly webAuth: WebAuthBridge | undefined;
+    readonly #explicitWebAuth: WebAuthBridge | undefined;
+    #desktopCloudAuth: { key: string; bridge: WebAuthBridge } | undefined;
     readonly #disposeCallbacks = new Set<() => void>();
     readonly #backends: Backends | undefined;
     readonly #hasEnrolledFactory: boolean;
@@ -474,7 +595,7 @@ export class RootStore {
         }: RootStoreOptions = {}
     ) {
         this.cloudOnly = cloudOnly;
-        this.webAuth = webAuth;
+        this.#explicitWebAuth = webAuth;
         this.#backends = backends;
         this.#hasEnrolledFactory = Boolean(createEnrolledTransport);
         this.#storage = storage;
@@ -556,12 +677,14 @@ export class RootStore {
         });
         this.streams = new StreamStore(transport);
         this.models = new ModelsStore(transport);
-        this.projectIcons = new ProjectIconsStore(projectId => this.transportFor({ projectId }));
+        this.projectIcons = new ProjectIconsStore(
+            projectId => this.transportFor({ projectId }),
+            projectId => this.#externalProjectIcon(projectId)
+        );
         this.github = new GitHubStore(transport);
         this.gitlab = new GitLabStore(transport);
         makeAutoObservable<RootStore, 'transport'>(this, {
             transport: false,
-            webAuth: false,
             ui: false,
             activity: false,
             daemons: false,
@@ -605,6 +728,17 @@ export class RootStore {
         });
     }
 
+    get webAuth(): WebAuthBridge | undefined {
+        if (this.#explicitWebAuth) return this.#explicitWebAuth;
+        const conn = this.#backends?.activeRemote;
+        if (!this.#backends || !conn || !isConnected(conn) || !conn.user || !conn.backendId) return undefined;
+        const key = `${conn.id}:${conn.backendId}:${conn.user.id}:${conn.url}`;
+        if (this.#desktopCloudAuth?.key === key) return this.#desktopCloudAuth.bridge;
+        const bridge = createCloudWebAuth(this.#backends, conn);
+        this.#desktopCloudAuth = { key, bridge };
+        return bridge;
+    }
+
     /** The selected project, once it has a state (it may still be loading). */
     get selectedProject(): ProjectState | undefined {
         return this.selectedProjectId
@@ -619,6 +753,12 @@ export class RootStore {
 
     get backendOnlySelected(): boolean {
         return this.selectedProject?.backendOnly ?? false;
+    }
+
+    /** True when the selected project is local or backed by a bound online machine with workspace access. */
+    get hasActivePlace(): boolean {
+        const binding = this.panelPlaceBinding();
+        return !this.backendOnlySelected || Boolean(binding?.state && binding.status === 'connected');
     }
 
     /** A project's own screen can be drawn, with its side panel: the projects are loaded and the selected project has arrived. Settings is a window over it and does not end that. */
@@ -729,6 +869,8 @@ export class RootStore {
     projectById(projectId: ProjectId): Project | undefined {
         const local = this.projects.find(candidate => candidate.id === projectId);
         if (local) return local;
+        const sharedChoice = this.allSharedSpaces.find(choice => keyOf(choice) === projectId);
+        if (sharedChoice) return this.sharedProject(sharedChoice);
         const loaded = this.projectState(projectId)?.project;
         if (loaded) return loaded;
         for (const peer of this.enrolled.values()) {
@@ -954,7 +1096,7 @@ export class RootStore {
                 return own?.backendId === link.backendId && own?.spaceId === link.spaceId;
             });
             if (local) return local.id;
-            const shared = this.sharedSpaces.find(
+            const shared = this.allSharedSpaces.find(
                 choice => choice.connection.backendId === link.backendId && choice.space.id === link.spaceId
             );
             if (shared) return keyOf(shared);
@@ -986,7 +1128,7 @@ export class RootStore {
     spaceForUiProject(uiProjectId: ProjectId): { backendId: string; spaceId: string } | undefined {
         const local = this.#backends?.linkOf(uiProjectId);
         if (local) return { backendId: local.backendId, spaceId: local.spaceId };
-        const shared = this.sharedSpaces.find(choice => keyOf(choice) === uiProjectId);
+        const shared = this.allSharedSpaces.find(choice => keyOf(choice) === uiProjectId);
         if (shared?.connection.backendId) return { backendId: shared.connection.backendId, spaceId: shared.space.id };
         for (const peer of this.enrolled.values()) {
             const link = peer.spaceLinks.find(candidate => candidate.projectId === uiProjectId);
@@ -1364,16 +1506,29 @@ export class RootStore {
     }
 
     prepareProject(projectId: ProjectId): ProjectState | undefined {
-        const project = this.navigationProjects.find(candidate => candidate.id === projectId);
+        const project = this.projectById(projectId);
 
         if (!project) return;
 
         if (!this.#states.has(projectId) && !this.#enrolledUiStates.has(projectId)) {
-            const enrolledPeer = [...this.enrolled.values()].find(peer =>
-                peer.projects.some(candidate => candidate.id === projectId)
+            const enrolledPeer = [...this.enrolled.values()].find(
+                peer => peer.states.has(projectId) || peer.projects.some(candidate => candidate.id === projectId)
             );
-            const enrolledProject = enrolledPeer?.projects.find(candidate => candidate.id === projectId);
-            if (enrolledPeer && enrolledProject && !this.projects.some(local => local.id === projectId)) {
+            const enrolledProject =
+                enrolledPeer?.states.get(projectId)?.project ??
+                enrolledPeer?.projects.find(candidate => candidate.id === projectId);
+            const linkedSpace = enrolledPeer?.spaceLinks.find(candidate => candidate.projectId === projectId);
+            const blockedByOrgScope =
+                linkedSpace &&
+                this.organizations.length >= 2 &&
+                this.allBackendSpaces.has(`${linkedSpace.backendId}:${linkedSpace.spaceId}`) &&
+                !this.navigationProjects.some(candidate => candidate.id === this.uiProjectIdFor(projectId));
+            if (
+                enrolledPeer &&
+                enrolledProject &&
+                !blockedByOrgScope &&
+                !this.projects.some(local => local.id === projectId)
+            ) {
                 const peerState =
                     enrolledPeer.states.get(projectId) ??
                     new ProjectState(enrolledPeer.gatedTransport, enrolledProject);
@@ -1384,10 +1539,11 @@ export class RootStore {
                 void peerState.load().then(() => this.#indexPeerState(enrolledPeer, peerState));
                 return peerState;
             }
+            if (!this.navigationProjects.some(candidate => candidate.id === projectId)) return undefined;
             const state = new ProjectState(this.transport, project);
 
             this.#states.set(projectId, state);
-            const choice = this.sharedSpaces.find(choice => keyOf(choice) === projectId);
+            const choice = this.allSharedSpaces.find(choice => keyOf(choice) === projectId);
             if (choice && this.#backends) {
                 state.backendOnly = true;
                 state.useSource(
@@ -1465,6 +1621,35 @@ export class RootStore {
         projectId: ProjectId,
         { instant = false, after, daemonId }: { instant?: boolean; after?: () => void; daemonId?: string } = {}
     ): void {
+        if (this.organizations.length >= 2 && !this.navigationProjects.some(project => project.id === projectId)) {
+            const prevOrgId = this.activeOrganizationId;
+            const targetShared = this.allSharedSpaces.find(choice => keyOf(choice) === projectId);
+            if (targetShared) {
+                this.activeOrganizationId = targetShared.space.teamId;
+            } else {
+                const targetLocal = this.projects.find(project => project.id === projectId);
+                if (targetLocal) {
+                    const link = this.#backends?.linkOf(targetLocal.id);
+                    const localBackendId = this.#backends?.connections.find(c => c.kind === 'local')?.backendId;
+                    const linkedSpace =
+                        link && link.backendId !== localBackendId
+                            ? this.allBackendSpaces.get(`${link.backendId}:${link.spaceId}`)
+                            : undefined;
+                    if (linkedSpace) {
+                        this.activeOrganizationId = linkedSpace.teamId;
+                    } else {
+                        const personalOrg = this.organizations.find(org => org.personal);
+                        if (personalOrg) this.activeOrganizationId = personalOrg.id;
+                    }
+                }
+            }
+            if (this.activeOrganizationId && this.activeOrganizationId !== prevOrgId) {
+                const backendId = this.#backends?.activeRemote?.backendId ?? this.webAuth?.session.backendId;
+                if (backendId) {
+                    writeStored(this.#storage, `${SELECTED_ORG_PREFIX}${backendId}`, this.activeOrganizationId);
+                }
+            }
+        }
         const state = this.prepareProject(projectId);
         if (!state) return;
         if (state.backendOnly && state.source) {
@@ -1618,6 +1803,9 @@ export class RootStore {
                             void this.syncProjectFolders(state.project);
                         } else if (!signature) {
                             this.#syncedSpaceFolders.delete(state.id);
+                        }
+                        if (link && !state.project.personal) {
+                            void this.#syncLinkedSpaceIcon(backends, state.project, link);
                         }
                     }
                 });
@@ -1910,6 +2098,102 @@ export class RootStore {
             removedFolderNames: options?.removedFolderNames,
             refreshSource: () => void this.#states.get(project.id)?.source?.refresh(),
         });
+    }
+
+    async #syncLinkedSpaceIcon(backends: Backends, project: Project, link: WorkerBackendLink): Promise<void> {
+        if (this.cloudOnly || project.personal || project.settings?.icon === NO_PROJECT_ICON) return;
+        const conn = backends.connectionOfBackend(link.backendId);
+        if (!conn || conn.kind === 'local' || !isConnected(conn)) return;
+        const syncKey = `${conn.id}:${link.backendId}:${link.spaceId}:${project.settings?.icon ?? 'auto'}`;
+        if (this.#syncedSpaceIcons.has(syncKey)) return;
+        this.#syncedSpaceIcons.add(syncKey);
+
+        try {
+            const space = await backends
+                .request<BackendSpace>(conn.id, 'GET', `/v1/spaces/${encodeURIComponent(link.spaceId)}`)
+                .catch(() => undefined);
+            if (space?.iconUpdatedAt != null || this.disposed) return;
+            let binary: { bytes: ArrayBuffer; mediaType: string } | null = null;
+            if (project.settings?.icon) {
+                binary = dataUrlToBinary(project.settings.icon);
+            } else {
+                const blob = await this.transportFor({ projectId: project.id })
+                    .getProjectIcon(project.id)
+                    .catch(() => undefined);
+                if (blob) binary = await blobToBinary(blob);
+            }
+            if (!binary || this.disposed) return;
+            const currentLink = backends.linkOf(project.id);
+            const currentConn = backends.connectionOfBackend(link.backendId);
+            if (
+                currentLink?.backendId !== link.backendId ||
+                currentLink.spaceId !== link.spaceId ||
+                !currentConn ||
+                !isConnected(currentConn)
+            )
+                return;
+            await backends.uploadBinary(
+                currentConn.id,
+                'PUT',
+                `/v1/spaces/${encodeURIComponent(link.spaceId)}/icon`,
+                binary
+            );
+        } catch {
+            // Best-effort backfill of existing local Space icon to cloud; allow retry on failure.
+            this.#syncedSpaceIcons.delete(syncKey);
+        }
+    }
+
+    #externalProjectIcon(projectId: ProjectId) {
+        const backends = this.#backends;
+        if (!backends) return undefined;
+        let choice = this.allSharedSpaces.find(c => keyOf(c) === projectId);
+        if (!choice && projectId.startsWith('[')) {
+            try {
+                const parsed = JSON.parse(projectId) as unknown;
+                if (
+                    Array.isArray(parsed) &&
+                    typeof parsed[0] === 'string' &&
+                    typeof parsed[1] === 'string' &&
+                    typeof parsed[3] === 'string'
+                ) {
+                    const connection = backends.connectionOf(parsed[0]);
+                    const space = this.allBackendSpaces.get(`${parsed[1]}:${parsed[3]}`);
+                    if (connection && connection.backendId === parsed[1] && space) {
+                        choice = { connection, space };
+                    }
+                }
+            } catch {
+                // Ignore non-JSON project IDs.
+            }
+        }
+        if (!choice || choice.space.personal) return undefined;
+        if (choice.space.iconUpdatedAt != null) {
+            return {
+                cacheKey: `backend:${choice.space.id}:${choice.space.iconUpdatedAt}`,
+                read: async () => {
+                    try {
+                        const res = await backends.readBinary(
+                            choice.connection.id,
+                            `/v1/spaces/${encodeURIComponent(choice.space.id)}/icon`
+                        );
+                        return new Blob([res.bytes], { type: res.mediaType });
+                    } catch (error) {
+                        if (error instanceof BackendRequestError && error.status === 404) return undefined;
+                        throw error;
+                    }
+                },
+            };
+        }
+        const binding = this.panelPlaceBinding(projectId);
+        const boundFolder = binding?.state?.project.folders[0]?.path;
+        if (!binding?.state || !boundFolder) return undefined;
+        const stateId = binding.state.id;
+        const placeTransport = binding.transport;
+        return {
+            cacheKey: `place:${stateId}:${boundFolder}`,
+            read: () => placeTransport.getProjectIcon(stateId),
+        };
     }
 
     /**
@@ -2317,7 +2601,7 @@ export class RootStore {
             return own?.backendId === link.backendId && own?.spaceId === link.spaceId;
         });
         if (local) return local.id;
-        const shared = this.sharedSpaces.find(
+        const shared = this.allSharedSpaces.find(
             choice => choice.connection.backendId === link.backendId && choice.space.id === link.spaceId
         );
         return shared ? keyOf(shared) : undefined;

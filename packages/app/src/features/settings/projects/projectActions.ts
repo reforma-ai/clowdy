@@ -9,9 +9,11 @@ import { folderRemovalMessage } from '../../../bridge/folderRemovalMessage';
 import { PlaceTransportProvider } from '../../../daemon/usePlaceTransport';
 import { displayError } from '../../../shared/i18nDaemon';
 import { PathText } from '../../../shared/PathText';
+import { isConnected } from '../../backends/backendsView';
 import { perform } from '../../chats/commands';
 import { isRemoteDaemon, nativeFolderDialog } from '../../remote/useRemoteMode';
 import { newMainMessage, removalMessage } from './projectView';
+import { blobToBinary, dataUrlToBinary } from './spaceIconCodec';
 import { MAX_ICON_SOURCE_BYTES, squareIcon } from './squareIcon';
 
 import type { OpenConfirmModalOptions } from '@clowdy/components/modals';
@@ -41,7 +43,33 @@ export async function setProjectDefaults(
     project: Project,
     settings: { [K in keyof ProjectSettings]?: ProjectSettings[K] | null }
 ): Promise<boolean> {
-    return (await perform(root, { type: 'project.update', projectId: project.id, settings })).ok;
+    const ok = (await perform(root, { type: 'project.update', projectId: project.id, settings })).ok;
+    if (ok && 'icon' in settings && !project.personal) {
+        const link = root.backends?.linkOf(project.id);
+        const conn = link ? root.backends?.connectionOfBackend(link.backendId) : undefined;
+        if (link && conn && conn.kind !== 'local' && isConnected(conn)) {
+            const path = `/v1/spaces/${encodeURIComponent(link.spaceId)}/icon`;
+            if (settings.icon === NO_PROJECT_ICON) {
+                void root.backends!.request(conn.id, 'DELETE', path).catch(() => undefined);
+            } else if (typeof settings.icon === 'string') {
+                const binary = dataUrlToBinary(settings.icon);
+                if (binary) void root.backends!.uploadBinary(conn.id, 'PUT', path, binary).catch(() => undefined);
+            } else if (settings.icon === null) {
+                void root
+                    .transportFor({ projectId: project.id })
+                    .getProjectIcon(project.id)
+                    .then(async blob => {
+                        if (blob) {
+                            await root.backends!.uploadBinary(conn.id, 'PUT', path, await blobToBinary(blob));
+                        } else {
+                            await root.backends!.request(conn.id, 'DELETE', path);
+                        }
+                    })
+                    .catch(() => undefined);
+            }
+        }
+    }
+    return ok;
 }
 
 /**
