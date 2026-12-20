@@ -56,11 +56,13 @@ Add `inputs` to a command or server and put each `${input:id}` in its own slot i
 
 ```jsonc
 {
-    "name": "Deploy",
-    "runtimeExecutable": "bash",
-    "runtimeArgs": ["dev/remote.sh", "deploy", "${input:branch}"],
-    "inputs": [
-        { "id": "branch", "label": "Branch", "default": "${env:CLOWDY_BRANCH}" }
+    "configurations": [
+        {
+            "name": "Deploy",
+            "runtimeExecutable": "bash",
+            "runtimeArgs": ["dev/remote.sh", "deploy", "${input:branch}"],
+            "inputs": [{ "id": "branch", "label": "Branch", "default": "${env:CLOWDY_BRANCH}" }]
+        }
     ]
 }
 ```
