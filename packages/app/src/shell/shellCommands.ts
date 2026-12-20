@@ -54,6 +54,7 @@ export interface ShellCommandsRoot
     > {
     hasActivePlace?: RootStore['hasActivePlace'];
     activePlaceBinding?: RootStore['activePlaceBinding'];
+    panelPlaceBinding?: RootStore['panelPlaceBinding'];
     navigationProjects?: RootStore['navigationProjects'];
     history: Pick<NavHistory, 'back' | 'forward' | 'canGoBack' | 'canGoForward' | 'canSwitchChat' | 'switchChat'>;
 }
@@ -249,8 +250,15 @@ export function shellCommands(root: ShellCommandsRoot): ScopedCommand[] {
 export function newChatFromShell(root: ShellCommandsRoot) {
     if (!root.selectedProjectId) return;
     if (root.selectedProject?.backendOnly) {
-        const placeBinding = root.activePlaceBinding?.(root.selectedProjectId);
-        if (placeBinding?.status !== 'connected' || !placeBinding.state) return;
+        const panelBinding = root.panelPlaceBinding?.();
+        const activeBinding = root.activePlaceBinding?.(root.selectedProjectId);
+        const placeBinding =
+            panelBinding?.status === 'connected' && panelBinding.state
+                ? panelBinding
+                : activeBinding?.status === 'connected' && activeBinding.state
+                  ? activeBinding
+                  : undefined;
+        if (!placeBinding?.state) return;
         root.ui.closeSettings();
         openNewChat(
             placeBinding.state,

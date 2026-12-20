@@ -228,6 +228,7 @@ export class RootStore {
     autopilotProfilesRevision = 0;
     allSharedSpaces: SharedSpace[] = [];
     private readonly allBackendSpaces = new Map<string, BackendSpace>();
+    private readonly invitationConnections = new Map<string, string>();
     organizations: BackendBrowserOrganization[] = [];
     pendingInvitations: BackendInvitation[] = [];
     activeOrganizationId: string | null = null;
@@ -260,7 +261,7 @@ export class RootStore {
                 const space = this.allBackendSpaces.get(`${link.backendId}:${link.spaceId}`);
                 if (space) return space.teamId === this.activeOrganizationId;
             }
-            return activeOrg?.personal !== false;
+            return Boolean(activeOrg?.personal) || !this.organizations.some(org => org.personal);
         });
         return [...scopedLocal, ...shared];
     }
@@ -332,6 +333,7 @@ export class RootStore {
                     allSpaces: new Map(),
                     organizations: [],
                     pendingInvitations: [],
+                    invitationConnections: new Map(),
                 });
             }
         } else if (current.length !== this.allSharedSpaces.length) {
@@ -340,14 +342,21 @@ export class RootStore {
                 allSpaces: new Map(this.allBackendSpaces),
                 organizations: this.organizations,
                 pendingInvitations: this.pendingInvitations,
+                invitationConnections: this.invitationConnections,
             });
         }
         const read = ++this.#sharedRead;
         const pending = readSharedSpaces(backends)
-            .then(({ spaces, allSpaces, organizations, pendingInvitations }) => {
+            .then(({ spaces, allSpaces, organizations, pendingInvitations, invitationConnections }) => {
                 if (read === this.#sharedRead && !this.disposed) {
                     runInAction(() =>
-                        this.#applySharedSpaces({ spaces, allSpaces, organizations, pendingInvitations })
+                        this.#applySharedSpaces({
+                            spaces,
+                            allSpaces,
+                            organizations,
+                            pendingInvitations,
+                            invitationConnections,
+                        })
                     );
                 }
             })
@@ -363,11 +372,13 @@ export class RootStore {
         allSpaces,
         organizations,
         pendingInvitations,
+        invitationConnections,
     }: {
         spaces: SharedSpace[];
         allSpaces: Map<string, BackendSpace>;
         organizations: BackendBrowserOrganization[];
         pendingInvitations: BackendInvitation[];
+        invitationConnections?: Map<string, string>;
     }): void {
         this.allSharedSpaces = [...spaces].sort(
             (a, b) => Number(Boolean(b.space.personal)) - Number(Boolean(a.space.personal))
@@ -375,6 +386,10 @@ export class RootStore {
         if (allSpaces !== this.allBackendSpaces) {
             this.allBackendSpaces.clear();
             for (const [key, space] of allSpaces) this.allBackendSpaces.set(key, space);
+        }
+        if (invitationConnections && invitationConnections !== this.invitationConnections) {
+            this.invitationConnections.clear();
+            for (const [id, connId] of invitationConnections) this.invitationConnections.set(id, connId);
         }
         this.organizations = organizations;
         this.pendingInvitations = pendingInvitations;
@@ -437,7 +452,7 @@ export class RootStore {
         if (backendId && organizationId) {
             writeStored(this.#storage, `${SELECTED_ORG_PREFIX}${backendId}`, organizationId);
         }
-        if (this.ui.settingsOpen) this.ui.setSettingsOrganization(organizationId);
+        if (this.ui.settingsOpen) this.ui.setSettingsOrganization(organizationId, true);
         if (
             !this.selectedProjectId ||
             !this.navigationProjects.some(project => project.id === this.selectedProjectId)
@@ -457,12 +472,25 @@ export class RootStore {
         }
     }
 
+    #webAuthForInvitation(invitationId: string): WebAuthBridge | undefined {
+        const connId = this.invitationConnections.get(invitationId);
+        if (connId && this.#backends) {
+            const conn = this.#backends.connectionOf(connId);
+            if (conn && conn.kind !== 'local' && isConnected(conn) && conn.backendId && conn.user?.id) {
+                if (this.webAuth && this.webAuth.session.backendId === conn.backendId) return this.webAuth;
+                return createCloudWebAuth(this.#backends, conn);
+            }
+        }
+        return this.webAuth;
+    }
+
     async acceptInvitation(invitation: BackendInvitation): Promise<void> {
-        const auth = this.webAuth;
+        const auth = this.#webAuthForInvitation(invitation.id);
         if (!auth) throw new Error('Cloud connection is required');
         await auth.request('invitations/accept', { id: invitation.id });
         runInAction(() => {
             this.pendingInvitations = this.pendingInvitations.filter(item => item.id !== invitation.id);
+            this.invitationConnections.delete(invitation.id);
         });
         await this.#backends?.refresh().catch(() => undefined);
         await this.refreshSharedSpaces(true).catch(() => undefined);
@@ -472,11 +500,12 @@ export class RootStore {
     }
 
     async declineInvitation(invitation: BackendInvitation): Promise<void> {
-        const auth = this.webAuth;
+        const auth = this.#webAuthForInvitation(invitation.id);
         if (!auth) throw new Error('Cloud connection is required');
         await auth.request('invitations/decline', { id: invitation.id });
         runInAction(() => {
             this.pendingInvitations = this.pendingInvitations.filter(item => item.id !== invitation.id);
+            this.invitationConnections.delete(invitation.id);
         });
     }
     selectedProjectId: ProjectId | null = null;
@@ -1519,10 +1548,11 @@ export class RootStore {
                 enrolledPeer?.projects.find(candidate => candidate.id === projectId);
             const linkedSpace = enrolledPeer?.spaceLinks.find(candidate => candidate.projectId === projectId);
             const blockedByOrgScope =
-                linkedSpace &&
                 this.organizations.length >= 2 &&
-                this.allBackendSpaces.has(`${linkedSpace.backendId}:${linkedSpace.spaceId}`) &&
-                !this.navigationProjects.some(candidate => candidate.id === this.uiProjectIdFor(projectId));
+                ((linkedSpace &&
+                    this.allBackendSpaces.has(`${linkedSpace.backendId}:${linkedSpace.spaceId}`) &&
+                    !this.navigationProjects.some(candidate => candidate.id === this.uiProjectIdFor(projectId))) ||
+                    (!linkedSpace && !this.navigationProjects.some(candidate => candidate.id === projectId)));
             if (
                 enrolledPeer &&
                 enrolledProject &&

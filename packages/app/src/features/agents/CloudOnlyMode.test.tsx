@@ -342,6 +342,20 @@ describe('cloudOnly workspace UI', () => {
         expect(root.navigationProjects).toEqual([]);
         expect(container.textContent).toContain('No Spaces in Reforma');
         expect(container.textContent).toContain("You're invited to Gamma Lab");
+
+        // Local Desktop projects (Personal + unlinked local) must NOT leak when switching to a team Organization.
+        const desktopRoot = new RootStore(new FixtureTransport(), {
+            storage: memoryStorage(),
+            backends,
+            ensureWorkspace: bridge.ensureWorkspace,
+            cloudOnly: false,
+        });
+        await desktopRoot.load();
+        await desktopRoot.refreshSharedSpaces(true);
+        expect(desktopRoot.navigationProjects.some(p => p.name === 'Personal' || p.id.startsWith('p-'))).toBe(true);
+        desktopRoot.setActiveOrganization('org_empty');
+        expect(desktopRoot.navigationProjects).toEqual([]);
+        desktopRoot.dispose();
     });
 
     it('renders the right SidePanelRail tabs when a cloud Space has a bound online machine', async () => {

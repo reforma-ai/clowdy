@@ -13,6 +13,7 @@ export async function readSharedSpaces(store = backends): Promise<{
     allSpaces: Map<string, BackendSpace>;
     organizations: BackendBrowserOrganization[];
     pendingInvitations: BackendInvitation[];
+    invitationConnections: Map<string, string>;
     warning: string;
 }> {
     const connections = store.connected.filter(
@@ -75,6 +76,7 @@ export async function readSharedSpaces(store = backends): Promise<{
     const allSpaces = new Map<string, BackendSpace>();
     const orgsById = new Map<string, BackendBrowserOrganization>();
     const pendingById = new Map<string, BackendInvitation>();
+    const invitationConnections = new Map<string, string>();
     const spaces: SharedSpace[] = [];
     for (const result of results) {
         if (result.status !== 'fulfilled') continue;
@@ -83,7 +85,10 @@ export async function readSharedSpaces(store = backends): Promise<{
             if (conn?.backendId) allSpaces.set(`${conn.backendId}:${raw.id}`, raw);
         }
         for (const org of result.value.organizations) orgsById.set(org.id, org);
-        for (const inv of result.value.pendingInvitations) pendingById.set(inv.id, inv);
+        for (const inv of result.value.pendingInvitations) {
+            pendingById.set(inv.id, inv);
+            if (conn?.id) invitationConnections.set(inv.id, conn.id);
+        }
         spaces.push(...result.value.spaces);
     }
     spaces.sort((a, b) => Number(Boolean(b.space.personal)) - Number(Boolean(a.space.personal)));
@@ -95,6 +100,7 @@ export async function readSharedSpaces(store = backends): Promise<{
         allSpaces,
         organizations,
         pendingInvitations: [...pendingById.values()],
+        invitationConnections,
         warning: results.some(result => result.status === 'rejected') ? "Couldn't read spaces from every backend" : '',
     };
 }

@@ -1479,12 +1479,16 @@ export class UiStore {
         this.settingsPage = page;
         if (organizationId !== null) this.settingsOrganizationId = organizationId;
         this.settingsOrganizationSpaceId = spaceId;
+        if (spaceId === null) {
+            this.settingsProjectId = null;
+            this.settingsProjectLabel = null;
+        }
     }
 
-    setSettingsOrganization(organizationId: string | null): void {
+    setSettingsOrganization(organizationId: string | null, preserveSpace = false): void {
         if (this.settingsOrganizationId === organizationId) return;
         this.settingsOrganizationId = organizationId;
-        this.settingsOrganizationSpaceId = null;
+        if (!preserveSpace) this.settingsOrganizationSpaceId = null;
     }
 
     setSettingsOrganizationSpace(spaceId: string | null): void {
