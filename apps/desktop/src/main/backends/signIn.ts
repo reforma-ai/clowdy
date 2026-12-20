@@ -59,7 +59,7 @@ export interface SignedIn {
     expiresAt: number;
 }
 
-export interface DesktopSignInOptions {
+export interface DesktopSignInOptions<T> {
     /** The backend's exact origin, as checked by `checkBackendUrl` or saved with the connection. */
     url: string;
     ca: string | null;
@@ -68,6 +68,8 @@ export interface DesktopSignInOptions {
     call: (target: BackendTarget, call: BackendCall) => Promise<BackendResponse>;
     /** Opens the page in the system browser. */
     open: (url: string) => Promise<void>;
+    /** Finishes signing in locally before the browser receives a success redirect. */
+    finish: (signed: SignedIn) => Promise<T>;
     /** The code the person types on the consent page (or loopback flag when no manual code is needed), before the page opens; never the poll secret or the state. */
     onPending?: (pending: { verificationCode: string; expiresAt: number; loopback?: boolean }) => void;
     /** Listen on an ephemeral localhost port for an automatic browser callback (default true). */
@@ -131,21 +133,22 @@ export function loopbackResultUrl(origin: string, result: 'completed' | 'failed'
  * `cancel` resolves false, so a credential the backend issued is never thrown away. Otherwise no further poll starts and the
  * backend is told to drop the transaction.
  */
-export class DesktopSignIn {
-    readonly done: Promise<SignedIn>;
-    readonly #options: DesktopSignInOptions;
+export class DesktopSignIn<T> {
+    readonly done: Promise<T>;
+    readonly #options: DesktopSignInOptions<T>;
     readonly #wake = new AbortController();
     readonly #wait: (ms: number, signal: AbortSignal) => Promise<void>;
     readonly #now: () => number;
     #cancelled = false;
+    #finishing = false;
 
-    constructor(options: DesktopSignInOptions) {
+    constructor(options: DesktopSignInOptions<T>) {
         this.#options = options;
         this.#wait = options.wait ?? waitFor;
         this.#now = options.now ?? Date.now;
-        // Once cancelled, a failure is reported as the cancel it follows from; a completed sign-in still completes.
+        // Cancellation can interrupt the wait for a credential. Once received, its local save reports its own outcome.
         this.done = this.#run().catch((error: unknown) => {
-            throw this.#cancelled && !(error instanceof SignInError && error.reason === 'mismatch')
+            throw this.#cancelled && !this.#finishing && !(error instanceof SignInError && error.reason === 'mismatch')
                 ? cancelled()
                 : error;
         });
@@ -168,7 +171,12 @@ export class DesktopSignIn {
         return { url: this.#options.url, ca: this.#options.ca };
     }
 
-    async #run(): Promise<SignedIn> {
+    #finish(signed: SignedIn): Promise<T> {
+        this.#finishing = true;
+        return this.#options.finish(signed);
+    }
+
+    async #run(): Promise<T> {
         const state = randomBytes(32).toString('base64url');
         const started = await this.#options.call(this.#target(), {
             method: 'POST',
@@ -201,12 +209,11 @@ export class DesktopSignIn {
         const proof = { id, pollSecret, state };
         const loopback =
             this.#options.loopback === false ? undefined : await startLoopbackServer(state).catch(() => undefined);
-        let loopbackOutcome: Promise<SignedIn> | undefined;
-        let resolveLoopback:
-            | ((value: { kind: 'done'; signed: SignedIn } | { kind: 'error'; error: unknown }) => void)
-            | undefined;
+        let loopbackOutcome: Promise<T> | undefined;
+        type LoopbackOutcome = { kind: 'done'; result: T } | { kind: 'error'; error: unknown };
+        let resolveLoopback: ((value: LoopbackOutcome) => void) | undefined;
         const loopbackDone = loopback
-            ? new Promise<{ kind: 'done'; signed: SignedIn } | { kind: 'error'; error: unknown }>(resolve => {
+            ? new Promise<LoopbackOutcome>(resolve => {
                   resolveLoopback = resolve;
               })
             : undefined;
@@ -244,13 +251,14 @@ export class DesktopSignIn {
                         );
                     }
                     return completion(answer, backendId, state);
-                });
+                })
+                .then(signed => this.#finish(signed));
 
             loopbackOutcome = attempt;
             void attempt.then(
-                signed => {
+                result => {
                     sendLoopbackRedirect(response, successLocation);
-                    resolveLoopback?.({ kind: 'done', signed });
+                    resolveLoopback?.({ kind: 'done', result });
                     this.#wake.abort();
                 },
                 error => {
@@ -296,7 +304,7 @@ export class DesktopSignIn {
                       ])
                     : this.#wait(SIGN_IN_POLL_MS, this.#wake.signal).then(() => ({ kind: 'tick' as const })));
 
-                if (waitOutcome.kind === 'done') return waitOutcome.signed;
+                if (waitOutcome.kind === 'done') return waitOutcome.result;
                 if (waitOutcome.kind === 'error') throw waitOutcome.error;
 
                 if (this.#cancelled) {
@@ -328,7 +336,7 @@ export class DesktopSignIn {
                     // A credential the backend issued completes the sign-in, even when cancel came while the poll was out.
                     if (answer?.status === 'complete') {
                         try {
-                            return completion(answer, backendId, state);
+                            return this.#finish(completion(answer, backendId, state));
                         } catch (error) {
                             // A credential the backend issued but this sign-in refuses is revoked, not left valid.
                             const token = record(answer.credential)?.token;

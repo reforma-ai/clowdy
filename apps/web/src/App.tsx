@@ -143,7 +143,12 @@ export function AppContent() {
     );
     const [notice, setNotice] = useState('');
     /** A step that ended the page's errand: the desktop is authorized, an invitation accepted. */
-    const [finished, setFinished] = useState<{ title: string; message: string; isError?: boolean } | null>(
+    const [finished, setFinished] = useState<{
+        title: string;
+        message: string;
+        isError?: boolean;
+        canContinue?: boolean;
+    } | null>(
         entry.desktopCompleted
             ? {
                   title: m.web_clowdy_desktop_is_signed_in(),
@@ -480,20 +485,23 @@ export function AppContent() {
                     </Text>
                 )}
                 {feedback}
-                <div className={authStyles.actions}>
-                    <Button
-                        size="lg"
-                        variant="bordered"
-                        color="secondary"
-                        fullWidth
-                        onPress={() => {
-                            setFinished(null);
-                            if (route === '/desktop-authorize') navigate(session ? returnPage.current : '/login', true);
-                        }}
-                    >
-                        {m.web_continue()}
-                    </Button>
-                </div>
+                {finished.canContinue && (
+                    <div className={authStyles.actions}>
+                        <Button
+                            size="lg"
+                            variant="bordered"
+                            color="secondary"
+                            fullWidth
+                            onPress={() => {
+                                setFinished(null);
+                                if (route === '/desktop-authorize')
+                                    navigate(session ? returnPage.current : '/login', true);
+                            }}
+                        >
+                            {m.web_continue()}
+                        </Button>
+                    </div>
+                )}
             </AuthCard>
         );
     if (invitation && !token)
@@ -512,6 +520,7 @@ export function AppContent() {
                     setFinished({
                         title: m.web_joined({ organization }),
                         message: m.web_its_spaces_now_appear_in_clowdy(),
+                        canContinue: true,
                     });
                 }}
                 dismiss={() => {
@@ -840,7 +849,7 @@ export function AppContent() {
                             setCode('');
                             forgetDesktopRequest();
                             setFinished({
-                                title: m.web_clowdy_desktop_is_signed_in(),
+                                title: m.web_signing_in_to_clowdy_desktop(),
                                 message: m.web_you_can_close_this_page_and_return_to_clowdy(),
                             });
                             await refresh();

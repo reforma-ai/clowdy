@@ -181,8 +181,9 @@ const shortWait = (_ms: number, signal: AbortSignal) =>
         });
     });
 
-async function service(options: { localBackendId?: string } = {}) {
+async function service(options: { localBackendId?: string; cloudUrl?: string; previousCloudUrl?: string } = {}) {
     const store = new ConnectionStore(dir);
+    const secrets = new BackendSecrets(path.join(dir, 'secrets'), storage);
     const opened: string[] = [];
     const daemonCalls: string[] = [];
     const daemon: DaemonCall = async (method, urlPath) => {
@@ -192,10 +193,23 @@ async function service(options: { localBackendId?: string } = {}) {
     };
 
     await store.load();
+    if (options.previousCloudUrl) {
+        await store.save({
+            id: 'cloud',
+            name: 'Clowdy Cloud',
+            url: options.previousCloudUrl,
+            ca: null,
+            backendId: 'remote-backend',
+            userId: 'u1',
+        });
+        await secrets.save('cloud', ISSUED);
+        fake.valid.add(ISSUED);
+    }
 
     const instance = new BackendService({
         store,
-        secrets: new BackendSecrets(path.join(dir, 'secrets'), storage),
+        secrets,
+        ...(options.cloudUrl && { cloud: { url: options.cloudUrl } }),
         daemon: async () => daemon,
         pool: new BackendPool(),
         startLocal: async () =>
@@ -489,6 +503,38 @@ describe('browser sign-in', () => {
         expect(fake.revoked).toEqual([ISSUED]);
     });
 
+    test('signs in to the new Cloud address when the same account was saved at the previous address', async () => {
+        const { instance, store } = await service({
+            cloudUrl: fake.url,
+            previousCloudUrl: 'http://127.0.0.1:1',
+        });
+        fake.polls.push(complete({}, ISSUED_AGAIN));
+
+        await expect(instance.signIn({ connectionId: 'cloud' })).resolves.toMatchObject({
+            id: 'cloud',
+            status: 'connected',
+            url: fake.url,
+        });
+        expect(store.get('cloud')?.url).toBe(fake.url);
+        await expect(
+            instance.request({ connectionId: 'cloud', method: 'GET', path: '/v1/identity' })
+        ).resolves.toMatchObject({ ok: true });
+        expect(fake.seen.at(-1)?.headers.authorization).toBe(`Bearer ${ISSUED_AGAIN}`);
+        expect(fake.seen.some(request => request.headers.authorization === `Bearer ${ISSUED}`)).toBe(false);
+    });
+
+    test('restores access after verifying a Cloud account marked as rejected', async () => {
+        const { instance, store } = await service({ cloudUrl: fake.url, previousCloudUrl: fake.url });
+        await store.save({ ...store.get('cloud')!, identityRejected: true });
+        fake.polls.push(complete({}, ISSUED_AGAIN));
+
+        await instance.signIn({ connectionId: 'cloud' });
+
+        await expect(
+            instance.request({ connectionId: 'cloud', method: 'GET', path: '/v1/identity' })
+        ).resolves.toMatchObject({ ok: true });
+    });
+
     test('a locked keychain keeps the old credential, revokes the new one, and lets the sign-in be tried again', async () => {
         const { instance } = await service();
 
@@ -603,6 +649,7 @@ describe('browser sign-in', () => {
             ca: null,
             checkBackend: () => undefined,
             call: (target, request) => pool.call(target, request),
+            finish: async signed => signed,
             open: async url => {
                 openedUrl = url;
                 const parsed = new URL(url);
@@ -638,16 +685,20 @@ describe('browser sign-in', () => {
         expect(poll?.body).toMatchObject({ id: ID, pollSecret: POLL_SECRET, grant: 'g'.repeat(24) });
     });
 
-    test('redirects loopback callback back to backend failure page when completion fails', async () => {
+    test.each(['expired request', 'locked keychain'])('redirects to the failure page for %s', async failure => {
         const pool = new BackendPool();
+        const expired = failure === 'expired request';
 
-        fake.polls.push({ status: 409, body: { error: 'expired' } });
+        fake.polls.push(expired ? { status: 409, body: { error: 'expired' } } : complete());
 
         const flow = new DesktopSignIn({
             url: fake.url,
             ca: null,
             checkBackend: () => undefined,
             call: (target, request) => pool.call(target, request),
+            finish: async () => {
+                throw new Error('Secure storage is unavailable');
+            },
             open: async url => {
                 const parsed = new URL(url);
                 const port = parsed.searchParams.get('port');
@@ -670,7 +721,7 @@ describe('browser sign-in', () => {
                 }),
         });
 
-        await expect(flow.done).rejects.toThrow('expired or was refused');
+        await expect(flow.done).rejects.toThrow(expired ? 'expired or was refused' : 'Secure storage is unavailable');
     });
 
     test('includes port in consentUrl only when supplied', () => {
