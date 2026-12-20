@@ -157,7 +157,7 @@ export function MemoryNoteForm({ store, summary }: MemoryNoteFormProps) {
             description={summary ? store.writtenLine(note ?? summary) : store.whereLine}
             onSubmit={() => void save()}
             actions={
-                <Button type="submit" color="contrast" isDisabled={!canSave} isPending={pending}>
+                <Button type="submit" color="contrast" fullWidth isDisabled={!canSave} isPending={pending}>
                     {summary ? m.desktop_memory_save() : m.desktop_memory_create()}
                 </Button>
             }
