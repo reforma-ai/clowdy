@@ -22,6 +22,7 @@ import { EphemeralGitChannel, validRemoteBranchName } from './githubChannel';
 import { createTeamPullRequest } from './githubOperations';
 import { BackendInvitations } from './invitations';
 import { BackendMachines } from './machines';
+import { BackendMemory } from './memory';
 import { BackendProfiles } from './profiles';
 import { BackendPublicAccounts, OWN_ORGANIZATION_LIMIT } from './publicAccounts';
 import { BackendSettingsService } from './settings';
@@ -59,8 +60,9 @@ const STATUS = {
 type Body = Record<string, unknown>;
 const MAX_JSON_BODY = 256 * 1024;
 const MAX_IMPORT_JSON_BODY = 32 * 1024 * 1024;
+/** Space imports and memory imports (up to `MEMORY_LIMITS.notes` full notes) carry more than an ordinary request. */
 const isSpaceImportRoute = (method: string, pathname: string) =>
-    method === 'POST' && /^\/v1\/spaces\/[^/]+\/import$/.test(pathname);
+    method === 'POST' && /^\/v1\/(?:spaces\/[^/]+\/(?:memory\/)?|memory\/)import$/.test(pathname);
 const isTaskAttachmentUploadRoute = (method: string, pathname: string) =>
     method === 'POST' && /^\/v1\/spaces\/[^/]+\/tasks\/[^/]+\/attachments$/.test(pathname);
 const isSpaceIconUploadRoute = (method: string, pathname: string) =>
@@ -403,6 +405,7 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
     const machines = new BackendMachines(store);
     const tasks = new BackendTasks(store, machines);
     const settings = new BackendSettingsService(store);
+    const memory = new BackendMemory(store, machines);
     const tunnel = new BackendDaemonTunnel(store, machines);
     const hub = new WorkerHub(store, machines, tasks);
     const ensureLocks = new Map<string, Promise<unknown>>();
@@ -501,6 +504,41 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
         }
         return { ok: true };
     };
+    /** The memory routes of one scope: a Space's notes (its ID is the first parameter) or the caller's personal notes. */
+    const memoryRoutes = (prefix: string, spaceOf: (params: string[]) => string | null): [string, RegExp, Route][] => {
+        const at = (suffix = '') => new RegExp(`^${prefix}${suffix}$`);
+        const noteOf = (params: string[]) => params[params.length - 1]!;
+        return [
+            ['GET', at(), ({ tx, actor, params, execution }) => memory.list(tx, actor, spaceOf(params), execution)],
+            [
+                'POST',
+                at(),
+                ({ tx, actor, params, body, execution }) => memory.create(tx, actor, spaceOf(params), body, execution),
+            ],
+            [
+                'POST',
+                at('/import'),
+                ({ tx, actor, params, body, execution }) => memory.import(tx, actor, spaceOf(params), body, execution),
+            ],
+            [
+                'GET',
+                at('/([^/]+)'),
+                ({ tx, actor, params, execution }) => memory.get(tx, actor, spaceOf(params), noteOf(params), execution),
+            ],
+            [
+                'PATCH',
+                at('/([^/]+)'),
+                ({ tx, actor, params, body, execution }) =>
+                    memory.update(tx, actor, spaceOf(params), noteOf(params), body, execution),
+            ],
+            [
+                'DELETE',
+                at('/([^/]+)'),
+                ({ tx, actor, params, execution }) =>
+                    memory.remove(tx, actor, spaceOf(params), noteOf(params), execution),
+            ],
+        ];
+    };
     const routes: [method: string, pattern: RegExp, route: Route, scope?: 'write'][] = [
         [
             'POST',
@@ -553,6 +591,10 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
             /^\/v1\/spaces\/([^/]+)\/settings\/resolved$/,
             ({ tx, actor, params: [id] }) => settings.resolved(tx, actor, id),
         ],
+        // Before the note routes, which would read `summary` as a note.
+        ['GET', /^\/v1\/memory\/summary$/, ({ tx, actor }) => memory.summary(tx, actor)],
+        ...memoryRoutes('/v1/spaces/([^/]+)/memory', params => params[0]!),
+        ...memoryRoutes('/v1/memory', () => null),
         [
             'GET',
             /^\/v1\/identity$/,

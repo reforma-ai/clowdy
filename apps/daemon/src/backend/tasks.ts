@@ -119,6 +119,29 @@ function localRunStatus(value: unknown): string {
     if (typeof value !== 'string' || !LOCAL_RUN_STATUSES.has(value)) throw invalid('Unknown run status');
     return value;
 }
+/**
+ * A worker may act for another user of its machine (`x-clowdy-chat-owner`) only when that user has workspace access to the machine
+ * and, for Space work, reaches the Space.
+ */
+export async function assertChatOwner(
+    store: BackendStore,
+    machines: BackendMachines,
+    tx: BackendTransaction,
+    machineId: string,
+    ownerUserId: string,
+    spaceId?: string
+): Promise<void> {
+    const clientActor: BackendPrincipal = { backendId: store.backendId, kind: 'client', userId: ownerUserId };
+    if (spaceId !== undefined) await store.spaceFor(tx, clientActor, spaceId);
+    try {
+        await machines.authorizeWorkspace(tx, clientActor, machineId);
+    } catch (error) {
+        if (error instanceof BackendError && error.code === 'not_found') {
+            throw new BackendError('forbidden', 'The named chat owner has no workspace access to this machine');
+        }
+        throw error;
+    }
+}
 /** File effects belong to one caller-owned write transaction, never to a database adapter.
  * Call commit only after db.write resolves. Call rollback only when its callback rejects:
  * a commit/transport failure after the callback returned can have committed metadata.
@@ -205,20 +228,7 @@ export class BackendTasks {
         spaceId: string,
         ownerUserId: string
     ): Promise<void> {
-        const clientActor: BackendPrincipal = {
-            backendId: this.store.backendId,
-            kind: 'client',
-            userId: ownerUserId,
-        };
-        await this.store.spaceFor(tx, clientActor, spaceId);
-        try {
-            await this.machines.authorizeWorkspace(tx, clientActor, machineId);
-        } catch (error) {
-            if (error instanceof BackendError && error.code === 'not_found') {
-                throw new BackendError('forbidden', 'The named chat owner has no workspace access to this machine');
-            }
-            throw error;
-        }
+        await assertChatOwner(this.store, this.machines, tx, machineId, ownerUserId, spaceId);
     }
     private async actorOf(
         tx: BackendTransaction,
