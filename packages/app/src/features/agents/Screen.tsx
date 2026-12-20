@@ -378,7 +378,12 @@ export function Screen() {
                 />
             );
         }
-        if (activeBinding && !activeBinding.isLocal && activeBinding.state?.status === 'failed') {
+        if (
+            activeBinding &&
+            !activeBinding.isLocal &&
+            activeBinding.status === 'connected' &&
+            activeBinding.state?.status === 'failed'
+        ) {
             return <Unreachable message={activeBinding.state.error} onRetry={() => void activeBinding.state?.load()} />;
         }
         if (spaceProject.backendOnly && !hasReadyBinding) {
