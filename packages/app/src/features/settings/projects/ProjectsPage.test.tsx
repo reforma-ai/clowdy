@@ -48,12 +48,6 @@ vi.mock('./squareIcon', async importOriginal => ({
     squareIcon: square,
 }));
 // The babel plugin that makes the app's components observers does not run under Vitest: `observer` stands in for it here.
-vi.mock('../../../shared/ProjectIcon', async importOriginal => {
-    const { ProjectIcon } = await importOriginal<typeof import('../../../shared/ProjectIcon')>();
-    const mobx = await import('mobx-react-lite');
-
-    return { ProjectIcon: mobx.observer(ProjectIcon) };
-});
 vi.mock('../../../hotkeys/CommandHotkey', async importOriginal => {
     const { CommandHotkey } = await importOriginal<typeof import('../../../hotkeys/CommandHotkey')>();
     const mobx = await import('mobx-react-lite');

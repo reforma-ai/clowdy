@@ -1,6 +1,5 @@
 // @vitest-environment happy-dom
 import { Window as HappyWindow } from 'happy-dom';
-import { observer } from 'mobx-react-lite';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { expect, it, vi } from 'vitest';
@@ -36,11 +35,10 @@ it('dismisses with Escape and outside clicks without closing its tabs', async ()
     const container = document.createElement('div');
     document.body.append(container);
     const root = createRoot(container);
-    const View = observer(FloatingSideChats);
     await act(async () =>
         root.render(
             <RootStoreProvider value={store}>
-                <View />
+                <FloatingSideChats />
             </RootStoreProvider>
         )
     );
@@ -104,11 +102,10 @@ it('keeps Ask usable with a bridge that predates page pointer events', async () 
     const container = document.createElement('div');
     document.body.append(container);
     const root = createRoot(container);
-    const View = observer(FloatingSideChats);
     await act(async () =>
         root.render(
             <RootStoreProvider value={store}>
-                <View />
+                <FloatingSideChats />
             </RootStoreProvider>
         )
     );
@@ -143,11 +140,10 @@ it('dismisses a native Ask popover before Ask when the browser is clicked', asyn
     const host = document.createElement('div');
     document.body.append(host);
     const root = createRoot(host);
-    const View = observer(FloatingSideChats);
     await act(async () =>
         root.render(
             <RootStoreProvider value={store}>
-                <View />
+                <FloatingSideChats />
             </RootStoreProvider>
         )
     );
@@ -180,11 +176,10 @@ it('resizes from layout dimensions during an animation without changing the othe
     const container = document.createElement('div');
     document.body.append(container);
     const root = createRoot(container);
-    const View = observer(FloatingSideChats);
     await act(async () =>
         root.render(
             <RootStoreProvider value={store}>
-                <View />
+                <FloatingSideChats />
             </RootStoreProvider>
         )
     );
@@ -239,11 +234,10 @@ it('resizes a native Ask from the physical cursor without movement feedback', as
     const host = document.createElement('div');
     document.body.append(host);
     const root = createRoot(host);
-    const View = observer(FloatingSideChats);
     await act(async () =>
         root.render(
             <RootStoreProvider value={store}>
-                <View />
+                <FloatingSideChats />
             </RootStoreProvider>
         )
     );
@@ -298,11 +292,10 @@ it.each([
         const host = document.createElement('div');
         document.body.append(host);
         const root = createRoot(host);
-        const View = observer(FloatingSideChats);
         await act(async () =>
             root.render(
                 <RootStoreProvider value={store}>
-                    <View />
+                    <FloatingSideChats />
                 </RootStoreProvider>
             )
         );

@@ -1085,11 +1085,10 @@ it('closes and reopens floating Ask with the actual rail button', async () => {
         side.setDocked(false);
         side.add('c-1');
     });
-    const Floating = observer(FloatingSideChats);
     await draw(
         <>
             <Frame />
-            <Floating />
+            <FloatingSideChats />
         </>
     );
     const button = [...container.querySelectorAll<HTMLButtonElement>('button')].find(
