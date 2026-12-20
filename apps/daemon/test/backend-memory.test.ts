@@ -2,16 +2,18 @@ import { afterEach, describe, expect, test } from 'bun:test';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { BACKEND_WORKSPACE_CONFIRMATION, MEMORY_LIMITS } from '@clowdy/protocol';
+import { BACKEND_WORKSPACE_CONFIRMATION, MEMORY_LIMITS, MEMORY_RESERVED_NAMES } from '@clowdy/protocol';
 import { SQL } from 'bun';
 
 import { PostgresBackendDatabase } from '../src/backend/database';
 import { BackendMachines } from '../src/backend/machines';
+import { isUniqueViolation } from '../src/backend/memory';
 import { migratePostgres } from '../src/backend/postgres/schema';
 import { startBackend } from '../src/backend/server';
 import { BackendStore } from '../src/backend/store';
 
 import type { MemoryNote, MemoryNoteInput, MemoryNoteSummary } from '@clowdy/protocol';
+import type { BackendTransaction } from '../src/backend/database';
 
 // PostgreSQL runs too when CLOWDY_TEST_POSTGRES_URL names a disposable local server; each case gets a scratch database.
 const postgresUrl = process.env.CLOWDY_TEST_POSTGRES_URL;
@@ -187,6 +189,40 @@ for (const dialect of ['sqlite', 'postgres'] as const)
                 { body: 'x', owner: 'me' },
             ])
                 expect((await call(alice.token, 'PATCH', `${path}/ok`, bad)).status).toBe(400);
+        });
+
+        test('route names are refused as note names, so no note hides behind a route', async () => {
+            const { call, alice, space } = await fixture(dialect);
+            for (const scope of ['memory', `spaces/${space.id}/memory`])
+                for (const reserved of MEMORY_RESERVED_NAMES) {
+                    expect((await call(alice.token, 'POST', scope, input(reserved))).status).toBe(400);
+                    expect(
+                        (await call(alice.token, 'POST', `${scope}/import`, { notes: [input(reserved)] })).status
+                    ).toBe(400);
+                    expect((await call(alice.token, 'POST', scope, input(`kept-${reserved}`))).status).toBe(200);
+                    expect(
+                        (await call(alice.token, 'PATCH', `${scope}/kept-${reserved}`, { name: reserved })).status
+                    ).toBe(400);
+                }
+            expect((await call(alice.token, 'GET', 'memory/summary')).body.personal).toBe(MEMORY_RESERVED_NAMES.length);
+        });
+
+        test('a unique violation is recognized in this dialect, for renames that race past the name check', async () => {
+            const { store, aliceUser } = await fixture(dialect);
+            const insert = (tx: BackendTransaction, id: string) =>
+                tx.execute(
+                    `INSERT INTO memory_notes (id,scope,"subjectId",name,description,type,body,revision,author,"createdAt","updatedAt")
+                        VALUES ($1,'personal',$2,'same','d','user','',1,'{}',0,0)`,
+                    [id, aliceUser.id]
+                );
+            const error = await store.db
+                .write(async tx => {
+                    await insert(tx, 'mem_a');
+                    await insert(tx, 'mem_b');
+                })
+                .catch(caught => caught);
+            expect(isUniqueViolation(error)).toBe(true);
+            expect(isUniqueViolation(new Error('other'))).toBe(false);
         });
 
         test('personal notes belong to each user, and the summary counts them with every reachable Space', async () => {

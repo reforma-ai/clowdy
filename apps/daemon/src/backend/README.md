@@ -142,7 +142,7 @@ Model IDs in a delegation pool express preferences; they do not install models, 
 
 ## Agent memory (schema 32)
 
-`BackendMemoryRoutes` defines the API (`memory.ts`, `BackendMemory`). Notes live in one table, `memory_notes (id, scope, subjectId, name, description, type, body, revision, author, createdAt, updatedAt)`, unique on `(scope, subjectId, name)`: `scope` is `space` with a Space ID or `personal` with a user ID, so `subjectId` has no foreign key. `author` is the actor who last wrote the note, as JSON (`{ kind: 'user' }` or `{ kind: 'agent', machineId, ownerUserId, chatId?, runId? }`, like task comments). Limits are `MEMORY_LIMITS`: a kebab-case name up to 64 characters, a one-line description up to 200, a body up to 20000 and 200 notes per scope.
+`BackendMemoryRoutes` defines the API (`memory.ts`, `BackendMemory`). Notes live in one table, `memory_notes (id, scope, subjectId, name, description, type, body, revision, author, createdAt, updatedAt)`, unique on `(scope, subjectId, name)`: `scope` is `space` with a Space ID or `personal` with a user ID, so `subjectId` has no foreign key. `author` is the actor who last wrote the note, as JSON (`{ kind: 'user' }` or `{ kind: 'agent', machineId, ownerUserId, chatId?, runId? }`, like task comments). Limits are `MEMORY_LIMITS`: a kebab-case name up to 64 characters other than the route segments in `MEMORY_RESERVED_NAMES` (`summary`, `import`), a one-line description up to 200, a body up to 20000 and 200 notes per scope.
 
 The same routes serve both scopes, under `P` = `/v1/spaces/:space/memory` or `/v1/memory`:
 

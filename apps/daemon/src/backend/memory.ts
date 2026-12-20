@@ -1,4 +1,4 @@
-import { MEMORY_LIMITS, MEMORY_NAME_PATTERN, MEMORY_NOTE_TYPES } from '@clowdy/protocol';
+import { MEMORY_LIMITS, MEMORY_NAME_PATTERN, MEMORY_NOTE_TYPES, MEMORY_RESERVED_NAMES } from '@clowdy/protocol';
 
 import { databaseNumber } from './database';
 import { BackendError } from './store';
@@ -47,7 +47,14 @@ function name(value: unknown): string {
         throw invalid(
             `A note name is kebab-case: lowercase letters, digits and single hyphens, up to ${MEMORY_LIMITS.name} characters`
         );
+    if (MEMORY_RESERVED_NAMES.includes(value)) throw invalid(`A note cannot be named ${value}`);
     return value;
+}
+/** A unique constraint refused the write: SQLite's `SQLITE_CONSTRAINT_UNIQUE` or PostgreSQL's `23505`. */
+export function isUniqueViolation(error: unknown): boolean {
+    if (!error || typeof error !== 'object') return false;
+    const { code, errno } = error as { code?: unknown; errno?: unknown };
+    return code === 'SQLITE_CONSTRAINT_UNIQUE' || errno === '23505' || code === '23505';
 }
 function description(value: unknown): string {
     if (
@@ -303,20 +310,27 @@ export class BackendMemory {
             updatedAt: Date.now(),
         };
         // The revision guard also settles two writers racing past the check above.
-        const updated = await tx.execute(
-            'UPDATE memory_notes SET name=$1, description=$2, type=$3, body=$4, revision=$5, author=$6, "updatedAt"=$7 WHERE id=$8 AND revision=$9',
-            [
-                next.name,
-                next.description,
-                next.type,
-                next.body,
-                next.revision,
-                next.author,
-                next.updatedAt,
-                current.id,
-                revision,
-            ]
-        );
+        const updated = await tx
+            .execute(
+                'UPDATE memory_notes SET name=$1, description=$2, type=$3, body=$4, revision=$5, author=$6, "updatedAt"=$7 WHERE id=$8 AND revision=$9',
+                [
+                    next.name,
+                    next.description,
+                    next.type,
+                    next.body,
+                    next.revision,
+                    next.author,
+                    next.updatedAt,
+                    current.id,
+                    revision,
+                ]
+            )
+            .catch(error => {
+                // A rename racing another writer past the name check above.
+                if (isUniqueViolation(error))
+                    throw new BackendError('conflict', `A note named ${next.name} already exists`);
+                throw error;
+            });
         if (!updated) throw new BackendError('conflict', `The note changed since revision ${revision}`);
         return note(next);
     }
