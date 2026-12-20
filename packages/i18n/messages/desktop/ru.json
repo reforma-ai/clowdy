@@ -4226,6 +4226,12 @@
     "desktop_memory_member": "Участник",
     "desktop_memory_agent": "Агент",
     "desktop_memory_kept_on": "Хранятся: {backend}",
+    "desktop_memory_manage": "Управлять",
+    "desktop_memory_manage_named": "Управлять заметками: {name}",
+    "desktop_memory_edit_note": "Изменить заметку",
+    "desktop_memory_delete_named": "Удалить {name}",
+    "desktop_memory_delete_confirm": "Удалить «{name}»?",
+    "desktop_memory_delete_confirm_description": "Агенты больше не будут видеть эту заметку",
     "desktop_memory_note_count": [
         {
             "declarations": ["input count", "local category = count: plural"],

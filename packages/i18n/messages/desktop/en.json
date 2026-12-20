@@ -4114,6 +4114,12 @@
     "desktop_memory_member": "A member",
     "desktop_memory_agent": "An agent",
     "desktop_memory_kept_on": "Kept on {backend}",
+    "desktop_memory_manage": "Manage",
+    "desktop_memory_manage_named": "Manage the notes of {name}",
+    "desktop_memory_edit_note": "Edit note",
+    "desktop_memory_delete_named": "Delete {name}",
+    "desktop_memory_delete_confirm": "Delete \"{name}\"?",
+    "desktop_memory_delete_confirm_description": "Agents will no longer see this note",
     "desktop_memory_note_count": [
         {
             "declarations": ["input count", "local category = count: plural"],

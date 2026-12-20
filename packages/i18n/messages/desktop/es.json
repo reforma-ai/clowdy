@@ -4115,6 +4115,12 @@
     "desktop_memory_member": "Un miembro",
     "desktop_memory_agent": "Un agente",
     "desktop_memory_kept_on": "Guardadas en {backend}",
+    "desktop_memory_manage": "Gestionar",
+    "desktop_memory_manage_named": "Gestionar las notas de {name}",
+    "desktop_memory_edit_note": "Editar nota",
+    "desktop_memory_delete_named": "Eliminar {name}",
+    "desktop_memory_delete_confirm": "¿Eliminar «{name}»?",
+    "desktop_memory_delete_confirm_description": "Los agentes dejarán de ver esta nota",
     "desktop_memory_note_count": [
         {
             "declarations": ["input count", "local category = count: plural"],

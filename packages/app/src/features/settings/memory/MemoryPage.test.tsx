@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { Modal } from '@clowdy/components/Modal';
 import { toast } from '@clowdy/components/Toast';
 import { runInAction } from 'mobx';
 import { act } from 'react';
@@ -27,6 +28,8 @@ let stopBackends: () => void;
 beforeEach(async () => {
     vi.spyOn(toast, 'success').mockImplementation(() => '');
     vi.spyOn(toast, 'error').mockImplementation(() => '');
+    const create = Modal.create.bind(Modal);
+    vi.spyOn(Modal, 'create').mockImplementation(options => create({ ...options, animate: false }));
     transport = new FixtureTransport();
     bridge = fixtureBackends();
 
@@ -63,7 +66,8 @@ beforeEach(async () => {
     );
 });
 
-afterEach(() => {
+afterEach(async () => {
+    for (const modal of Modal.opened) await modal.close(false);
     act(() => root.unmount());
     container.remove();
     store.dispose();
@@ -72,19 +76,22 @@ afterEach(() => {
 });
 
 const settle = () => act(async () => new Promise(resolve => setTimeout(resolve, 0)));
-const rows = (list: string) =>
-    [...document.querySelectorAll<HTMLElement>(`[role="grid"][aria-label="${list}"] [role="row"]`)].filter(
-        row => row.closest('[inert]') === null
+const visible = <T extends Element>(elements: Iterable<T>) =>
+    [...elements].filter(element => element.closest('[inert]') === null);
+const scopeRow = (text: string) =>
+    visible(document.querySelectorAll<HTMLElement>('[data-memory-scope]')).find(row => row.textContent?.includes(text));
+const noteRow = (text: string) =>
+    visible(document.querySelectorAll<HTMLElement>('ul[aria-label="Notes"] > li')).find(row =>
+        row.textContent?.includes(text)
     );
-const rowNamed = (text: string) => rows('Notes').find(row => row.textContent?.includes(text));
+const labelled = (label: string) =>
+    visible(document.querySelectorAll<HTMLButtonElement>(`button[aria-label="${label}"]`))[0];
 const button = (name: string) =>
-    [...document.querySelectorAll<HTMLButtonElement>('button')].find(
-        candidate => candidate.textContent?.trim() === name && candidate.closest('[inert]') === null
+    visible(document.querySelectorAll<HTMLButtonElement>('button')).find(
+        candidate => candidate.textContent?.trim() === name
     );
 const field = (label: string) =>
-    [...document.querySelectorAll<HTMLInputElement>(`input[aria-label="${label}"]`)].find(
-        input => input.closest('[inert]') === null
-    )!;
+    visible(document.querySelectorAll<HTMLInputElement>(`input[aria-label="${label}"]`))[0]!;
 const type = (input: HTMLInputElement, value: string) =>
     act(async () => {
         Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, value);
@@ -94,6 +101,10 @@ const press = (target: HTMLElement | undefined) =>
     act(async () => {
         target?.click();
     });
+const openSpace = async () => {
+    await press(labelled(`Manage the notes of ${store.projectById(FIXTURE_PROJECT_ID)!.name}`));
+    await settle();
+};
 const spaceNotes = async () => {
     const response = await bridge.request<{ notes: MemoryNoteSummary[] }>({
         connectionId: 'team',
@@ -120,19 +131,46 @@ describe('the Memory page', () => {
     });
 
     it('lists About you and the Space with their note counts', async () => {
-        await vi.waitFor(() => expect(rowNamed('About you')?.textContent).toContain('2 notes'));
+        await vi.waitFor(() => expect(scopeRow('About you')?.textContent).toContain('2 notes'));
 
         const space = store.projectById(FIXTURE_PROJECT_ID)!;
 
-        expect(rowNamed(space.name)?.textContent).toContain('1 note');
+        expect(scopeRow(space.name)?.textContent).toContain('1 note');
+    });
+
+    it('shows a shimmer while the notes load and offers to read them again when the read fails', async () => {
+        const request = store.backends!.request.bind(store.backends!);
+        let fail = true;
+        let release!: () => void;
+        const waiting = new Promise<void>(resolve => {
+            release = resolve;
+        });
+
+        vi.spyOn(store.backends!, 'request').mockImplementation(async (...args: Parameters<typeof request>) => {
+            if (args[1] === 'GET' && args[2] === '/v1/spaces/space_site/memory') {
+                await waiting;
+                if (fail) throw new Error('offline');
+            }
+            return request(...args);
+        });
+
+        await press(labelled(`Manage the notes of ${store.projectById(FIXTURE_PROJECT_ID)!.name}`));
+        expect(document.querySelector('[role="status"][aria-label="Loading notes"]')).not.toBeNull();
+
+        release();
+        await settle();
+        expect(document.querySelector('[role="alert"]')?.textContent).toContain("Couldn't read the notes");
+
+        fail = false;
+        await press(button('Try again'));
+        await settle();
+        expect(noteRow('deploy-target')).toBeDefined();
     });
 
     it('opens a Space and creates, edits and deletes a note there', async () => {
-        const space = store.projectById(FIXTURE_PROJECT_ID)!;
-
-        await press(rowNamed(space.name));
-        await settle();
-        expect(rowNamed('deploy-target')?.textContent).toContain('The site deploys from main to the static host');
+        await openSpace();
+        expect(noteRow('deploy-target')?.textContent).toContain('The site deploys from main to the static host');
+        expect(noteRow('deploy-target')?.textContent).toContain('Project');
 
         await press(button('New note'));
         await type(field('Name'), 'release-day');
@@ -141,10 +179,12 @@ describe('the Memory page', () => {
         await settle();
 
         expect((await spaceNotes()).map(note => note.name)).toEqual(['deploy-target', 'release-day']);
-        await vi.waitFor(() => expect(rowNamed('release-day')).toBeDefined());
+        await vi.waitFor(() => expect(noteRow('release-day')).toBeDefined());
+        expect(field('Name')).toBeUndefined();
 
-        await press(rowNamed('release-day'));
+        await press(labelled('Edit release-day'));
         await settle();
+        expect(field('Description').value).toBe('Releases go out on Tuesdays');
         await type(field('Description'), 'Releases go out on Wednesdays');
         await press(button('Save'));
         await settle();
@@ -153,23 +193,25 @@ describe('the Memory page', () => {
             'Releases go out on Wednesdays'
         );
 
-        // The button asks again before it deletes.
-        const remove = [...document.querySelectorAll<HTMLButtonElement>('button')].find(candidate =>
-            candidate.textContent?.includes('Delete note')
+        // Delete asks first, in a dialog.
+        await press(labelled('Delete release-day'));
+        await settle();
+
+        const dialog = document.querySelector<HTMLElement>('[role="alertdialog"]')!;
+
+        expect(dialog.textContent).toContain('Delete "release-day"?');
+        await press(
+            [...dialog.querySelectorAll('button')].find(candidate => candidate.textContent?.trim() === 'Delete')
         );
-        await press(remove);
-        await press(remove);
         await settle();
 
         expect((await spaceNotes()).map(note => note.name)).toEqual(['deploy-target']);
+        await vi.waitFor(() => expect(noteRow('release-day')).toBeUndefined());
     });
 
     it('says the note changed meanwhile, keeps the edit, and saves it over the latest version only when asked again', async () => {
-        const space = store.projectById(FIXTURE_PROJECT_ID)!;
-
-        await press(rowNamed(space.name));
-        await settle();
-        await press(rowNamed('deploy-target'));
+        await openSpace();
+        await press(labelled('Edit deploy-target'));
         await settle();
         await type(field('Description'), 'Mine');
 
@@ -199,11 +241,8 @@ describe('the Memory page', () => {
     });
 
     it('shows the latest version instead of the edit when asked', async () => {
-        const space = store.projectById(FIXTURE_PROJECT_ID)!;
-
-        await press(rowNamed(space.name));
-        await settle();
-        await press(rowNamed('deploy-target'));
+        await openSpace();
+        await press(labelled('Edit deploy-target'));
         await settle();
         await type(field('Description'), 'Mine');
         await bridge.request<MemoryNote>({
@@ -222,15 +261,25 @@ describe('the Memory page', () => {
     });
 
     it('refuses a reserved name for a new note', async () => {
-        const space = store.projectById(FIXTURE_PROJECT_ID)!;
-
-        await press(rowNamed(space.name));
-        await settle();
+        await openSpace();
         await press(button('New note'));
         await type(field('Name'), 'summary');
         await type(field('Description'), 'A line');
 
         expect(document.body.textContent).toContain('This name is reserved');
+        expect(button('Create note')?.disabled).toBe(true);
+    });
+
+    it('says a name is taken and keeps the draft', async () => {
+        await openSpace();
+        await press(button('New note'));
+        await type(field('Name'), 'deploy-target');
+        await type(field('Description'), 'Another line');
+        await press(button('Create note'));
+        await settle();
+
+        expect(document.body.textContent).toContain('A note with this name already exists here');
+        expect(field('Description').value).toBe('Another line');
         expect(button('Create note')?.disabled).toBe(true);
     });
 });

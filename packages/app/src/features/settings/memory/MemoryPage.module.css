@@ -1,28 +1,60 @@
+/* The scopes of the Memory page, each a card of its own, as the cloud Spaces of Settings > Spaces. */
 .list {
-    padding: var(--spacing-xxs);
-}
-
-.end {
-    display: flex;
-    align-items: center;
-    gap: var(--spacing-sm);
-}
-
-.fields {
     display: flex;
     flex-direction: column;
-    gap: var(--spacing-lg);
+    gap: var(--spacing-md);
 }
 
-.actions {
-    display: flex;
-    justify-content: space-between;
-    gap: var(--spacing-sm);
-}
-
-.notice {
+/* A note of a scope, laid out as an MCP server row. */
+.row {
     display: flex;
     align-items: center;
-    justify-content: space-between;
+    gap: var(--spacing-xl);
+}
+
+.body {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    gap: var(--spacing-xxs);
+    min-width: 0;
+}
+
+.titleLine {
+    display: flex;
+    align-items: center;
     gap: var(--spacing-sm);
+    min-width: 0;
+}
+
+.name {
+    min-width: 0;
+}
+
+.summary {
+    overflow-wrap: anywhere;
+}
+
+.skeletonRow {
+    display: flex;
+    align-items: center;
+    min-height: 68px;
+}
+
+.skeletonBody {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    gap: var(--spacing-sm);
+    min-width: 0;
+}
+
+.skeletonTitle {
+    width: 35%;
+    height: 16px;
+}
+
+.skeletonLine {
+    width: 75%;
+    height: 14px;
 }
