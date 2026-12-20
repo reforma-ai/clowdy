@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node
 import { join } from 'node:path';
 import { DELEGATION_TOOLS } from '@clowdy/protocol';
 
-import { BranchPrefixPreference } from '../../desktop/src/renderer/features/chats/branchPrefix';
+import { BranchPrefixPreference } from '../../../packages/app/src/features/chats/branchPrefix';
 import { getDelegationSnapshot, readDelegation, setDelegationSnapshot } from '../src/db/appSettings';
 import { getChat } from '../src/db/chats';
 import { listItems } from '../src/db/items';

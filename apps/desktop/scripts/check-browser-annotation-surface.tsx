@@ -1,8 +1,7 @@
+import { annotationComposerDock } from '@clowdy/app/features/browser/browserAnnotationDock';
+import { NativeSurface } from '@clowdy/app/shared/NativeSurface';
 import { useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
-
-import { annotationComposerDock } from '../src/renderer/features/browser/browserAnnotationDock';
-import { NativeSurface } from '../src/renderer/shared/NativeSurface';
 
 import type { BrowserAnnotationPosition } from '../src/shared/browserAnnotation';
 

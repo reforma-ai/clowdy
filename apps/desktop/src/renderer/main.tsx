@@ -1,16 +1,37 @@
-import './styles';
-import './windowChrome';
+import '@clowdy/app/styles';
+import '@clowdy/app/windowChrome';
 
+import { App } from '@clowdy/app/App';
+import { initLocale } from '@clowdy/app/locale';
+import { createDesktopRoot } from '@clowdy/app/root';
+import { startComposerRing } from '@clowdy/app/stream/composerRing';
+import { initTheme } from '@clowdy/app/theme';
 import { installLongPressContextMenu } from '@clowdy/components/Popover';
 import { mount } from '@clowdy/lib/react';
-
-import { App } from './App';
-import { initLocale } from './locale';
-import { startComposerRing } from './stream/composerRing';
-import { initTheme } from './theme';
 
 initTheme();
 startComposerRing();
 // A touch held still opens the context menu of what is under it, for every menu that opens on a right-click.
 installLongPressContextMenu();
-void initLocale().then(() => mount(App, '#root'));
+
+let disposed = false;
+let disposeRoot: (() => void) | undefined;
+
+void initLocale().then(async () => {
+    if (disposed) return;
+
+    const { root, dispose } = await createDesktopRoot();
+
+    if (disposed) {
+        dispose();
+        return;
+    }
+
+    disposeRoot = dispose;
+    mount(() => <App root={root} />, '#root');
+});
+
+import.meta.hot?.dispose(() => {
+    disposed = true;
+    disposeRoot?.();
+});

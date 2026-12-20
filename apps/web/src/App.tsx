@@ -1,3 +1,4 @@
+import { UserAvatar } from '@clowdy/app/features/backends/UserAvatar';
 import { Spinner } from '@clowdy/components/Spinner';
 import { Text } from '@clowdy/components/Text';
 import * as m from '@clowdy/i18n/messages';
@@ -6,8 +7,6 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 
 import { AuthCard, AuthField, authStyles, AuthButton as Button } from './AuthCard';
-import { Administration } from './administration/Administration';
-import { UserAvatar } from './administration/UserAvatar';
 import { AuthError, auth, readEntry, type Session, takeDesktopPort } from './auth';
 import { EmailAuth, type EmailFlow } from './EmailAuth';
 import { InvitationAccept } from './InvitationAccept';
@@ -15,6 +14,7 @@ import { administrationTarget } from './navigation';
 import { Router } from './Router';
 import { Signup } from './Signup';
 import { SocialButtons, socialErrorMessage } from './SocialAuth';
+import { WebWorkspace } from './WebWorkspace';
 
 import type { BackendAuthCapabilities, BackendBrowserDirectory, BackendProfileAvatar } from '@clowdy/protocol';
 
@@ -83,6 +83,53 @@ export function AppContent() {
     const [token, setToken] = useState(entry.token);
     const [desktop, setDesktop] = useState(entry.desktop);
     const [session, setSession] = useState<Session | null>(null);
+    const tokenRef = useRef<string | null>(null);
+    tokenRef.current = session?.apiToken ?? null;
+    const applySession = useCallback((next: Session | null | ((previous: Session | null) => Session | null)) => {
+        if (typeof next === 'function') {
+            setSession(previous => {
+                const resolved = next(previous);
+                tokenRef.current = resolved?.apiToken ?? null;
+                return resolved;
+            });
+            return;
+        }
+        tokenRef.current = next?.apiToken ?? null;
+        setSession(next);
+    }, []);
+    const tokenListeners = useRef(new Set<(token: string) => void>());
+    useEffect(() => {
+        const token = session?.apiToken;
+        if (!token) return;
+        for (const listener of tokenListeners.current) listener(token);
+    }, [session?.apiToken]);
+    const subscribeToken = useCallback((listener: (token: string) => void) => {
+        tokenListeners.current.add(listener);
+        return () => {
+            tokenListeners.current.delete(listener);
+        };
+    }, []);
+    const refreshToken = useCallback(
+        async (expected?: { backendId: string; userId: string }): Promise<string | null> => {
+            const generation = epoch.current;
+            try {
+                const current = await auth<Session>('session');
+                if (generation !== epoch.current) return null;
+                applySession(current);
+                if (expected && (current.backendId !== expected.backendId || current.userId !== expected.userId)) {
+                    return null;
+                }
+                return current.apiToken ?? null;
+            } catch (cause) {
+                if (generation !== epoch.current) return null;
+                if (cause instanceof AuthError && cause.status === 401) {
+                    applySession(null);
+                }
+                return null;
+            }
+        },
+        [applySession]
+    );
     const [login, setLogin] = useState('');
     const [password, setPassword] = useState('');
     const [pending, setPending] = useState(true);
@@ -127,19 +174,21 @@ export function AppContent() {
         try {
             const current = await auth<Session>('session');
             if (generation !== epoch.current) return;
-            setSession(previous =>
+            tokenRef.current = current.apiToken ?? null;
+            applySession(previous =>
                 previous &&
                 previous.backendId === current.backendId &&
                 previous.userId === current.userId &&
                 previous.csrf === current.csrf &&
-                previous.expiresAt === current.expiresAt
+                previous.expiresAt === current.expiresAt &&
+                previous.apiToken === current.apiToken
                     ? previous
                     : current
             );
         } catch (cause) {
             if (generation !== epoch.current) return;
             if (cause instanceof AuthError && cause.status === 401) {
-                setSession(null);
+                applySession(null);
             } else throw cause;
         }
     }
@@ -156,7 +205,7 @@ export function AppContent() {
         } catch (cause) {
             setError(cause instanceof AuthError ? cause.message : m.web_couldn_t_reach_the_backend_try_again());
             if (cause instanceof AuthError && cause.status === 401) {
-                setSession(null);
+                applySession(null);
                 setFreshSignIn(false);
             }
         } finally {
@@ -171,7 +220,7 @@ export function AppContent() {
     }
     const accountChanged = useCallback(() => {
         ++epoch.current;
-        setSession(null);
+        applySession(null);
         setGrantConfirmed(false);
         setFreshSignIn(false);
         if (busy.current) recheck.current = true;
@@ -282,7 +331,7 @@ export function AppContent() {
                     return;
                 }
                 if (cause instanceof AuthError && cause.status === 401) {
-                    setSession(null);
+                    applySession(null);
                     return;
                 }
                 setGrantError(
@@ -379,7 +428,7 @@ export function AppContent() {
                 toLogin={() => navigate('/login')}
                 signedIn={async current => {
                     setFreshSignIn(true);
-                    setSession(current);
+                    applySession(current);
                     await refresh();
                     navigate(desktop ? '/desktop-authorize' : returnPage.current);
                 }}
@@ -411,7 +460,7 @@ export function AppContent() {
                 close={() => navigate('/login')}
                 signedIn={async current => {
                     setFreshSignIn(true);
-                    setSession(current);
+                    applySession(current);
                     await refresh();
                     navigate(desktop ? '/desktop-authorize' : returnPage.current);
                 }}
@@ -539,11 +588,11 @@ export function AppContent() {
                                         await auth('setup', { token, login, password });
                                         setToken('');
                                         entry.token = '';
-                                        setSession(null);
+                                        applySession(null);
                                         setNotice(m.web_password_saved_sign_in_to_continue());
                                     } else {
                                         setFreshSignIn(true);
-                                        setSession(await auth<Session>('login', { login, password }));
+                                        applySession(await auth<Session>('login', { login, password }));
                                         await refresh();
                                     }
                                 } finally {
@@ -681,7 +730,7 @@ export function AppContent() {
         const switchAccount = () => {
             void run(async () => {
                 await write('logout');
-                setSession(null);
+                applySession(null);
                 setNamed(null);
                 setFreshSignIn(false);
                 setGrantConfirmed(false);
@@ -818,19 +867,26 @@ export function AppContent() {
         );
     }
     return (
-        <Administration
+        <WebWorkspace
             key={`${session.backendId}:${session.userId}`}
             session={session}
-            canCreateOrganization={capabilities?.organizationCreation === true}
-            settings={{
+            capabilities={{
                 providers,
                 emailVerification: capabilities?.emailVerification === true,
                 passwordRecovery: capabilities?.passwordRecovery === true,
-                feedback,
-                onSignedOut: () => {
-                    setSession(null);
-                    void run(refresh);
-                },
+                canCreateOrganization: capabilities?.organizationCreation === true,
+            }}
+            getToken={() => tokenRef.current}
+            refreshToken={refreshToken}
+            onTokenChange={subscribeToken}
+            onSignedOut={() => {
+                ++epoch.current;
+                applySession(null);
+                setNamed(null);
+                setFreshSignIn(false);
+                setGrantConfirmed(false);
+                if (busy.current) recheck.current = true;
+                else void run(refresh);
             }}
             onAccountChange={accountChanged}
         />

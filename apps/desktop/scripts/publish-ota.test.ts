@@ -193,6 +193,7 @@ describe('shellChangedSince', () => {
             { 'packages/i18n/project.inlang/settings.json': '{"locales":["en","es","ru"]}' },
         ],
         ['the main process', { 'apps/desktop/src/main/index.ts': 'main 2' }],
+        ['the desktop bridge contract', { 'packages/app/src/bridge/bridge.ts': 'bridge 2' }],
         ['the daemon data folder', { 'packages/protocol/src/paths.ts': 'paths' }],
         ['the Bun it ships', { 'package.json': JSON.stringify({ packageManager: 'bun@1.3.1' }) }],
         ['the RTK it ships', { 'apps/desktop/scripts/rtk.ts': 'rtk version 2' }],

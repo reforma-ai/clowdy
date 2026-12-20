@@ -4,7 +4,7 @@ import { join } from 'node:path';
 
 // Runs a disposable Electron profile and HTTP fixture, never the installed app or daemon.
 const temporary = await mkdtemp(join(tmpdir(), 'clowdy-starvation-'));
-const source = await Bun.file(new URL('../src/renderer/daemon/requestScheduler.ts', import.meta.url)).text();
+const source = await Bun.file(new URL('../../../packages/app/src/daemon/requestScheduler.ts', import.meta.url)).text();
 const scheduler = new Bun.Transpiler({ loader: 'ts' }).transformSync(source).replace('export function', 'function');
 const electron = (await import('electron')).default as unknown as string;
 const script = `
