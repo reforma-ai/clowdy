@@ -1,6 +1,6 @@
 name: Deploy alpha backend
 # Every push to next that touches the daemon, web pages, or shared packages builds the linux-x64 server package and
-# upgrades the temporary alpha backend on max.reforma.dev over SSH.
+# upgrades the temporary alpha backend on cloud.clowdy.app over SSH.
 
 on:
     push:
@@ -47,7 +47,7 @@ jobs:
                   mkdir -p "$RUNNER_TEMP/server"
                   bun apps/daemon/scripts/server-bundle.ts "$RUNNER_TEMP/server" "$version" linux-x64
                   echo "version=$version" >> "$GITHUB_OUTPUT"
-            - name: Upgrade backend on max.reforma.dev
+            - name: Upgrade backend on cloud.clowdy.app
               shell: bash
               env:
                   SSH_KEY: ${{ secrets.ALPHA_BACKEND_SSH_KEY }}
