@@ -112,6 +112,47 @@ describe('Space switcher', () => {
         expect(card()).toBeNull();
     });
 
+    it.each([false, true])('shows only the space card for a connected space (vertical: %s)', async vertical => {
+        await act(async () => {
+            store.sharedSpaces = [
+                {
+                    connection: {
+                        id: 'cloud',
+                        kind: 'remote',
+                        name: 'Clowdy Cloud',
+                        url: 'https://cloud.example',
+                        backendId: 'bk_cloud',
+                        user: null,
+                        ca: null,
+                        status: 'connected',
+                    },
+                    space: { id: 'spc_shared', teamId: 'team_cloud', name: 'Shared project' },
+                },
+            ];
+            view.render(
+                <RootStoreProvider value={store}>
+                    <Switcher vertical={vertical} />
+                </RootStoreProvider>
+            );
+        });
+        const space = container.querySelector<HTMLButtonElement>('button[aria-label^="Shared project"]')!;
+
+        await act(async () => {
+            document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true }));
+            space.focus();
+        });
+
+        expect({
+            card: document.body.querySelector('[data-project-card]')?.textContent,
+            tooltip: document.body.querySelector('[role="tooltip"]'),
+            description: space.getAttribute('aria-describedby'),
+        }).toEqual({
+            card: expect.stringContaining('Shared project — Clowdy Cloud'),
+            tooltip: null,
+            description: null,
+        });
+    });
+
     it('shows space labels only in normal mode and updates when the mode changes', async () => {
         railLabels.setShown(true);
         await act(async () =>

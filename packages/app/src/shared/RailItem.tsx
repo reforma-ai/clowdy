@@ -55,6 +55,7 @@ export function RailItem({
     return (
         <Tooltip
             content={tooltip === null ? undefined : (tooltip ?? (showLabel ? undefined : label))}
+            isDisabled={tooltip === null}
             placement={tooltipPlacement}
         >
             <button
