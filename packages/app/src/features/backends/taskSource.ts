@@ -44,9 +44,24 @@ export const POLL_INTERVAL_MS = 3000;
 export const SIDE_LIST_TTL_MS = 60_000;
 /** Brief shared-read window so a Space shell and enrolled peer states for the same Space reuse one `/tasks` read. */
 const SHARED_BOARD_TTL_MS = 5_000;
+/** Maximum task references per `POST /tasks/archive` batch request. */
+const ARCHIVE_BATCH_CHUNK_SIZE = 1000;
 /** The worker normally answers within 15 seconds, including when a write times out. */
 const TASK_UPDATE_TIMEOUT_MS = 20_000;
 type AgentTaskUpdate = Extract<EventData, { type: 'backend.taskUpdate' }>;
+
+export interface ArchiveBatchResult {
+    ok: boolean;
+    archived: string[];
+    canceled: string[];
+    archivedAt: number;
+    error?: string;
+    failedCount?: number;
+}
+
+const isMissingBatchArchiveRoute = (error: unknown): boolean =>
+    error instanceof BackendRequestError &&
+    (error.status === 405 || (error.status === 404 && !/^Task .+ not found$/i.test(error.message)));
 
 interface SharedBoardEntry {
     inFlight?: Promise<BackendTaskBoard>;
@@ -906,6 +921,160 @@ export class BackendTaskSource {
         this.#readingInvalidated = true;
         this.#invalidateSharedBoard();
         if (this.#reading) void this.refresh({ force: true });
+    }
+
+    #applyArchivedBatch(
+        archivedIds: readonly string[],
+        canceledIds: readonly string[],
+        archivedAt: number,
+        knownTasks: readonly BackendTask[] = []
+    ): void {
+        const knownById = new Map(knownTasks.map(task => [task.id, task]));
+        const canceledSet = new Set(canceledIds);
+
+        runInAction(() => {
+            for (const id of archivedIds) {
+                const known = knownById.get(id);
+                if (known) {
+                    this.host?.upsertBackendTask(mapTask(known, this.target.uiProjectId), extrasOf(known));
+                    continue;
+                }
+                const existing = this.host?.tasks.get(id);
+                const extras = this.host?.backendExtras.get(id);
+                if (existing && !canceledSet.has(id) && archivedAt > 0) {
+                    this.host?.upsertBackendTask(
+                        { ...existing, archivedAt },
+                        {
+                            revision: (extras?.revision ?? 0) + 1,
+                            assigneeUserId: extras?.assigneeUserId ?? null,
+                            claim: null,
+                        }
+                    );
+                } else {
+                    this.host?.removeBackendTask(id);
+                }
+            }
+        });
+    }
+
+    /**
+     * Archives many tasks in one atomic `POST /tasks/archive` batch per chunk, falling back gracefully to individual `/tasks/:id/archive`
+     * calls on older backends (404/405) without triggering mid-batch board refreshes.
+     */
+    async archiveBatch(taskIds: readonly string[], options?: { cancel?: boolean }): Promise<ArchiveBatchResult> {
+        const uniqueIds = [...new Set(taskIds)];
+        if (uniqueIds.length === 0) return { ok: true, archived: [], canceled: [], archivedAt: 0 };
+
+        const reason =
+            this.unavailable ??
+            (this.target.connectionId && !this.loaded ? m.desktop_connections_tasks_unavailable() : undefined);
+        if (reason !== undefined) {
+            return {
+                ok: false,
+                archived: [],
+                canceled: [],
+                archivedAt: 0,
+                error: reason,
+                failedCount: uniqueIds.length,
+            };
+        }
+
+        const cancel = options?.cancel === true;
+        const archived: string[] = [];
+        const archivedSet = new Set<string>();
+        const canceled: string[] = [];
+        let archivedAt = 0;
+
+        for (let offset = 0; offset < uniqueIds.length; offset += ARCHIVE_BATCH_CHUNK_SIZE) {
+            const chunk = uniqueIds.slice(offset, offset + ARCHIVE_BATCH_CHUNK_SIZE);
+            try {
+                const reply = await this.#request<{ archived: string[]; canceled: string[]; archivedAt: number }>(
+                    'POST',
+                    '/tasks/archive',
+                    { taskIds: chunk, ...(cancel && { cancel: true }) }
+                );
+                for (const id of reply.archived) {
+                    if (archivedSet.has(id)) continue;
+                    archivedSet.add(id);
+                    archived.push(id);
+                }
+                canceled.push(...reply.canceled);
+                if (reply.archivedAt > archivedAt) archivedAt = reply.archivedAt;
+                this.#applyArchivedBatch(reply.archived, reply.canceled, reply.archivedAt);
+            } catch (error) {
+                if (isMissingBatchArchiveRoute(error)) {
+                    let failedCount = 0;
+                    let firstError: string | undefined;
+                    let hadConflict = false;
+
+                    for (const taskId of uniqueIds.slice(offset)) {
+                        if (archivedSet.has(taskId)) continue;
+                        try {
+                            const reply = await this.#request<{
+                                task: BackendTask;
+                                archived: string[];
+                                canceled: string[];
+                            }>('POST', `/tasks/${encodeURIComponent(taskId)}/archive`, cancel ? { cancel: true } : {});
+                            for (const id of reply.archived) {
+                                if (archivedSet.has(id)) continue;
+                                archivedSet.add(id);
+                                archived.push(id);
+                            }
+                            canceled.push(...reply.canceled);
+                            const replyArchivedAt = reply.task.archivedAt ?? 0;
+                            if (replyArchivedAt > archivedAt) archivedAt = replyArchivedAt;
+                            this.#applyArchivedBatch(reply.archived, reply.canceled, replyArchivedAt, [reply.task]);
+                        } catch (itemError) {
+                            failedCount++;
+                            if (itemError instanceof BackendRequestError) {
+                                if (itemError.status === 409) hadConflict = true;
+                                firstError ??=
+                                    itemError.status === 409
+                                        ? itemError.message || CHANGED_MEANWHILE
+                                        : itemError.message;
+                            } else {
+                                firstError ??= itemError instanceof Error ? itemError.message : String(itemError);
+                            }
+                        }
+                    }
+
+                    if (archived.length > 0) this.#supersedeReads();
+                    if (hadConflict) void this.refresh({ force: true });
+
+                    return {
+                        ok: failedCount === 0,
+                        archived,
+                        canceled,
+                        archivedAt,
+                        ...(firstError !== undefined && { error: firstError, failedCount }),
+                    };
+                }
+
+                if (archived.length > 0) this.#supersedeReads();
+                if (error instanceof BackendRequestError && error.status === 409) void this.refresh({ force: true });
+                const message =
+                    error instanceof BackendRequestError
+                        ? error.status === 409
+                            ? error.message || CHANGED_MEANWHILE
+                            : error.message
+                        : error instanceof Error
+                          ? error.message
+                          : String(error);
+
+                return {
+                    ok: false,
+                    archived,
+                    canceled,
+                    archivedAt,
+                    error: message,
+                    failedCount: uniqueIds.length - offset,
+                };
+            }
+        }
+
+        if (archived.length > 0) this.#supersedeReads();
+
+        return { ok: true, archived, canceled, archivedAt };
     }
 
     /** Sends one command of the task board to the backend. Never touches the local daemon; a command the backend has no route for is refused. */

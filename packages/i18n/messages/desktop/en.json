@@ -4160,5 +4160,27 @@
     "desktop_connecting_to_devices": "Connecting to your devices…",
     "desktop_loading_chats_from_device": "Loading chats from {machine}…",
     "desktop_loading_chats": "Loading chats…",
-    "desktop_loading_details": "Loading details…"
+    "desktop_loading_details": "Loading details…",
+    "desktop_workspace_archive_completed_tasks": "Archive completed tasks",
+    "desktop_workspace_archive_completed_question": [
+        {
+            "declarations": ["input count", "local category = count: plural"],
+            "selectors": ["category"],
+            "match": {
+                "category=one": "Archive 1 completed task?",
+                "category=*": "Archive {count} completed tasks?"
+            }
+        }
+    ],
+    "desktop_workspace_archive_completed_message": "Completed sub-tasks of open tasks stay on the board. You can restore archived tasks from the archive at any time.",
+    "desktop_workspace_archive_completed_done": [
+        {
+            "declarations": ["input count", "local category = count: plural"],
+            "selectors": ["category"],
+            "match": {
+                "category=one": "Archived 1 completed task",
+                "category=*": "Archived {count} completed tasks"
+            }
+        }
+    ]
 }
