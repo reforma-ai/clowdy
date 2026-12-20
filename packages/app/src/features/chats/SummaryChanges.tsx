@@ -1,9 +1,11 @@
-import { GridList } from '@clowdy/components/List';
+import { GridList, RowActionButton, RowControls } from '@clowdy/components/List';
 import { Text } from '@clowdy/components/Text';
 import * as m from '@clowdy/i18n/messages';
-import { AttentionCircle, CommitPull, Diff, FilePlus, Message, Oclock, Upload } from '@clowdy/icons/14';
+import { ArrowUpRight, AttentionCircle, CommitPull, Diff, FilePlus, Message, Oclock, Upload } from '@clowdy/icons/14';
 
+import { usePlaceTransport } from '../../daemon/usePlaceTransport';
 import { useProjectState, useRootStore } from '../../stores';
+import { branchMergeOptions, openBranchMergeDialog } from '../changes/BranchMergeDialog';
 import { baseDisplayName } from '../changes/baseName';
 import { changesSummary } from '../changes/changesStage';
 import { filesWords } from '../changes/gitSummary';
@@ -124,6 +126,7 @@ export function SummaryChanges({
     const state = summaryGitState(git);
     const openChanges = useOpenChanges(git);
     const { facts } = git;
+    const transport = usePlaceTransport();
     const root = useRootStore();
     const project = useProjectState();
     const ui = root.ui.forProject(project.id);
@@ -136,16 +139,18 @@ export function SummaryChanges({
         const summary = changesSummary(state.status, facts.pr);
         const line = summary?.uncommittedLine;
         const { base } = state.status;
-        rows.push(
-            <ComparisonBaseRow
-                key={`comparison-base-${scopeKey}/${facts.key.folderId}/${facts.key.workspaceId ?? ''}`}
-                base={base}
-                facts={facts}
-            />
-        );
-        if (base.state === 'ready') {
+        if (!state.status.atDefaultBase)
+            rows.push(
+                <ComparisonBaseRow
+                    key={`comparison-base-${scopeKey}/${facts.key.folderId}/${facts.key.workspaceId ?? ''}`}
+                    base={base}
+                    facts={facts}
+                />
+            );
+        if (base.state === 'ready' && !state.status.atDefaultBase) {
             const comparison = `${m.desktop_compared_with()} ${baseDisplayName(base.name)}`;
             const divergence = `${base.ahead} ahead, ${base.behind} behind`;
+            const merge = git.place.workspace && branchMergeOptions(facts, transport);
             rows.push(
                 <SummaryRow
                     key="divergence"
@@ -153,6 +158,21 @@ export function SummaryChanges({
                     detail={divergence}
                     pressLabel={`${comparison}, ${divergence}. ${m.desktop_show_commits()}`}
                     onPress={onCommits}
+                    after={
+                        merge && (
+                            <RowControls>
+                                <RowActionButton
+                                    icon={<ArrowUpRight aria-hidden="true" />}
+                                    label={m.desktop_git_merge_into_branch()}
+                                    isDisabled={merge.remote.busy}
+                                    onPress={() => {
+                                        closeSummary();
+                                        openBranchMergeDialog({ ...merge, direction: 'into' });
+                                    }}
+                                />
+                            </RowControls>
+                        )
+                    }
                 >
                     {comparison}
                 </SummaryRow>

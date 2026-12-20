@@ -690,7 +690,18 @@ export class FixtureTransport implements Transport {
             }
         }
 
-        if (!workspace) return structuredClone(this.#branches.dirtied(status));
+        if (!workspace) {
+            if (
+                status.isRepository &&
+                status.head.kind === 'branch' &&
+                status.base.state === 'ready' &&
+                status.base.ahead === 0 &&
+                status.base.behind === 0 &&
+                status.base.name.replace(/^origin\//, '') === status.head.name
+            )
+                status.atDefaultBase = true;
+            return structuredClone(this.#branches.dirtied(status));
+        }
 
         if (status.isRepository && status.head.kind === 'branch' && head && !head.detached) {
             const checkout = this.#branches.list(this.#branchPlace(projectId, folder, head, undefined));

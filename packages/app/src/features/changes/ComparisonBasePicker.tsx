@@ -1,6 +1,7 @@
 import { Text } from '@clowdy/components/Text';
 import * as m from '@clowdy/i18n/messages';
 import { errorMessage } from '@clowdy/lib';
+import { observer } from 'mobx-react-lite';
 import { useEffect, useMemo, useState } from 'react';
 
 import { usePlaceTransport } from '../../daemon/usePlaceTransport';
@@ -12,7 +13,7 @@ import { cachedBranchListing, readBranchListing } from './branchListings';
 
 import type { PlaceFacts } from './gitFacts';
 
-export function ComparisonBaseContent({
+export const ComparisonBaseContent = observer(function ComparisonBaseContent({
     facts,
     selected,
     onPick,
@@ -28,6 +29,8 @@ export function ComparisonBaseContent({
     });
     const [error, setError] = useState<string>();
     const [loading, setLoading] = useState(true);
+    const status = facts.status.value;
+    const head = status?.isRepository && status.head.kind !== 'detached' ? status.head.name : undefined;
     useEffect(() => {
         let active = true;
         readBranchListing(transport, facts.key)
@@ -53,7 +56,7 @@ export function ComparisonBaseContent({
     return (
         <div className={styles.body}>
             {(listing || loading) && (
-                <ComparisonList listing={listing} loading={loading} selected={selected} onPick={onPick} />
+                <ComparisonList listing={listing} head={head} loading={loading} selected={selected} onPick={onPick} />
             )}
             {error && (
                 <div className={styles.reason} role="alert">
@@ -64,7 +67,7 @@ export function ComparisonBaseContent({
             )}
         </div>
     );
-}
+});
 
 export function ComparisonBasePicker({
     facts,
@@ -107,16 +110,27 @@ export function ComparisonBasePicker({
 
 function ComparisonList({
     listing,
+    head,
     loading,
     selected,
     onPick,
 }: {
     listing: BranchListing | undefined;
+    head: string | undefined;
     loading: boolean;
     selected?: string;
     onPick: (name: string) => void;
 }) {
-    const options = useMemo(() => (listing ? branchOptions(listing, undefined, true) : []), [listing]);
+    const listedHead = listing?.local.find(branch => branch.current)?.name;
+    const options = useMemo(
+        () =>
+            listing
+                ? branchOptions(listing, undefined, true).filter(
+                      ({ id }) => id === listing.defaultBranch || (id !== head && id !== listedHead)
+                  )
+                : [],
+        [listing, head, listedHead]
+    );
     const localName = selected === undefined ? undefined : baseDisplayName(selected);
     const selectedId = listing?.local.some(branch => branch.name === localName) ? localName : selected;
     return (

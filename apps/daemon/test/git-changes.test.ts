@@ -444,6 +444,7 @@ describe('placeStatus', () => {
         expect(answer.origin).toBe(true);
         expect(answer.entries).toEqual([]);
         expect(answer.truncated).toBeUndefined();
+        expect(answer.atDefaultBase).toBe(true);
         expect(answer.base).toEqual({
             state: 'ready',
             name: 'origin/main',
@@ -453,6 +454,26 @@ describe('placeStatus', () => {
             behind: 0,
             commits: [],
         });
+    });
+
+    test('keeps a comparison with the current branch visible when it is not the default', async () => {
+        const { work } = clone();
+        git(work, 'switch', '-q', '-c', 'feature');
+
+        const answer = await status(placeAt(work), { base: 'feature' });
+
+        expect(answer).toMatchObject({ head: { name: 'feature' }, base: { name: 'feature', ahead: 0, behind: 0 } });
+        expect(answer.atDefaultBase).toBeUndefined();
+    });
+
+    test('keeps a comparison with a local branch named like an origin tracking ref visible', async () => {
+        const repo = makeRepo(tempDir('git-changes'));
+        git(repo, 'branch', 'origin/main');
+
+        const answer = await status(placeAt(repo), { base: 'origin/main' });
+
+        expect(answer).toMatchObject({ head: { name: 'main' }, base: { name: 'origin/main', ahead: 0, behind: 0 } });
+        expect(answer.atDefaultBase).toBeUndefined();
     });
 
     test('lists what is not committed with its kinds: edited, staged, renamed, deleted and new', async () => {
@@ -588,6 +609,7 @@ describe('placeStatus', () => {
         const answer = await status(placeAt(path));
 
         expect(answer.upstream).toEqual({ name: 'origin/main', ahead: 2, behind: 1 });
+        expect(answer.atDefaultBase).toBeUndefined();
         expect(answer.base).toMatchObject({
             state: 'ready',
             name: 'origin/main',
