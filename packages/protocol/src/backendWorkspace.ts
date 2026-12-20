@@ -36,6 +36,7 @@ export type BackendWorkspaceOperation =
     | 'fs-directories'
     | 'path-resolve'
     | 'project-snapshot'
+    | 'project-folder-removal'
     | 'project-worktrees'
     | 'project-docs'
     | 'project-files'
@@ -77,6 +78,9 @@ export type BackendWorkspaceOperation =
     | 'git-pull-request'
     | 'git-pull-requests'
     | 'git-pull-requests-archive'
+    | 'chat-pull-requests-list'
+    | 'chat-pull-requests-link'
+    | 'chat-pull-requests-unlink'
     | 'git-commit'
     | 'git-discard'
     | 'git-init'
@@ -86,6 +90,8 @@ export type BackendWorkspaceOperation =
     | 'git-stash'
     | 'git-github-access-get'
     | 'git-github-access-set'
+    | 'git-github-account'
+    | 'git-gitlab-account'
     | 'git-publish'
     | 'git-sync'
     | 'git-remote'
@@ -174,6 +180,7 @@ export const BACKEND_WORKSPACE_LIVE_OPERATIONS = [
     'fs-directories',
     'path-resolve',
     'project-snapshot',
+    'project-folder-removal',
     'project-worktrees',
     'project-docs',
     'project-files',
@@ -212,8 +219,13 @@ export const BACKEND_WORKSPACE_LIVE_OPERATIONS = [
     'git-pull-request',
     'git-pull-requests',
     'git-pull-requests-archive',
+    'chat-pull-requests-list',
+    'chat-pull-requests-link',
+    'chat-pull-requests-unlink',
     'git-github-access-get',
     'git-github-access-set',
+    'git-github-account',
+    'git-gitlab-account',
     'git-publish',
     'git-sync',
     'git-remote',
@@ -315,6 +327,7 @@ const JSON_BODIES = [
     'annotation-draft-state-put',
     'git-viewed-set',
     'git-pull-requests-archive',
+    'chat-pull-requests-link',
     'git-commit',
     'git-discard',
     'git-init',
@@ -344,6 +357,10 @@ const JSON_BODIES = [
     'gitlab-hosts-add',
     'skills-briefback-install',
     'mcp-provider-config',
+    'mcp-probe',
+    'mcp-oauth-start',
+    'mcp-oauth-finish',
+    'mcp-oauth-sign-out',
 ] as const;
 
 export function backendWorkspaceBody(operation: BackendWorkspaceOperation): BackendWorkspaceBody {
@@ -386,6 +403,13 @@ const SLOW = new Set<BackendWorkspaceOperation>([
     'git-pull-request',
     'git-pull-requests',
     'git-pull-requests-archive',
+    'chat-pull-requests-list',
+    'git-github-access-get',
+    'git-github-account',
+    'git-gitlab-account',
+    'mcp-probe',
+    'mcp-oauth-start',
+    'mcp-oauth-finish',
     'worktree-removal-options',
 ]);
 
@@ -401,6 +425,7 @@ const GIT_WRITES = new Set<BackendWorkspaceOperation>([
     'git-sync',
     'git-remote',
     'git-pull-request-create',
+    'git-github-access-set',
     'git-message',
     'git-clone',
 ]);
@@ -513,6 +538,7 @@ const SHAPES: Shape[] = [
     shape('path-resolve', 'GET', `${P}/path/resolve`, { ...at, path: placePath }, ['folderId', 'path']),
 
     shape('project-snapshot', 'GET', `${P}/snapshot`),
+    shape('project-folder-removal', 'GET', `${P}/folder-removal`, { folderId: id }, ['folderId'], 'http', true),
     shape('project-worktrees', 'GET', `${P}/worktrees`, {
         fresh: boolFlag,
         folderId: id,
@@ -602,12 +628,24 @@ const SHAPES: Shape[] = [
     shape('git-viewed', 'GET', `${P}/git/viewed`, { ...at, scope }, place.required),
     shape('git-viewed-set', 'POST', `${P}/git/viewed`),
     shape('git-viewed-clear', 'DELETE', `${P}/git/viewed`, { ...at, scope, path: namedPath }, ['folderId', 'path']),
-    shape('git-pull-request', 'GET', `${P}/git/pull-request`, { folderId: id, branch: text(250) }, [
-        'folderId',
-        'branch',
-    ]),
-    shape('git-pull-requests', 'GET', `${P}/git/pull-requests`),
+    shape('git-pull-request', 'GET', `${P}/git/pull-request`, place.checks, place.required),
+    shape(
+        'git-pull-requests',
+        'GET',
+        `${P}/git/pull-requests`,
+        { folderId: id, branch: value => value.length >= 1 && text(250)(value), view: value => value === 'badge' },
+        ['folderId', 'branch']
+    ),
     shape('git-pull-requests-archive', 'POST', `${P}/git/pull-requests/archive`),
+    shape('chat-pull-requests-list', 'GET', `${P}/chats/${ID_TEXT}/pull-requests`),
+    shape('chat-pull-requests-link', 'POST', `${P}/chats/${ID_TEXT}/pull-requests`),
+    shape(
+        'chat-pull-requests-unlink',
+        'DELETE',
+        `${P}/chats/${ID_TEXT}/pull-requests`,
+        { url: value => value.length >= 1 && text(2048)(value) },
+        ['url']
+    ),
     shape('git-commit', 'POST', `${P}/git/commit`),
     shape('git-discard', 'POST', `${P}/git/discard`),
     shape('git-init', 'POST', `${P}/git/init`),
@@ -617,8 +655,18 @@ const SHAPES: Shape[] = [
     shape('git-stash', 'POST', `${P}/git/stash`),
 
     // Owner-only GitHub/remote Git operations (blocked for granted members at both tunnel endpoints).
-    shape('git-github-access-get', 'GET', `${P}/git/github-access`, { folderId: id }, [], 'http', true),
+    shape('git-github-access-get', 'GET', `${P}/git/github-access`, place.checks, place.required, 'http', true),
     shape('git-github-access-set', 'POST', `${P}/git/github-access`, {}, [], 'http', true),
+    shape('git-github-account', 'GET', '/v1/git/github/account', {}, [], 'http', true),
+    shape(
+        'git-gitlab-account',
+        'GET',
+        '/v1/git/gitlab/account',
+        { host: value => value.length >= 1 && text(255)(value) },
+        ['host'],
+        'http',
+        true
+    ),
     shape('git-publish', 'POST', `${P}/git/publish`, {}, [], 'http', true),
     shape('git-sync', 'POST', `${P}/git/sync`, {}, [], 'sse', true),
     shape('git-remote', 'POST', `${P}/git/(?:fetch|pull|push|update|abort|merge)`, {}, [], 'http', true),
@@ -857,6 +905,10 @@ const BODIES = {
         revision: z.string().min(1).max(200).refine(text(200)),
     }),
     'git-pull-requests-archive': jsonRecord$,
+    'chat-pull-requests-link': z.strictObject({
+        url: z.string().min(1).max(2048),
+        branch: z.string().min(1).max(300).optional(),
+    }),
     'git-commit': z.strictObject({
         ...at$,
         paths: z.array(named$).max(MAX_GIT_COMMIT_PATHS),
@@ -935,6 +987,25 @@ const BODIES = {
         providerId: z.string().min(1).max(64),
         projectId: z.string().refine(id).optional(),
         folderId: z.string().refine(id).optional(),
+    }),
+    'mcp-probe': z.strictObject({
+        id: z.string().min(1).max(200),
+        projectId: z.string().refine(id).optional(),
+    }),
+    'mcp-oauth-start': z.strictObject({
+        id: z.string().min(1).max(200),
+        projectId: z.string().refine(id).optional(),
+        redirectUri: z.string().min(1).max(2000),
+    }),
+    'mcp-oauth-finish': z.strictObject({
+        state: z.string().min(1).max(500),
+        code: z.string().max(4000).optional(),
+        error: z.string().max(500).optional(),
+        errorDescription: z.string().max(2000).optional(),
+    }),
+    'mcp-oauth-sign-out': z.strictObject({
+        id: z.string().min(1).max(200),
+        projectId: z.string().refine(id).optional(),
     }),
 } satisfies Record<(typeof JSON_BODIES)[number], z.ZodType>;
 

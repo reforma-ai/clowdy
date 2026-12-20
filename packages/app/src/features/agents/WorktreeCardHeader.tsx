@@ -1,4 +1,3 @@
-import { Chip } from '@clowdy/components/Chip';
 import { RowActionButton, RowControls } from '@clowdy/components/List';
 import { Popover, PopoverTrigger, useContextMenu } from '@clowdy/components/Popover';
 import { toast } from '@clowdy/components/Toast';
@@ -83,26 +82,6 @@ export function WorktreeCardHeader({
           ? m.desktop_conversation_worktree()
           : worktreeLabel(card);
     const title = branch ? `${card.folderName}, ${branch}` : card.folderName;
-    const machineBadge =
-        card.isLocal === false && card.machineName ? (
-            <Chip
-                size="xs"
-                tone={
-                    card.daemonStatus === 'revoked' ? 'danger' : card.daemonStatus === 'offline' ? 'warning' : 'neutral'
-                }
-                className={styles.worktreeMachine}
-                tooltip={
-                    card.daemonStatus === 'revoked'
-                        ? (card.daemonError ?? m.desktop_conversation_workspace_access_was_revoked())
-                        : card.daemonStatus === 'offline'
-                          ? (card.daemonError ?? m.desktop_conversation_this_machine_is_offline())
-                          : m.desktop_runs_on_name({ name: card.machineName })
-                }
-                data-machine-badge={card.daemonId}
-            >
-                {card.machineName}
-            </Chip>
-        ) : null;
     const status = card.pending
         ? m.desktop_conversation_worktree_not_prepared_yet()
         : card.missing
@@ -133,7 +112,6 @@ export function WorktreeCardHeader({
                             <span className={`${styles.title} ${styles.worktreeBranch}`}>{branch}</span>
                         </>
                     )}
-                    {machineBadge}
                 </span>
             }
             data-folder-boundary={folderBoundary || undefined}

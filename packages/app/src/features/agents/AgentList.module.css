@@ -423,6 +423,50 @@
     color: var(--color-secondary-muted-text);
 }
 
-.worktreeMachine {
+.deviceSection {
+    margin-top: 0;
+    gap: var(--clowdy-listbox-gap);
+}
+
+.deviceSection:not(:first-child) {
+    margin-top: var(--spacing-md);
+}
+
+.deviceHeader {
+    display: flex;
+    align-items: center;
+    gap: var(--spacing-6);
+    min-width: 0;
+    padding-block: var(--spacing-6) var(--spacing-2);
+    padding-inline: var(--spacing-8);
+}
+
+.deviceIcon {
     flex-shrink: 0;
+}
+
+.deviceName {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.deviceStatus {
+    flex-shrink: 0;
+    margin-inline-start: auto;
+    color: var(--color-secondary-muted-text);
+}
+
+.deviceStatus[data-status='offline'] {
+    color: var(--color-warning-text);
+}
+
+.deviceStatus[data-status='revoked'] {
+    color: var(--color-danger-text);
+}
+
+.deviceHeader + .group,
+.deviceHeader + .worktreeCard .worktreeHeader {
+    margin-block-start: 0;
 }
