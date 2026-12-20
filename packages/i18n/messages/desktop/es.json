@@ -3194,6 +3194,7 @@
     "desktop_reasoning_level_max": "Max",
     "desktop_reasoning_level_ultra": "Ultra",
     "desktop_tool_verb_browser": "Usando el navegador",
+    "desktop_tool_verb_computer": "Usando Control del equipo",
     "desktop_tool_verb_workspace_preparing": "Preparando el espacio de trabajo",
     "desktop_tool_verb_workspace_prepare": "Preparar el espacio de trabajo",
     "desktop_tool_verb_workspace_prepared": "Espacio de trabajo preparado",
@@ -3612,6 +3613,26 @@
             "match": {
                 "category=one": "usó {count} flujo de trabajo",
                 "category=*": "usó {count} flujos de trabajo"
+            }
+        }
+    ],
+    "desktop_tool_group_computer_js": [
+        {
+            "declarations": ["input count", "local category = count: plural"],
+            "selectors": ["category"],
+            "match": {
+                "category=one": "usó Control del equipo",
+                "category=*": "usó Control del equipo {count} veces"
+            }
+        }
+    ],
+    "desktop_tool_group_computer_cleanup": [
+        {
+            "declarations": ["input count", "local category = count: plural"],
+            "selectors": ["category"],
+            "match": {
+                "category=one": "limpió {count} captura",
+                "category=*": "limpió {count} capturas"
             }
         }
     ],
@@ -4135,5 +4156,11 @@
                 "category=*": "{count} notas"
             }
         }
-    ]
+    ],
+    "desktop_loading_app": "Cargando la aplicación…",
+    "desktop_loading_spaces": "Cargando espacios…",
+    "desktop_connecting_to_devices": "Conectando con tus dispositivos…",
+    "desktop_loading_chats_from_device": "Cargando chats de {machine}…",
+    "desktop_loading_chats": "Cargando chats…",
+    "desktop_loading_details": "Cargando detalles…"
 }

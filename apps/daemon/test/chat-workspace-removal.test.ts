@@ -11,6 +11,7 @@ import {
     git,
     latch,
     makeRepo,
+    REAL_GIT,
     ScriptEngine,
     scriptEngines,
     startHarness,
@@ -518,7 +519,7 @@ describe('chat.delete with removeWorkspace', () => {
         const { path, branch } = chat.workspace!;
         const admin = git(path, 'rev-parse', '--absolute-git-dir');
         const bin = tempDir('partial-worktree-removal');
-        const realGit = Bun.which('git');
+        const realGit = REAL_GIT;
         const previousPath = process.env.PATH;
         const wrapper = join(bin, 'git');
         writeFileSync(

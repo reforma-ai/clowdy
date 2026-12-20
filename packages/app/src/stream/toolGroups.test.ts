@@ -42,6 +42,14 @@ describe('tool group icon', () => {
         expect(toolGroupIcon([click])).toBe('web');
     });
 
+    it('uses the app icon for pure Computer Use calls', () => {
+        const failed = call('browser', { title: 'Calc', surface: 'computer' }, { state: 'error' });
+        const clicked = call('browser', { title: 'Calc', surface: 'computer', operations: ['click'] });
+
+        expect(toolGroupIcon([failed])).toBe('app');
+        expect(toolGroupIcon([failed, clicked])).toBe('app');
+    });
+
     it("gives Clowdy's own commands the icon of their group, and the general one when they mix with real commands or groups", () => {
         const tell = clowdy('thread tell abc "Go on"');
         const spawn = clowdy('thread spawn --title "Check"');
@@ -232,6 +240,22 @@ describe('summarizeTools', () => {
             'Ran 1 command, viewed 2 images'
         );
         expect(toolGroupIcon([run(), look])).toBe('tool');
+    });
+
+    it('summarizes native Computer Use calls and clowdy computer commands without calling them the browser', () => {
+        const failedApp = call(
+            'browser',
+            { title: 'Calculate 42 * 7', code: 'await calc.click(1)', surface: 'computer' },
+            { state: 'error', error: 'Computer action failed' }
+        );
+        const readApp = call('browser', { title: 'Read Finder', surface: 'computer', operations: ['read'] });
+        const runningApp = call('browser', { title: 'Pending', surface: 'computer' }, { state: 'running' });
+
+        expect(summarizeTools([failedApp])).toBe('Used an app');
+        expect(summarizeTools([readApp])).toBe('Used an app');
+        expect(summarizeTools([runningApp])).toBe('Used an app');
+        expect(summarizeTools([clowdy('computer js --title Calc --code 1')])).toBe('Used Computer Use');
+        expect(summarizeTools([clowdy('computer cleanup --path /tmp/a.png')])).toBe('Cleaned up 1 screenshot');
     });
 
     it('says the other tools it cannot tell apart as used', () => {

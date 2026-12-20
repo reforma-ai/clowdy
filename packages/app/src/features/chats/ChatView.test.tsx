@@ -105,6 +105,13 @@ const claudeOff = (agents: FixtureData['agents']) => {
     claude.status = 'disabled';
 };
 
+/** Switches Claude Code off and leaves no other provider that could take the chat over, so the message box gives way to the notice. */
+const noProviderLeft = (agents: FixtureData['agents']) => {
+    claudeOff(agents);
+
+    for (const agent of agents) if (agent.id !== 'claude') agent.status = 'missing';
+};
+
 /** An event the way a browser makes it while files are dragged: the transfer lists `Files`. */
 function dragEvent(type: string, files: File[] = []) {
     const event = new Event(type, { bubbles: true, cancelable: true });
@@ -324,7 +331,7 @@ describe('git over the message box', () => {
 
 describe('a chat on a provider that cannot run', () => {
     it('shows the notice in place of the message box and keeps the conversation readable', async () => {
-        await start(claudeOff);
+        await start(noProviderLeft);
         await draw('c-1');
 
         expect(notice()).not.toBeNull();
@@ -337,6 +344,14 @@ describe('a chat on a provider that cannot run', () => {
         // The messages are still there, above the notice.
         expect(container.textContent).toContain('Simplify the booking flow: one form instead of three steps');
         expect(container.textContent).toContain('A sub-agent is on the form');
+    });
+
+    it('keeps the message box under the notice while another provider can take the chat over', async () => {
+        await start(claudeOff);
+        await draw('c-1');
+
+        expect(notice()!.textContent).toContain('Claude Code is turned off in Clowdy');
+        expect(field()).not.toBeNull();
     });
 
     it('says why for each reason', async () => {
@@ -379,7 +394,7 @@ describe('a chat on a provider that cannot run', () => {
     });
 
     it('takes no files: no veil while files are dragged over, and a drop or a paste adds nothing', async () => {
-        await start(claudeOff);
+        await start(noProviderLeft);
         await draw('c-1');
 
         const zone = notice()!.closest('[class*="zone"]')!;
@@ -492,7 +507,7 @@ describe('a chat on a provider that cannot run', () => {
     });
 
     it('brings the message box back when the provider is switched on again', async () => {
-        await start(claudeOff);
+        await start(noProviderLeft);
         await draw('c-1');
 
         expect(field()).toBeNull();
@@ -897,7 +912,7 @@ describe('Reply in a chat', () => {
     });
 
     it('has no Reply in a chat that is read only, where the message box is gone: Copy stays', async () => {
-        await start(claudeOff);
+        await start(noProviderLeft);
         await draw('c-2');
 
         expect(field()).toBeNull();

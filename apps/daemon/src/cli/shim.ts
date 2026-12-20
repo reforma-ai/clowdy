@@ -104,7 +104,8 @@ export function installShim(
             '    cand="$entry/git"',
             '    if [ -x "$cand" ] && [ ! -d "$cand" ]; then',
             '        cand_dir=$(CDPATH= cd -- "$entry" 2>/dev/null && pwd)',
-            '        if [ "$cand_dir" != "$self_dir" ]; then',
+            // Another daemon's wrapper (a dev build's beside the app's) would call this one back without end.
+            `        if [ "$cand_dir" != "$self_dir" ] && ! sed -n '2{p;q;}' "$cand" 2>/dev/null | grep -qxF ${shQuote(`# ${gitHeader}`)}; then`,
             '            real_git="$cand"',
             '            break',
             '        fi',

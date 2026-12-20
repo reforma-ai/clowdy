@@ -44,7 +44,12 @@ async function mount(props: { chat?: Chat; projectId?: string } = { chat }) {
         command: vi.fn(async () => ({ ok: true, requestId: 'request-1', data: {} })),
         transport,
         skillsRevision: 0,
-        selectedProject: { project: { id: 'p', folders: [{ id: 'f1', path: '/Users/dev/web' }] }, taskList: [] },
+        selectedProject: {
+            project: { id: 'p', folders: [{ id: 'f1', path: '/Users/dev/web' }] },
+            taskList: [],
+            statuses: [],
+            taskOfKey: () => undefined,
+        },
         ...(await modelStore()),
     };
 
@@ -362,6 +367,8 @@ describe('a quote of code from the side panel, through the door the box register
                             selectedProject: {
                                 project: { id: 'p', folders: [{ id: 'f1', path: '/Users/dev/web' }] },
                                 taskList: [],
+                                statuses: [],
+                                taskOfKey: () => undefined,
                             },
                             ...(await modelStore()),
                         } as unknown as RootStore

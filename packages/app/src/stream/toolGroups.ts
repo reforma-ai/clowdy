@@ -5,7 +5,7 @@ import { clowdyCommand } from './clowdyActivity';
 import { type GitIcon, gitCommand } from './gitActivity';
 import { isImageView } from './imageViews';
 import { shellActivity } from './shellActivity';
-import { browserOperations, classifyTool, describeTool, isBrowserCall } from './toolView';
+import { browserOperations, classifyTool, describeTool, isBrowserCall, isComputerSurface } from './toolView';
 
 import type { StreamItemBody } from '@clowdy/protocol';
 import type { ToolIcon } from './toolView';
@@ -97,6 +97,13 @@ const CLOWDY_TOPICS: Record<string, { fallback: ClowdyClause; operations: Record
             list: m.desktop_tool_group_workflow_list,
         },
     },
+    computer: {
+        fallback: m.desktop_tool_group_computer_js,
+        operations: {
+            js: m.desktop_tool_group_computer_js,
+            cleanup: m.desktop_tool_group_computer_cleanup,
+        },
+    },
 };
 
 function clowdyClause(call: ToolBody): ClowdyClause | undefined {
@@ -147,12 +154,14 @@ const BROWSER_CLAUSES: Record<string, (count: number) => string> = {
     read: count => m.desktop_conversation_browser_clause_read({ count }),
 };
 
-/** The clauses a browser call counts for: what it did besides looking, or the look alone, or `''` for a call that does not say. */
+/** The clauses a browser or Computer Use call counts for: what it did besides looking, or the look alone, or fallback by surface. */
 function browserKinds(call: ToolBody): string[] {
     const known = [...new Set(browserOperations(call.input))].filter(operation => operation in BROWSER_CLAUSES);
     const acted = known.filter(operation => operation !== 'read');
 
-    return acted.length ? acted : known.length ? known : [''];
+    if (acted.length) return acted;
+    if (known.length) return isComputerSurface(call.input) ? ['app'] : known;
+    return isComputerSurface(call.input) ? ['app'] : [''];
 }
 
 const emptyTally = () => ({ files: new Set<string>(), folders: new Set<string>(), searches: 0, calls: 0 });
@@ -173,8 +182,9 @@ function classifyActivity(call: ToolBody) {
 /** Use a shared activity icon only when all calls describe the same kind of work. */
 export function toolGroupIcon(calls: readonly ToolBody[]): ToolIcon {
     if (!calls.length) return 'tool';
-    // Each browser call has the icon of what it did, so a run of them keeps the globe.
-    if (calls.every(call => isBrowserCall(call.name))) return 'web';
+    // Each browser/computer call has the icon of what it did, so a pure Computer Use group keeps the app icon and browser keeps the globe.
+    if (calls.every(call => isBrowserCall(call.name)))
+        return calls.every(call => isComputerSurface(call.input)) ? 'app' : 'web';
     // Real commands and Clowdy's own (the same shell tool) are different work, and so are the groups of Clowdy commands.
     if (new Set(calls.map(call => clowdyCommand(call.name, call.input)?.group)).size > 1) return 'tool';
     const first = calls[0];
@@ -270,9 +280,11 @@ export function summarizeTools(calls: readonly ToolBody[]): string {
         }
     });
 
-    // A run of browser calls, none of them done, says no more than the browser.
+    // A run of browser or Computer Use calls, none of them done, says no more than its surface.
     if (!clauses.length && calls.length && calls.every(call => isBrowserCall(call.name)))
-        return m.desktop_conversation_used_the_browser();
+        return calls.every(call => isComputerSurface(call.input))
+            ? capitalize(m.desktop_conversation_browser_clause_app({ count: 1 }))
+            : m.desktop_conversation_used_the_browser();
 
     return clauses.length ? capitalize(clauses.join(', ')) : m.desktop_conversation_tools();
 }

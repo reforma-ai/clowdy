@@ -786,11 +786,11 @@ describe('BackendTaskSource unreachable backend', () => {
         expect(state.tasks.get('task_1')?.title).toBe('Back');
     });
 
-    it('reports a refused credential and a failed board read', async () => {
+    it('asks to sign in on a refused credential, and reports a failed board read', async () => {
         await setup();
 
         backends.apply([{ ...TEAM_BACKEND, status: 'unauthorized' }]);
-        expect(source.unavailable).toBe('Design team refused the credential');
+        expect(source.unavailable).toBe('Sign in to Design team to view and manage tasks');
 
         backends.apply([TEAM_BACKEND]);
         bridge.request.mockResolvedValueOnce({ ok: false, status: 500, error: 'internal', message: 'Server error' });

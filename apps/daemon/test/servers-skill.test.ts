@@ -46,9 +46,14 @@ describe('the launch files the servers skill shows', () => {
     );
 
     test('reads the port and the address of the port-per-worktree example from its .env, and the link as a link', async () => {
-        const [, link, perWorktree] = EXAMPLES;
-        const links = await readServerEntries({ path: placeFor(link) });
-        const resolved = await readServerEntries({ path: placeFor(perWorktree) });
+        const link = EXAMPLES.find(example => example.includes('docs.example.com'));
+        const perWorktree = EXAMPLES.find(example => example.includes('${env:PORT}'));
+
+        expect(link).toBeDefined();
+        expect(perWorktree).toBeDefined();
+
+        const links = await readServerEntries({ path: placeFor(link ?? '') });
+        const resolved = await readServerEntries({ path: placeFor(perWorktree ?? '') });
 
         expect(links.entries.map(entry => [entry.name, entry.command, entry.url, entry.port])).toEqual([
             ['Docs', undefined, 'https://docs.example.com/guide', null],

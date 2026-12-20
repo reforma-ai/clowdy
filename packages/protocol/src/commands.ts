@@ -216,6 +216,7 @@ export const DELEGATION_TOOL_CATEGORIES = [
         tools: ['board_post', 'board_list', 'lock_acquire', 'lock_release'],
     },
     { id: 'browser', label: 'Browser and computer', tools: ['browser', 'computer_js', 'computer_cleanup'] },
+    // `git_post_commit` stays out: the git hook calls it after a commit and the auto-sync setting switches it, not a role.
     { id: 'git', label: 'Worktree and Git', tools: ['worktree_name', 'git_pr_attribution'] },
 ] as const;
 export type DelegationToolCategory = (typeof DELEGATION_TOOL_CATEGORIES)[number]['id'];

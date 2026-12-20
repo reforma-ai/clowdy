@@ -48,12 +48,6 @@ vi.mock('./squareIcon', async importOriginal => ({
     squareIcon: square,
 }));
 // The babel plugin that makes the app's components observers does not run under Vitest: `observer` stands in for it here.
-vi.mock('../../../shared/ProjectIcon', async importOriginal => {
-    const { ProjectIcon } = await importOriginal<typeof import('../../../shared/ProjectIcon')>();
-    const mobx = await import('mobx-react-lite');
-
-    return { ProjectIcon: mobx.observer(ProjectIcon) };
-});
 vi.mock('../../../hotkeys/CommandHotkey', async importOriginal => {
     const { CommandHotkey } = await importOriginal<typeof import('../../../hotkeys/CommandHotkey')>();
     const mobx = await import('mobx-react-lite');
@@ -522,7 +516,7 @@ describe('ProjectsPage project', () => {
     });
 
     it('clones a repository from Settings and adds it when cloning completes', async () => {
-        // The one answer of the folder dialog is for Choose folder… in the clone dialog, which has the folder `code` with files in it.
+        // The one answer of the folder dialog is for Browse… in the clone dialog, which has the folder `code` with files in it.
         (window as { desktop?: unknown }).desktop = { chooseDirectories: async () => ['/Users/dev/code'] };
         // A window opened over another is anchored to it and closes when its anchor is not on the page: happy-dom lays nothing out, so every element would be gone.
         const box = { x: 0, y: 0, top: 0, left: 0, right: 400, bottom: 400, width: 400, height: 400 };
@@ -536,10 +530,10 @@ describe('ProjectsPage project', () => {
         await click(named('Clone repository…'));
         await flush();
         type(
-            document.body.querySelector<HTMLInputElement>('input[aria-label="Repository address"]')!,
+            document.body.querySelector<HTMLInputElement>('input[aria-label="Repository URL"]')!,
             'https://github.com/acme/booking-api.git'
         );
-        await click(inDialog('Choose folder…'));
+        await click(inDialog('Browse…'));
         await act(async () => void (await new Promise(resolve => setTimeout(resolve, 450))));
         await click(inDialog('Clone'));
         await flush();
@@ -554,7 +548,7 @@ describe('ProjectsPage project', () => {
         expect(folderPaths(FIXTURE_EMPTY_PROJECT_ID)).toEqual(['/Users/dev/clowdy', '/Users/dev/code/booking-api']);
         expect(rowPaths()).toEqual(['/Users/dev/clowdy', '/Users/dev/code/booking-api']);
         expect(confirm).not.toHaveBeenCalled();
-        expect(document.body.querySelector('input[aria-label="Repository address"]')).toBeNull();
+        expect(document.body.querySelector('input[aria-label="Repository URL"]')).toBeNull();
     });
 
     it('adds nothing when the folder dialog is closed without a choice', async () => {

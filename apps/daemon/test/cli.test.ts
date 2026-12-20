@@ -1752,6 +1752,17 @@ describe("clowdy in an agent's shell, against a daemon", () => {
         expect(git(bare, 'rev-parse', branch)).toBe(localHead);
     });
 
+    test("the git wrapper passes over another daemon's wrapper on the PATH instead of calling it back", async () => {
+        const first = installShim(tempDir());
+        const second = installShim(tempDir());
+        const ran = await run([join(first.dir, 'git'), '--version'], {
+            env: { PATH: `${first.dir}${delimiter}${second.dir}${delimiter}${process.env.PATH}` },
+        });
+
+        expect(ran.code).toBe(0);
+        expect(ran.stdout).toStartWith('git version');
+    });
+
     test('parseGitCommitInvocation handles -C, --work-tree, --git-dir, dry-run flags, and non-commit subcommands', () => {
         expect(parseGitCommitInvocation(['log', '--grep=commit'], '/repo')).toEqual({
             isCommit: false,

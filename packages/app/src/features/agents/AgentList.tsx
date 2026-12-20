@@ -28,6 +28,8 @@ import {
     Server,
     Summary,
 } from '@clowdy/icons/14';
+import { OsWindows } from '@clowdy/icons/assets';
+import { Apple } from '@clowdy/icons/logo';
 import { cn } from '@clowdy/lib';
 import { isTerminalRunStatus, mainFolder } from '@clowdy/protocol';
 import { when } from 'mobx';
@@ -1688,6 +1690,12 @@ export function AgentList({
                                     : device.binding.status === 'offline'
                                       ? m.desktop_conversation_offline()
                                       : undefined;
+                            const platform =
+                                typeof root.daemonPlatform === 'function'
+                                    ? root.daemonPlatform(device.binding.daemonId)
+                                    : undefined;
+                            const DeviceIcon =
+                                platform === 'darwin' ? Apple : platform === 'windows' ? OsWindows : Server;
                             return [
                                 <GridListSection
                                     key={sectionId}
@@ -1700,20 +1708,23 @@ export function AgentList({
                                     <GridListHeader
                                         className={styles.deviceHeader}
                                         data-device-header={device.binding.daemonId}
+                                        data-device-platform={platform}
                                     >
-                                        <Server size={12} className={styles.deviceIcon} aria-hidden="true" />
-                                        <span className={styles.deviceName} title={device.machineName}>
-                                            {device.machineName}
-                                        </span>
-                                        {statusLabel && (
-                                            <span
-                                                className={styles.deviceStatus}
-                                                data-status={device.binding.status}
-                                                title={device.binding.error ?? statusLabel}
-                                            >
-                                                {statusLabel}
+                                        <span className={styles.deviceLabel}>
+                                            <DeviceIcon size={12} className={styles.deviceIcon} aria-hidden="true" />
+                                            <span className={styles.deviceName} title={device.machineName}>
+                                                {device.machineName}
                                             </span>
-                                        )}
+                                            {statusLabel && (
+                                                <span
+                                                    className={styles.deviceStatus}
+                                                    data-status={device.binding.status}
+                                                    title={device.binding.error ?? statusLabel}
+                                                >
+                                                    {statusLabel}
+                                                </span>
+                                            )}
+                                        </span>
                                     </GridListHeader>
                                     {device.entries.map(renderEntry)}
                                 </GridListSection>,

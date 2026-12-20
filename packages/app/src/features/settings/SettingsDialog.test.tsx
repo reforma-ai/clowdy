@@ -71,6 +71,7 @@ describe('the Settings window', () => {
             'Notifications',
             'Files',
             'Browser',
+            'Computer Use',
             'Source Control',
             'Shortcuts',
             'Spaces',

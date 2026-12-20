@@ -5,6 +5,7 @@ import { existsSync } from 'node:fs';
 import { setDelegationSnapshot } from '../src/db/appSettings';
 import { getChat, upsertChat } from '../src/db/chats';
 import { listItems } from '../src/db/items';
+import { upsertRun } from '../src/db/runs';
 import { getWorkflowRun, insertWorkflowRun, upsertWorkflowCall } from '../src/db/workflowRuns';
 import { createChat } from '../src/domain/chats';
 import { projectSnapshot } from '../src/domain/snapshots';
@@ -1487,8 +1488,10 @@ describe('notify', () => {
         const { h, workers, notice, origin, store, engine, workflowMessages } = await setup();
         const turns = engine.turns.length;
 
-        // The origin's agent is not in this daemon (switched off, say): a message to it is refused, and a later one is not.
-        upsertChat(store.db, { ...origin, engine: 'nonesuch' });
+        // The origin's agent is not in this daemon (switched off, say): a message to it is refused, and a later one is not. A started
+        // chat speaks to the agent of its run, which a switch of provider may have changed from the chat's own.
+        const run = h.run(origin.orchestratorRunId as string);
+        upsertRun(store.db, { ...run, engine: 'nonesuch' });
         const quiet = spyOn(console, 'error').mockImplementation(() => undefined);
 
         expect(workers.notify(origin.id, notice())).toBe('retry');
@@ -1496,7 +1499,7 @@ describe('notify', () => {
         expect(workflowMessages(origin.id)).toEqual([]);
         expect(engine.turns).toHaveLength(turns);
 
-        upsertChat(store.db, { ...origin, engine: 'fake' });
+        upsertRun(store.db, run);
         expect(workers.notify(origin.id, notice())).toBe('delivered');
         await waitFor(() => engine.turns.length === turns + 1, 'the origin to take the message');
         expect(h.run(origin.orchestratorRunId as string).id).toBe(origin.orchestratorRunId as string);

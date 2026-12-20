@@ -312,8 +312,7 @@ describe('the Add space form', () => {
         expect(paths()).toEqual(['/Users/dev/web', '/Users/dev/api', 'D:\\']);
     });
     describe('Clone repository…', () => {
-        const cloneAddress = () =>
-            document.body.querySelector<HTMLInputElement>('input[aria-label="Repository address"]')!;
+        const cloneAddress = () => document.body.querySelector<HTMLInputElement>('input[aria-label="Repository URL"]')!;
         const afterDelay = () => act(async () => void (await new Promise(resolve => setTimeout(resolve, 450))));
 
         beforeEach(() => {
@@ -364,7 +363,7 @@ describe('the Add space form', () => {
         });
 
         it('puts the folder a clone made into the list, like a picked one, and leaves the form open', async () => {
-            // The first answer is for Choose folder… in the clone dialog.
+            // The first answer is for Browse… in the clone dialog.
             desktop(['/Users/dev/code']);
             const cloneGit = vi.fn(async (request: { path: string }) => request.path);
 
@@ -374,7 +373,7 @@ describe('the Add space form', () => {
             expect(document.body.querySelectorAll('form')).toHaveLength(2);
 
             type(cloneAddress(), 'https://github.com/acme/booking-api.git');
-            await press(button('Choose folder…'));
+            await press(button('Browse…'));
             await afterDelay();
             await press(button('Clone'));
 

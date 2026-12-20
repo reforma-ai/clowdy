@@ -6,9 +6,9 @@ import { SSE_EVENT } from '@clowdy/protocol';
 
 import { appendItem, cutStream, updateItem } from '../src/domain/items';
 import { isAllowedOrigin, isLoopbackHost, tokenMatches } from '../src/http/guard';
-import { cleanTempDirs, command, Harness, restartHarness, startHarness } from './helpers';
+import { cleanTempDirs, command, Harness, restartHarness, startHarness, waitFor } from './helpers';
 
-import type { ClowdyEvent, StreamItemBody } from '@clowdy/protocol';
+import type { ClowdyEvent, ProjectSnapshot, StreamItemBody } from '@clowdy/protocol';
 
 afterAll(cleanTempDirs);
 
@@ -21,6 +21,26 @@ beforeEach(async () => {
 afterEach(() => h.stop());
 
 const bearer = { authorization: 'Bearer test-token' };
+
+/**
+ * Sends a chat's first message and waits for its turn to end, answering the question the fake agent asks before it plans, so the agent writes
+ * nothing more to the stream while a test does and leaves no open question behind for a restart to cancel.
+ */
+async function settledRun(chatId: string, text: string): Promise<string> {
+    const { runId } = h.ok('chat.send', { chatId, text });
+    const status = await waitFor(
+        () => ['waiting_user', 'succeeded'].includes(h.run(runId).status) && h.run(runId).status,
+        'the first turn to ask or end'
+    );
+    if (status === 'waiting_user') {
+        const question = (await (await h.fetch(`/v1/runs/${runId}/items`)).json()).find(
+            (item: { body: StreamItemBody }) => item.body.kind === 'question'
+        );
+        h.ok('run.answer', { runId, questionId: question.body.questionId, answer: 'small' });
+        await waitFor(() => h.run(runId).status === 'succeeded', 'the answered turn to end');
+    }
+    return runId;
+}
 
 /** Sends hand-written HTTP, so the Host header can be anything. */
 function rawRequest(port: number, host: string, path = '/v1/health'): Promise<string> {
@@ -52,8 +72,7 @@ describe('auth', () => {
     test('history cursor replays updates and truncation with reused sequence numbers', async () => {
         const project = h.openRepo();
         const { chat } = h.ok('chat.create', { projectId: project.id });
-        const { runId } = h.ok('chat.send', { chatId: chat.id, text: 'Start' });
-        await Bun.sleep(150);
+        const runId = await settledRun(chat.id, 'Start');
         const first = appendItem(h.store, runId, { kind: 'note', text: 'before' });
         const removed = appendItem(h.store, runId, { kind: 'note', text: 'removed' });
         const page = await (await h.fetch(`/v1/runs/${runId}/items?history=page`)).json();
@@ -116,8 +135,7 @@ describe('auth', () => {
     test('migration preserves existing history and starts its first cursor without replaying old data', async () => {
         const { id } = h.openRepo();
         const { chat } = h.ok('chat.create', { projectId: id });
-        const { runId } = h.ok('chat.send', { chatId: chat.id, text: 'Keep this history' });
-        await Bun.sleep(150);
+        const runId = await settledRun(chat.id, 'Keep this history');
         const before = await (await h.fetch(`/v1/runs/${runId}/items`)).json();
         await h.stop();
         const db = new Database(join(h.config.dataDir, 'clowdy.db'));
@@ -155,6 +173,10 @@ describe('auth', () => {
                 PRIMARY KEY (project_id, folder_id, workspace_id, scope_key, path)
             );
             CREATE INDEX viewed_files_workspace ON viewed_files(workspace_id) WHERE workspace_id <> '';
+            ALTER TABLE chats DROP COLUMN autopilot_policy;
+            DROP TABLE chat_pull_requests;
+            DROP TABLE activity_events;
+            DROP TABLE activity_collection;
             PRAGMA user_version = 59
         `);
         db.close();
@@ -493,12 +515,43 @@ describe('commands endpoint', () => {
     });
 });
 
+describe('project snapshot', () => {
+    test('omits local tasks, statuses, and labels when omitTasks=1 while keeping chats, runs, and links', async () => {
+        const project = h.openRepo();
+        const { chat } = h.ok('chat.create', { projectId: project.id, title: 'Snapshot chat' });
+        await settledRun(chat.id, 'Hello snapshot');
+        const { task } = h.ok('task.create', { projectId: project.id, title: 'Local SQLite task' });
+
+        const full = (await (await h.fetch(`/v1/projects/${project.id}/snapshot`)).json()) as ProjectSnapshot;
+        expect(full.project.id).toBe(project.id);
+        expect(full.statuses.length).toBeGreaterThan(0);
+        expect(full.labels.length).toBeGreaterThan(0);
+        expect(full.tasks.map(entry => entry.id)).toContain(task.id);
+        expect(full.chats.map(entry => entry.id)).toContain(chat.id);
+        expect(full.runs.length).toBeGreaterThan(0);
+
+        const light = (await (
+            await h.fetch(`/v1/projects/${project.id}/snapshot?omitTasks=1`)
+        ).json()) as ProjectSnapshot;
+        expect(light).toEqual({
+            ...full,
+            statuses: [],
+            labels: [],
+            tasks: [],
+        });
+
+        const unchanged = (await (
+            await h.fetch(`/v1/projects/${project.id}/snapshot?omitTasks=0`)
+        ).json()) as ProjectSnapshot;
+        expect(unchanged).toEqual(full);
+    });
+});
+
 describe('items endpoints', () => {
     test('latest history is bounded, retains old decisions and exposes every older row', async () => {
         const { id } = h.openRepo();
         const { chat } = h.ok('chat.create', { projectId: id });
-        const { runId } = h.ok('chat.send', { chatId: chat.id, text: 'Start' });
-        await Bun.sleep(150);
+        const runId = await settledRun(chat.id, 'Start');
         const question = appendItem(h.store, runId, {
             kind: 'question',
             questionId: 'old-question',
@@ -533,8 +586,7 @@ describe('items endpoints', () => {
     test('latest history expands past 200 items to include the latest user message while paging earlier turns', async () => {
         const { id } = h.openRepo();
         const { chat } = h.ok('chat.create', { projectId: id });
-        const { runId } = h.ok('chat.send', { chatId: chat.id, text: 'First turn' });
-        await Bun.sleep(150);
+        const runId = await settledRun(chat.id, 'First turn');
         for (let index = 0; index < 5; index++) {
             appendItem(h.store, runId, { kind: 'note', text: `older-${index}` });
         }

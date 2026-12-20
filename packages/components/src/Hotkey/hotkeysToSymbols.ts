@@ -1,4 +1,4 @@
-import { capitalize } from '@clowdy/lib';
+import { capitalize } from '@clowdy/lib/string';
 
 export type HotkeyValue = string | readonly string[];
 

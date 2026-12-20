@@ -33,7 +33,8 @@ export function ChatFolder({ name, folder, missing, workspace, chat, showFolder 
     const root = useRootStore();
     const project = useProjectState();
     const ui = useProjectUi();
-    const git = useFolderGit(project.id, folder.id, workspace);
+    const secondaryReady = typeof root.secondaryDataReady === 'boolean' ? root.secondaryDataReady : true;
+    const git = useFolderGit(project.id, folder.id, workspace, secondaryReady);
     const gone = missing || git?.gone === true;
     const path = workspace?.path ?? folder.path;
     const repair = useFolderRepair(folder, gone && workspace === undefined);

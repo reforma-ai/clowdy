@@ -110,7 +110,6 @@ async function prepare({ target, instructions, dir, signal }: PrepareContext): P
                     text: {
                         mode: 'primary',
                         description: 'text only',
-                        descriptionMessage: { key: 'daemon_3c8249cff042' },
                         system: instructions,
                         permissions: [{ action: '*', resource: '*', effect: 'deny' }],
                     },

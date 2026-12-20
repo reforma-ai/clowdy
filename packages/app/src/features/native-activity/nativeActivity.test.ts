@@ -1,11 +1,17 @@
 // @vitest-environment happy-dom
 import { describe, expect, it, vi } from 'vitest';
 
+import { createFixtureData } from '../../daemon/fixtureData';
 import { FixtureTransport } from '../../daemon/fixtureTransport';
+import { overrideTransport } from '../../daemon/testing';
 import { RootStore } from '../../stores/RootStore';
+import { Backends } from '../backends/backendsStore';
+import { keyOf } from '../backends/sharedSpaceDirectory';
+import { CLOUD_IN, mockBackends, ok } from '../backends/testing';
 import { notificationPreferences } from '../notifications/notificationPreferences';
-import { watchNativeActivity } from './nativeActivity';
+import { nativeActivitySnapshot, openNativeActivity, watchNativeActivity } from './nativeActivity';
 
+import type { Project } from '@clowdy/protocol';
 import type { NativeActivitySnapshot } from '../../bridge/nativeActivity';
 
 describe('native activity publisher', () => {
@@ -111,6 +117,171 @@ describe('native activity publisher', () => {
             notificationPreferences.setIndicator('header');
             notificationPreferences.setCapabilities({ tray: false, notch: false, dynamicIsland: false });
             Object.defineProperty(window, 'desktop', { configurable: true, value: previous });
+        }
+    });
+
+    it('includes shared spaces from enrolled peers in native activity groups and opens their chats', async () => {
+        const space = { id: 'spc_cloud', teamId: 'team_1', name: 'Cloud Space' };
+        const otherSpace = { id: 'spc_other', teamId: 'team_1', name: 'Other Space' };
+        const uiId = keyOf({ connection: CLOUD_IN, space });
+        const otherUiId = keyOf({ connection: CLOUD_IN, space: otherSpace });
+        const remoteProject: Project = {
+            id: 'prj_remote',
+            name: 'Remote Project',
+            folders: [{ id: 'fld_remote', path: '/srv/cloud-space' }],
+            taskPrefix: 'CLD',
+            settings: {},
+            createdAt: 100,
+            position: 0,
+        };
+        const remoteData = createFixtureData();
+        remoteData.projects = [remoteProject];
+        remoteData.chats = [
+            {
+                id: 'cht_remote',
+                projectId: 'prj_remote',
+                folderId: 'fld_remote',
+                title: 'Deploy fix',
+                mode: 'default',
+                createdAt: 200,
+                updatedAt: 200,
+            },
+        ];
+        remoteData.runs = [
+            {
+                id: 'run_remote',
+                rootRunId: 'run_remote',
+                projectId: 'prj_remote',
+                chatId: 'cht_remote',
+                role: 'orchestrator',
+                engine: 'codex',
+                name: 'Deploy fix',
+                summary: '',
+                status: 'running',
+                awaitingUser: false,
+                createdAt: 200,
+                startedAt: 200,
+            },
+        ];
+        const remoteTransport = overrideTransport(
+            Object.assign(new FixtureTransport({ data: remoteData }), { isLocal: false }),
+            {
+                isLocal: false,
+                getRootSnapshot: async () => ({
+                    home: '/srv',
+                    projects: [remoteProject],
+                    spaceLinks: [{ projectId: 'prj_remote', backendId: 'backend_cloud', spaceId: 'spc_cloud' }],
+                    activity: {
+                        chats: [
+                            {
+                                id: 'cht_remote',
+                                projectId: 'prj_remote',
+                                title: 'Deploy fix',
+                                orchestratorRunId: 'run_remote',
+                            },
+                        ],
+                        runs: [
+                            {
+                                id: 'run_remote',
+                                rootRunId: 'run_remote',
+                                projectId: 'prj_remote',
+                                chatId: 'cht_remote',
+                                name: 'Deploy fix',
+                                summary: '',
+                                status: 'running',
+                                awaitingUser: false,
+                            },
+                        ],
+                    },
+                    cursor: 1,
+                }),
+            }
+        );
+
+        const backends = new Backends();
+        const bridge = mockBackends([CLOUD_IN], {
+            'GET /v1/machines': ok([
+                {
+                    id: 'mach_1',
+                    name: 'Build box',
+                    ownerUserId: 'user_max',
+                    platform: 'linux',
+                    arch: 'x64',
+                    teamId: 'team_1',
+                    restricted: false,
+                    capabilities: null,
+                    online: true,
+                    lastSeenAt: Date.now(),
+                    spaceIds: ['spc_cloud'],
+                    workspace: { access: 'owner' },
+                },
+            ]),
+            'GET /v1/teams': ok([{ id: 'team_1', name: 'Core', role: 'owner', createdAt: 1 }]),
+            'GET /v1/spaces': ok([
+                { ...space, createdAt: 1 },
+                { ...otherSpace, createdAt: 2 },
+            ]),
+            'GET /v1/spaces/spc_cloud/tasks': ok({
+                revision: 1,
+                statuses: [],
+                tasks: [],
+                labels: [],
+                links: [],
+            }),
+            'GET /v1/spaces/spc_cloud/folders': ok([]),
+            'GET /v1/spaces/spc_cloud/assignees': ok([]),
+            'GET /v1/spaces/spc_other/tasks': ok({
+                revision: 1,
+                statuses: [],
+                tasks: [],
+                labels: [],
+                links: [],
+            }),
+            'GET /v1/spaces/spc_other/folders': ok([]),
+            'GET /v1/spaces/spc_other/assignees': ok([]),
+        });
+        const started = backends.start(bridge);
+        await started.loaded;
+
+        const root = new RootStore(new FixtureTransport(), {
+            storage: { getItem: () => null, setItem: () => {} },
+            backends,
+            cloudOnly: true,
+            ensureWorkspace: async ({ connectionId, machineId }) => ({
+                daemonId: `enrolled:${connectionId}:${machineId}`,
+                url: 'https://clowdy.max.reforma.dev/v1/machines/mach_1/daemon',
+                token: 'tok',
+                status: 'connected',
+            }),
+            createEnrolledTransport: () => remoteTransport,
+        });
+        try {
+            await backends.refreshDirectory(backends.connectionOf('cloud')!);
+            await root.load();
+            await root.refreshSharedSpaces(true);
+            root.selectProject(uiId, { instant: true });
+            await vi.waitFor(() => {
+                expect(root.activity.total).toBe(1);
+            });
+            root.selectProject(otherUiId, { instant: true });
+            expect(root.selectedProjectId).toBe(otherUiId);
+
+            const snapshot = nativeActivitySnapshot(root, true);
+            expect(snapshot.groups).toHaveLength(1);
+            expect(snapshot.groups[0]).toMatchObject({
+                projectId: uiId,
+                name: 'Cloud Space',
+            });
+            expect(snapshot.groups[0]?.entries.map(entry => entry.title)).toEqual(['Deploy fix']);
+
+            openNativeActivity(root, snapshot.groups[0]!.entries[0]!.target);
+            await vi.waitFor(() => {
+                expect(root.selectedProjectId).toBe(uiId);
+                expect(root.ui.forProject(uiId).chatId).toBe('cht_remote');
+            });
+        } finally {
+            root.dispose();
+            started.stop();
         }
     });
 });

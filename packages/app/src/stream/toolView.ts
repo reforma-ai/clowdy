@@ -129,6 +129,9 @@ export const toolKey = (name: string) => name.toLowerCase().replace(/[^a-z0-9]/g
 /** The daemon's browser call, not unrelated tools that happen to mention a browser. */
 export const isBrowserCall = (name: string) => name.toLowerCase() === 'browser';
 
+/** True when a `browser` stream row represents a native Computer Use (`computer_js`) call that did not target the embedded browser. */
+export const isComputerSurface = (input: unknown): boolean => isRecord(input) && input.surface === 'computer';
+
 /** What a browser call did, from the most telling to the least: the icon of its row is the first one it did. `read` is last because most calls end with a look. */
 const BROWSER_ICONS: readonly (readonly [string, ToolIcon])[] = [
     ['navigate', 'web'],
@@ -150,11 +153,14 @@ export function browserOperations(input: unknown): string[] {
     return operations.filter((operation): operation is string => typeof operation === 'string');
 }
 
-/** The icon of a browser call: what it did, when the daemon said (`input.operations`), else the globe. */
+/** The icon of a browser or Computer Use call: what it did, when the daemon said (`input.operations`), else `app` for Computer Use or the globe for browser. */
 export function browserIcon(input: unknown): ToolIcon {
     const operations = browserOperations(input);
 
-    return BROWSER_ICONS.find(([operation]) => operations.includes(operation))?.[1] ?? 'web';
+    return (
+        BROWSER_ICONS.find(([operation]) => operations.includes(operation))?.[1] ??
+        (isComputerSurface(input) ? 'app' : 'web')
+    );
 }
 
 /**
@@ -287,12 +293,18 @@ export function describeTool(
 ): ToolView {
     const showsActivityTarget = mode === 'activity';
 
-    if (isBrowserCall(name))
+    if (isBrowserCall(name)) {
+        const computer = isComputerSurface(input);
         return {
             icon: browserIcon(input),
-            verb: firstString(input, ['title'])?.trim() || m.desktop_tool_verb_browser(),
-            shownKeys: ['title', 'url', 'pageTitle', 'operations'],
+            verb:
+                firstString(input, ['title'])?.trim() ||
+                (computer ? m.desktop_tool_verb_computer() : m.desktop_tool_verb_browser()),
+            shownKeys: computer
+                ? ['title', 'url', 'pageTitle', 'operations', 'surface']
+                : ['title', 'url', 'pageTitle', 'operations'],
         };
+    }
     if (name === WORKSPACE_TOOL) {
         const verb =
             status?.state === 'running'

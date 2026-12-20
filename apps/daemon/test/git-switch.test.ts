@@ -6,7 +6,17 @@ import { join } from 'node:path';
 import { resolvePlace } from '../src/domain/places';
 import { GitSwitch } from '../src/git/switch';
 import { bare, commitFile, hook, isolated, left, neighbour, refsOf, repository } from './gitRepos';
-import { cleanTempDirs, GateEngine, gateEngines, git, makeRepo, startHarness, tempDir, waitFor } from './helpers';
+import {
+    cleanTempDirs,
+    GateEngine,
+    gateEngines,
+    git,
+    makeRepo,
+    REAL_GIT,
+    startHarness,
+    tempDir,
+    waitFor,
+} from './helpers';
 
 import type { GitSwitchResult } from '@clowdy/protocol';
 import type { Harness } from './helpers';
@@ -30,10 +40,7 @@ function recording() {
     const log = join(dir, 'argv.log');
 
     mkdirSync(bin);
-    writeFileSync(
-        join(bin, 'git'),
-        ['#!/bin/sh', `echo "$@" >> '${log}'`, `exec '${Bun.which('git') as string}' "$@"`].join('\n')
-    );
+    writeFileSync(join(bin, 'git'), ['#!/bin/sh', `echo "$@" >> '${log}'`, `exec '${REAL_GIT}' "$@"`].join('\n'));
     chmodSync(join(bin, 'git'), 0o755);
 
     return {

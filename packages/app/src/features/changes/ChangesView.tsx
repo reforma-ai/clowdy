@@ -299,7 +299,12 @@ const NativeChangesView = observer(function NativeChangesView({ projectId, place
                         });
                     }}
                 >
-                    <ResizablePanel id={`${id}-reading`} className={styles.reading} minSize={CHANGES_READING_MIN_WIDTH}>
+                    <ResizablePanel
+                        id={`${id}-reading`}
+                        className={styles.reading}
+                        minSize={CHANGES_READING_MIN_WIDTH}
+                        data-changes-reading=""
+                    >
                         <ChangesToolbar
                             model={model}
                             repository={repository}

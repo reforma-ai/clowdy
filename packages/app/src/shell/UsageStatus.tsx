@@ -4,10 +4,12 @@ import { OverlayTriggerStateContext, Popover, PopoverScroll, PopoverTrigger } fr
 import { Show } from '@clowdy/components/Show';
 import { Badge } from '@clowdy/components/Tag';
 import { Text } from '@clowdy/components/Text';
+import { toast } from '@clowdy/components/Toast';
 import * as m from '@clowdy/i18n/messages';
+import { observer } from 'mobx-react-lite';
 import { use, useEffect, useRef, useState } from 'react';
 
-import { perform } from '../features/chats/commands';
+import { useBoundPlaceTransport } from '../daemon/usePlaceTransport';
 import { ProviderIcon } from '../features/settings/providers/ProviderIcon';
 import {
     accountLine,
@@ -24,11 +26,14 @@ import {
 import { RefreshUsageButton, UsageReading } from '../features/settings/providers/UsageRows';
 import { waitForRead } from '../features/settings/providers/useAgentCommands';
 import { describeRemaining, formatRemaining } from '../shared';
+import { displayError } from '../shared/i18nDaemon';
 import { useNow } from '../shared/useNow';
-import { useAgents, useRootStore } from '../stores';
+import { useRootStore } from '../stores';
+import { daemonAgentsState, daemonCommand, daemonRefreshAgents } from '../stores/daemonScope';
 import styles from './UsageStatus.module.css';
 
 import type { AgentInfo } from '@clowdy/protocol';
+import type { Transport } from '../daemon/transport';
 import type { RootStore } from '../stores';
 
 /**
@@ -52,10 +57,53 @@ const badgeColor = (percent: number | undefined) =>
  */
 const COALESCE_MS = 1_000;
 
+/** Resolves the daemon transport whose provider usage should appear in the header (bound context, active Space/chat device, or first connected cloud device). */
+function useUsageTransport(root: RootStore): Transport {
+    const bound = useBoundPlaceTransport();
+    if (bound) return bound;
+
+    const projectId = root.selectedProjectId;
+    if (projectId) {
+        const ui = root.selectedProjectUi;
+        if (ui?.draft && ui.draftDaemonId && typeof root.daemons?.transportOf === 'function') {
+            return root.daemons.transportOf(ui.draftDaemonId);
+        }
+        if (typeof root.activePlaceBinding === 'function') {
+            const activeBinding = root.activePlaceBinding(projectId);
+            if (activeBinding?.transport) return activeBinding.transport;
+        }
+        if (!ui?.draft && (ui?.chatId || ui?.runId) && typeof root.transportFor === 'function') {
+            const resolved = root.transportFor({
+                projectId,
+                chatId: ui.chatId,
+                runId: ui.runId,
+                workspaceId: ui.sidePanelPlace?.workspace?.id ?? ui.draftWorkspaceRow?.id,
+            });
+            if (resolved !== root.transport) return resolved;
+        }
+    }
+
+    if (root.cloudOnly && root.enrolled) {
+        const selectedPeer =
+            (root.ui.settingsDaemonId ? root.enrolled.get(root.ui.settingsDaemonId) : undefined) ??
+            [...root.enrolled.values()].find(candidate => candidate.phase === 'ready') ??
+            root.enrolled.values().next().value;
+        if (selectedPeer) {
+            return typeof root.daemons?.transportOf === 'function'
+                ? root.daemons.transportOf(selectedPeer.daemonId)
+                : selectedPeer.transport;
+        }
+    }
+
+    return root.transport;
+}
+
 /** Reads the agents again every five minutes and when the window comes back, so the badges are not hours old. Cleans up with the component. */
-function useUsagePolling(root: RootStore) {
+function useUsagePolling(root: RootStore, transport: Transport) {
+    const pollable = !root.cloudOnly || transport !== root.transport;
+
     useEffect(() => {
-        if (root.cloudOnly) return;
+        if (!pollable) return;
         let lastAt = Number.NEGATIVE_INFINITY;
         const refetch = () => {
             const at = Date.now();
@@ -63,7 +111,7 @@ function useUsagePolling(root: RootStore) {
             if (document.hidden || at - lastAt < COALESCE_MS) return;
 
             lastAt = at;
-            void root.refreshAgents();
+            void daemonRefreshAgents(root, transport);
         };
         const timer = setInterval(refetch, POLL_MS);
 
@@ -76,14 +124,14 @@ function useUsagePolling(root: RootStore) {
             window.removeEventListener('focus', refetch);
             document.removeEventListener('visibilitychange', refetch);
         };
-    }, [root]);
+    }, [root, transport, pollable]);
 }
 
 /**
  * The refresh button of the popover: asks the daemon to read again and is pending until some provider was read again, because the
  * daemon answers before it has read. The state lives in the badges, so closing the popover does not end the wait.
  */
-function useUsageRefresh(root: RootStore) {
+function useUsageRefresh(root: RootStore, transport: Transport) {
     const [isRefreshing, setIsRefreshing] = useState(false);
     const isMounted = useRef(true);
 
@@ -97,16 +145,22 @@ function useUsageRefresh(root: RootStore) {
 
     const refresh = async () => {
         // Every provider counts, usable or not: a provider switched off while the wait runs must not make the last read look older, and so look like a new one.
-        const lastRead = () => Math.max(0, ...providerAgents(root.agents).map(agent => agent.signIn?.checkedAt ?? 0));
+        const lastRead = () =>
+            Math.max(
+                0,
+                ...providerAgents(daemonAgentsState(root, transport).agents).map(agent => agent.signIn?.checkedAt ?? 0)
+            );
         const before = lastRead();
 
         setIsRefreshing(true);
 
-        const result = await perform(root, { type: 'agents.refresh' });
+        const result = await daemonCommand(root, transport, { type: 'agents.refresh' });
 
         if (result.ok) {
-            await root.refreshAgents();
-            await waitForRead(root, lastRead, before, () => isMounted.current);
+            await daemonRefreshAgents(root, transport);
+            await waitForRead(root, lastRead, before, () => isMounted.current, transport);
+        } else {
+            toast.error({ message: displayError(result.error) });
         }
 
         if (isMounted.current) setIsRefreshing(false);
@@ -261,13 +315,14 @@ interface UsagePopoverProps {
     now: number;
     isRefreshing: boolean;
     onRefresh: () => void;
+    transport: Transport;
 }
 
 /**
  * The popover of a badge: the provider it belongs to, with a bar per window, under the badge. It has no title: the account line says whose it is. Every badge has one of its own (React Aria gives each
  * trigger its own state, so only the badge that opened it is expanded), but only the open one is drawn. The refresh button reads every provider again.
  */
-function UsagePopover({ agent, now, isRefreshing, onRefresh }: UsagePopoverProps) {
+function UsagePopover({ agent, now, isRefreshing, onRefresh, transport }: UsagePopoverProps) {
     const root = useRootStore();
     const overlay = use(OverlayTriggerStateContext);
 
@@ -282,6 +337,13 @@ function UsagePopover({ agent, now, isRefreshing, onRefresh }: UsagePopoverProps
                         onRefresh={onRefresh}
                         onOpenProviders={() => {
                             overlay?.close();
+                            const daemonId =
+                                typeof root.daemons?.daemonIdOf === 'function'
+                                    ? root.daemons.daemonIdOf(transport)
+                                    : undefined;
+                            if (daemonId && typeof root.ui.setSettingsDaemonId === 'function') {
+                                root.ui.setSettingsDaemonId(daemonId);
+                            }
                             root.ui.openSettings('providers');
                         }}
                     />
@@ -292,10 +354,10 @@ function UsagePopover({ agent, now, isRefreshing, onRefresh }: UsagePopoverProps
 }
 
 /** The badges and their popovers, drawn only while some provider is usable, so the clock below ticks only then. */
-function UsageBadges({ providers }: { providers: readonly AgentInfo[] }) {
+function UsageBadges({ providers, transport }: { providers: readonly AgentInfo[]; transport: Transport }) {
     const root = useRootStore();
     const now = useNow();
-    const { isRefreshing, refresh } = useUsageRefresh(root);
+    const { isRefreshing, refresh } = useUsageRefresh(root, transport);
 
     return (
         <div
@@ -313,6 +375,7 @@ function UsageBadges({ providers }: { providers: readonly AgentInfo[] }) {
                             now={now}
                             isRefreshing={isRefreshing}
                             onRefresh={() => void refresh()}
+                            transport={transport}
                         />
                     </PopoverTrigger>
                 )}
@@ -327,12 +390,13 @@ function UsageBadges({ providers }: { providers: readonly AgentInfo[] }) {
  * is hot and the plan is not. A press opens a popover with every window of that provider alone. Nothing at all when
  * no provider is usable. It keeps the numbers fresh by reading the agents again every five minutes and when the window gets focus.
  */
-export function UsageStatus() {
+export const UsageStatus = observer(function UsageStatus() {
     const root = useRootStore();
-    const { agents } = useAgents();
+    const transport = useUsageTransport(root);
+    const { agents } = daemonAgentsState(root, transport);
     const providers = providerAgents(agents).filter(agent => isUsableProvider(agent) && hasUsageToShow(agent));
 
-    useUsagePolling(root);
+    useUsagePolling(root, transport);
 
-    return providers.length > 0 ? <UsageBadges providers={providers} /> : null;
-}
+    return providers.length > 0 ? <UsageBadges providers={providers} transport={transport} /> : null;
+});
