@@ -7,7 +7,7 @@ import { DaemonRegistry } from '../daemon/registry';
 import { chatOfRun, resolveSelection, visibleChats } from '../features/agents/agentTree';
 import { prepareLocalSpace, prepareRemoteSpace, prepareSpaceForMachine } from '../features/backends/backendActions';
 import { BackendRequestError } from '../features/backends/backendsStore';
-import { isConnected } from '../features/backends/backendsView';
+import { isConnected, localPlatform } from '../features/backends/backendsView';
 import { createCloudWebAuth } from '../features/backends/cloudWebAuth';
 import { keyOf, readSharedSpaces, type SharedSpace } from '../features/backends/sharedSpaceDirectory';
 import { portableGitUrl, syncLocalSpaceFolders } from '../features/backends/spaceSync';
@@ -41,6 +41,7 @@ import type {
     AutopilotLevelProfiles,
     BackendBrowserOrganization,
     BackendInvitation,
+    BackendMachinePlatform,
     BackendSpace,
     BackendSpaceEnsureResult,
     Chat,
@@ -1222,6 +1223,21 @@ export class RootStore {
             if (machine) return machine.name;
         }
         return 'Remote machine';
+    }
+
+    /** Operating system platform of a daemon when known (`darwin`, `linux`, `windows`). */
+    daemonPlatform(daemonId: string): BackendMachinePlatform | undefined {
+        if (daemonId === this.daemons.primaryId) {
+            return localPlatform();
+        }
+        const parsed = parseEnrolledDaemonId(daemonId);
+        if (parsed) {
+            const machine = this.#backends?.directories
+                .get(parsed.connectionId)
+                ?.machines.find(m => m.id === parsed.machineId);
+            if (machine) return machine.platform;
+        }
+        return undefined;
     }
 
     /** The Space `(backendId, spaceId)` for a sidebar project ID, when linked on local or a connected backend. */

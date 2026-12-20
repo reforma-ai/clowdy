@@ -435,10 +435,26 @@
 .deviceHeader {
     display: flex;
     align-items: center;
-    gap: var(--spacing-6);
+    gap: var(--spacing-8);
     min-width: 0;
-    padding-block: var(--spacing-6) var(--spacing-2);
+    padding-block: var(--spacing-6) var(--spacing-4);
     padding-inline: var(--spacing-8);
+}
+
+.deviceHeader::before,
+.deviceHeader::after {
+    content: '';
+    flex: 1;
+    min-width: var(--spacing-12);
+    height: 1px;
+    background-color: var(--color-secondary-muted);
+}
+
+.deviceLabel {
+    display: flex;
+    align-items: center;
+    gap: var(--spacing-4);
+    min-width: 0;
 }
 
 .deviceIcon {
@@ -454,7 +470,6 @@
 
 .deviceStatus {
     flex-shrink: 0;
-    margin-inline-start: auto;
     color: var(--color-secondary-muted-text);
 }
 
