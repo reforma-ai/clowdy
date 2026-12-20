@@ -20,7 +20,7 @@ import { EnvironmentFormFields, SetupGuide, useEnvironmentForm } from '../remote
 import { reasonOf } from '../remote/remoteActions';
 import { thisComputerInSentence, thisComputerName } from '../remote/remoteView';
 import { createControllerPairing, createPairing, enableRemoteControl, redeemControllerPairing } from './backendActions';
-import { expiryLabel, isConnected, localPlatform, pairCommand } from './backendsView';
+import { expiryLabel, isConnected, localPlatform, pairCommand, remotePairCommand } from './backendsView';
 import { CloudSignInHero } from './CloudSignInHero';
 import styles from './RemoteControlDialogs.module.css';
 import { useSignInPending } from './useSignInPending';
@@ -31,7 +31,6 @@ import type { RemoteBridge } from '../../bridge/remote';
 import type { Backends } from './backendsStore';
 
 const LINUX_INSTALL_COMMAND = 'curl -fsSL https://reforma-ai.github.io/clowdy/install.sh | bash';
-const LINUX_REMOTE_COMMAND = '~/.local/bin/clowdy-server remote';
 
 type Step = 'signin' | 'code';
 export type ConnectTab = 'desktop' | 'linux' | 'ssh';
@@ -357,19 +356,41 @@ const ConnectMachineFlow = observer(function ConnectMachineFlow({
     const [directPairing, setDirectPairing] = useState<BackendPairing>();
     const [creatingDirect, setCreatingDirect] = useState(false);
     const [directFailure, setDirectFailure] = useState('');
+    const [checkingConnection, setCheckingConnection] = useState(false);
+    const [checkNotice, setCheckNotice] = useState<{ text: string; isError: boolean }>();
     const autoRequestedRef = useRef(false);
     const knownIdsRef = useRef<Set<string> | undefined>(undefined);
+    const connectedRef = useRef(false);
+    const checkingRef = useRef(false);
+    const linuxCheckGenRef = useRef(0);
     const now = useNow(15_000);
     const sshForm = useEnvironmentForm({ bridge: sshBridge, onDone: () => modal.cancel() });
 
     const cloudConnected = Boolean(cloud && isConnected(cloud));
-    const cloudMachines = cloud ? (store.directories.get(cloud.id)?.machines ?? []) : [];
+    const cloudDirectory = cloud ? store.directories.get(cloud.id) : undefined;
+    const cloudMachines = cloudDirectory?.machines ?? [];
+
+    const completeDirectConnection = (added: BackendMachineView, connection: BackendConnection) => {
+        if (connectedRef.current) return;
+        connectedRef.current = true;
+        toast.success({ message: m.desktop_connections_connected_to_v0({ v0: added.name }) });
+        onConnected?.(added, connection);
+        modal.close(true);
+    };
 
     const generateDirect = async () => {
         if (creatingDirect || !cloud || !isConnected(cloud)) return;
         setCreatingDirect(true);
         setDirectFailure('');
+        setCheckNotice(undefined);
         try {
+            if (!store.directories.has(cloud.id)) {
+                await store.refreshDirectory(cloud);
+            }
+            const loaded = store.directories.get(cloud.id);
+            if (loaded && !knownIdsRef.current) {
+                knownIdsRef.current = new Set(loaded.machines.map(item => item.id));
+            }
             setDirectPairing(await createPairing(store, cloud));
         } catch (error) {
             setDirectFailure(reasonOf(error));
@@ -387,30 +408,62 @@ const ConnectMachineFlow = observer(function ConnectMachineFlow({
 
     useEffect(() => {
         if (activeTab !== 'linux' || useCodeOnLinux || !directPairing || !cloud || !isConnected(cloud)) {
+            linuxCheckGenRef.current += 1;
+            checkingRef.current = false;
+            setCheckingConnection(false);
             knownIdsRef.current = undefined;
             return;
         }
+        if (!cloudDirectory) return;
         if (!knownIdsRef.current) {
             knownIdsRef.current = new Set(cloudMachines.map(item => item.id));
             return;
         }
         const added = cloudMachines.find(item => !knownIdsRef.current?.has(item.id));
-        if (added) {
-            toast.success({ message: m.desktop_connections_connected_to_v0({ v0: added.name }) });
-            onConnected?.(added, cloud);
-            modal.close(true);
-        }
-    }, [activeTab, useCodeOnLinux, directPairing, cloud, cloudMachines, modal, onConnected]);
+        if (added) completeDirectConnection(added, cloud);
+    }, [activeTab, useCodeOnLinux, directPairing, cloud, cloudDirectory, cloudMachines, modal, onConnected]);
 
     useEffect(() => {
         if (activeTab !== 'linux' || useCodeOnLinux || !directPairing || !cloud || !isConnected(cloud)) {
             return;
         }
         const timer = setInterval(() => {
-            if (document.visibilityState !== 'hidden') void store.refreshDirectory(cloud);
+            if (document.visibilityState !== 'hidden' && !checkingRef.current) {
+                void store.refreshDirectory(cloud);
+            }
         }, 2500);
         return () => clearInterval(timer);
     }, [activeTab, useCodeOnLinux, directPairing, cloud, store]);
+
+    const checkLinuxConnection = async () => {
+        if (!cloud || !isConnected(cloud) || checkingRef.current) return;
+        const generation = linuxCheckGenRef.current;
+        checkingRef.current = true;
+        setCheckingConnection(true);
+        setCheckNotice(undefined);
+        try {
+            if (!knownIdsRef.current && store.directories.has(cloud.id)) {
+                knownIdsRef.current = new Set((store.directories.get(cloud.id)?.machines ?? []).map(item => item.id));
+            }
+            await store.refreshDirectory(cloud);
+            if (linuxCheckGenRef.current !== generation) return;
+            const latest = store.directories.get(cloud.id);
+            if (latest?.error) {
+                setCheckNotice({ text: latest.error, isError: true });
+                return;
+            }
+            const added = (latest?.machines ?? []).find(item =>
+                knownIdsRef.current ? !knownIdsRef.current.has(item.id) : false
+            );
+            if (added) completeDirectConnection(added, cloud);
+            else setCheckNotice({ text: m.desktop_pairing_guide_not_connected_yet(), isError: false });
+        } finally {
+            if (linuxCheckGenRef.current === generation) {
+                checkingRef.current = false;
+                setCheckingConnection(false);
+            }
+        }
+    };
 
     const submitCode = async (rawCode: string): Promise<void> => {
         const trimmed = rawCode.trim();
@@ -445,6 +498,7 @@ const ConnectMachineFlow = observer(function ConnectMachineFlow({
 
     const showSshForm = activeTab === 'ssh' && (!hasPairing || cloudConnected);
     const showCodeForm = cloudConnected && (activeTab === 'desktop' || (activeTab === 'linux' && useCodeOnLinux));
+    const showLinuxCheck = cloudConnected && activeTab === 'linux' && !useCodeOnLinux;
     const actions: ReactNode = showSshForm ? (
         <>
             <Button variant="bordered" color="secondary" isDisabled={sshForm.isPending} onPress={() => modal.cancel()}>
@@ -467,6 +521,20 @@ const ConnectMachineFlow = observer(function ConnectMachineFlow({
                 isPending={connecting}
             >
                 {m.desktop_connections_connect()}
+            </Button>
+        </>
+    ) : showLinuxCheck ? (
+        <>
+            <Button variant="bordered" color="secondary" isDisabled={checkingConnection} onPress={() => modal.cancel()}>
+                {m.common_cancel()}
+            </Button>
+            <Button
+                color="contrast"
+                isDisabled={!directPairing}
+                isPending={checkingConnection}
+                onPress={() => void checkLinuxConnection()}
+            >
+                {m.desktop_pairing_guide_check_connection()}
             </Button>
         </>
     ) : undefined;
@@ -524,13 +592,16 @@ const ConnectMachineFlow = observer(function ConnectMachineFlow({
                             if (keys.has('ssh')) {
                                 setActiveTab('ssh');
                                 setFailure('');
+                                setCheckNotice(undefined);
                             } else if (keys.has('linux')) {
                                 setActiveTab('linux');
                                 setFailure('');
+                                setCheckNotice(undefined);
                             } else if (keys.has('desktop')) {
                                 setActiveTab('desktop');
                                 setUseCodeOnLinux(false);
                                 setFailure('');
+                                setCheckNotice(undefined);
                             }
                         }}
                     >
@@ -613,9 +684,6 @@ const ConnectMachineFlow = observer(function ConnectMachineFlow({
                                             label={m.desktop_connections_install_server()}
                                             value={LINUX_INSTALL_COMMAND}
                                         />
-                                        <Text variant="xs" color="secondary">
-                                            {m.desktop_pairing_guide_linux_skip_install()}
-                                        </Text>
                                     </div>
 
                                     {useCodeOnLinux ? (
@@ -626,7 +694,9 @@ const ConnectMachineFlow = observer(function ConnectMachineFlow({
                                                 </Text>
                                                 <CopyField
                                                     label={m.desktop_pairing_guide_remote_setup_command()}
-                                                    value={LINUX_REMOTE_COMMAND}
+                                                    value={`~/.local/bin/${remotePairCommand(cloud.url, {
+                                                        pinnedCa: cloud.ca !== null,
+                                                    })}`}
                                                 />
                                             </div>
 
@@ -699,6 +769,7 @@ const ConnectMachineFlow = observer(function ConnectMachineFlow({
                                                 onPress={() => {
                                                     setUseCodeOnLinux(false);
                                                     setFailure('');
+                                                    setCheckNotice(undefined);
                                                 }}
                                             >
                                                 {m.desktop_pairing_guide_use_command_instead()}
@@ -707,13 +778,14 @@ const ConnectMachineFlow = observer(function ConnectMachineFlow({
                                     </>
                                 ) : (
                                     <>
-                                        {directPairing && (
-                                            <div className={styles.waitingBar} role="status">
-                                                <Spinner size="xs" aria-hidden="true" />
-                                                <Text variant="sm" color="secondary">
-                                                    {m.desktop_pairing_guide_waiting_for_server()}
-                                                </Text>
-                                            </div>
+                                        {checkNotice && (
+                                            <Text
+                                                variant="sm"
+                                                color={checkNotice.isError ? 'danger' : 'secondary'}
+                                                role={checkNotice.isError ? 'alert' : 'status'}
+                                            >
+                                                {checkNotice.text}
+                                            </Text>
                                         )}
 
                                         <Text as="div" variant="sm" color="secondary" className={styles.guideLinkRow}>
@@ -721,7 +793,10 @@ const ConnectMachineFlow = observer(function ConnectMachineFlow({
                                                 variant="inline"
                                                 color="secondary"
                                                 className={inlineLink}
-                                                onPress={() => setUseCodeOnLinux(true)}
+                                                onPress={() => {
+                                                    setUseCodeOnLinux(true);
+                                                    setCheckNotice(undefined);
+                                                }}
                                             >
                                                 {m.desktop_pairing_guide_use_code_instead()}
                                             </Button>
