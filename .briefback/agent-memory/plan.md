@@ -102,12 +102,12 @@ Personal scope owner: a client principal is its own user; a worker is the chat o
 
 **This stage:** Makes memory reach every provider: the daemon fetches the personal and Space indexes at each turn start and adds a memory block beside the Space facts of the system prompt, and registers `clowdy memory list|read|write|delete` (MCP for agents whose task door is MCP). Writes are registered only for root chats; threads get read only, workflow workers nothing. The switch and the personal home backend are a daemon setting the app sets; a failed backend read keeps the last good index and never fails a turn.
 
-- [ ] Complete
-  - [ ] Daemon setting `memory { enabled, personalBackendId }` with a command to read and set it
-  - [ ] Memory client for both scopes over the worker memberships
-  - [ ] Tools `memory_list`, `memory_read`, `memory_write` (create or update by name, `--scope personal|space`, body from stdin), `memory_delete`, gated by role and by the switch
-  - [ ] Prompt memory block with the capped indexes, for orchestrators and threads
-  - [ ] System skill `clowdy:memory` with the agent rules; skills README lists the commands
+- [ ] Complete (built and committed; awaits the grouped review)
+  - [x] Daemon setting `memory { enabled, personalBackendId }` with a command to read and set it
+  - [x] Memory client for both scopes over the worker memberships
+  - [x] Tools `memory_list`, `memory_read`, `memory_write` (create or update by name, `--scope personal|space`, body from stdin), `memory_delete`, gated by role and by the switch
+  - [x] Prompt memory block with the capped indexes, for orchestrators and threads
+  - [x] System skill `clowdy:memory` with the agent rules; skills README lists the commands
 
 **Read**
 
@@ -133,7 +133,8 @@ Personal scope owner: a client principal is its own user; a worker is the chat o
 
 **Done when:** in harness tests a root chat writes a note that the next turn's prompt lists, a thread can read but gets "Unknown tool" on write, a worker sees no memory, the switch off removes both, and a backend outage leaves the last index and the turn runs.
 **Verify:** `bun test apps/daemon/test/memory-tools.test.ts apps/daemon/test/cli.test.ts apps/daemon/test/tools.test.ts --timeout 20000` from `apps/daemon`
-**Commits:** None yet.
+**Commits:**
+- `05ca46682` feat(daemon): give every agent run Clowdy memory. checked: memory-tools 10 pass against the real backend (root writes and next prompt lists it, thread read-only and Unknown tool on write, worker nothing, switch off, unlinked project personal only, backend down keeps last index, slow backend cut at 1.5 s); tools.test pass; cli.test 50/51 (the post-commit sync timeout is unrelated); skills validator and Biome clean. not checked: skills-vocabulary (2 failures on `git post-commit`) and orchestration root prompt length (3647 > 3150) fail, both untouched by this change; daemon typecheck error in test/context.test.ts:185 unrelated; `apps/daemon/AGENTS.md` not yet updated (Stage 5).
 
 ## Stage 3 — Personal home and Sync carry the notes
 
