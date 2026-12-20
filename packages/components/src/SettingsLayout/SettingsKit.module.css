@@ -29,8 +29,10 @@
     }
 
     .sectionAction {
-        flex: 0 1 var(--settings-field-width, 14rem);
+        --clowdy-select-width: var(--settings-field-width, 14rem);
+
         min-width: 0;
+        margin-inline-start: auto;
     }
 
     .heading {
