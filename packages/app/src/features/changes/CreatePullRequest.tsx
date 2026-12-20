@@ -9,7 +9,6 @@ import { ArrowUpRight } from '@clowdy/icons/14';
 import { Github, Gitlab } from '@clowdy/icons/logo';
 import { errorMessage } from '@clowdy/lib';
 import { observable, runInAction } from 'mobx';
-import { useId } from 'react';
 
 import { TransportError } from '../../daemon/transport';
 import { usePlaceTransport } from '../../daemon/usePlaceTransport';
@@ -20,8 +19,6 @@ import {
     gitHubPullRequestLink,
     gitLabMergeRequestLink,
     pullRequestPushState,
-    RUNNING_WORDS,
-    SYNC_WORDS,
 } from './changesActions';
 import { forgeWords } from './forgeWords';
 import { showGitFailure } from './GitFailureDialog';
@@ -86,7 +83,6 @@ function creationOf(facts: PlaceFacts): Creation {
  * Generate MR, whose request the daemon sends through `glab`, and Create MR on GitLab, which opens GitLab's form.
  */
 export function CreatePullRequest({ facts }: { facts: PlaceFacts }) {
-    const reasonId = useId();
     const creation = creationOf(facts);
     const { phase } = creation;
     const transport = usePlaceTransport();
@@ -335,17 +331,6 @@ export function CreatePullRequest({ facts }: { facts: PlaceFacts }) {
     const pushUnverified =
         !verifyingFacts && pullRequestPushState(status) === 'push' && !mayPush(facts.github, 'generated');
     const generating = !!creation.request;
-    const reason = facts.switching
-        ? m.desktop_workspace_the_branch_is_being_changed_text()
-        : facts.changingBase
-          ? m.desktop_conversation_changing_base()
-          : remote.syncPhase
-            ? SYNC_WORDS[remote.syncPhase]
-            : remote.running
-              ? RUNNING_WORDS[remote.running]
-              : pushUnverified && !facts.creatingPullRequest
-                ? pushFirst()
-                : undefined;
     const label = facts.creatingPullRequest
         ? creation.stopping
             ? m.desktop_workspace_stopping()
@@ -377,7 +362,7 @@ export function CreatePullRequest({ facts }: { facts: PlaceFacts }) {
         size: 'sm' as const,
         isPending: facts.creatingPullRequest && !generating,
         isDisabled: generating ? creation.stopping : remote.busy || pushUnverified,
-        'aria-describedby': reason ? reasonId : undefined,
+        disabledReason: pushUnverified && !remote.busy && !facts.creatingPullRequest ? pushFirst() : undefined,
         'aria-label': generating
             ? m.desktop_git_request_stop_generation({ request: words.request })
             : m.desktop_git_request_generate({ request: words.short }),
@@ -396,31 +381,24 @@ export function CreatePullRequest({ facts }: { facts: PlaceFacts }) {
     };
 
     return (
-        <div className={styles.generation}>
-            <SplitButton
-                {...main}
-                fullWidth
-                showMenu={browserAvailable}
-                isMenuDisabled={browserDisabled}
-                menuLabel={m.desktop_git_request_more({ request: words.request })}
-                menuWidth={220}
-                menu={
-                    <Menu
-                        aria-label={m.desktop_git_request_actions({ request: words.Request })}
-                        size="sm"
-                        onAction={openBrowser}
-                    >
-                        <MenuItem id="browser" text={browserLabel} />
-                    </Menu>
-                }
-            >
-                {content}
-            </SplitButton>
-            {reason && (
-                <Text id={reasonId} variant="xs" color="secondary">
-                    {reason}
-                </Text>
-            )}
-        </div>
+        <SplitButton
+            {...main}
+            fullWidth
+            showMenu={browserAvailable}
+            isMenuDisabled={browserDisabled}
+            menuLabel={m.desktop_git_request_more({ request: words.request })}
+            menuWidth={220}
+            menu={
+                <Menu
+                    aria-label={m.desktop_git_request_actions({ request: words.Request })}
+                    size="sm"
+                    onAction={openBrowser}
+                >
+                    <MenuItem id="browser" text={browserLabel} />
+                </Menu>
+            }
+        >
+            {content}
+        </SplitButton>
     );
 }

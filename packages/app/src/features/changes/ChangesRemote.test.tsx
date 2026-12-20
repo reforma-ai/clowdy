@@ -2291,22 +2291,17 @@ describe('Create PR in the sidebar', () => {
         expect(alert()?.textContent).toContain('The branch, comparison base, or destination changed');
     });
 
-    it.each([
-        ['switching', 'The branch is being changed'],
-        ['changingBase', 'Changing base'],
-    ] as const)('shows why generation is disabled while %s', async (operation, reason) => {
+    it.each(['switching', 'changingBase'] as const)('disables generation while %s', async operation => {
         await start({ tweak: noPullRequest, gitWrites: { clean: true, remote: 'level' } });
         act(() =>
             runInAction(() => {
                 model.facts[operation] = true;
             })
         );
-        const button = createPRButton();
-        expect(button?.disabled).toBe(true);
-        expect(document.getElementById(button?.getAttribute('aria-describedby') ?? '')?.textContent).toBe(reason);
+        expect(createPRButton()?.disabled).toBe(true);
     });
 
-    it('shows Fetch as the reason generation is disabled and clears it when Fetch ends', async () => {
+    it('disables generation during Fetch without duplicating the Fetch status', async () => {
         await start({ tweak: noPullRequest, gitWrites: { clean: true, remote: 'level' } });
         const pending = Promise.withResolvers<GitRemoteResult>();
         vi.spyOn(transport, 'fetchGit').mockReturnValueOnce(pending.promise);
@@ -2315,15 +2310,13 @@ describe('Create PR in the sidebar', () => {
         await press(item('Fetch origin'));
         const button = createPRButton();
         expect(button?.disabled).toBe(true);
-        expect(document.getElementById(button?.getAttribute('aria-describedby') ?? '')?.textContent).toBe(
-            'Fetching origin'
-        );
+        expect(syncCopy()).toBe('Fetching origin');
+        expect(container.textContent?.match(/Fetching origin/g)).toHaveLength(1);
 
         await act(async () => pending.resolve({ state: 'done', action: 'fetch' }));
         await settle();
         expect(createPRButton()).toBe(button);
         expect(button?.disabled).toBe(false);
-        expect(button?.getAttribute('aria-describedby')).toBeNull();
     });
 
     it('does not offer creation without a resolved comparison base', async () => {
