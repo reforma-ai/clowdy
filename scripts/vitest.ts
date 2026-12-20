@@ -30,7 +30,10 @@ function isBun(file: string): boolean {
 }
 
 function realNode(): string | undefined {
-    for (const folder of (process.env.PATH ?? '').split(path.delimiter)) {
+    // Windows spells it `Path`, and Bun's environment object may not ignore the case as Node's does.
+    const key = Object.keys(process.env).find(name => name.toUpperCase() === 'PATH') ?? 'PATH';
+
+    for (const folder of (process.env[key] ?? '').split(path.delimiter)) {
         if (!folder) continue;
 
         for (const name of NAMES) {
@@ -57,5 +60,7 @@ const result = spawnSync(node, [path.join(path.dirname(manifest), bin.vitest), .
 });
 
 if (result.error) throw result.error;
+// Ended by a signal: end the same way, so whoever started the tests sees it.
+if (result.signal) process.kill(process.pid, result.signal);
 
 process.exit(result.status ?? 1);
