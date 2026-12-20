@@ -244,17 +244,6 @@ async function refusal(response: Response, route: string): Promise<TransportErro
     );
 }
 
-/**
- * The body as a blob of the media type the answer declares. Bun leaves the type empty for a blob read from a stream body, which every
- * tracked answer has (`monitorBody`); the browser fills it in from the header.
- */
-async function blobOf(response: Response): Promise<Blob> {
-    const blob = await response.blob();
-    const type = response.headers.get('content-type');
-
-    return blob.type || !type ? blob : new Blob([blob], { type: type.toLowerCase() });
-}
-
 /** Track only pending reads. A slow consumer is not a stalled connection. */
 export function monitorBody(
     response: Response,
@@ -726,7 +715,7 @@ export class HttpTransport implements Transport {
 
         if (!response.ok) throw await refusal(this.#body(response), route);
 
-        return await blobOf(this.#body(response));
+        return await this.#body(response).blob();
     }
 
     getGitChanges(projectId: ProjectId, place: PlaceRef, scope: GitScope): Promise<GitChanges> {
@@ -1296,7 +1285,7 @@ export class HttpTransport implements Transport {
         const route = ROUTES.taskAttachment(taskId, attachmentId);
         const response = await this.#fetch(this.#base + route, { headers: this.#headers, signal });
         if (!response.ok) throw await refusal(this.#body(response), route);
-        return await blobOf(this.#body(response));
+        return await this.#body(response).blob();
     }
 
     async uploadAttachment(projectId: ProjectId, file: File): Promise<Attachment> {
@@ -1318,7 +1307,7 @@ export class HttpTransport implements Transport {
 
         if (!response.ok) throw await refusal(this.#body(response), route);
 
-        return await blobOf(this.#body(response));
+        return await this.#body(response).blob();
     }
 
     async getToolImage(runId: RunId, itemId: string, imageId: string, signal?: AbortSignal): Promise<Blob> {
@@ -1327,7 +1316,7 @@ export class HttpTransport implements Transport {
 
         if (!response.ok) throw await refusal(this.#body(response), route);
 
-        return await blobOf(this.#body(response));
+        return await this.#body(response).blob();
     }
 
     async getProjectIcon(projectId: ProjectId): Promise<Blob | undefined> {
@@ -1339,7 +1328,7 @@ export class HttpTransport implements Transport {
 
         if (!response.ok) throw await refusal(this.#body(response), route);
 
-        return await blobOf(this.#body(response));
+        return await this.#body(response).blob();
     }
 
     async deleteAttachment(projectId: ProjectId, attachmentId: string): Promise<void> {
@@ -1440,7 +1429,7 @@ export class HttpTransport implements Transport {
         const route = `${ROUTES.projectAnnotationImage(projectId, imageId)}?draftId=${encodeURIComponent(draftId)}`;
         const response = await this.#fetch(this.#base + route, { headers: this.#headers, signal });
         if (!response.ok) throw await refusal(this.#body(response), route);
-        return blobOf(this.#body(response));
+        return this.#body(response).blob();
     }
 
     getSkills(projectId?: ProjectId): Promise<SkillCatalog> {
