@@ -29,6 +29,7 @@ import type {
     ProjectSnapshot,
     Run,
 } from '@clowdy/protocol';
+import type { BackendAttachmentQuotaOptions } from '../src/backend/attachmentQuota';
 import type { Services } from '../src/commands/context';
 import type { ToolDefinition } from '../src/engine/types';
 import type { Harness } from './helpers';
@@ -39,10 +40,10 @@ afterEach(async () => {
 });
 afterAll(cleanTempDirs);
 /** One disposable backend with two members of one team, an outsider in another team, and a machine owned by the first member. */
-async function fixture() {
+async function fixture(attachmentQuota?: BackendAttachmentQuotaOptions) {
     const directory = mkdtempSync(join(tmpdir(), 'clowdy-backend-tasks-'));
     cleanup.push(() => rmSync(directory, { recursive: true, force: true }));
-    const store = await BackendStore.openSqlite(directory);
+    const store = await BackendStore.openSqlite(directory, { attachmentQuota });
     const raw = new Database(join(directory, 'backend.sqlite'));
     cleanup.push(() => raw.close());
     cleanup.push(async () => await store.close());
@@ -1018,6 +1019,116 @@ test('task attachments support HTTP upload/download, undo attach/detach, agent t
     });
     expect(afterDelete.status).toBe(404);
 });
+test('serves Organization usage and frees a detached file only when its task is deleted', async () => {
+    const limitBytes = 12 * 1024;
+    const { call, alice, bob, eve, space, url } = await fixture({ limitBytes, reserveBytes: 0 });
+    const path = `spaces/${space.id}`;
+    const first = (await call(alice.token, 'POST', `${path}/tasks`, { title: 'First task' })).body;
+    const second = (await call(alice.token, 'POST', `${path}/tasks`, { title: 'Second task' })).body;
+    const upload = (token: string, id: string) =>
+        fetch(`${url}/v1/${path}/tasks/${id}/attachments?name=small.txt`, {
+            method: 'POST',
+            headers: { authorization: `Bearer ${token}`, 'x-clowdy-backend-protocol': '1' },
+            body: 'x',
+        });
+    const initial = await upload(alice.token, first.id);
+    expect(initial.status).toBe(200);
+    const attachment = await initial.json();
+    expect((await call(alice.token, 'DELETE', `${path}/tasks/${first.id}/attachments/${attachment.id}`)).status).toBe(
+        200
+    );
+    expect(await call(bob.credential.token, 'GET', `${path}/task-attachment-usage`)).toEqual({
+        status: 200,
+        body: { usedBytes: limitBytes, limitBytes },
+    });
+    expect((await call(eve.credential.token, 'GET', `${path}/task-attachment-usage`)).status).toBe(403);
+    expect((await upload(bob.credential.token, second.id)).status).toBe(413);
+    expect((await call(alice.token, 'DELETE', `${path}/tasks/${first.id}`)).status).toBe(200);
+    expect((await call(bob.credential.token, 'GET', `${path}/task-attachment-usage`)).body.usedBytes).toBe(0);
+    expect((await upload(bob.credential.token, second.id)).status).toBe(200);
+});
+
+test('resumes a shared Space transfer after a quota failure without charging a successful upload twice', async () => {
+    const limitBytes = 24 * 1024;
+    const { call, alice, space, url } = await fixture({ limitBytes, reserveBytes: 0 });
+    const source = `spaces/${space.id}`;
+    const createDestination = () =>
+        call(alice.token, 'POST', 'spaces/transfer', {
+            teamId: space.teamId,
+            name: space.name,
+            sourceBackendId: 'back_source',
+            sourceSpaceId: 'space_source',
+        });
+    const destination = (await createDestination()).body;
+    expect(destination.id).not.toBe(space.id);
+    const base = `spaces/${destination.id}`;
+    const filler = (await call(alice.token, 'POST', `${source}/tasks`, { title: 'Filler' })).body;
+    const upload = (taskId: string, name: string, sourceId?: string, contents = 'x') => {
+        const query = new URLSearchParams({ name });
+        if (sourceId) query.set('sourceAttachmentId', sourceId);
+        const spacePath = taskId === filler.id ? source : base;
+        return fetch(`${url}/v1/${spacePath}/tasks/${taskId}/attachments?${query}`, {
+            method: 'POST',
+            headers: { authorization: `Bearer ${alice.token}`, 'x-clowdy-backend-protocol': '1' },
+            body: contents,
+        });
+    };
+    const importTasks = () =>
+        call(alice.token, 'POST', `${base}/import`, {
+            mode: 'merge',
+            includeAttachmentTaskIds: true,
+            prefix: 'IMP',
+            nextNumber: 2,
+            statuses: [{ id: 'st_todo', name: 'Todo', category: 'todo', position: 0 }],
+            tasks: [
+                {
+                    id: 'tsk_source',
+                    number: 1,
+                    title: 'Imported task',
+                    description: '',
+                    statusId: 'st_todo',
+                    createdAt: 1,
+                    updatedAt: 1,
+                    labelIds: [],
+                    dependsOn: [],
+                },
+            ],
+        });
+    expect((await upload(filler.id, 'filler.txt')).status).toBe(200);
+    expect((await importTasks()).body).toMatchObject({ imported: 1, attachmentTaskIds: ['tsk_source'] });
+    const initial = await upload('tsk_source', 'one.txt', 'att_source_one');
+    expect(initial.status).toBe(200);
+    const firstFile = await initial.json();
+    expect((await upload('tsk_source', 'two.txt', 'att_source_two')).status).toBe(413);
+    expect((await call(alice.token, 'DELETE', `${source}/tasks/${filler.id}`)).status).toBe(200);
+
+    const retriedDestination = await createDestination();
+    const resumed = await importTasks();
+    const repeated = await upload('tsk_source', 'one.txt', 'att_source_one');
+    const pending = await upload('tsk_source', 'two.txt', 'att_source_two');
+    const collision = await upload('tsk_source', 'one.txt', 'att_source_one', 'y');
+    const detail = await call(alice.token, 'GET', `${base}/tasks/tsk_source`);
+    await call(alice.token, 'DELETE', `${base}/tasks/tsk_source/attachments/${firstFile.id}`);
+    const detachedRetry = await upload('tsk_source', 'one.txt', 'att_source_one');
+    expect({
+        reusedDestination: retriedDestination.body.id,
+        resumed: resumed.body,
+        repeated: await repeated.json(),
+        pending: pending.status,
+        collision: collision.status,
+        detachedRetry: detachedRetry.status,
+        names: detail.body.attachments.map((attachment: { name: string }) => attachment.name).sort(),
+    }).toEqual({
+        reusedDestination: destination.id,
+        resumed: { imported: 0, skipped: false, merged: true, importedTaskIds: [], attachmentTaskIds: ['tsk_source'] },
+        repeated: firstFile,
+        pending: 200,
+        collision: 409,
+        detachedRetry: 409,
+        names: ['one.txt', 'two.txt'],
+    });
+});
+
 test('importSpace preserves prefix, numbering, custom statuses, comments, archive and stays idempotent', async () => {
     const { call, admin, alice, url } = await fixture();
     const freshSpace = (
@@ -1047,13 +1158,26 @@ test('importSpace preserves prefix, numbering, custom statuses, comments, archiv
                 labelIds: ['lbl_1'],
                 dependsOn: [],
             },
+            {
+                id: 'tsk_40',
+                number: 40,
+                title: 'Old archived task',
+                description: '',
+                statusId: 'sts_custom_2',
+                createdAt: 10,
+                updatedAt: 20,
+                closedAt: 15,
+                archivedAt: 20,
+                labelIds: [],
+                dependsOn: [],
+            },
         ],
         comments: [{ id: 'tcm_1', taskId: 'tsk_41', body: 'Old comment', createdAt: 150 }],
         locations: [],
         localChats: [],
     });
     expect(imported.status).toBe(200);
-    expect(imported.body).toEqual({ imported: 1, skipped: false });
+    expect(imported.body).toEqual({ imported: 2, skipped: false });
     const second = await call(alice.token, 'POST', `spaces/${freshSpace.id}/import`, {
         prefix: 'NOPE',
         nextNumber: 1,
@@ -1070,6 +1194,13 @@ test('importSpace preserves prefix, numbering, custom statuses, comments, archiv
     expect(board.prefix).toBe('IMP');
     expect(board.statuses.map(s => s.id)).toEqual(['sts_custom_1', 'sts_custom_2']);
     expect(board.tasks.map(t => t.key)).toEqual(['IMP-41']);
+    expect((await call(alice.token, 'GET', `spaces/${freshSpace.id}/archive`)).body.tasks).toMatchObject([
+        { key: 'IMP-40', archivedAt: 20 },
+    ]);
+    expect((await call(alice.token, 'GET', `spaces/${freshSpace.id}/task-retention`)).body).toMatchObject({
+        archiveAfterDays: 14,
+        deleteAfterDays: 'never',
+    });
     const largeSpace = (
         await call(alice.token, 'POST', 'spaces', {
             teamId: (await call(alice.token, 'GET', 'teams')).body[0].id,

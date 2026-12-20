@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { SQL } from 'bun';
 
+import { BackendAttachmentQuota } from '../src/backend/attachmentQuota';
 import { PostgresBackendDatabase } from '../src/backend/database';
 import { migratePostgres } from '../src/backend/postgres/schema';
 import { BackendStore } from '../src/backend/store';
@@ -25,7 +26,8 @@ for (const dialect of ['sqlite', 'postgres'] as const) {
         let databaseName: string;
         beforeEach(async () => {
             directory = mkdtempSync(join(tmpdir(), 'clowdy-store-runtime-'));
-            if (dialect === 'sqlite') store = await BackendStore.openSqlite(directory);
+            const attachmentQuota = { limitBytes: 24_576, reserveBytes: 0 };
+            if (dialect === 'sqlite') store = await BackendStore.openSqlite(directory, { attachmentQuota });
             else {
                 adminSql = new SQL(url!);
                 databaseName = `runtime_${crypto.randomUUID().replaceAll('-', '')}`;
@@ -35,7 +37,10 @@ for (const dialect of ['sqlite', 'postgres'] as const) {
                 const migration = new SQL(destination.href, { bigint: true, max: 1 });
                 await migratePostgres(migration);
                 await migration.close();
-                store = await BackendStore.open(new PostgresBackendDatabase(destination.href), { directory });
+                store = await BackendStore.open(new PostgresBackendDatabase(destination.href), {
+                    directory,
+                    attachmentQuota,
+                });
             }
             boot = (await store.db.write(tx => store.bootstrap(tx)))!;
             tasks = new BackendTasks(store);
@@ -61,9 +66,18 @@ for (const dialect of ['sqlite', 'postgres'] as const) {
                     throw error;
                 }
             });
-            effects.commit();
+            const { queuedIds } = effects.commit();
+            if (queuedIds.length) await store.db.write(tx => store.attachmentQuota.cleanupRemoved(tx, queuedIds));
             return result;
         }
+        const upload = (targetSpace: string, taskId: string, size: number) =>
+            fileWrite((tx, files) =>
+                tasks.uploadAttachment(tx, files, boot.client.principal, targetSpace, taskId, {
+                    name: 'quota.txt',
+                    bytes: new Uint8Array(size),
+                })
+            );
+        const usage = (teamId: string) => store.db.read(tx => store.attachmentQuota.usage(tx, teamId));
         test('allocates unique numbers and rejects a stale concurrent update', async () => {
             const create = (title: string) =>
                 store.db.write(tx => tasks.create(tx, boot.client.principal, spaceId, { title }));
@@ -141,6 +155,107 @@ for (const dialect of ['sqlite', 'postgres'] as const) {
             expect(
                 (await store.db.read(tx => tasks.detail(tx, boot.client.principal, spaceId, task.id))).attachments
             ).toEqual([second]);
+            expect(await usage(boot.team.id)).toEqual({ usedBytes: 24_576, limitBytes: 24_576 });
+        });
+        test('shares the quota across Spaces and admits only one concurrent upload at the limit', async () => {
+            const secondSpace = await store.db.write(tx =>
+                store.createSpace(tx, boot.client.principal, boot.team.id, 'Other Space')
+            );
+            const first = await store.db.write(tx =>
+                tasks.create(tx, boot.client.principal, spaceId, { title: 'First' })
+            );
+            const second = await store.db.write(tx =>
+                tasks.create(tx, boot.client.principal, secondSpace.id, { title: 'Second' })
+            );
+            await upload(spaceId, first.id, 4);
+            const writes = await Promise.allSettled([
+                upload(spaceId, first.id, 2),
+                upload(secondSpace.id, second.id, 2),
+            ]);
+            expect(writes).toContainEqual({
+                status: 'rejected',
+                reason: expect.objectContaining({ code: 'too_large' }),
+            });
+            expect(await usage(boot.team.id)).toEqual({ usedBytes: 24_576, limitBytes: 24_576 });
+        });
+        test('refuses a Space move when detached files would exceed the destination quota', async () => {
+            const destination = await store.db.write(tx =>
+                store.createTeam(tx, boot.admin.principal, 'Second Organization', boot.user.id)
+            );
+            const destinationSpace = await store.db.write(tx =>
+                store.createSpace(tx, boot.client.principal, destination.id, 'Destination')
+            );
+            const source = await store.db.write(tx =>
+                tasks.create(tx, boot.client.principal, spaceId, { title: 'Moving' })
+            );
+            const resident = await store.db.write(tx =>
+                tasks.create(tx, boot.client.principal, destinationSpace.id, { title: 'Resident' })
+            );
+            const detached = await upload(spaceId, source.id, 3);
+            await store.db.write(tx =>
+                tasks.detachAttachment(tx, boot.client.principal, spaceId, source.id, detached.id)
+            );
+            await upload(destinationSpace.id, resident.id, 4097);
+            await expect(
+                store.db.write(tx =>
+                    store.updateSpace(tx, boot.client.principal, boot.team.id, spaceId, {
+                        targetTeamId: destination.id,
+                    })
+                )
+            ).rejects.toMatchObject({ code: 'too_large' });
+            expect(await Promise.all([usage(boot.team.id), usage(destination.id)])).toEqual([
+                { usedBytes: 12_288, limitBytes: 24_576 },
+                { usedBytes: 16_384, limitBytes: 24_576 },
+            ]);
+        });
+        test('holds the deleted attachment charge until physical cleanup can be recorded, then retries after rollback', async () => {
+            const task = await store.db.write(tx =>
+                tasks.create(tx, boot.client.principal, spaceId, { title: 'Files' })
+            );
+            const file = await upload(spaceId, task.id, 3);
+            const deletion = new BackendTaskFileEffects();
+            await store.db.write(tx => tasks.remove(tx, deletion, boot.client.principal, spaceId, task.id));
+            const path = join(directory, 'task-attachments', file.id, file.name);
+            expect({ exists: existsSync(path), usage: await usage(boot.team.id) }).toEqual({
+                exists: true,
+                usage: { usedBytes: 12_288, limitBytes: 24_576 },
+            });
+            await expect(
+                store.db.write(async tx => {
+                    await store.attachmentQuota.cleanupRemoved(tx, [file.id]);
+                    throw new Error('cleanup bookkeeping rolled back');
+                })
+            ).rejects.toThrow('cleanup bookkeeping rolled back');
+            expect({ exists: existsSync(path), usage: await usage(boot.team.id) }).toEqual({
+                exists: false,
+                usage: { usedBytes: 12_288, limitBytes: 24_576 },
+            });
+            await store.db.write(tx => store.attachmentQuota.cleanup(tx));
+            expect(await usage(boot.team.id)).toEqual({ usedBytes: 0, limitBytes: 24_576 });
+        });
+        test('leaves the payload alive when an older queued deletion references a live attachment', async () => {
+            const task = await store.db.write(tx =>
+                tasks.create(tx, boot.client.principal, spaceId, { title: 'Files' })
+            );
+            const file = await upload(spaceId, task.id, 3);
+            await store.db.write(tx => store.attachmentQuota.enqueueTaskDeletion(tx, spaceId, task.id));
+            const cleanup = await store.db.write(tx => store.attachmentQuota.cleanupRemoved(tx, [file.id]));
+            const attachment = await store.db.read(tx =>
+                tasks.readAttachment(tx, boot.client.principal, spaceId, task.id, file.id)
+            );
+            expect({ cleanup, attachment: attachment.record }).toEqual({
+                cleanup: { removed: 0, failed: 0 },
+                attachment: file,
+            });
+        });
+        test('refuses new uploads when the attachment volume is below the configured reserve', async () => {
+            const quota = new BackendAttachmentQuota(directory, {
+                limitBytes: null,
+                reserveBytes: Number.MAX_SAFE_INTEGER,
+            });
+            await expect(store.db.write(tx => quota.checkUpload(tx, spaceId, 1))).rejects.toMatchObject({
+                code: 'conflict',
+            });
         });
         test('cleans rolled-back uploads and removes existing payload only after confirmed commit', async () => {
             const task = await store.db.write(tx =>
@@ -179,9 +294,10 @@ for (const dialect of ['sqlite', 'postgres'] as const) {
             const deletion = new BackendTaskFileEffects();
             await store.db.write(tx => tasks.remove(tx, deletion, boot.client.principal, spaceId, task.id));
             expect(existsSync(path)).toBe(true);
-            deletion.commit();
+            const { queuedIds } = deletion.commit();
+            await store.db.write(tx => store.attachmentQuota.cleanupRemoved(tx, queuedIds));
             expect(existsSync(path)).toBe(false);
-            deletion.commit();
+            expect(deletion.commit().queuedIds).toEqual([]);
             expect(existsSync(path)).toBe(false);
         });
         test('keeps one live claim, retries idempotently, and settles it', async () => {

@@ -28,6 +28,7 @@ import { BackendPublicAccounts, OWN_ORGANIZATION_LIMIT } from './publicAccounts'
 import { BackendSettingsService } from './settings';
 import { BackendSocialAuth, SOCIAL_START_PEER_LIMIT } from './social';
 import { BackendError, type BackendStore, digest, MAX_SPACE_ICON_BYTES } from './store';
+import { BackendTaskRetention, preserveImportedTaskArchive } from './taskRetention';
 import { BackendTaskFileEffects, BackendTasks, NeedsSpaceInitError } from './tasks';
 import { TunnelSocketBridge, type TunnelSocketMode } from './workspace/socket';
 import { BackendDaemonTunnel } from './workspace/tunnel';
@@ -450,6 +451,7 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
     const profiles = new BackendProfiles(store);
     const machines = new BackendMachines(store);
     const tasks = new BackendTasks(store, machines);
+    const retention = new BackendTaskRetention(store, tasks);
     const settings = new BackendSettingsService(store);
     const memory = new BackendMemory(store, machines);
     const tunnel = new BackendDaemonTunnel(store, machines);
@@ -1007,7 +1009,55 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
                 });
             },
         ],
+        [
+            'POST',
+            /^\/v1\/spaces\/transfer$/,
+            ({ tx, actor, body }) => {
+                if (
+                    Object.keys(body).some(key => !['teamId', 'name', 'sourceBackendId', 'sourceSpaceId'].includes(key))
+                )
+                    throw new BackendError('invalid');
+                const { teamId, name, sourceBackendId, sourceSpaceId } = body;
+                const idPattern = /^[A-Za-z0-9_-]{1,200}$/;
+                if (
+                    typeof teamId !== 'string' ||
+                    typeof name !== 'string' ||
+                    !name.trim() ||
+                    typeof sourceBackendId !== 'string' ||
+                    !idPattern.test(sourceBackendId) ||
+                    typeof sourceSpaceId !== 'string' ||
+                    !idPattern.test(sourceSpaceId)
+                )
+                    throw new BackendError('invalid');
+                return store.createSpace(tx, actor, teamId, name, {
+                    transferSource: { backendId: sourceBackendId, spaceId: sourceSpaceId },
+                });
+            },
+        ],
         ['GET', /^\/v1\/spaces\/([^/]+)$/, ({ tx, actor, params: [space] }) => store.space(tx, actor, space)],
+        [
+            'GET',
+            /^\/v1\/spaces\/([^/]+)\/task-attachment-usage$/,
+            async ({ tx, actor, params: [spaceId] }) => {
+                const { space } = await store.spaceFor(tx, actor, spaceId);
+                return store.attachmentQuota.usage(tx, space.teamId);
+            },
+        ],
+        [
+            'GET',
+            /^\/v1\/spaces\/([^/]+)\/task-retention$/,
+            ({ tx, actor, params: [space] }) => retention.get(tx, actor, space),
+        ],
+        [
+            'PUT',
+            /^\/v1\/spaces\/([^/]+)\/task-retention$/,
+            ({ tx, actor, params: [space], body }) => retention.put(tx, actor, space, body),
+        ],
+        [
+            'POST',
+            /^\/v1\/spaces\/([^/]+)\/task-retention\/preview$/,
+            ({ tx, actor, params: [space], body }) => retention.preview(tx, actor, space, body),
+        ],
         [
             'PATCH',
             /^\/v1\/spaces\/([^/]+)$/,
@@ -1065,8 +1115,16 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
         [
             'POST',
             /^\/v1\/spaces\/([^/]+)\/import$/,
-            ({ tx, actor, params: [space], body }) =>
-                tasks.importSpace(tx, actor, space, body as unknown as BackendSpaceImport),
+            async ({ tx, actor, params: [space], body }) => {
+                const input = body as unknown as BackendSpaceImport;
+                const result = await tasks.importSpace(tx, actor, space, input);
+                if (result.imported > 0) {
+                    const importedIds = result.importedTaskIds && new Set(result.importedTaskIds);
+                    if (input.tasks.some(task => task.archivedAt != null && (!importedIds || importedIds.has(task.id))))
+                        await preserveImportedTaskArchive(tx, space);
+                }
+                return result;
+            },
         ],
         [
             'GET',
@@ -1258,9 +1316,26 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
                 throw error;
             }
         });
-        const failures = files.commit();
-        if (failures.length) console.warn('Could not clean up removed task attachments', failures.length);
+        const { failures, queuedIds } = files.commit();
+        if (failures.length) console.warn('Could not settle task attachment effects', failures.length);
+        if (queuedIds.length) {
+            try {
+                const { failed } = await store.db.write(tx => store.attachmentQuota.cleanupRemoved(tx, queuedIds));
+                if (failed) console.warn('Could not remove some task attachments', failed);
+            } catch {
+                console.warn('Could not clean up removed task attachments');
+            }
+        }
         return result;
+    };
+
+    const sweepAttachmentDeletions = async () => {
+        try {
+            const { failed } = await store.db.write(tx => store.attachmentQuota.cleanup(tx));
+            if (failed) console.warn('Could not remove some task attachments', failed);
+        } catch {
+            console.warn('Could not check pending task attachment deletions');
+        }
     };
 
     const dispatch = async (request: Request, token: string): Promise<Response> => {
@@ -1302,6 +1377,7 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
                         name: url.searchParams.get('name'),
                         mediaType: request.headers.get('content-type'),
                         bytes,
+                        sourceAttachmentId: url.searchParams.get('sourceAttachmentId'),
                     },
                     execution
                 )
@@ -2127,13 +2203,18 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
             throw new Error('An additional network listener requires a plain loopback primary listener');
         const networkServer = network && listen(network.hostname, network.port, network.tls, network.allowedHosts);
         const stop = server.stop.bind(server);
+        retention.start(withTaskFileEffects, sweepAttachmentDeletions);
         return Object.assign(server, {
             workers: hub,
             network: networkServer,
             stop: async (closeActiveConnections?: boolean) => {
                 tunnel.stop();
                 for (const socket of interactiveSockets) socket.data.interactive?.close(1001, 'Backend stopping');
-                await Promise.all([stop(closeActiveConnections), networkServer?.stop(closeActiveConnections)]);
+                await Promise.all([
+                    stop(closeActiveConnections),
+                    networkServer?.stop(closeActiveConnections),
+                    retention.stop(),
+                ]);
             },
         });
     } catch (error) {

@@ -4,7 +4,7 @@ import { migrateSpaceToBackend } from './backendActions';
 import { Backends } from './backendsStore';
 import { readSharedSpaces } from './sharedSpaceDirectory';
 import { isPortableGitUrl, portableGitUrl, resolveBackendFolderId, syncLocalSpaceFolders } from './spaceSync';
-import { LOCAL, mockBackends, mockDaemon, ok, TEAM_BACKEND } from './testing';
+import { LOCAL, mockBackends, mockDaemon, ok, refused, TEAM_BACKEND } from './testing';
 
 import type { BackendFolder } from '@clowdy/protocol';
 
@@ -429,6 +429,156 @@ describe('migrateSpaceToBackend', () => {
         expect(uploadedPaths).toEqual(['/v1/spaces/s_cloud_personal/tasks/tsk_new/attachments?name=fresh.png']);
         stop();
     });
+
+    it.each([
+        { kind: 'Personal', personal: true, creationPath: '/v1/spaces' },
+        { kind: 'shared', personal: false, creationPath: '/v1/spaces/transfer' },
+    ])(
+        'resumes attachments in a $kind Space after a quota rejection without switching the source early',
+        async ({ kind, personal, creationPath }) => {
+            const sourceFolders = personal
+                ? [{ id: 'bf_source', name: 'notes', git: null }]
+                : ['guide', 'reference'].map(repo => ({
+                      id: `bf_${repo}`,
+                      name: 'docs',
+                      git: { url: `https://github.com/acme/${repo}.git` },
+                  }));
+            const task = {
+                id: 'tsk_source',
+                number: 1,
+                title: 'Source task',
+                statusId: 'st_todo',
+                createdAt: 1,
+                updatedAt: 1,
+                locations: [],
+                dependsOn: [],
+                references: sourceFolders.map(folder => ({ folderId: folder.id, path: 'README.md' })),
+            };
+            const createdFolders: BackendFolder[] = [];
+            const importedPayloads: unknown[] = [];
+            const uploads: string[] = [];
+            const archivedLocal: unknown[] = [];
+            let quotaFull = true;
+            const bridge = mockBackends([LOCAL, TEAM_BACKEND], {
+                'GET /v1/spaces/s_local/tasks': ok({
+                    prefix: 'PER',
+                    statuses: [{ id: 'st_todo', name: 'Todo', category: 'todo' }],
+                    labels: [],
+                    tasks: [task],
+                }),
+                'GET /v1/spaces/s_local/folders': ok(sourceFolders),
+                'GET /v1/spaces/s_local/archive?limit=100': ok({ tasks: [], nextCursor: null }),
+                'GET /v1/spaces/s_local/tasks/tsk_source': ok({
+                    task,
+                    comments: [],
+                    attachments: [
+                        { id: 'att_first', name: 'one.txt' },
+                        { id: 'att_second', name: 'two.txt' },
+                    ],
+                }),
+                'GET /v1/teams': ok([{ id: 't_personal', name: 'Personal', role: 'admin' }]),
+                [`POST ${creationPath}`]: ok({ id: 's_cloud', teamId: 't_personal', personal }),
+                'GET /v1/machines': ok([{ id: 'm_mac', ownerUserId: 'user_max', name: 'Mac' }]),
+                'POST /v1/machines/m_mac/spaces': ok({}),
+                'GET /v1/spaces/s_cloud/folders': () => ok(createdFolders),
+                'POST /v1/spaces/s_cloud/folders': req => {
+                    const { name, gitUrl } = req.body as { name: string; gitUrl?: string };
+                    const folder = {
+                        id: `bf_cloud_${createdFolders.length}`,
+                        spaceId: 's_cloud',
+                        name,
+                        git: gitUrl ? { url: gitUrl } : null,
+                    };
+                    createdFolders.push(folder);
+                    return ok(folder);
+                },
+                'POST /v1/spaces/s_cloud/import': req => {
+                    importedPayloads.push(req.body);
+                    return ok({
+                        imported: quotaFull ? 1 : 0,
+                        skipped: false,
+                        importedTaskIds: quotaFull ? [task.id] : [],
+                        attachmentTaskIds: [task.id],
+                    });
+                },
+                'POST /v1/spaces/s_cloud/tasks/tsk_source/attachments?name=one.txt&sourceAttachmentId=att_first':
+                    req => {
+                        uploads.push(req.path);
+                        return ok({ id: 'att_destination_first' });
+                    },
+                'POST /v1/spaces/s_cloud/tasks/tsk_source/attachments?name=two.txt&sourceAttachmentId=att_second':
+                    req => {
+                        uploads.push(req.path);
+                        return quotaFull
+                            ? refused('too_large', 'Storage limit reached', 413)
+                            : ok({ id: 'att_destination_second' });
+                    },
+                'PATCH /v1/spaces/s_local': req => {
+                    archivedLocal.push(req.body);
+                    return ok({ archivedAt: 1234 });
+                },
+            });
+            bridge.readBinary.mockResolvedValue({
+                ok: true,
+                status: 200,
+                mediaType: 'text/plain',
+                bytes: new Uint8Array([1]).buffer,
+            });
+            const daemon = mockDaemon({
+                memberships: [
+                    { backendId: LOCAL.backendId!, url: LOCAL.url, machineId: 'm_mac', pinnedCa: false },
+                    { backendId: TEAM_BACKEND.backendId!, url: TEAM_BACKEND.url, machineId: 'm_mac', pinnedCa: false },
+                ],
+                links: [{ projectId: 'p_personal', backendId: LOCAL.backendId!, spaceId: 's_local' }],
+            });
+            Object.assign(daemon.transport, {
+                getRootSnapshot: vi.fn(async () => ({
+                    projects: [{ id: 'p_personal', name: kind, personal, folders: [] }],
+                    chats: [],
+                    runs: [],
+                    settings: {},
+                })),
+            });
+            const store = new Backends();
+            const { stop, loaded } = store.start(bridge, daemon.transport);
+            await loaded;
+            await store.refreshWorker();
+            const input = { projectId: 'p_personal', projectName: kind, targetConnection: TEAM_BACKEND };
+
+            const failed = await migrateSpaceToBackend(store, input);
+            expect(failed).toMatchObject({
+                ok: false,
+                step: 'copy',
+                message: expect.stringContaining('Storage limit reached'),
+            });
+            expect(daemon.linkProjectToBackend).not.toHaveBeenCalled();
+            expect(archivedLocal).toEqual([]);
+            quotaFull = false;
+            const resumed = await migrateSpaceToBackend(store, input);
+
+            expect(resumed).toEqual({ ok: true });
+            expect(createdFolders.map(({ name, git }) => ({ name, git }))).toEqual(
+                sourceFolders.map(({ name, git }) => ({ name, git }))
+            );
+            const references = createdFolders.map(folder => ({ folderId: folder.id, path: 'README.md' }));
+            expect(importedPayloads).toMatchObject([
+                { mode: 'merge', includeAttachmentTaskIds: true, tasks: [{ references }] },
+                { mode: 'merge', includeAttachmentTaskIds: true, tasks: [{ references }] },
+            ]);
+            expect(uploads).toEqual([
+                '/v1/spaces/s_cloud/tasks/tsk_source/attachments?name=one.txt&sourceAttachmentId=att_first',
+                '/v1/spaces/s_cloud/tasks/tsk_source/attachments?name=two.txt&sourceAttachmentId=att_second',
+                '/v1/spaces/s_cloud/tasks/tsk_source/attachments?name=one.txt&sourceAttachmentId=att_first',
+                '/v1/spaces/s_cloud/tasks/tsk_source/attachments?name=two.txt&sourceAttachmentId=att_second',
+            ]);
+            expect(daemon.linkProjectToBackend).toHaveBeenCalledExactlyOnceWith('p_personal', {
+                backendId: TEAM_BACKEND.backendId,
+                spaceId: 's_cloud',
+            });
+            expect(archivedLocal).toEqual([{ archived: true }]);
+            stop();
+        }
+    );
 
     it('excludes orphaned unlinked Spaces on the local backend from sharedSpaces', async () => {
         const bridge = mockBackends([LOCAL, TEAM_BACKEND], {

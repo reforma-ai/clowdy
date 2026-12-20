@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import {
     aiMemberSchema,
@@ -15,7 +15,8 @@ import { mediaTypeOf, safeFileName } from '../attachments/names';
 import { isRemoteGitUrl } from '../workspace-provisioning/gitRemote';
 import { databaseNumber } from './database';
 import { BackendMachines } from './machines';
-import { BackendError, nameOf } from './store';
+import { BackendError, digest, nameOf } from './store';
+import { clearTaskRetentionRestores, rememberTaskRetentionRestores } from './taskRetention';
 
 import type {
     AiMember,
@@ -177,9 +178,9 @@ export class BackendTaskFileEffects {
         this.assertPending();
         this.created.add(directory);
     }
-    removeOnCommit(directory: string): void {
+    removeOnCommit(attachmentId: string): void {
         this.assertPending();
-        this.removed.add(directory);
+        this.removed.add(attachmentId);
     }
     discardFailedUpload(directory: string): void {
         this.assertPending();
@@ -194,11 +195,11 @@ export class BackendTaskFileEffects {
             return false;
         }
     }
-    commit(): readonly unknown[] {
-        if (this.state !== 'pending') return [new Error('Task file effects have already settled')];
+    commit(): { failures: readonly unknown[]; queuedIds: string[] } {
+        if (this.state !== 'pending')
+            return { failures: [new Error('Task file effects have already settled')], queuedIds: [] };
         this.state = 'committed';
-        for (const directory of this.removed) this.cleanup(directory);
-        return [...this.errors];
+        return { failures: [...this.errors], queuedIds: [...this.removed] };
     }
     rollback(): readonly unknown[] {
         if (this.state !== 'pending') return [new Error('Task file effects have already settled')];
@@ -1395,7 +1396,8 @@ export class BackendTasks {
         machine: { id: string } | undefined,
         execution: BackendExecution,
         roots: readonly TaskRow[],
-        cancel: boolean
+        cancel: boolean,
+        now = Date.now()
     ): Promise<{
         archived: string[];
         canceled: string[];
@@ -1477,7 +1479,6 @@ export class BackendTasks {
             const keys = open.slice(0, 5).map(({ member }) => key(member));
             throw invalid(`${keys.join(', ')} not closed: close them first, or archive with cancel`);
         }
-        const now = Date.now();
         const latest = (
             (await appOne(
                 tx,
@@ -1526,6 +1527,7 @@ export class BackendTasks {
             for (const id of chunk) bindings.push(id, archivedAt);
             await tx.execute(`INSERT INTO task_archive ("taskId","archivedAt") VALUES ${values}`, bindings);
         }
+        await clearTaskRetentionRestores(tx, batchIds);
         return {
             archived: batchIds,
             canceled: open.map(({ member }) => member.id),
@@ -1621,6 +1623,11 @@ export class BackendTasks {
                 await tx.execute('DELETE FROM task_archive WHERE "taskId"=$1', [member.id]);
                 await tx.execute('UPDATE tasks SET "updatedAt"=$1, revision=revision+1 WHERE id=$2', [now, member.id]);
             }
+            await rememberTaskRetentionRestores(
+                tx,
+                batch.map(member => member.id),
+                now
+            );
             return {
                 task: await this.task(tx, await this.row(tx, spaceId, root.id)),
                 restored: batch.map(member => member.id),
@@ -1684,9 +1691,36 @@ export class BackendTasks {
         taskId: string;
     }> {
         await this.requireMember(tx, principal, spaceId);
+        return this.removeTask(tx, files, spaceId, await this.row(tx, spaceId, reference));
+    }
+    async archiveForRetention(
+        tx: BackendTransaction,
+        spaceId: string,
+        rootIds: readonly string[],
+        now: number
+    ): Promise<void> {
+        if (rootIds.length === 0) return;
+        await this.write(tx, spaceId, async () => {
+            const roots = await this.resolveRows(tx, spaceId, rootIds);
+            await this.archiveTargets(tx, spaceId, undefined, {}, roots, false, now);
+        });
+    }
+    async removeForRetention(
+        tx: BackendTransaction,
+        files: BackendTaskFileEffects,
+        spaceId: string,
+        taskIds: readonly string[]
+    ): Promise<void> {
+        for (const id of taskIds) await this.removeTask(tx, files, spaceId, await this.row(tx, spaceId, id));
+    }
+    private async removeTask(
+        tx: BackendTransaction,
+        files: BackendTaskFileEffects,
+        spaceId: string,
+        row: TaskRow
+    ): Promise<{ taskId: string }> {
         let attachmentIds: string[] = [];
         const removed = await this.write(tx, spaceId, async () => {
-            const row = await this.row(tx, spaceId, reference);
             if (await this.live(tx, row.id))
                 throw new BackendError('conflict', 'The task is claimed by a chat: release it first');
             attachmentIds = (
@@ -1694,6 +1728,7 @@ export class BackendTasks {
                     id: string;
                 }[]
             ).map(item => item.id);
+            await this.store.attachmentQuota.enqueueTaskDeletion(tx, spaceId, row.id);
             const now = Date.now();
             await tx.execute(
                 'UPDATE tasks SET "updatedAt"=$1, revision=revision+1 WHERE id IN (SELECT "taskId" FROM task_deps WHERE "dependsOnId"=$2)',
@@ -1720,11 +1755,12 @@ export class BackendTasks {
                 'task_local_chats',
             ])
                 await tx.execute(`DELETE FROM ${table} WHERE "taskId"=$1`, [row.id]);
+            await clearTaskRetentionRestores(tx, [row.id]);
             await tx.execute('DELETE FROM tasks WHERE id=$1', [row.id]);
             return { taskId: row.id };
         });
         for (const attachmentId of attachmentIds) {
-            files.removeOnCommit(join(this.attachmentsDir, attachmentId));
+            files.removeOnCommit(attachmentId);
         }
         return removed;
     }
@@ -1739,14 +1775,50 @@ export class BackendTasks {
             mediaType?: string | null;
             bytes: Uint8Array;
             createdAt?: number;
+            sourceAttachmentId?: string | null;
         },
         execution?: BackendExecution
     ): Promise<BackendTaskAttachment> {
-        const { actor } = await this.actorOf(tx, principal, spaceId, execution);
+        const { actor, space } = await this.actorOf(tx, principal, spaceId, execution);
         if (input.bytes.byteLength > MAX_ATTACHMENT_BYTES) {
             throw new BackendError('too_large', 'The file exceeds the attachment size limit');
         }
         const taskRow = await this.row(tx, spaceId, reference);
+        await this.store.assertSpaceWritable(tx, spaceId);
+        const name = safeFileName(input.name || 'file');
+        const mediaType = mediaTypeOf(input.mediaType ?? null, name);
+        let id = newId('att');
+        if (input.sourceAttachmentId != null) {
+            await this.store.assertTeamAdmin(tx, principal, space.teamId);
+            if (!/^[a-zA-Z0-9_-]{1,200}$/.test(input.sourceAttachmentId)) throw invalid('Invalid source attachment ID');
+            id = `att_migrated_${digest(JSON.stringify([taskRow.id, input.sourceAttachmentId]))}`;
+            const existing = await appOne<
+                Omit<BackendTaskAttachment, 'createdBy'> & { createdBy: string; detachedAt: number | null }
+            >(
+                tx,
+                `SELECT id, "taskId", name, "mediaType", size, "createdAt", "createdBy", "detachedAt"
+                   FROM task_attachments WHERE id=$1`,
+                [id]
+            );
+            if (existing) {
+                if (existing.detachedAt !== null)
+                    throw new BackendError('conflict', 'Reattach the previously imported file before trying again');
+                const path = this.attachmentFilePath(id, existing.name);
+                if (
+                    existing.taskId !== taskRow.id ||
+                    existing.name !== name ||
+                    existing.mediaType !== mediaType ||
+                    existing.size !== input.bytes.byteLength ||
+                    !existsSync(path) ||
+                    !readFileSync(path).equals(input.bytes)
+                )
+                    throw new BackendError('conflict', 'The imported attachment differs from the existing file');
+                const { detachedAt: _, ...attachment } = existing;
+                return { ...attachment, createdBy: JSON.parse(attachment.createdBy) as BackendActor };
+            }
+            if (await tx.one('SELECT id FROM task_attachment_deletions WHERE id=$1', [id]))
+                throw new BackendError('conflict', 'The previous copy of this attachment is still being removed');
+        }
         const existingCount = (
             (await appOne(tx, 'SELECT COUNT(*) AS n FROM task_attachments WHERE "taskId"=$1 AND "detachedAt" IS NULL', [
                 taskRow.id,
@@ -1757,9 +1829,7 @@ export class BackendTasks {
         if (existingCount >= MAX_TASK_ATTACHMENTS) {
             throw invalid(`A task may hold at most ${MAX_TASK_ATTACHMENTS} files`);
         }
-        const name = safeFileName(input.name || 'file');
-        const mediaType = mediaTypeOf(input.mediaType ?? null, name);
-        const id = newId('att');
+        await this.store.attachmentQuota.checkUpload(tx, spaceId, input.bytes.byteLength);
         const dir = join(this.attachmentsDir, id);
         const filePath = join(dir, name);
         files.retainOnCommit(dir);
@@ -2753,6 +2823,9 @@ export class BackendTasks {
                     skipped: false,
                     merged: true,
                     importedTaskIds: newTasks.map(item => item.id),
+                    ...(payload.includeAttachmentTaskIds === true && {
+                        attachmentTaskIds: (payload.tasks ?? []).map(item => item.id),
+                    }),
                 };
             }
             if (!Array.isArray(payload.statuses) || payload.statuses.length === 0)
@@ -2900,6 +2973,7 @@ export class BackendTasks {
             return {
                 imported: tasks.length,
                 skipped: false,
+                ...(payload.includeAttachmentTaskIds === true && { attachmentTaskIds: tasks.map(item => item.id) }),
                 ...(payload.mode === 'merge' && {
                     merged: false,
                     importedTaskIds: tasks.map(item => item.id),

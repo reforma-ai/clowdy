@@ -40,3 +40,28 @@ export interface BackendSettingsRoutes {
     'PUT /v1/spaces/:space/settings': { body: BackendSettingsDocument; response: BackendSettingsDocument };
     'GET /v1/spaces/:space/settings/resolved': { response: BackendResolvedSettings };
 }
+
+export const TASK_RETENTION_DAYS = [7, 14, 30, 60, 90, 180] as const;
+export const DEFAULT_TASK_ARCHIVE_DAYS = 14;
+export const DEFAULT_TASK_DELETE_DAYS = 30;
+
+export interface BackendTaskRetentionPolicy {
+    archiveAfterDays: number | 'never';
+    deleteAfterDays: number | 'never';
+}
+
+export interface BackendTaskRetentionSettings extends BackendTaskRetentionPolicy {
+    revision: number;
+    canEdit: boolean;
+}
+
+export interface BackendTaskRetentionPreview {
+    /** Number of tasks already old enough to be affected by the proposed setting. */
+    count: number;
+    firstDeletionAt: number | null;
+}
+
+export interface BackendTaskAttachmentUsage {
+    usedBytes: number;
+    limitBytes: number | null;
+}

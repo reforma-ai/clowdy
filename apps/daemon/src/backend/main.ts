@@ -10,9 +10,11 @@ import {
     writeFileSync,
 } from 'node:fs';
 import { join, resolve } from 'node:path';
+import { DEFAULT_CLOUD_BACKEND_URL } from '@clowdy/protocol';
 import { SQL } from 'bun';
 
 import { acquireLock } from '../instance';
+import { readBackendAttachmentQuota } from './attachmentQuota';
 import { PostgresBackendDatabase } from './database';
 import { configuredGitHubIssuer } from './githubExecution';
 import { createBackendMailer } from './mail';
@@ -23,11 +25,17 @@ import { startBackend } from './server';
 import { BackendStore } from './store';
 import { loadBackendWeb } from './web';
 
+import type { BackendAttachmentQuotaOptions } from './attachmentQuota';
+
 /** Set by `scripts/bundle.ts`: the version of the app bundle this backend was built into; absent when run from the sources. */
 declare const __CLOWDY_BUNDLE_VERSION__: string | undefined;
 const bundleVersion = typeof __CLOWDY_BUNDLE_VERSION__ === 'string' ? __CLOWDY_BUNDLE_VERSION__ : undefined;
 
-async function openPostgresStore(url: string, directory: string): Promise<BackendStore> {
+async function openPostgresStore(
+    url: string,
+    directory: string,
+    attachmentQuota: BackendAttachmentQuotaOptions | undefined
+): Promise<BackendStore> {
     const protocol = URL.parse(url)?.protocol;
     if (protocol !== 'postgres:' && protocol !== 'postgresql:')
         throw new Error('CLOWDY_BACKEND_POSTGRES_URL must be a PostgreSQL URL');
@@ -42,7 +50,7 @@ async function openPostgresStore(url: string, directory: string): Promise<Backen
 
         const database = new PostgresBackendDatabase(url);
         try {
-            return await BackendStore.open(database, { directory });
+            return await BackendStore.open(database, { directory, attachmentQuota });
         } catch (error) {
             await database.close();
             throw error;
@@ -78,10 +86,20 @@ let server: ReturnType<typeof startBackend> | undefined;
 const endpoint = join(directory, 'endpoint.json');
 try {
     const network = local ? readLocalBackendNetwork(directory) : undefined;
+    const webDirectory = process.env.CLOWDY_BACKEND_WEB_DIR?.trim();
+    const web = loadBackendWeb(resolve(webDirectory || join(import.meta.dir, '..', 'web')));
+    if (webDirectory && !web) throw new Error('CLOWDY_BACKEND_WEB_DIR has no index.html');
+    const publicAuth = readBackendPublicAuth(process.env, { local, web: !!web });
+    const attachmentQuota = local
+        ? undefined
+        : readBackendAttachmentQuota(
+              process.env,
+              publicAuth.registration || publicAuth.publicOrigin === DEFAULT_CLOUD_BACKEND_URL
+          );
     const opened =
         postgresUrl === undefined
-            ? await BackendStore.openSqlite(directory, { journalActivity: local })
-            : await openPostgresStore(postgresUrl, directory);
+            ? await BackendStore.openSqlite(directory, { journalActivity: local, attachmentQuota })
+            : await openPostgresStore(postgresUrl, directory, attachmentQuota);
     store = opened;
     await opened.db.write(tx =>
         opened.bootstrap(tx, bootstrap => {
@@ -122,13 +140,6 @@ try {
     if (trustProxy && !['127.0.0.1', 'localhost', '::1'].includes(hostname)) {
         throw new Error('CLOWDY_BACKEND_TRUST_PROXY requires a loopback CLOWDY_BACKEND_HOST');
     }
-    // The web pages: `CLOWDY_BACKEND_WEB_DIR`, else the server package's `web/` beside `daemon/backend.js`. The desktop app's bundle
-    // and a run from the sources have none, so they serve no page. A folder named on purpose must hold a build.
-    const webDirectory = process.env.CLOWDY_BACKEND_WEB_DIR?.trim();
-    const web = loadBackendWeb(resolve(webDirectory || join(import.meta.dir, '..', 'web')));
-    if (webDirectory && !web) throw new Error('CLOWDY_BACKEND_WEB_DIR has no index.html');
-    // Public registration and email flows: off unless configured, refused when half configured, never in local mode.
-    const publicAuth = readBackendPublicAuth(process.env, { local, web: !!web });
     if (publicAuth.mail?.development)
         console.warn('Backend mail is in development mode: never use it with real accounts');
     // Emailed links lead to the public origin, so this backend must answer under its name.
