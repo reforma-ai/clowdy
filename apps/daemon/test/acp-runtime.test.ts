@@ -1,6 +1,7 @@
 import { afterAll, afterEach, describe, expect, test } from 'bun:test';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { defaultAutopilotPolicy, preferencesFromAutopilotPolicy } from '@clowdy/protocol';
 
 import { startDaemon } from '../src/daemon';
 import { getChat } from '../src/db/chats';
@@ -172,12 +173,18 @@ describe('a message while an ACP agent works', () => {
 describe('an ACP agent on the preset that asks, through the real runtime', () => {
     const approvals = (h: Harness, runId: string) =>
         listItems(h.store.db, runId, 0).flatMap(item => (item.body.kind === 'approval' ? [item.body] : []));
+    /** The chat is out of autopilot, and that level's Agent permissions are the preset that asks: the level's choice is what the agent runs on. */
+    const askInManualChats = (h: Harness, chatId: string) => {
+        h.ok('settings.setAutopilotProfiles', {
+            profiles: { off: { ...preferencesFromAutopilotPolicy(defaultAutopilotPolicy('off')), permissions: 'ask' } },
+        });
+        h.ok('chat.setMode', { chatId, mode: 'default' });
+    };
 
     test('its permission request is a card in the stream, the run waits for the person, and their decision reaches the agent', async () => {
         const { h, chat, say, texts } = await setup();
 
-        h.ok('chat.setMode', { chatId: chat.id, mode: 'default' });
-        h.ok('agent.update', { id: 'fake-acp', permission: 'ask' });
+        askInManualChats(h, chat.id);
 
         const runId = say('perm execute {"title":"Run ls","rawInput":{"command":"ls -la"}}\nsay after');
 
@@ -201,8 +208,7 @@ describe('an ACP agent on the preset that asks, through the real runtime', () =>
     test('allowing for the rest of the run spares the same request in the next turn, which is another agent process', async () => {
         const { h, chat, say } = await setup();
 
-        h.ok('chat.setMode', { chatId: chat.id, mode: 'default' });
-        h.ok('agent.update', { id: 'fake-acp', permission: 'ask' });
+        askInManualChats(h, chat.id);
 
         const runId = say('perm execute {"rawInput":{"command":"make"}}');
 
@@ -226,8 +232,7 @@ describe('an ACP agent on the preset that asks, through the real runtime', () =>
     test('a Stop with a request waiting ends the run and marks the card cancelled', async () => {
         const { h, chat, say } = await setup();
 
-        h.ok('chat.setMode', { chatId: chat.id, mode: 'default' });
-        h.ok('agent.update', { id: 'fake-acp', permission: 'ask' });
+        askInManualChats(h, chat.id);
 
         const runId = say('perm');
 
@@ -245,7 +250,9 @@ describe('an ACP agent on the preset that asks, through the real runtime', () =>
 
 describe('runs on an ACP agent, through the real runtime', () => {
     test("a chat turn streams the agent's message into the stream and succeeds, and its session is kept for the next turn", async () => {
-        const { h, say, texts } = await setup();
+        const { h, chat, say, texts } = await setup();
+
+        h.ok('chat.setMode', { chatId: chat.id, mode: 'autopilot' });
         const runId = say('say hello from acp');
 
         await waitFor(() => h.run(runId).status === 'succeeded', 'the first turn', 15_000);
@@ -280,6 +287,9 @@ describe('runs on an ACP agent, through the real runtime', () => {
 
     test('an agent that uses the MCP door calls the task tools through the bridge, and one on the shell door has no MCP server for them', async () => {
         const shell = await setup();
+
+        // In autopilot the chat has no ask_user, the one tool that is MCP on every door, so the shell door leaves no MCP server at all.
+        shell.h.ok('chat.setMode', { chatId: shell.chat.id, mode: 'autopilot' });
         const noServer = shell.say('call task_get {"taskId":"REP-1"}');
 
         await waitFor(() => shell.h.run(noServer).status === 'succeeded', 'the turn', 15_000);
