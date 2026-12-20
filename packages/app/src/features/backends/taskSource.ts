@@ -254,9 +254,8 @@ export class BackendTaskSource {
 
         const detail = connection.detail ? `: ${connection.detail}` : '';
 
+        // A refused credential is `signed_out` above: it asks the person to sign in again.
         switch (connection.status) {
-            case 'unauthorized':
-                return m.desktop_connections__v0_refused_the_credential_v1({ v0: connection.name, v1: detail });
             case 'starting':
                 return m.desktop_connections_connecting_to_v0({ v0: connection.name });
             default:

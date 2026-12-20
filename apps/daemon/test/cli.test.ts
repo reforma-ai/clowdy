@@ -1,6 +1,6 @@
 import { afterAll, afterEach, describe, expect, test } from 'bun:test';
 import { createHash } from 'node:crypto';
-import { chmodSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, readFileSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { delimiter, dirname, join } from 'node:path';
 import {
     BLOCKED_LABEL_COLOR,
@@ -31,6 +31,7 @@ import {
     git,
     latch,
     messageOf,
+    REAL_GIT,
     ScriptEngine,
     scriptEngines,
     startHarness,
@@ -1757,6 +1758,48 @@ describe("clowdy in an agent's shell, against a daemon", () => {
         const second = installShim(tempDir());
         const ran = await run([join(first.dir, 'git'), '--version'], {
             env: { PATH: `${first.dir}${delimiter}${second.dir}${delimiter}${process.env.PATH}` },
+        });
+
+        expect(ran.code).toBe(0);
+        expect(ran.stdout).toStartWith('git version');
+    });
+
+    test('the git wrapper runs the git after its own folder on the PATH, not a script before it that calls the wrapper back', async () => {
+        const shim = installShim(tempDir());
+        const before = tempDir();
+        const entered = join(before, 'entered');
+
+        // A script that records git and calls the wrapper by its path, as a test's or a tool's would: run twice, the wrapper took it for git.
+        writeFileSync(
+            join(before, 'git'),
+            [
+                '#!/bin/sh',
+                `[ -e '${entered}' ] && exit 99`,
+                `touch '${entered}'`,
+                `exec '${join(shim.dir, 'git')}' "$@"`,
+            ].join('\n')
+        );
+        chmodSync(join(before, 'git'), 0o755);
+
+        const ran = await run([join(before, 'git'), '--version'], {
+            env: { PATH: `${before}${delimiter}${shim.dir}${delimiter}${process.env.PATH}` },
+        });
+
+        expect(ran.code).toBe(0);
+        expect(ran.stdout).toStartWith('git version');
+    });
+
+    test('the git wrapper still finds a git before its own folder when none comes after', async () => {
+        const shim = installShim(tempDir());
+        const real = tempDir();
+        const tools = tempDir();
+
+        // Only the real git before the wrapper, and after it only what the wrapper's script needs.
+        symlinkSync(REAL_GIT, join(real, 'git'));
+        for (const tool of ['dirname', 'sed', 'grep']) symlinkSync(Bun.which(tool) as string, join(tools, tool));
+
+        const ran = await run([join(shim.dir, 'git'), '--version'], {
+            env: { PATH: `${real}${delimiter}${shim.dir}${delimiter}${tools}` },
         });
 
         expect(ran.code).toBe(0);

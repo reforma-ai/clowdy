@@ -9,7 +9,8 @@ let temp: string;
 let remote: string;
 const scope = { backendId: 'backend-one', spaceId: 'space-one' };
 async function git(cwd: string, ...args: string[]): Promise<string> {
-    const child = Bun.spawn(['git', ...args], { cwd, stdout: 'pipe', stderr: 'pipe' });
+    // The environment `setup.ts` cleaned: a spawn without one gets the process's first, where the daemon's git wrapper may report a commit to it.
+    const child = Bun.spawn(['git', ...args], { cwd, env: process.env, stdout: 'pipe', stderr: 'pipe' });
     const output = await new Response(child.stdout).text();
     const error = await new Response(child.stderr).text();
     if (await child.exited) throw new Error(error);

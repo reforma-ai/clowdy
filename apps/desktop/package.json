@@ -16,7 +16,7 @@
         "release:win": "electron-builder --win --x64 --arm64 --publish never",
         "lint": "biome check",
         "lint:fix": "biome check --write",
-        "test": "vitest run --passWithNoTests",
+        "test": "bun ../../scripts/vitest.ts run --passWithNoTests",
         "typecheck": "tsc --noEmit && tsc --noEmit -p scripts",
         "clean": "rm -rf node_modules/{*,.*} .turbo dist app bundle runtime release 2>/dev/null || true"
     },

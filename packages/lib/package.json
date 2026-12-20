@@ -16,7 +16,7 @@
         "clean": "rm -rf node_modules/{*,.*} .turbo 2>/dev/null || true",
         "lint": "biome check",
         "lint:fix": "biome check --write",
-        "test": "vitest run",
+        "test": "bun ../../scripts/vitest.ts run",
         "typecheck": "tsc --noEmit"
     },
     "dependencies": {
