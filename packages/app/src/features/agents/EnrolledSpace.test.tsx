@@ -6,6 +6,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { createUnavailableTransport } from '../../daemon/config';
 import { createFixtureData, FIXTURE_PROJECT_ID } from '../../daemon/fixtureData';
 import { FixtureTransport } from '../../daemon/fixtureTransport';
 import { overrideTransport } from '../../daemon/testing';
@@ -17,6 +18,7 @@ import { named } from '../settings/accessibleName';
 import { addFolders } from '../settings/projects/projectActions';
 import { useProjectsInfo } from '../settings/projects/useProjectsInfo';
 import { SettingsWindow } from '../settings/SettingsWindow';
+import { AgentList } from './AgentList';
 import { DraftChat } from './DraftChat';
 import { DraftFolderSelect } from './DraftFolderSelect';
 import { DraftMachineSelect } from './DraftMachineSelect';
@@ -259,7 +261,7 @@ describe('Enrolled machines in one Space', () => {
         }
     });
 
-    it('renders the small machine marker badge only on non-local worktree groups and shows machine picker in DraftChat', async () => {
+    it('renders WorktreeCardHeader without per-card machine badges and shows machine picker in DraftChat', async () => {
         const { root, backends, bridge, remoteWrapped } = createMultiMachineSetup();
         await backends.start(bridge).loaded;
         await backends.refreshDirectory(backends.connectionOf('team')!);
@@ -354,13 +356,213 @@ describe('Enrolled machines in one Space', () => {
             )
         );
 
-        expect(container.querySelector('[data-machine-badge="local"]')).toBeNull();
-        expect(container.querySelector('[data-machine-badge="enrolled:team:machine_build"]')?.textContent).toBe(
-            'Build box'
-        );
+        expect(container.querySelector('[data-machine-badge]')).toBeNull();
         expect(container.querySelector('[aria-label="Machine: Build box"]')).not.toBeNull();
 
         root.dispose();
+    });
+
+    it('groups sidebar devices under muted headers in desktop multi-machine and single-device web modes without card badges', async () => {
+        const { root, backends, bridge } = createMultiMachineSetup();
+        await backends.start(bridge).loaded;
+        await backends.refreshDirectory(backends.connectionOf('team')!);
+        runInAction(() => {
+            backends.worker = {
+                memberships: [
+                    {
+                        backendId: 'backend_team',
+                        machineId: 'machine_mac',
+                        url: 'https://backend.example:8443',
+                        pinnedCa: false,
+                    },
+                ],
+                links: [{ projectId: FIXTURE_PROJECT_ID, backendId: 'backend_team', spaceId: 'space_site' }],
+            };
+        });
+        await root.load();
+        root.selectProject(FIXTURE_PROJECT_ID, { instant: true });
+        await vi.waitFor(() => expect(root.enrolled.has('enrolled:team:machine_build')).toBe(true));
+
+        const ui = root.ui.forProject(FIXTURE_PROJECT_ID);
+        const spaceProject = root.selectedProject!;
+        const remoteBinding = root
+            .projectBindings(FIXTURE_PROJECT_ID)
+            .find(binding => binding.daemonId === 'enrolled:team:machine_build');
+        await remoteBinding?.state?.load();
+
+        const renderList = async () => {
+            const bindings = root.projectBindings(FIXTURE_PROJECT_ID);
+            await act(async () =>
+                reactRoot.render(
+                    <RootStoreProvider value={root}>
+                        <ProjectUiProvider value={ui}>
+                            <ProjectProvider value={spaceProject}>
+                                <PlaceTransportProvider value={localTransport}>
+                                    <AgentList
+                                        selection={{ chat: undefined, run: undefined, draft: false }}
+                                        chats={[...spaceProject.chats.values()]}
+                                        missing={new Set()}
+                                        isCovered={false}
+                                        bindings={bindings}
+                                    />
+                                </PlaceTransportProvider>
+                            </ProjectProvider>
+                        </ProjectUiProvider>
+                    </RootStoreProvider>
+                )
+            );
+        };
+
+        // 1. Desktop worktree, folder, and simple modes: local unlabelled at top, remote under muted header.
+        for (const layout of ['worktree', 'folder', 'simple'] as const) {
+            act(() => {
+                ui.setChatListLayout(layout);
+                if (layout === 'simple') ui.openDraft([], null, null, null, 'enrolled:team:machine_build');
+            });
+            await renderList();
+
+            expect(container.querySelector('[data-machine-badge]')).toBeNull();
+            expect(container.querySelector('[data-device-header="local"]')).toBeNull();
+            const remoteHeader = container.querySelector('[data-device-header="enrolled:team:machine_build"]');
+            expect(remoteHeader?.textContent).toContain('Build box');
+            if (layout === 'simple') {
+                const remoteSection = container.querySelector('[data-device-section="enrolled:team:machine_build"]');
+                expect(remoteSection?.querySelector('[data-key^="@draft:"]')).not.toBeNull();
+                expect(remoteSection?.textContent).toContain('Remote deploy check');
+            } else {
+                const firstRemoteHeader = container.querySelector(
+                    '[data-device-section="enrolled:team:machine_build"] [data-folder-boundary]'
+                );
+                expect(firstRemoteHeader).toBeNull();
+            }
+        }
+
+        // 2. Offline and revoked device status render inline on the device header.
+        act(() => root.applyWorkspaceStatus({ daemonId: 'enrolled:team:machine_build', status: 'offline' }));
+        await renderList();
+        expect(
+            container.querySelector('[data-device-header="enrolled:team:machine_build"] [data-status="offline"]')
+                ?.textContent
+        ).toBe('Offline');
+
+        act(() => root.applyWorkspaceStatus({ daemonId: 'enrolled:team:machine_build', status: 'revoked' }));
+        await renderList();
+        expect(
+            container.querySelector('[data-device-header="enrolled:team:machine_build"] [data-status="revoked"]')
+                ?.textContent
+        ).toBe('Workspace access was revoked');
+
+        // 3. Desktop with only local machine: no device headers in any layout.
+        const localOnlyBindings = root.projectBindings(FIXTURE_PROJECT_ID).filter(binding => binding.isLocal);
+        for (const layout of ['worktree', 'folder', 'simple'] as const) {
+            act(() => ui.setChatListLayout(layout));
+            await act(async () =>
+                reactRoot.render(
+                    <RootStoreProvider value={root}>
+                        <ProjectUiProvider value={ui}>
+                            <ProjectProvider value={spaceProject}>
+                                <PlaceTransportProvider value={localTransport}>
+                                    <AgentList
+                                        selection={{ chat: undefined, run: undefined, draft: false }}
+                                        chats={[...spaceProject.chats.values()]}
+                                        missing={new Set()}
+                                        isCovered={false}
+                                        bindings={localOnlyBindings}
+                                    />
+                                </PlaceTransportProvider>
+                            </ProjectProvider>
+                        </ProjectUiProvider>
+                    </RootStoreProvider>
+                )
+            );
+            expect(container.querySelector('[data-device-header]')).toBeNull();
+        }
+        root.dispose();
+
+        // 4. Web (cloudOnly) with a single connected machine: device header still shows across all layouts.
+        const webBackends = new Backends();
+        const remoteOnlyTransport = overrideTransport(remoteTransport, {
+            isLocal: false,
+            getRootSnapshot: async () =>
+                makeRemoteSnapshot({
+                    id: 'prj_remote',
+                    name: 'Remote Site',
+                    folders: [{ id: 'fld_remote', path: '/home/build/site' }],
+                    taskPrefix: 'REM',
+                    settings: {},
+                    createdAt: 100,
+                    position: 0,
+                }),
+        });
+        const webRoot = new RootStore(createUnavailableTransport('Local daemon unavailable', false), {
+            backends: webBackends,
+            cloudOnly: true,
+            ensureWorkspace: async ({ connectionId, machineId }): Promise<BackendWorkspaceBinding> => ({
+                daemonId: `enrolled:${connectionId}:${machineId}`,
+                url: 'http://127.0.0.1:49999',
+                token: 'tok',
+                status: 'connected',
+            }),
+            createEnrolledTransport: () => remoteOnlyTransport,
+        });
+        const webRootBridge: BackendsBridge = {
+            ...bridge,
+            request: (async req => {
+                if (req.method === 'GET' && req.path === '/v1/spaces') {
+                    return {
+                        ok: true,
+                        status: 200,
+                        body: [{ id: 'space_site', name: 'Site', teamId: 'team_design', createdAt: 10 }],
+                    };
+                }
+                return bridge.request(req);
+            }) as BackendsBridge['request'],
+        };
+        await webBackends.start(webRootBridge).loaded;
+        await webBackends.refreshDirectory(webBackends.connectionOf('team')!);
+        await webRoot.load();
+        await webRoot.refreshSharedSpaces(true);
+        const spaceChoice = webRoot.allSharedSpaces[0]!;
+        const webUiId = webRoot.sharedProject(spaceChoice).id;
+        webRoot.selectProject(webUiId, { instant: true });
+        await webRoot.ensureEnrolledSpace({
+            connectionId: 'team',
+            machineId: 'machine_build',
+            backendId: 'backend_team',
+            spaceId: 'space_site',
+        });
+        await vi.waitFor(() => expect(webRoot.projectBindings(webUiId).length).toBeGreaterThan(0));
+
+        const webBindings = webRoot.projectBindings(webUiId);
+        const webBinding = webBindings[0]!;
+        await webBinding.state?.load();
+        const webUi = webRoot.ui.forProject(webUiId);
+        for (const layout of ['worktree', 'folder', 'simple'] as const) {
+            act(() => webUi.setChatListLayout(layout));
+            await act(async () =>
+                reactRoot.render(
+                    <RootStoreProvider value={webRoot}>
+                        <ProjectUiProvider value={webUi}>
+                            <ProjectProvider value={webBinding.state!}>
+                                <PlaceTransportProvider value={webBinding.transport}>
+                                    <AgentList
+                                        selection={{ chat: undefined, run: undefined, draft: false }}
+                                        chats={[...webBinding.state!.chats.values()]}
+                                        missing={new Set()}
+                                        isCovered={false}
+                                        bindings={webBindings}
+                                    />
+                                </PlaceTransportProvider>
+                            </ProjectProvider>
+                        </ProjectUiProvider>
+                    </RootStoreProvider>
+                )
+            );
+            expect(container.querySelector('[data-device-header="enrolled:team:machine_build"]')?.textContent).toBe(
+                'Build box'
+            );
+        }
+        webRoot.dispose();
     });
 
     it('useOptionalPlaceTransport respects active draftDaemonId even while ui.chatId retains a local chat', async () => {

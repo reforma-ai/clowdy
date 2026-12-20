@@ -172,7 +172,10 @@ export function useChatListOrder(
     const cardSiblings = (id: string) => {
         const card = shownCards.find(candidate => candidate.key === id);
         return card && !card.main
-            ? shownCards.filter(candidate => !candidate.main && candidate.folder.id === card.folder.id)
+            ? shownCards.filter(
+                  candidate =>
+                      !candidate.main && candidate.folder.id === card.folder.id && candidate.daemonId === card.daemonId
+              )
             : [];
     };
 
