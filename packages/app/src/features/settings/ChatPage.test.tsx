@@ -89,7 +89,7 @@ function reset() {
     idleContextPreference.setThreshold(idleDefaults.threshold);
     newChatDefaults.setEngine(undefined);
     newChatDefaults.setMode(undefined);
-    chatListPreferences.setShowFinishedThreads(true);
+    chatListPreferences.setShowFinishedThreads(false);
     chatListPreferences.setShowWorkingSummary(true);
     chatListPreferences.setShowUnusedWorktrees(false);
 }
@@ -389,11 +389,11 @@ describe('ChatPage', () => {
 
     it('keeps the finished threads filter and removes the automatic chat sort setting', () => {
         expect(container.querySelector('[aria-label="Sort chats by"]')).toBeNull();
-        expect(finished().checked).toBe(true);
+        expect(finished().checked).toBe(false);
 
         act(() => finished().click());
-        expect(chatListPreferences.showFinishedThreads).toBe(false);
-        expect(finished().checked).toBe(false);
+        expect(chatListPreferences.showFinishedThreads).toBe(true);
+        expect(finished().checked).toBe(true);
     });
 
     it('offers all three options of the Agents list, in the order of the Display menu, with its wording', () => {
@@ -414,7 +414,7 @@ describe('ChatPage', () => {
         expect(lines.map(line => text.indexOf(line))).toEqual(
             lines.map(line => text.indexOf(line)).sort((a, b) => a - b)
         );
-        expect([finished().checked, workingSummary().checked, unusedWorktrees().checked]).toEqual([true, true, false]);
+        expect([finished().checked, workingSummary().checked, unusedWorktrees().checked]).toEqual([false, true, false]);
     });
 
     it('keeps Show working summary on this computer, off and on again', () => {
@@ -425,7 +425,7 @@ describe('ChatPage', () => {
         expect(localStorage.getItem('clowdy:show-working-summary')).toBe('false');
         expect(new ChatListPreferences(window.localStorage).showWorkingSummary).toBe(false);
         // The other two are left as they were.
-        expect([finished().checked, unusedWorktrees().checked]).toEqual([true, false]);
+        expect([finished().checked, unusedWorktrees().checked]).toEqual([false, false]);
 
         act(() => workingSummary().click());
 
@@ -441,7 +441,7 @@ describe('ChatPage', () => {
         expect(unusedWorktrees().checked).toBe(true);
         expect(localStorage.getItem('clowdy:show-unused-worktrees')).toBe('true');
         expect(new ChatListPreferences(window.localStorage).showUnusedWorktrees).toBe(true);
-        expect([finished().checked, workingSummary().checked]).toEqual([true, true]);
+        expect([finished().checked, workingSummary().checked]).toEqual([false, true]);
 
         act(() => unusedWorktrees().click());
 

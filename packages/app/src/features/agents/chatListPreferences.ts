@@ -8,7 +8,7 @@ const WORKING_SUMMARY_KEY = 'clowdy:show-working-summary';
 const SHOW_UNUSED_WORKTREES_KEY = 'clowdy:show-unused-worktrees';
 
 /**
- * Finished threads show in every project until the person hides them in the Display menu of the Agents list or in Settings > Chat, and folded chats show a
+ * Finished threads stay out of the list until the person turns them on in the Display menu of the Agents list or in Settings > Chat, and folded chats show a
  * compact summary line for the agents working inside them until the person turns that off in either place. Worktrees without chats stay out of the list until
  * the person shows them there.
  */
@@ -20,7 +20,7 @@ export class ChatListPreferences {
 
     constructor(storage: KeyValueStorage | undefined) {
         this.#storage = storage;
-        this.showFinishedThreads = readStored(storage, FINISHED_KEY) !== false;
+        this.showFinishedThreads = readStored(storage, FINISHED_KEY) === true;
         this.showWorkingSummary = readStored(storage, WORKING_SUMMARY_KEY) !== false;
         this.showUnusedWorktrees = readStored(storage, SHOW_UNUSED_WORKTREES_KEY) === true;
         makeAutoObservable(this);

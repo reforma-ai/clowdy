@@ -12,46 +12,46 @@ const memory = () => {
 };
 
 describe('the Agents list preferences', () => {
-    it('lists finished threads by default', () => {
+    it('hides finished threads by default', () => {
         const preferences = new ChatListPreferences(memory());
 
-        expect(preferences.showFinishedThreads).toBe(true);
+        expect(preferences.showFinishedThreads).toBe(false);
     });
 
     it('remembers the filter on this computer', () => {
         const storage = memory();
         const preferences = new ChatListPreferences(storage);
 
-        preferences.setShowFinishedThreads(false);
+        preferences.setShowFinishedThreads(true);
 
         const later = new ChatListPreferences(storage);
 
-        expect(later.showFinishedThreads).toBe(false);
+        expect(later.showFinishedThreads).toBe(true);
 
-        later.setShowFinishedThreads(true);
+        later.setShowFinishedThreads(false);
 
         const last = new ChatListPreferences(storage);
 
-        expect(last.showFinishedThreads).toBe(true);
+        expect(last.showFinishedThreads).toBe(false);
     });
 
     it('reads anything it did not write as the default', () => {
         const storage = memory();
 
-        storage.setItem('clowdy:show-finished-threads', '"no"');
+        storage.setItem('clowdy:show-finished-threads', '"yes"');
 
         const preferences = new ChatListPreferences(storage);
 
-        expect(preferences.showFinishedThreads).toBe(true);
+        expect(preferences.showFinishedThreads).toBe(false);
     });
 
     it('works without storage', () => {
         const preferences = new ChatListPreferences(undefined);
 
-        preferences.setShowFinishedThreads(false);
+        preferences.setShowFinishedThreads(true);
         preferences.setShowWorkingSummary(false);
 
-        expect(preferences.showFinishedThreads).toBe(false);
+        expect(preferences.showFinishedThreads).toBe(true);
         expect(preferences.showWorkingSummary).toBe(false);
     });
 
@@ -67,7 +67,7 @@ describe('the Agents list preferences', () => {
         const later = new ChatListPreferences(storage);
 
         expect(later.showWorkingSummary).toBe(false);
-        expect(later.showFinishedThreads).toBe(true);
+        expect(later.showFinishedThreads).toBe(false);
 
         later.setShowWorkingSummary(true);
 
