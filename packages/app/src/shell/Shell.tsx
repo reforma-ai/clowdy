@@ -61,7 +61,7 @@ export const Shell = observer(function Shell() {
     return (
         <div className={styles.shell} data-side-rail-shown={panel.railShown || undefined}>
             <div className={styles.window}>
-                <TitleBand />
+                {(!root.cloudOnly || root.phase === 'ready') && <TitleBand />}
                 <div
                     className={styles.body}
                     data-space-rail={(root.phase === 'ready' && spaceSwitcher.mode === 'rail') || undefined}

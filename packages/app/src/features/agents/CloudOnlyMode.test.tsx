@@ -662,9 +662,9 @@ describe('cloudOnly workspace UI', () => {
         });
         const snapshotSpy = vi.spyOn(remoteTransport, 'getProjectSnapshot');
         const originalGetItems = remoteTransport.getItems.bind(remoteTransport);
-        const itemsSpy = vi.spyOn(remoteTransport, 'getItems').mockImplementation(async (target, afterSeq, signal) => {
+        const itemsSpy = vi.spyOn(remoteTransport, 'getItems').mockImplementation(async (target, afterSeq) => {
             await streamGate;
-            return originalGetItems(target, afterSeq, signal);
+            return originalGetItems(target, afterSeq);
         });
         const worktreesSpy = vi.spyOn(remoteTransport, 'getProjectWorktrees');
         const infoSpy = vi.spyOn(remoteTransport, 'getProjectsInfo');

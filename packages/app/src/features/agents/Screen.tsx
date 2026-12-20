@@ -282,7 +282,7 @@ export function Screen() {
                 setEnsuringMachine(current => (current === choice.daemonId ? null : current));
             }
         },
-        [root, ui, spaceProject.project.folders, sourceFolders, folderGitUrls]
+        [root, ui, spaceProject.project.folders, sourceFolders, folderGitUrls, disableRemoteReason]
     );
 
     useEffect(() => {
@@ -290,40 +290,34 @@ export function Screen() {
         setMachineError(null);
     }, [spaceProject.id, activeDaemonId, ui.draftFolderId]);
 
-    const autoEnsureAttemptedRef = useRef<string | null>(null);
-    useEffect(() => {
-        if (ensuringMachine || machineError) return;
-        const attemptKey = `${spaceProject.id}:${ui.draftDaemonId ?? ''}`;
-        if (autoEnsureAttemptedRef.current === attemptKey) return;
+    const autoEnsureTarget = (() => {
+        if (disableRemoteReason) return undefined;
         if (ui.draft && ui.draftDaemonId && !activeBinding) {
             const targetChoice = machineChoices.find(
                 choice => choice.daemonId === ui.draftDaemonId && choice.online && choice.status !== 'revoked'
             );
             const entry = root.daemons.entryOf(ui.draftDaemonId);
-            if (targetChoice && entry?.status !== 'offline' && entry?.status !== 'revoked') {
-                autoEnsureAttemptedRef.current = attemptKey;
-                void handlePickMachine(targetChoice);
-                return;
-            }
+            if (targetChoice && entry?.status !== 'offline' && entry?.status !== 'revoked') return targetChoice;
         }
         if (bindings.length === 0 && machineChoices.length > 0 && spaceProject.backendOnly && !ui.draftDaemonId) {
-            const ready = machineChoices.find(choice => choice.online && choice.status !== 'revoked');
-            if (ready) {
-                autoEnsureAttemptedRef.current = attemptKey;
-                void handlePickMachine(ready, undefined, { auto: true });
-            }
+            return machineChoices.find(choice => choice.online && choice.status !== 'revoked');
         }
+        return undefined;
+    })();
+    const autoEnsureAttemptedRef = useRef<string | null>(null);
+    useEffect(() => {
+        if (ensuringMachine || machineError || !autoEnsureTarget) return;
+        const attemptKey = `${spaceProject.id}:${ui.draftDaemonId ?? ''}`;
+        if (autoEnsureAttemptedRef.current === attemptKey) return;
+        autoEnsureAttemptedRef.current = attemptKey;
+        void handlePickMachine(autoEnsureTarget, undefined, ui.draft && ui.draftDaemonId ? undefined : { auto: true });
     }, [
-        root,
         spaceProject.id,
-        spaceProject.backendOnly,
-        bindings.length,
-        activeBinding,
         ui.draft,
         ui.draftDaemonId,
         ensuringMachine,
         machineError,
-        machineChoices,
+        autoEnsureTarget,
         handlePickMachine,
     ]);
 
@@ -375,22 +369,20 @@ export function Screen() {
 
     const hasReadyBinding = bindings.some(binding => binding.state?.status === 'ready');
     if (!machineError) {
+        if (activeBinding?.state?.status === 'loading') {
+            return (
+                <ScreenLoader
+                    label={m.desktop_loading_chats_from_device({
+                        machine: root.daemonLabel(activeBinding.daemonId),
+                    })}
+                />
+            );
+        }
         if (spaceProject.backendOnly && !hasReadyBinding) {
             const devicesLoading =
                 typeof root.isSpaceDevicesLoading === 'function' && root.isSpaceDevicesLoading(spaceProject.id);
             const connectingMachine =
-                ensuringMachine !== null ||
-                activeBinding?.status === 'connecting' ||
-                (!activeBinding && machineChoices.some(choice => choice.online && choice.status !== 'revoked'));
-            if (activeBinding?.state?.status === 'loading') {
-                return (
-                    <ScreenLoader
-                        label={m.desktop_loading_chats_from_device({
-                            machine: root.daemonLabel(activeBinding.daemonId),
-                        })}
-                    />
-                );
-            }
+                ensuringMachine !== null || activeBinding?.status === 'connecting' || autoEnsureTarget !== undefined;
             if (devicesLoading || connectingMachine) {
                 return <ScreenLoader label={m.desktop_connecting_to_devices()} />;
             }

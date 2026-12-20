@@ -69,7 +69,7 @@ export function InfoTab() {
                         </Scrollable>
                     </ComposerBannerVariantContext>
                 ) : (
-                    <PanelLoadingState />
+                    <PanelLoadingState label={m.desktop_loading_details()} />
                 )
             ) : (
                 <PanelEmptyState label={m.desktop_conversation_select_a_chat_to_see_its_info()} fill />

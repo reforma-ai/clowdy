@@ -1,18 +1,14 @@
-@reference '@clowdy/styles/rulesets';
+.root {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: var(--spacing-md);
+    padding: var(--spacing-xl);
+    text-align: center;
+}
 
-@layer components {
-    .root {
-        display: flex;
-        flex: 1;
-        flex-direction: column;
-        align-items: center;
-        justify-content: center;
-        gap: var(--spacing-md);
-        padding: var(--spacing-xl);
-        text-align: center;
-    }
-
-    .fullScreen {
-        min-height: 100dvh;
-    }
+.fullScreen {
+    min-height: 100dvh;
 }

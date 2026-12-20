@@ -241,6 +241,7 @@ export function AppContent() {
     }, []);
     useEffect(() => {
         void run(async () => {
+            let cancelled = false;
             const capabilitiesPromise = auth<BackendAuthCapabilities>('capabilities').catch(() => null);
             const sessionPromise = (async () => {
                 if (entry.social) {
@@ -248,7 +249,7 @@ export function AppContent() {
                     entry.social = null;
                     await auth<Session>('social/exchange', { code });
                 }
-                await refresh();
+                if (!cancelled) await refresh();
             })().then(
                 () => undefined,
                 cause => cause
@@ -266,7 +267,11 @@ export function AppContent() {
                       }
                     : null
             );
-            if (tokenMode) return;
+            if (tokenMode) {
+                cancelled = true;
+                ++epoch.current;
+                return;
+            }
             const sessionError = await sessionPromise;
             if (sessionError !== undefined) throw sessionError;
             if (entry.socialError) setError(socialErrorMessage(entry.socialError, entry.socialProvider));

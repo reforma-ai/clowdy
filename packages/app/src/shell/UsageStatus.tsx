@@ -86,8 +86,13 @@ function useUsageTransport(root: RootStore): Transport {
     if (root.cloudOnly && root.enrolled) {
         const selectedPeer =
             (root.ui.settingsDaemonId ? root.enrolled.get(root.ui.settingsDaemonId) : undefined) ??
+            [...root.enrolled.values()].find(candidate => candidate.phase === 'ready') ??
             root.enrolled.values().next().value;
-        if (selectedPeer) return selectedPeer.gatedTransport;
+        if (selectedPeer) {
+            return typeof root.daemons?.transportOf === 'function'
+                ? root.daemons.transportOf(selectedPeer.daemonId)
+                : selectedPeer.transport;
+        }
     }
 
     return root.transport;

@@ -337,6 +337,7 @@ export class RootStore {
                     invitationConnections: new Map(),
                 });
             }
+            return Promise.resolve();
         } else if (current.length !== this.allSharedSpaces.length) {
             this.#applySharedSpaces({
                 spaces: current,
@@ -856,8 +857,8 @@ export class RootStore {
             ...(chat && { chatId: chat.id }),
             ...(binding && { transport: binding.transport }),
         });
-        const stream = streams.of(streamRunId);
-        return stream.status === 'ready' || stream.status === 'failed';
+        const stream = typeof streams.peek === 'function' ? streams.peek(streamRunId) : streams.of(streamRunId);
+        return stream?.status === 'ready' || stream?.status === 'failed';
     }
 
     /** A project's own screen can be drawn, with its side panel: the projects are loaded and the selected project has arrived. Settings is a window over it and does not end that. */
