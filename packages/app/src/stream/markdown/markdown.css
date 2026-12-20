@@ -120,9 +120,9 @@
         box-sizing: border-box;
         padding-inline: calc(var(--spacing-6) / var(--text-xs) * 1em);
         padding-block: calc(var(--spacing-2) / var(--text-xs) * 1em);
-        border: calc(var(--spacing-1) / var(--text-xs) * 1em) solid var(--color-secondary-muted-light);
-        color: var(--color-accent-text);
-        background-color: var(--color-accent-muted-light);
+        border: 0;
+        color: var(--color-secondary-muted-content);
+        background-color: var(--color-secondary-muted-light);
         font-family: 'Menlo', monospace;
         font-size: calc(var(--text-xs) / var(--text-md) * 1em);
         line-height: calc(var(--leading-md) / var(--text-xs) * 1em);
