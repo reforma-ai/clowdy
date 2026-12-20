@@ -42,7 +42,7 @@ export interface GitCommand {
 }
 
 const EXECUTABLE =
-    /^(?:(?:rtk(?:\.exe)?|(?:\/|[A-Za-z]:[\\/])\S*[/\\]rtk(?:\.exe)?)[ \t]+)?(?:git(?:\.exe)?|(?:\/|[A-Za-z]:[\\/])\S*[/\\]git(?:\.exe)?)(?=[ \t]|$)/i;
+    /^(?:(?:rtk(?:\.exe)?|(?:\/|[A-Za-z]:[\\/])\S*[/\\]rtk(?:\.exe)?)[ \t]+(?:bypass[ \t]+)?)?(?:git(?:\.exe)?|(?:\/|[A-Za-z]:[\\/])\S*[/\\]git(?:\.exe)?)(?=[ \t]|$)/i;
 
 function isGitToken(token: string): boolean {
     return /^git(?:\.exe)?$/i.test(token) || /^(?:\/|[A-Za-z]:[\\/]).*[/\\]git(?:\.exe)?$/i.test(token);
@@ -87,7 +87,9 @@ const GIT_SPEC: ShellCommandSpec = {
     prefix: EXECUTABLE,
     matchVector: command => {
         if (isGitToken(command[0] ?? '')) return ['git', ...command.slice(1)];
-        if (isRtkToken(command[0] ?? '') && isGitToken(command[1] ?? '')) return ['git', ...command.slice(2)];
+        const gitIndex = command[1] === 'bypass' ? 2 : 1;
+        if (isRtkToken(command[0] ?? '') && isGitToken(command[gitIndex] ?? ''))
+            return ['git', ...command.slice(gitIndex + 1)];
         return undefined;
     },
     allowsFileHeredoc: argv =>

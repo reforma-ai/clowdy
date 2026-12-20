@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import * as m from '@clowdy/i18n/messages';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -726,16 +727,16 @@ describe('runs of tool calls', () => {
 
         await drawCommand('running');
         expect(group('Ran 1 command')?.getAttribute('aria-expanded')).toBe('false');
-        expect(status()?.textContent).toContain('bun test');
+        expect(status()?.textContent).toContain(m.desktop_shell_test());
 
         await drawCommand('running', [thought]);
-        expect(status()?.textContent).toContain('bun test');
+        expect(status()?.textContent).toContain(m.desktop_shell_test());
 
         await drawCommand('running', laterPhase);
-        expect(status()?.textContent).toContain('bun test');
+        expect(status()?.textContent).toContain(m.desktop_shell_test());
 
         await drawCommand('done', laterPhase);
-        expect(status()?.textContent).not.toContain('bun test');
+        expect(status()?.textContent).not.toContain(m.desktop_shell_test());
     });
 
     it('leaves a command from a previous turn out of the live status', async () => {
@@ -863,12 +864,12 @@ describe('runs of tool calls', () => {
 
         await act(async () => root.render(<StreamView items={stream} active working />));
 
-        expect(container.textContent).toContain('bun test');
+        expect(container.textContent).toContain(m.desktop_shell_test());
 
         // Waiting on background work (what `RunDetail` says), a free slot, or a run that is going on without working.
         await act(async () => root.render(<StreamView items={stream} active working="Waiting for background work…" />));
 
-        expect(container.textContent).not.toContain('bun test');
+        expect(container.textContent).not.toContain(m.desktop_shell_test());
         expect(group('Ran 1 command')!.getAttribute('aria-expanded')).toBe('false');
         expect(status()?.getAttribute('aria-label')).toBe('Waiting for background work…');
 
@@ -898,7 +899,7 @@ describe('runs of tool calls', () => {
         expect(text.indexOf('That is the right box')).toBeLessThan(text.indexOf('Ran 1 command'));
         expect(text).not.toContain('whoami');
         expect(text).not.toContain('bun run build');
-        expect(status()?.textContent).toContain('bun test');
+        expect(status()?.textContent).toContain(m.desktop_shell_test());
         expect(status()?.nextElementSibling).toBeNull();
 
         // The agent writes more and starts a third phase.
@@ -932,18 +933,18 @@ describe('runs of tool calls', () => {
         const trigger = group('Ran 1 command')!;
 
         expect(trigger.getAttribute('aria-expanded')).toBe('false');
-        expect(status()?.textContent).toContain('bun test');
+        expect(status()?.textContent).toContain(m.desktop_shell_test());
 
         await act(async () => trigger.click());
 
         expect(trigger.getAttribute('aria-expanded')).toBe('true');
         expect(status()?.getAttribute('aria-label')).toBe('Working…');
-        expect(container.textContent).toContain('bun test');
+        expect(container.textContent).toContain(m.desktop_shell_test());
         expect(container.textContent).toContain('pwd');
 
         await act(async () => trigger.click());
         expect(trigger.getAttribute('aria-expanded')).toBe('false');
-        expect(status()?.textContent).toContain('bun test');
+        expect(status()?.textContent).toContain(m.desktop_shell_test());
         expect(container.textContent).not.toContain('pwd');
     });
 

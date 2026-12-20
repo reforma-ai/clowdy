@@ -3,6 +3,7 @@ import { basename } from '@clowdy/lib';
 import { isTerminalRunStatus, STOPPED_TOOL } from '@clowdy/protocol';
 
 import { COMPACT_TOOL } from './compaction';
+import { shellActivity, shellActivityLabel } from './shellActivity';
 import { describeTool, isRecord } from './toolView';
 
 import type { Chat, Run, StreamItem, StreamItemBody, ThreadOutcome } from '@clowdy/protocol';
@@ -81,6 +82,12 @@ export function toolActivity(name: string, input: unknown): string {
     if (name === COMPACT_TOOL) return m.desktop_compacting_context();
 
     const card = describeTool(name, input);
+    const shell = card.icon === 'terminal' ? shellActivity(name, input) : undefined;
+    if (shell) {
+        const label = shellActivityLabel(shell, card.verb);
+        const target = shell.actions.length === 1 ? shell.actions[0].target : undefined;
+        return target ? m.desktop_tool_activity_target({ activity: label, target }) : label;
+    }
     const target = card.target && (card.icon === 'file' || card.icon === 'edit') ? basename(card.target) : card.target;
 
     if (card.icon === 'terminal')

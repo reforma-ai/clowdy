@@ -1,9 +1,12 @@
 // @vitest-environment happy-dom
+import * as m from '@clowdy/i18n/messages';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { FIXTURE_PROJECT_ID } from '../daemon/fixtureData';
 import { FixtureTransport } from '../daemon/fixtureTransport';
+import { filesManagerOf } from '../features/files/openInFiles';
 import { RootStore, RootStoreProvider } from '../stores';
 import { StreamLinksContext } from './StreamLinks';
 import { ToolCard } from './ToolCard';
@@ -907,12 +910,81 @@ describe('ToolCard', () => {
         expect(header().textContent).toBe('Git diff');
         await act(async () => header().click());
         expect(container.querySelector('pre')?.textContent).toBe('$ rtk git diff\n\ndiff --git a/a.ts b/a.ts');
+    });
 
+    it('discloses both actions and one unassigned output for a compound command', async () => {
+        const command = 'git diff --stat; tail -13 README.md';
+        const output = 'README.md\n 1 file changed, 4 insertions(+)';
+        await draw({ name: 'exec_command', input: { cmd: command }, output });
+
+        expect(header().textContent).toBe(`${m.desktop_shell_git_stat()}; ${m.desktop_tool_verb_read_file()}`);
+        await act(async () => header().click());
+        expect(container.querySelector('pre')?.textContent).toBe(`$ ${command}\n\n${output}`);
+        expect(container.querySelector('[data-shell-result]')).toBeNull();
+    });
+
+    it('opens a captured search match at its line while preserving the raw command and output', async () => {
+        const command = "rg -n 'price' src";
+        const output = 'src/booking/price.ts:2:  export const price = 1;';
+        const folder = { id: 'fld_car_rental', path: '/Users/dev/car-rental' };
+        const store = new RootStore(new FixtureTransport());
+        await store.load();
+        store.selectProject(FIXTURE_PROJECT_ID);
+        try {
+            await act(async () =>
+                root.render(
+                    <RootStoreProvider value={store}>
+                        <ToolCard
+                            call={call({ name: 'exec_command', input: { cmd: command, workdir: folder.path }, output })}
+                        />
+                    </RootStoreProvider>
+                )
+            );
+            await act(async () => header().click());
+            expect(container.querySelector('pre')?.textContent).toBe(`$ ${command}\n\n${output}`);
+            await act(async () => {
+                container.querySelector<HTMLButtonElement>('li button')!.click();
+                await vi.waitFor(async () => {
+                    const tab = (await filesManagerOf(store, FIXTURE_PROJECT_ID, { folder })).tabs.active;
+                    expect([tab?.path, tab?.selection?.from]).toEqual(['src/booking/price.ts', { line: 2, column: 1 }]);
+                });
+            });
+        } finally {
+            store.dispose();
+        }
+    });
+
+    it('treats a numeric prefix in filename-free rg output as raw text', async () => {
+        const command = "rg -n '42' src/a.ts";
+        const output = '1:42:matching content';
+        await draw({ name: 'exec_command', input: { cmd: command }, output });
+        await act(async () => header().click());
+        expect(container.querySelector('li')).toBeNull();
+        expect(container.querySelector('pre')?.textContent).toBe(`$ ${command}\n\n${output}`);
+    });
+
+    it('renders a Git patch with its line types while preserving the captured text', async () => {
+        const output = 'diff --git a/a.ts b/a.ts\n--- a/a.ts\n+++ b/a.ts\n@@ -1 +1 @@\n-before\n+after\n';
+        await draw({ name: 'exec_command', input: { cmd: 'git diff' }, output });
+
+        await act(async () => header().click());
+        const pre = container.querySelector('pre');
+        expect(pre?.textContent).toBe(`$ git diff\n\n${output}`);
+        expect([...pre!.querySelectorAll('span')].map(line => line.textContent)).toContain('+after');
+    });
+
+    it('reads test totals even when the test command fails', async () => {
         await draw({
             name: 'Bash',
-            input: { command: 'git add . && git commit -m "feat: both"' },
-            output: 'committed',
+            input: { command: 'bun test' },
+            state: 'error',
+            output: undefined,
+            error: ' 19 pass\n 2 fail\n',
         });
-        expect(header().querySelector('code')?.textContent).toBe('git add . && git commit -m "feat: both"');
+
+        await act(async () => header().click());
+        expect(container.querySelector('[data-shell-result="tests"]')?.textContent).toBe(
+            `${m.desktop_shell_result_passed({ count: 19 })}${m.desktop_shell_result_failed({ count: 2 })}`
+        );
     });
 });

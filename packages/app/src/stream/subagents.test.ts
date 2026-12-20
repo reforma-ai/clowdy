@@ -1,3 +1,4 @@
+import * as m from '@clowdy/i18n/messages';
 import { STOPPED_TOOL } from '@clowdy/protocol';
 import { describe, expect, it } from 'vitest';
 
@@ -209,7 +210,7 @@ describe("a working agent's activity", () => {
         expect(toolActivity('Write', {})).toBe('Writing file');
         expect(toolActivity('Grep', { pattern: 'useBookingPrice' })).toBe('Searching useBookingPrice');
         expect(toolActivity('Glob', { pattern: 'src/**/mail*' })).toBe('Finding src/**/mail*');
-        expect(toolActivity('Bash', { command: 'bun run typecheck' })).toBe('Running bun run typecheck');
+        expect(toolActivity('Bash', { command: 'bun run typecheck' })).toBe(m.desktop_shell_typecheck());
         expect(toolActivity('Bash', {})).toBe('Running a command');
         expect(toolActivity('task_get', { taskId: 'CAR-1' })).toBe('Using Task get');
         expect(toolActivity('Skill', { skill: 'review' })).toBe('Using skill review');

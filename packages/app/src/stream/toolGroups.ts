@@ -4,6 +4,7 @@ import { capitalize } from '@clowdy/lib';
 import { clowdyCommand } from './clowdyActivity';
 import { type GitIcon, gitCommand } from './gitActivity';
 import { isImageView } from './imageViews';
+import { shellActivity } from './shellActivity';
 import { browserOperations, classifyTool, describeTool, isBrowserCall } from './toolView';
 
 import type { StreamItemBody } from '@clowdy/protocol';
@@ -151,6 +152,16 @@ const emptyTally = () => ({ files: new Set<string>(), folders: new Set<string>()
 /** A call that names no file counts for itself: reading two unnamed files is two files. */
 const unique = (call: ToolBody, target?: string) => target ?? call.toolCallId;
 
+function classifyActivity(call: ToolBody) {
+    const classification = classifyTool(call.name, call.input);
+    if (classification.activity !== 'command') return classification;
+    const shell = shellActivity(call.name, call.input);
+    const action = shell?.actions.length === 1 ? shell.actions[0] : undefined;
+    if (action?.kind === 'search' || action?.kind === 'find') return { activity: 'search' as const };
+    if (action?.kind === 'read') return { activity: 'read' as const, target: action.path };
+    return classification;
+}
+
 /** Use a shared activity icon only when all calls describe the same kind of work. */
 export function toolGroupIcon(calls: readonly ToolBody[]): ToolIcon {
     if (!calls.length) return 'tool';
@@ -159,11 +170,11 @@ export function toolGroupIcon(calls: readonly ToolBody[]): ToolIcon {
     // Real commands and Clowdy's own (the same shell tool) are different work, and so are the groups of Clowdy commands.
     if (new Set(calls.map(call => clowdyCommand(call.name, call.input)?.group)).size > 1) return 'tool';
     const first = calls[0];
-    const activity = classifyTool(first.name, first.input).activity;
+    const activity = classifyActivity(first).activity;
     const icon = describeTool(first.name, first.input, first.output, first).icon;
     const name = first.name.toLowerCase().replace(/[^a-z0-9]/g, '');
     return calls.every(call => {
-        const current = classifyTool(call.name, call.input).activity;
+        const current = classifyActivity(call).activity;
         return (
             current === activity &&
             describeTool(call.name, call.input, call.output, call).icon === icon &&
@@ -205,8 +216,8 @@ export function summarizeTools(calls: readonly ToolBody[]): string {
             continue;
         }
 
-        const { activity, target } = classifyTool(call.name, call.input);
         const clowdy = clowdyClause(call);
+        const { activity, target } = clowdy ? classifyTool(call.name, call.input) : classifyActivity(call);
         const clause: Clause = CLAUSE_OF[activity];
         // The commands of the groups with no topic of their own (`board`, `git`) are one clause, `used Clowdy`.
         const key = clowdy ? clowdy : clause;

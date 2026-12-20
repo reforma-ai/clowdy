@@ -72,10 +72,12 @@ import { useRevokeBlobUrl } from './blobUrlRetention';
 import { browserNavigationUrl, isVisualAction } from './browserTool';
 import { type ClowdyActivity, type ClowdyCommand, clowdyActivity, clowdyCommand } from './clowdyActivity';
 import { parseOutput } from './clowdyActivity/output';
-import { type GitIcon, gitCommand } from './gitActivity';
 import { TaskKeyChip } from './markdown/TaskKeyChip';
 import { requestPreview } from './previewRequests';
+import { ShellPatch, ShellResultPreview } from './ShellOutput';
 import { StreamLinksContext } from './StreamLinks';
+import { type ShellActivity, shellActivity, shellActivityLabel } from './shellActivity';
+import { shellResult } from './shellResult';
 import styles from './ToolCard.module.css';
 import {
     commandOf,
@@ -93,6 +95,7 @@ import {
 
 import type { StreamItem, StreamItemBody } from '@clowdy/protocol';
 import type { ComponentType, CSSProperties, ReactNode, SVGProps } from 'react';
+import type { GitIcon } from './gitActivity';
 
 type ToolBody = Extract<StreamItemBody, { kind: 'tool' }>;
 
@@ -282,26 +285,52 @@ function Title({
     return <Text className={styles.label}>{verb}</Text>;
 }
 
-function Header({ call, hasBody }: { call: ToolBody; hasBody: boolean }) {
+function Header({
+    call,
+    hasBody,
+    clowdy,
+    shell,
+}: {
+    call: ToolBody;
+    hasBody: boolean;
+    clowdy?: ClowdyCommand;
+    shell?: ShellActivity;
+}) {
     const { state } = useCollapsible();
     const { cwd } = use(StreamLinksContext);
     const view = describeTool(call.name, call.input, call.output, call);
-    const clowdy = clowdyCommand(call.name, call.input);
-    const git = clowdy ? undefined : gitCommand(call.name, call.input);
-    const Icon = clowdy ? activityIcon(clowdy.group) : git ? gitActivityIcon(git.icon) : TOOL_ICONS[view.icon];
+    const action = shell?.actions.length === 1 ? shell.actions[0] : undefined;
+    const Icon = clowdy
+        ? activityIcon(clowdy.group)
+        : action?.gitIcon
+          ? gitActivityIcon(action.gitIcon)
+          : action?.kind === 'search' || action?.kind === 'find'
+            ? Search
+            : action?.kind === 'read'
+              ? Page
+              : action?.kind === 'list'
+                ? Folder
+                : action?.kind === 'editor'
+                  ? Desktop
+                  : action?.kind === 'test' || action?.kind === 'lint' || action?.kind === 'typecheck'
+                    ? List
+                    : TOOL_ICONS[view.icon];
     const rawTarget = clowdy
         ? undefined
-        : git
-          ? git.target
+        : shell
+          ? action?.target
           : view.icon === 'terminal' && view.verb
             ? undefined
             : view.target;
-    const target = rawTarget && view.fileOperation ? relativeToolPath(rawTarget, cwd) : rawTarget;
+    const target =
+        rawTarget && (view.fileOperation || action?.kind === 'read')
+            ? relativeToolPath(rawTarget, shell?.cwd ?? cwd)
+            : rawTarget;
     const expandable = !view.fileOperation && hasBody;
     const verb = clowdy
         ? commandTitle(clowdy, call)
-        : git
-          ? git.title
+        : shell
+          ? shellActivityLabel(shell, view.icon === 'terminal' ? view.verb : undefined)
           : view.verb || (view.icon === 'terminal' ? 'Running command' : '');
 
     const content = (
@@ -310,7 +339,7 @@ function Header({ call, hasBody }: { call: ToolBody; hasBody: boolean }) {
                 <Icon />
             </span>
             {(verb || target) && (
-                <span className={styles.headerText}>
+                <span className={styles.headerText} title={shell && shell.actions.length > 1 ? verb : undefined}>
                     <Title
                         verb={verb}
                         state={call.state}
@@ -831,6 +860,13 @@ export function ToolCard({ call, item, hideImages = false }: ToolCardProps) {
         (commandActivity?.group === 'workflow' && commandActivity.operation === 'run') ||
         (commandActivity?.group === 'board' && commandActivity.operation === 'post');
     const command = icon === 'terminal' && !hidesCommand ? commandOf(call.input) : undefined;
+    const shell = commandActivity || fileOperation ? undefined : shellActivity(call.name, call.input);
+    const action = shell?.actions.length === 1 ? shell.actions[0] : undefined;
+    const result =
+        action && call.state !== 'running'
+            ? (shellResult(action, call.output) ??
+              (action.kind === 'test' && call.state === 'error' ? shellResult(action, call.error) : undefined))
+            : undefined;
     const commandOutput = command !== undefined && hasOutput ? payloadText(call.output) : '';
     const commandError =
         call.error && !commandOutput.includes(call.error) ? payloadText(i18nDaemon(call.error, call.errorMessage)) : '';
@@ -907,17 +943,29 @@ export function ToolCard({ call, item, hideImages = false }: ToolCardProps) {
 
     return (
         <Collapsible className={styles.root} data-state={call.state} data-visual={visual || undefined}>
-            <Header call={call} hasBody={hasBody} />
+            <Header call={call} hasBody={hasBody} clowdy={commandActivity} shell={shell} />
             {item && <ToolImages call={call} item={item} hideImages={hideImages} />}
             {!fileOperation && hasBody && (
                 <CollapsibleMotionContent className={styles.collapse}>
                     <div className={styles.content}>
                         {command !== undefined ? (
-                            <pre className={styles.pre}>
-                                {`$ ${payloadText(command)}`}
-                                {commandOutput && `\n\n${commandOutput}`}
-                                {commandError && `\n\n${commandError}`}
-                            </pre>
+                            <>
+                                {result && result.kind !== 'patch' && (
+                                    <ShellResultPreview result={result} cwd={shell?.cwd} />
+                                )}
+                                <pre className={styles.pre}>
+                                    {`$ ${payloadText(command)}`}
+                                    {result?.kind === 'patch' && commandOutput === call.output ? (
+                                        <>
+                                            {'\n\n'}
+                                            <ShellPatch lines={result.lines} />
+                                        </>
+                                    ) : (
+                                        commandOutput && `\n\n${commandOutput}`
+                                    )}
+                                    {commandError && `\n\n${commandError}`}
+                                </pre>
+                            </>
                         ) : (
                             <>
                                 {item && shots.length > 0 && (

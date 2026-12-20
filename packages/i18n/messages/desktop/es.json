@@ -3284,6 +3284,43 @@
     "desktop_activity_list_on_page": "{summary} en esta página",
     "desktop_activity_text_truncated_count": "Texto recortado ({count} caracteres en total)",
     "desktop_activity_text_truncated": "Texto recortado",
+    "desktop_shell_search_code": "Buscando en el código",
+    "desktop_shell_explore_code": "Explorando el código",
+    "desktop_shell_git_stat": "Resumen de cambios de Git",
+    "desktop_shell_git_check": "Comprobación de espacios de Git",
+    "desktop_shell_test": "Ejecutando pruebas",
+    "desktop_shell_lint": "Comprobando el estilo del código",
+    "desktop_shell_typecheck": "Comprobando tipos",
+    "desktop_shell_build": "Compilando el proyecto",
+    "desktop_shell_run_script": "Ejecutando un script",
+    "desktop_shell_list_files": "Listando archivos",
+    "desktop_shell_editor": "Abriendo el editor",
+    "desktop_shell_first_lines": "Primeras {count} líneas",
+    "desktop_shell_last_lines": "Últimas {count} líneas",
+    "desktop_shell_count": "Contando texto",
+    "desktop_shell_result_passed": "Superadas: {count}",
+    "desktop_shell_result_failed": "Fallidas: {count}",
+    "desktop_shell_result_skipped": "Omitidas: {count}",
+    "desktop_shell_result_files_changed": [
+        {
+            "declarations": ["input count", "local category = count: plural"],
+            "selectors": ["category"],
+            "match": {
+                "category=one": "{count} archivo modificado",
+                "category=*": "{count} archivos modificados"
+            }
+        }
+    ],
+    "desktop_shell_result_matches": [
+        {
+            "declarations": ["input count", "local category = count: plural"],
+            "selectors": ["category"],
+            "match": {
+                "category=one": "{count} línea coincidente",
+                "category=*": "{count} líneas coincidentes"
+            }
+        }
+    ],
     "desktop_tool_group_thread_spawn": [
         {
             "declarations": ["input count", "local category = count: plural"],

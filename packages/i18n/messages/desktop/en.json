@@ -3283,6 +3283,43 @@
     "desktop_activity_list_on_page": "{summary} on this page",
     "desktop_activity_text_truncated_count": "Truncated ({count} characters total)",
     "desktop_activity_text_truncated": "Truncated",
+    "desktop_shell_search_code": "Searching code",
+    "desktop_shell_explore_code": "Exploring code",
+    "desktop_shell_git_stat": "Git diff summary",
+    "desktop_shell_git_check": "Git whitespace check",
+    "desktop_shell_test": "Running tests",
+    "desktop_shell_lint": "Checking code style",
+    "desktop_shell_typecheck": "Checking types",
+    "desktop_shell_build": "Building project",
+    "desktop_shell_run_script": "Running script",
+    "desktop_shell_list_files": "Listing files",
+    "desktop_shell_editor": "Opening editor",
+    "desktop_shell_first_lines": "First {count} lines",
+    "desktop_shell_last_lines": "Last {count} lines",
+    "desktop_shell_count": "Counting text",
+    "desktop_shell_result_passed": "Passed: {count}",
+    "desktop_shell_result_failed": "Failed: {count}",
+    "desktop_shell_result_skipped": "Skipped: {count}",
+    "desktop_shell_result_files_changed": [
+        {
+            "declarations": ["input count", "local category = count: plural"],
+            "selectors": ["category"],
+            "match": {
+                "category=one": "{count} file changed",
+                "category=*": "{count} files changed"
+            }
+        }
+    ],
+    "desktop_shell_result_matches": [
+        {
+            "declarations": ["input count", "local category = count: plural"],
+            "selectors": ["category"],
+            "match": {
+                "category=one": "{count} matching line",
+                "category=*": "{count} matching lines"
+            }
+        }
+    ],
     "desktop_tool_group_thread_spawn": [
         {
             "declarations": ["input count", "local category = count: plural"],

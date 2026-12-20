@@ -186,6 +186,44 @@
     gap: var(--spacing-xs);
 }
 
+.shellResult {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: var(--spacing-xs) var(--spacing-md);
+}
+
+.resultCaption,
+.patchHunk {
+    color: var(--color-secondary-muted-text);
+}
+
+.matches {
+    display: grid;
+    flex-basis: 100%;
+    gap: var(--spacing-xs);
+    min-width: 0;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+
+.matches li {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: var(--spacing-xs) var(--spacing-sm);
+    min-width: 0;
+}
+
+.matchText {
+    @ruleset typography-text-code-sm;
+
+    min-width: 0;
+    overflow-wrap: anywhere;
+    white-space: pre-wrap;
+}
+
 .images {
     display: flex;
     flex-wrap: wrap;

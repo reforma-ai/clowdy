@@ -2,7 +2,7 @@ import { isPlaceReady, type Place } from '../sidePanel/currentPlace';
 import { isDocumentPath } from './docsScope';
 import { treeLayout } from './treeLayout';
 
-import type { FileEntry, FileKind, FileManager } from '@clowdy/file-manager';
+import type { FileEntry, FileKind, FileManager, TextSelection } from '@clowdy/file-manager';
 import type { ProjectId } from '@clowdy/protocol';
 import type { RootStore } from '../../stores';
 
@@ -82,7 +82,7 @@ export async function openInFiles(
     projectId: ProjectId,
     place: Place,
     relative: string,
-    isCurrent?: () => boolean
+    { isCurrent, selection }: { isCurrent?: () => boolean; selection?: TextSelection } = {}
 ): Promise<boolean> {
     const ui = root.projectUi(projectId);
     const version = isCurrent ? undefined : ui.beginSidePanelNavigation();
@@ -131,7 +131,7 @@ export async function openInFiles(
     const tab = tabOf(relative);
     const manager = tab === 'files' ? initial : await filesManagerOf(root, projectId, place, tab);
     if (stale()) return true;
-    const document = await manager.open(relative);
+    const document = await manager.open(relative, selection);
     if (stale()) return true;
 
     // A file that is there but cannot be read gets a tab that says why, which is not a file opened, so the tab goes.

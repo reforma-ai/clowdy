@@ -44,6 +44,8 @@ export interface FileChipProps {
     path: string;
     /** `12` or `12-20`, from a citation of lines. */
     lines?: string;
+    /** Open the source at this 1-based line when following an exact search result. */
+    selectLine?: number;
     className?: string;
 }
 
@@ -212,7 +214,7 @@ export function FileChip(props: FileChipProps) {
     return <MachineFileChip {...props} />;
 }
 
-function MachineFileChip({ path, lines, className }: FileChipProps) {
+function MachineFileChip({ path, lines, selectLine, className }: FileChipProps) {
     const root = useRootStore();
     const project = useProjectState();
     const ui = useProjectUi();
@@ -253,14 +255,18 @@ function MachineFileChip({ path, lines, className }: FileChipProps) {
         const show = async (found: Resolution): Promise<boolean> => {
             if (!found.kind || found.relative === null) return false;
 
-            if (found.kind === 'file' && openInBrowser && isWebPage(found.relative)) {
+            if (selectLine === undefined && found.kind === 'file' && openInBrowser && isWebPage(found.relative)) {
                 setPage({ path: found.path, relative: found.relative });
                 pageMenu.openAt(x, y, target.ownerDocument);
 
                 return true;
             }
 
-            return openInFiles(root, project.id, current, found.relative);
+            return selectLine === undefined
+                ? openInFiles(root, project.id, current, found.relative)
+                : openInFiles(root, project.id, current, found.relative, {
+                      selection: { from: { line: selectLine, column: 1 } },
+                  });
         };
 
         try {
@@ -282,7 +288,10 @@ function MachineFileChip({ path, lines, className }: FileChipProps) {
                 className={className}
                 icon={<FileIcon path={clean} kind={isDirectoryPath(path) ? 'directory' : 'file'} />}
                 tooltip={tooltip}
-                aria-label={m.desktop_open_name({ name: clean || m.desktop_workspace_file_name() })}
+                aria-label={m.desktop_open_name({
+                    name:
+                        selectLine === undefined ? clean || m.desktop_workspace_file_name() : `${clean}:${selectLine}`,
+                })}
                 onPressStart={onPressStart}
                 onPress={event => void open(event)}
                 {...contextMenu.areaProps}

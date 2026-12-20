@@ -307,7 +307,7 @@ function WorktreeCardMenu({
             return;
         const place = selected ? { folder: card.folder, workspace: selected } : { folder: card.folder };
         if (tab === 'files') {
-            if (!(await openInFiles(root, project.id, place, '', isCurrent)))
+            if (!(await openInFiles(root, project.id, place, '', { isCurrent })))
                 toast.error({ message: m.desktop_conversation_couldn_t_open_this_path() });
         } else await openInTerminal(root, project.id, place, '', isCurrent);
     };

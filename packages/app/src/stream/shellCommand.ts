@@ -13,6 +13,8 @@ export interface ShellCommandSpec {
     allowQuotedNewlines?: boolean;
     /** Allow `~` and `^` inside a non-empty unquoted token (for git refs such as `HEAD~1` or `HEAD^`). */
     allowMidWordRefChars?: boolean;
+    /** Backslashes inside single quotes are literal in POSIX shells. */
+    allowLiteralBackslashes?: boolean;
     /** Transform a command string before tokenization (for example unwrapping `$(cat <<'EOF' ...)`). */
     preprocess?: (command: string) => string | undefined;
 }
@@ -56,6 +58,72 @@ export function loginShellScript(command: string): string | undefined {
         } else return undefined;
     }
     return started && !quote ? script : undefined;
+}
+
+export type ShellOperator = ';' | '&&' | '||' | '|';
+
+const isPosixShell = (path: string) => /^(?:(?:\/usr)?\/bin\/)?(?:zsh|bash|sh)$/.test(path);
+
+/** Find top-level operators. Each resulting segment still has to pass the literal command parser. */
+export function splitShellChain(command: string): { command: string; after?: ShellOperator }[] | undefined {
+    if (command.length > 32_000 || command.includes('\r')) return undefined;
+    const segments: { command: string; after?: ShellOperator }[] = [];
+    let quote = '';
+    let start = 0;
+    for (let index = 0; index < command.length; index++) {
+        const char = command[index];
+        if (quote === "'") {
+            if (char === quote) quote = '';
+            continue;
+        }
+        if (char === '\\') {
+            index++;
+            continue;
+        }
+        if (quote) {
+            if (char === quote) quote = '';
+            continue;
+        }
+        if (char === "'" || char === '"') {
+            quote = char;
+            continue;
+        }
+        const next = command[index + 1];
+        if (char === '|' && next === '&') return undefined;
+        const after =
+            char === ';' || char === '\n'
+                ? ';'
+                : char === '&' && next === '&'
+                  ? '&&'
+                  : char === '|'
+                    ? next === '|'
+                        ? '||'
+                        : '|'
+                    : undefined;
+        if (!after) continue;
+        const part = command.slice(start, index).trim();
+        if (!part || segments.length >= 7) return undefined;
+        segments.push({ command: part, after });
+        index += after.length - 1;
+        while (index + 1 < command.length && /[ \t\n]/.test(command[index + 1])) index++;
+        start = index + 1;
+    }
+    const last = command.slice(start).trim();
+    if (quote || segments.length === 0) return undefined;
+    if (!last) {
+        const end = segments.at(-1)!;
+        if (segments.length < 2 || end.after !== ';') return undefined;
+        delete end.after;
+        return segments;
+    }
+    return [...segments, { command: last }];
+}
+
+/** Only a known shell with one literal script argument is interpreted as a command string. */
+export function shellScript(command: string | readonly string[]): string | readonly string[] {
+    if (typeof command === 'string') return loginShellScript(command) ?? command;
+    if (command.length === 3 && isPosixShell(command[0]) && /^-l?c$/.test(command[1])) return command[2];
+    return command;
 }
 
 /** Parse a single shell command or argument vector matching `spec`, rejecting compounds and expansions. */
@@ -112,7 +180,11 @@ function words(command: string, spec: ShellCommandSpec): string[] | undefined {
     for (const char of rest) {
         if (quote) {
             if (char === quote) quote = '';
-            else if (char === '\\' || (quote === '"' && /[$`]/.test(char))) return undefined;
+            else if (
+                (char === '\\' && !(quote === "'" && spec.allowLiteralBackslashes)) ||
+                (quote === '"' && /[$`]/.test(char))
+            )
+                return undefined;
             else word += char;
             continue;
         }
