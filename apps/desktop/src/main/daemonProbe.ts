@@ -86,7 +86,11 @@ export function probeHealth(port: number, timeoutMs: number): Promise<Health | u
                 response.on('data', (chunk: string) => {
                     body += chunk;
 
-                    if (body.length > MAX_HEALTH_BYTES) req.destroy();
+                    // A body that came in one chunk would still reach 'end' after the destroy: settle first.
+                    if (body.length > MAX_HEALTH_BYTES) {
+                        resolve(undefined);
+                        req.destroy();
+                    }
                 });
                 response.on('end', () => resolve(parseHealth(body)));
                 // After a normal 'end' the promise is settled already; this covers a response cut off in flight.
