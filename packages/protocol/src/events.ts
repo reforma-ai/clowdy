@@ -1,4 +1,4 @@
-import type { BackendTask } from './backend';
+import type { BackendTask, MemorySettings } from './backend';
 import type { WorkerBackendLink } from './backendWorker';
 import type { DelegationSettings } from './commands';
 import type {
@@ -154,6 +154,8 @@ export interface RootSnapshot {
     workflowMaxConcurrentAgents?: number;
     branchPrefix?: string;
     worktreeStart?: WorktreeStart;
+    /** Agent memory on this daemon (`settings.setMemory`). Absent from a daemon without memory. */
+    memory?: MemorySettings;
     autopilotProfiles?: Partial<AutopilotLevelProfiles>;
     cursor: number;
     projects: Project[];

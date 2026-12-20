@@ -54,6 +54,8 @@ Routes, the same shape for both scopes, prefix `P` = `/v1/spaces/:space/memory` 
 - `POST P/import` body `{ notes: MemoryNoteInput[] }` → `{ imported: number, skipped: string[] }` (names already present are skipped)
 - `GET /v1/memory/summary` → `{ personal: number, spaces: Array<{ spaceId, count }> }` for the Spaces the caller can see on that backend
 
+The contract is committed in `packages/protocol/src/backend.ts` (`MEMORY_NOTE_TYPES`, `MEMORY_LIMITS`, `MEMORY_NAME_PATTERN`, `MemoryNote*`, `MemorySettings`, `BackendMemoryRoutes`), with the daemon command `settings.setMemory { enabled?, personalBackendId? }` in `packages/protocol/src/commands.ts` and the snapshot field `RootSnapshot.memory` in `packages/protocol/src/events.ts`. Change it only through the coordinating chat.
+
 Personal scope owner: a client principal is its own user; a worker is the chat owner from `x-clowdy-chat-owner` when the backend accepts it (as `actorOf` does for tasks), otherwise the machine's `ownerUserId`. Space scope: read by anyone with access to the Space, write by members who can write it (`assertSpaceWritable`), workers as `agent` actors.
 
 ## Stage 1 — Notes on the backend

@@ -1267,6 +1267,13 @@ export const commandSchema = z.discriminatedUnion('type', [
         value: z.number().int().positive().safe(),
     }),
     z.object({ ...base, type: z.literal('settings.setBranchPrefix'), prefix: z.string().max(500) }),
+    /** Agent memory on this daemon: the one switch, and the backend that holds the user's personal notes. Omitted fields stay. */
+    z.object({
+        ...base,
+        type: z.literal('settings.setMemory'),
+        enabled: z.boolean().optional(),
+        personalBackendId: z.string().min(1).max(200).nullable().optional(),
+    }),
     z.object({ ...base, type: z.literal('settings.setWorktreeStart'), value: z.enum(['checkout', 'base']) }),
     z.object({ ...base, type: z.literal('settings.setAutopilotProfiles'), profiles: autopilotLevelProfilesSchema }),
 

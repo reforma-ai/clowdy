@@ -580,6 +580,85 @@ export interface BackendTaskRoutes {
     };
 }
 
+/** What a memory note is about: the user, guidance they gave, a project fact, or a pointer to something outside. */
+export const MEMORY_NOTE_TYPES = ['user', 'feedback', 'project', 'reference'] as const;
+export type MemoryNoteType = (typeof MEMORY_NOTE_TYPES)[number];
+/** Personal notes belong to one user on their personal home backend; Space notes belong to a Space and its members. */
+export type MemoryScope = 'personal' | 'space';
+
+export const MEMORY_LIMITS = {
+    /** Kebab-case: lowercase letters, digits and single hyphens. Unique within the scope. */
+    name: 64,
+    description: 200,
+    body: 20_000,
+    /** Notes per scope (one user's personal notes, or one Space's). */
+    notes: 200,
+} as const;
+export const MEMORY_NAME_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+
+/** Agent memory on one daemon. `personalBackendId` is the backend holding the user's personal notes: the active remote when signed in, else the local one; null or absent leaves personal memory off. */
+export interface MemorySettings {
+    enabled: boolean;
+    personalBackendId: string | null;
+}
+
+/** A note without its body: what the index in an agent's prompt and the list in Settings show. */
+export interface MemoryNoteSummary {
+    id: string;
+    name: string;
+    description: string;
+    type: MemoryNoteType;
+    /** Increases on every change; `expectedRevision` on update compares against it. */
+    revision: number;
+    /** Who last wrote the note. */
+    author: BackendActor;
+    createdAt: number;
+    updatedAt: number;
+}
+export interface MemoryNote extends MemoryNoteSummary {
+    /** Markdown. */
+    body: string;
+}
+export interface MemoryNoteInput {
+    name: string;
+    description: string;
+    type: MemoryNoteType;
+    body: string;
+}
+
+/**
+ * Agent memory. Space notes: anyone with access to the Space reads, members who can write the Space and granted workers write (an
+ * archived Space refuses writes). Personal notes: a client is its own user; a worker acts for the chat owner it names in
+ * `x-clowdy-chat-owner` when the backend accepts it, else for the machine's owner. Lists are sorted by type, then name. A taken name
+ * or a stale `expectedRevision` is `conflict`; a scope at `MEMORY_LIMITS.notes` refuses a new note with `invalid`.
+ */
+export interface BackendMemoryRoutes {
+    'GET /v1/spaces/:space/memory': { response: { notes: MemoryNoteSummary[] } };
+    'GET /v1/spaces/:space/memory/:note': { response: MemoryNote };
+    'POST /v1/spaces/:space/memory': { body: MemoryNoteInput; response: MemoryNote };
+    'PATCH /v1/spaces/:space/memory/:note': {
+        body: Partial<MemoryNoteInput> & { expectedRevision?: number };
+        response: MemoryNote;
+    };
+    'DELETE /v1/spaces/:space/memory/:note': { response: { noteId: string } };
+    /** Copies notes in (Space sync); names already present are skipped, as are notes past the limit. */
+    'POST /v1/spaces/:space/memory/import': {
+        body: { notes: MemoryNoteInput[] };
+        response: { imported: number; skipped: string[] };
+    };
+    'GET /v1/memory': { response: { notes: MemoryNoteSummary[] } };
+    'GET /v1/memory/:note': { response: MemoryNote };
+    'POST /v1/memory': { body: MemoryNoteInput; response: MemoryNote };
+    'PATCH /v1/memory/:note': { body: Partial<MemoryNoteInput> & { expectedRevision?: number }; response: MemoryNote };
+    'DELETE /v1/memory/:note': { response: { noteId: string } };
+    /** Moves personal notes in (first sign-in); names already present are skipped. */
+    'POST /v1/memory/import': { body: { notes: MemoryNoteInput[] }; response: { imported: number; skipped: string[] } };
+    /** Client only: the caller's personal note count and the note count of every Space they can see on this backend. */
+    'GET /v1/memory/summary': {
+        response: { personal: number; spaces: Array<{ spaceId: BackendSpaceId; count: number }> };
+    };
+}
+
 /** All routes require Bearer auth and x-clowdy-backend-protocol: 1. */
 export interface BackendRoutes {
     'POST /v1/users/:id/setup': { response: { token: string } };
