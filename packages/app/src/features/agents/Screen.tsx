@@ -378,6 +378,9 @@ export function Screen() {
                 />
             );
         }
+        if (activeBinding && !activeBinding.isLocal && activeBinding.state?.status === 'failed') {
+            return <Unreachable message={activeBinding.state.error} onRetry={() => void activeBinding.state?.load()} />;
+        }
         if (spaceProject.backendOnly && !hasReadyBinding) {
             const devicesLoading =
                 typeof root.isSpaceDevicesLoading === 'function' && root.isSpaceDevicesLoading(spaceProject.id);
