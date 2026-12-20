@@ -81,6 +81,44 @@ describe('Tasks screen of a linked Space', () => {
         expect(itemOf('task_3')?.textContent).toContain('Working on a machine');
     });
 
+    it('indicates that an optimistic agent status is syncing in the open task', async () => {
+        await mountLinked();
+        await draw(() => ui().openTask('task_1'));
+        const state = project();
+        const original = pillOf('Status')?.textContent;
+        const done = state.statuses.find(status => status.category === 'done')!;
+        const operation = {
+            type: 'backend.taskUpdate',
+            backendId: 'backend_team',
+            spaceId: 'space_site',
+            runId: 'run_1',
+            operationId: 'update_status',
+        } as const;
+
+        await draw(() =>
+            state.applyEvent({
+                cursor: state.cursor + 1,
+                at: 0,
+                projectId: state.id,
+                data: { ...operation, update: { phase: 'pending', taskRef: 'WEB-1', status: done.name } },
+            })
+        );
+        const syncing = pillOf('Syncing…');
+        expect(syncing?.textContent).toBe(done.name);
+        expect(syncing?.hasAttribute('disabled')).toBe(true);
+
+        await draw(() =>
+            state.applyEvent({
+                cursor: state.cursor + 1,
+                at: 0,
+                projectId: state.id,
+                data: { ...operation, update: { phase: 'failed' } },
+            })
+        );
+        expect(pillOf('Syncing…')).toBeNull();
+        expect(pillOf('Status')?.textContent).toBe(original);
+    });
+
     it('offers archive and delete, and offers Start', async () => {
         await mountLinked();
 

@@ -1,4 +1,6 @@
 // @vitest-environment happy-dom
+
+import { runInAction } from 'mobx';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { ProjectState } from '../../stores/ProjectState';
@@ -7,7 +9,7 @@ import { Backends } from './backendsStore';
 import { BackendTaskSource, CHANGED_MEANWHILE, POLL_INTERVAL_MS } from './taskSource';
 import { type MockBackends, mockBackends, ok, refused, TEAM_BACKEND } from './testing';
 
-import type { BackendTask, BackendTaskBoard, Project } from '@clowdy/protocol';
+import type { BackendTask, BackendTaskBoard, BackendTaskUpdate, Project } from '@clowdy/protocol';
 import type { Transport } from '../../daemon/transport';
 
 const SPACE = '/v1/spaces/space_site';
@@ -224,6 +226,57 @@ describe('BackendTaskSource board', () => {
         await flush();
 
         expect(state.tasksOfChat('chat_1').map(task => task.key)).toEqual(['WEB-3']);
+    });
+
+    it('shows an agent status change immediately and settles it from the write result', async () => {
+        await setup();
+        const deliver = (operationId: string, update: BackendTaskUpdate, spaceId = 'space_site') =>
+            state.applyEvent({
+                cursor: state.cursor + 1,
+                at: 0,
+                projectId: state.id,
+                data: {
+                    type: 'backend.taskUpdate',
+                    backendId: 'backend_team',
+                    spaceId,
+                    runId: 'run_1',
+                    operationId,
+                    update,
+                },
+            });
+        const pending = { phase: 'pending', taskRef: 'web-001', status: 'Done' } as const;
+        const held = state.tasks.get('task_1')!;
+        const visible = () => state.taskList.find(task => task.id === held.id)?.statusId;
+
+        deliver('other', pending, 'space_other');
+        expect(visible()).toBe('st_todo');
+        deliver('refused', pending);
+        expect(visible()).toBe('st_done');
+        expect(state.tasks.get('task_1')).toBe(held);
+        expect(source.pendingStatus(held, state.statuses)?.id).toBe('st_done');
+        await source.refresh();
+        expect(visible()).toBe('st_done');
+
+        deliver('refused', { phase: 'failed' });
+        expect(visible()).toBe('st_todo');
+        expect(source.pendingStatus(held, state.statuses)).toBeUndefined();
+        await flush();
+
+        deliver('allowed', { ...pending, taskRef: held.id, status: 'done' });
+        expect(visible()).toBe('st_done');
+        const updated = { ...tasks[0], statusId: 'st_done', revision: 2 };
+        tasks[0] = updated;
+        runInAction(() => (state.status = 'loading'));
+        deliver('allowed', { phase: 'committed', task: updated });
+        expect(state.tasks.get(held.id)?.statusId).toBe('st_done');
+        expect(source.pendingStatus(held, state.statuses)).toBeUndefined();
+
+        tasks = tasks.slice(1);
+        await source.refresh();
+        deliver('delayed', { phase: 'committed', task: updated });
+        expect(state.tasks.has(held.id)).toBe(false);
+        await flush();
+        expect(state.tasks.has(held.id)).toBe(false);
     });
 
     it('follows a claim and new comments that move the Space but not the task', async () => {

@@ -16,6 +16,7 @@ import type {
     BackendTaskDetail,
     BackendTaskLocation,
     BackendTaskReference,
+    BackendTaskUpdate,
     Run,
     TaskAssignee,
 } from '@clowdy/protocol';
@@ -60,7 +61,8 @@ export function backendTaskTools(
     client: BackendTaskClient,
     run: Run,
     local?: LocalTaskChat,
-    onLocationPr?: (prUrl: string, path: string) => void
+    onLocationPr?: (prUrl: string, path: string) => void,
+    onTaskUpdate?: (operationId: string, update: BackendTaskUpdate) => void
 ): ToolDefinition[] {
     const board = () => client.request<BackendTaskBoard>('GET', '/tasks');
     const detail = (taskId: string) => client.request<BackendTaskDetail>('GET', `/tasks/${encodeURIComponent(taskId)}`);
@@ -407,7 +409,7 @@ export function backendTaskTools(
                         ];
                     }
                 }
-                const task = await client.request<BackendTask>('PATCH', `/tasks/${encodeURIComponent(input.taskId)}`, {
+                const patch = {
                     priority: input.priority === 'none' ? null : input.priority,
                     estimate: input.estimate === 'none' ? null : input.estimate,
                     title: input.title,
@@ -423,7 +425,23 @@ export function backendTaskTools(
                           ? undefined
                           : await assigneeId(input.assignee),
                     expectedRevision,
-                });
+                };
+                const operationId = crypto.randomUUID();
+                if (input.status !== undefined) {
+                    onTaskUpdate?.(operationId, { phase: 'pending', taskRef: input.taskId, status: input.status });
+                }
+                let task: BackendTask;
+                try {
+                    task = await client.request<BackendTask>(
+                        'PATCH',
+                        `/tasks/${encodeURIComponent(input.taskId)}`,
+                        patch
+                    );
+                } catch (error) {
+                    if (input.status !== undefined) onTaskUpdate?.(operationId, { phase: 'failed' });
+                    throw error;
+                }
+                onTaskUpdate?.(operationId, { phase: 'committed', task });
                 const attachments = input.attach?.length
                     ? await attachAfterWrite(task, input.attach, 'updated')
                     : undefined;

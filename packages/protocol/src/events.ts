@@ -1,3 +1,4 @@
+import type { BackendTask } from './backend';
 import type { WorkerBackendLink } from './backendWorker';
 import type { DelegationSettings } from './commands';
 import type {
@@ -39,6 +40,11 @@ export interface EventBase {
 
 export type ClowdyEvent = EventBase & { data: EventData };
 
+export type BackendTaskUpdate =
+    | { phase: 'pending'; taskRef: string; status: string }
+    | { phase: 'committed'; task: BackendTask }
+    | { phase: 'failed' };
+
 export type EventData =
     | { type: 'project.upserted'; project: Project; statuses: TaskStatus[] }
     /** The project (the event's `projectId`) and everything in it is gone from the daemon; its folder is untouched. */
@@ -55,6 +61,15 @@ export type EventData =
      * gets one event each); the event of a task that came back has no `archivedAt`.
      */
     | { type: 'task.upserted'; task: Task }
+    /** An agent's write to its project's shared task board, visible to the run's user. */
+    | {
+          type: 'backend.taskUpdate';
+          backendId: string;
+          spaceId: string;
+          runId: RunId;
+          operationId: string;
+          update: BackendTaskUpdate;
+      }
     /** The task is gone, its comments with it (there is no `task.comment.deleted` for each): a client drops what it holds of them. */
     | { type: 'task.deleted'; taskId: TaskId }
     /** A label was made, renamed or recolored. Its tasks are not announced: they hold its id, which did not change. */

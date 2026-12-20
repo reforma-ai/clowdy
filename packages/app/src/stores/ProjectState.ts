@@ -235,6 +235,11 @@ export class ProjectState implements TaskHost {
      */
     applyEvent(event: ClowdyEvent): void {
         if (this.status === 'loading') {
+            if (event.data.type === 'backend.taskUpdate') {
+                // The daemon snapshot's cursor covers its own tasks. It cannot replace these updates to the shared board.
+                if (event.cursor > this.cursor) this.source?.applyAgentTaskUpdate(event.data);
+                return;
+            }
             this.#queue.push(event);
 
             return;
@@ -251,6 +256,9 @@ export class ProjectState implements TaskHost {
         if (this.source && isLocalTaskEvent(data)) return;
 
         switch (data.type) {
+            case 'backend.taskUpdate':
+                this.source?.applyAgentTaskUpdate(data);
+                break;
             case 'project.upserted':
                 this.project = data.project;
 
@@ -586,7 +594,7 @@ export class ProjectState implements TaskHost {
     }
 
     get taskList(): Task[] {
-        return [...this.tasks.values()].sort(byNumber);
+        return [...this.tasks.values()].map(task => this.#withPendingStatus(task)).sort(byNumber);
     }
 
     /**
@@ -615,7 +623,13 @@ export class ProjectState implements TaskHost {
 
     /** The task on the board, else the archived one the window knows. Not the daemon's: `readTask` is. */
     taskById(taskId: TaskId): Task | undefined {
-        return this.tasks.get(taskId) ?? this.archivedKnown.get(taskId);
+        const task = this.tasks.get(taskId);
+        return task ? this.#withPendingStatus(task) : this.archivedKnown.get(taskId);
+    }
+
+    #withPendingStatus(task: Task): Task {
+        const pending = this.source?.pendingStatus(task, this.statuses);
+        return pending && pending.id !== task.statusId ? { ...task, statusId: pending.id } : task;
     }
 
     /**
@@ -805,7 +819,10 @@ export class ProjectState implements TaskHost {
         return this.#join(
             this.chatTaskLinks.values(),
             link => link.chatId,
-            link => this.tasks.get(link.taskId),
+            link => {
+                const task = this.tasks.get(link.taskId);
+                return task && this.#withPendingStatus(task);
+            },
             byNumber
         );
     }

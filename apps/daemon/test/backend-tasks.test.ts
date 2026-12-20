@@ -824,6 +824,52 @@ test('a private chat snapshot and event feed include its backend task links', as
     expect(projectSnapshot(harness.store, projectId, teammate, worker).chatTaskLinks).toEqual([]);
     expect(harness.store.eventsAfter(before.cursor, projectId, 100, teammate).filter(isTaskLink)).toEqual([]);
 });
+test('agent status updates publish the pending status and their result to the local user', async () => {
+    const { call, alice, bob, space, machine, admin, url, machines, store } = await fixture();
+    await store.db.write(async tx => machines.setSpaceGrant(tx, admin.principal, machine.machine.id, space.id, true));
+    const harness = await startHarness();
+    cleanup.push(() => harness.stop());
+    const worker = workerStoreFor(harness.config.dataDir);
+    const backendId = store.backendId;
+    worker.saveMembership({ backendId, url, machineId: machine.machine.id, token: machine.credential.token, ca: null });
+    const projectId = harness.personal.id;
+    worker.link(projectId, backendId, space.id);
+    const chat = createChat(harness.store, { projectId, title: 'Update a task' });
+    const { runs } = harness.daemon.services;
+    const execution = runs.createRun({
+        project: runs.projectOf({ projectId } as Run),
+        role: 'orchestrator',
+        chatId: chat.id,
+        summary: 'Update a task',
+    });
+    const tools = toolsFor(toolDeps(harness.daemon.services), execution, 'default');
+    const created = (await call(alice.token, 'POST', `spaces/${space.id}/tasks`, { title: 'Move this task' }))
+        .body as BackendTask;
+    const board = (await call(alice.token, 'GET', `spaces/${space.id}/tasks`)).body as BackendTaskBoard;
+    const done = board.statuses.find(status => status.category === 'done')!;
+    const before = harness.store.headCursor();
+    const update = tool(tools, 'task_update');
+    await update.execute({ taskId: created.key, status: 'Done' }, signal);
+    await expect(update.execute({ taskId: created.key, status: 'Todo', expectedRevision: 0 }, signal)).rejects.toThrow(
+        'Task changed'
+    );
+    const updates = harness
+        .published(before)
+        .flatMap(event => (event.data.type === 'backend.taskUpdate' ? [event.data] : []));
+    expect(updates).toMatchObject([
+        { backendId, spaceId: space.id, update: { phase: 'pending', taskRef: created.key, status: 'Done' } },
+        {
+            operationId: updates[0]?.operationId,
+            update: { phase: 'committed', task: { id: created.id, statusId: done.id } },
+        },
+        { update: { phase: 'pending', taskRef: created.key, status: 'Todo' } },
+        { operationId: updates[2]?.operationId, update: { phase: 'failed' } },
+    ]);
+    const teammate = memberActor(backendId, bob.user.id, new Set([projectId]));
+    expect(harness.store.eventsAfter(before, projectId, 100, teammate).map(event => event.data.type)).not.toContain(
+        'backend.taskUpdate'
+    );
+});
 test('an ordinary local chat records its task work as private activity, claims tasks natively, and lists its own tasks', async () => {
     const { call, alice, bob, space, machine, admin, url, machines, store } = await fixture();
     await store.db.write(async tx => machines.setSpaceGrant(tx, admin.principal, machine.machine.id, space.id, true));

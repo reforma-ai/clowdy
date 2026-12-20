@@ -58,6 +58,8 @@ function resolveEventOwner(
             return { scoped: true, owner: explicitOwner ?? getRunOwner(db, data.item.runId) };
         case 'stream.truncated':
             return { scoped: true, owner: explicitOwner ?? getRunOwner(db, data.runId) };
+        case 'backend.taskUpdate':
+            return { scoped: true, owner: explicitOwner ?? getRunOwner(db, data.runId) };
         case 'workflow.run.upserted':
             return { scoped: true, owner: explicitOwner ?? getChatOwner(db, data.run.originChatId) };
         case 'workflow.call.upserted':

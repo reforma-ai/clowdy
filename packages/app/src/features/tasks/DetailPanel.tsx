@@ -101,6 +101,7 @@ export function DetailPanel({ task, crumbs, taskRuns, titleRef, onOpenSubtasks, 
     const { readings: dependencies } = useTaskReadings(task.dependsOn);
 
     const { source } = project;
+    const pendingStatus = source?.pendingStatus(task, project.statuses);
     const machineChoices = source && project.backendOnly ? root.spaceMachineChoices(project.id) : [];
     const directoryLoaded = Boolean(
         source?.target &&
@@ -195,8 +196,9 @@ export function DetailPanel({ task, crumbs, taskRuns, titleRef, onOpenSubtasks, 
                     )}
                     <PropertyPills>
                         <StatusProperty
-                            statusId={task.statusId}
+                            statusId={pendingStatus?.id ?? task.statusId}
                             statuses={project.statuses}
+                            syncing={pendingStatus !== undefined}
                             onChange={statusId => void update({ statusId })}
                         />
                         <PriorityProperty priority={task.priority} onChange={priority => void update({ priority })} />

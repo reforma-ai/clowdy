@@ -20,7 +20,7 @@ import { workerTools } from './worker-tools';
 import { workflowTools } from './workflow-tools';
 import { worktreeTools } from './worktree-tools';
 
-import type { ChatMode, Run } from '@clowdy/protocol';
+import type { BackendTaskUpdate, ChatMode, Run } from '@clowdy/protocol';
 import type { BackendTaskLink } from '../backend/client';
 import type { TaskChannel } from '../engine/acp/catalog';
 import type { ToolDefinition } from '../engine/types';
@@ -55,12 +55,11 @@ export function toolsFor(deps: ToolDeps, run: Run, mode: ChatMode, taskChannel: 
  */
 function linkedTaskTools(deps: ToolDeps, run: Run, link: BackendTaskLink): ToolDefinition[] {
     const workers = workerStoreFor(deps.config.dataDir);
-    const ownerUserId = (run.chatId ? getChatOwner(deps.store.db, run.chatId) : getRunOwner(deps.store.db, run.id))
-        ?.userId;
+    const owner = run.chatId ? getChatOwner(deps.store.db, run.chatId) : getRunOwner(deps.store.db, run.id);
     const client = new BackendTaskClient(link, {
         chatId: run.chatId,
         runId: run.id,
-        ...(ownerUserId && { ownerUserId }),
+        ...(owner && { ownerUserId: owner.userId }),
     });
     const onLocationPr = (prUrl: string, path: string) => {
         if (!run.chatId) return;
@@ -69,8 +68,30 @@ function linkedTaskTools(deps: ToolDeps, run: Run, link: BackendTaskLink): ToolD
     };
     const own = run.chatId ? getChat(deps.store.db, run.chatId) : undefined;
     const membership = workers.linkOf(run.projectId)?.membership;
-    if (!own || own.projectId !== run.projectId || !membership) {
-        return backendTaskTools(client, run, undefined, onLocationPr);
+    if (!membership) return backendTaskTools(client, run, undefined, onLocationPr);
+    const onTaskUpdate = (operationId: string, update: BackendTaskUpdate) => {
+        try {
+            deps.store.tx(() => {
+                deps.store.emit(
+                    run.projectId,
+                    {
+                        type: 'backend.taskUpdate',
+                        backendId: membership.backendId,
+                        spaceId: link.spaceId,
+                        runId: run.id,
+                        operationId,
+                        update,
+                    },
+                    undefined,
+                    owner
+                );
+            });
+        } catch (error) {
+            console.warn(`[clowdy] Could not publish a task update for run ${run.id}`, error);
+        }
+    };
+    if (!own || own.projectId !== run.projectId) {
+        return backendTaskTools(client, run, undefined, onLocationPr, onTaskUpdate);
     }
     const chatId = own.id;
     return backendTaskTools(
@@ -90,7 +111,8 @@ function linkedTaskTools(deps: ToolDeps, run: Run, link: BackendTaskLink): ToolD
             },
             taskIds: () => workers.localTasks(membership.backendId, chatId),
         },
-        onLocationPr
+        onLocationPr,
+        onTaskUpdate
     );
 }
 

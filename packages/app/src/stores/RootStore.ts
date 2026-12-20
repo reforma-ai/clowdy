@@ -2748,6 +2748,12 @@ export class RootStore {
                 peer.github.changed();
             } else if (data.type === 'gitlab.changed') {
                 peer.gitlab.changed();
+            } else if (data.type === 'backend.taskUpdate' && event.cursor > peer.cursor) {
+                // The board of the Space can be open separately from the project on the enrolled device.
+                for (const state of this.#states.values()) {
+                    const source = state.source;
+                    if (source?.connection?.id === peer.connectionId) source.applyAgentTaskUpdate(data);
+                }
             }
             peer.states.get(event.projectId)?.applyEvent(event);
             peer.cursor = Math.max(peer.cursor, event.cursor);

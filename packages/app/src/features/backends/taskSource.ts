@@ -28,16 +28,21 @@ import type {
     BackendTaskLabel,
     CommandResult,
     ErrorCode,
+    EventData,
     Task,
     TaskAssignee,
     TaskAttachment,
     TaskComment,
     TaskLabel,
+    TaskStatus,
 } from '@clowdy/protocol';
 import type { CommandInput } from '../../daemon/transport';
 
 /** How often the revision of a Space is asked, while someone looks at its tasks. The backend has no push stream. */
 export const POLL_INTERVAL_MS = 3000;
+/** The worker normally answers within 15 seconds, including when a write times out. */
+const TASK_UPDATE_TIMEOUT_MS = 20_000;
+type AgentTaskUpdate = Extract<EventData, { type: 'backend.taskUpdate' }>;
 
 /**
  * What a backend Space can do with its tasks from this window. One place decides: a capability that the backend has no route for yet is
@@ -171,6 +176,11 @@ export class BackendTaskSource {
     readonly commentAuthors = observable.map<string, BackendActor>({}, { deep: false });
     readonly folderNames = observable.map<string, string>({}, { deep: false });
     readonly folders = observable.map<string, BackendFolder>({}, { deep: false });
+    #pendingStatuses = observable.map<
+        string,
+        { taskRef: string; taskKey: string; status: string; timer: ReturnType<typeof setTimeout> }
+    >({}, { deep: false });
+    #boardAccount: { connectionId: string; userId: string | undefined } | undefined;
     #watchers = 0;
     #timer: ReturnType<typeof setTimeout> | undefined;
     #reads = 0;
@@ -278,6 +288,7 @@ export class BackendTaskSource {
         this.#stopReaction?.();
         this.#stopReaction = undefined;
         this.#stopPolling();
+        this.#clearPendingStatuses();
         this.host = undefined;
         this.loaded = false;
         this.failure = m.desktop_connections_space_unavailable();
@@ -318,6 +329,7 @@ export class BackendTaskSource {
         const read = ++this.#reads;
         const run = async () => {
             try {
+                const connection = this.connection;
                 const board = await this.#request<BackendTaskBoard>('GET', '/tasks');
 
                 if (read !== this.#reads || this.#disposed) return;
@@ -326,6 +338,7 @@ export class BackendTaskSource {
 
                 runInAction(() => {
                     this.host?.applyBoard(mapped);
+                    this.#boardAccount = connection && { connectionId: connection.id, userId: connection.user?.id };
                     this.revision = mapped.revision;
                     this.loaded = true;
                     this.failure = '';
@@ -423,6 +436,7 @@ export class BackendTaskSource {
             return;
 
         this.failure = error.message;
+        this.#clearPendingStatuses();
         this.host?.applyBoard({ revision: -1, statuses: [], labels: [], tasks: [], extras: new Map() });
         ++this.#reads;
         ++this.#sideReads;
@@ -669,6 +683,61 @@ export class BackendTaskSource {
         this.#supersedeReads();
 
         return mapped;
+    }
+
+    /** Shows the requested status over the last confirmed board while the agent waits for its write. */
+    pendingStatus(task: Pick<Task, 'id' | 'key'>, statuses: readonly TaskStatus[]): TaskStatus | undefined {
+        const pending = [...this.#pendingStatuses.values()]
+            .reverse()
+            .find(({ taskRef, taskKey }) => taskRef === task.id || taskKey === task.key.toUpperCase());
+        if (!pending) return undefined;
+        const wanted = pending.status.trim().toLowerCase();
+        return (
+            statuses.find(status => status.id === pending.status) ??
+            statuses.find(status => status.name.toLowerCase() === wanted) ??
+            statuses.find(status => status.category === wanted)
+        );
+    }
+
+    applyAgentTaskUpdate({ backendId, spaceId, operationId, update }: AgentTaskUpdate): void {
+        if (this.#disposed || backendId !== this.target.backendId || spaceId !== this.target.spaceId) return;
+
+        const previous = this.#pendingStatuses.get(operationId);
+        if (previous) clearTimeout(previous.timer);
+        this.#pendingStatuses.delete(operationId);
+        if (this.unreachable !== undefined) return;
+
+        if (update.phase === 'pending') {
+            const timer = setTimeout(() => {
+                runInAction(() => this.#pendingStatuses.delete(operationId));
+                void this.refresh();
+            }, TASK_UPDATE_TIMEOUT_MS);
+            const taskRef = update.taskRef.trim();
+            const taskKey = taskRef.replace(/-0+(?=\d+$)/, '-').toUpperCase();
+            this.#pendingStatuses.set(operationId, { taskRef, taskKey, status: update.status, timer });
+        } else if (update.phase === 'committed') {
+            const held = this.host?.backendExtras.get(update.task.id);
+            const connection = this.connection;
+            if (
+                !held ||
+                !this.loaded ||
+                this.#boardAccount?.connectionId !== connection?.id ||
+                this.#boardAccount?.userId !== connection?.user?.id
+            ) {
+                // Let the current account read missing tasks through the board API. Delayed events may predate a deletion.
+                void this.refresh();
+            } else if (held.revision < update.task.revision) {
+                this.#accept(update.task);
+            }
+        } else {
+            // A timed-out response can follow a committed write. Read the board again to settle it.
+            void this.refresh();
+        }
+    }
+
+    #clearPendingStatuses(): void {
+        for (const pending of this.#pendingStatuses.values()) clearTimeout(pending.timer);
+        this.#pendingStatuses.clear();
     }
 
     /** A board read that began before a write answered may bring the board without it: that read is dropped and the board is read again. */
