@@ -2,6 +2,10 @@
 
 Major product additions by date, newest first. Dates describe implementation milestones rather than desktop shell releases. Features awaiting integration are marked accordingly. Preview features may have platform or deployment limitations; availability in the latest installer can differ. Routine fixes, styling changes and internal refactors are omitted.
 
+## 2026-12-23
+
+- Space settings can automatically archive completed and canceled tasks after 14 days and delete them after 30 days in the archive. Existing Spaces have to enable automatic deletion and see a preview before saving. Clowdy Cloud limits task attachment storage to 1 GiB per personal or shared Organization and stops accepting uploads when the server reaches its disk reserve (awaiting integration).
+
 ## 2026-12-20
 
 - Per-mode Grill auto-answer timeout (`Auto-answer after, minutes`) in Agent mode settings, with Copilot enabling Grill by default with a 5-minute countdown. Open `ask_user` cards show a live countdown in the footer that cancels on manual interaction, auto-answer using recommended options (or ask the agent to decide when none is marked), and label auto-answered replies in the stream and prompt while always keeping permission approvals waiting (awaiting integration).
