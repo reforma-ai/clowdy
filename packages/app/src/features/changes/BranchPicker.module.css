@@ -1,5 +1,9 @@
 @reference '@clowdy/styles/rulesets';
 
+.trigger {
+    --clowdy-button-opacity: 1;
+}
+
 .trigger[data-hovered='true'] .label {
     text-decoration: underline;
 }
