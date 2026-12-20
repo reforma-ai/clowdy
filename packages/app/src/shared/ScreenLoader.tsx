@@ -12,8 +12,8 @@ export interface ScreenLoaderProps {
     className?: string;
 }
 
-/** Centered Reforma brand loader with an optional single-phrase stage label. */
-export function ScreenLoader({ label, size = 'md', fullScreen = false, className }: ScreenLoaderProps) {
+/** Centered inline Reforma brand loader with an optional single-phrase stage label. */
+export function ScreenLoader({ label, size = 'xs', fullScreen = false, className }: ScreenLoaderProps) {
     return (
         <div
             role="status"

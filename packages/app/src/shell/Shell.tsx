@@ -14,6 +14,7 @@ import { openQuickSearch, quickSearchCommands } from '../features/quickSearch';
 import { SettingsDialog } from '../features/settings';
 import { FloatingSideChats } from '../features/sideChats/FloatingSideChats';
 import { SidePanelLayout, SidePanelRail, useSidePanel, useWindowFitsHalf } from '../features/sidePanel';
+import { railLabels } from '../features/sidePanel/railLabelsPreference';
 import { Screen as TasksScreen } from '../features/tasks';
 import { ChordHud, hotkeys, installDispatcher, useCommands } from '../hotkeys';
 import { ScreenLoader } from '../shared';
@@ -58,9 +59,11 @@ export const Shell = observer(function Shell() {
         })
     );
 
+    const reserveRails = !root.cloudOnly && root.phase !== 'ready';
+
     return (
         <div className={styles.shell} data-side-rail-shown={panel.railShown || undefined}>
-            <div className={styles.window}>
+            <div className={styles.window} data-side-rail-compact={!railLabels.shown || undefined}>
                 {(!root.cloudOnly || root.phase === 'ready') && <TitleBand />}
                 <div
                     className={styles.body}
@@ -75,6 +78,8 @@ export const Shell = observer(function Shell() {
                                 panel.open && styles.beside,
                                 panel.expanded && styles.covered
                             )}
+                            data-reserve-rails={reserveRails || undefined}
+                            data-space-rail-reserved={(reserveRails && spaceSwitcher.mode === 'rail') || undefined}
                         >
                             <Outlet />
                         </main>
