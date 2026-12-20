@@ -23,7 +23,7 @@ const heading = (note: { scope: string; type: string; description: string }) =>
     `${note.scope}, ${note.type}: ${note.description}`;
 
 /** `clowdy memory list|read|write|delete`: what the agent remembered, read or forgot, with the note's name after it. */
-export function formatMemory({ operation, value }: FormatContext): ClowdyActivity | undefined {
+export function formatMemory({ operation, args, value, stdin }: FormatContext): ClowdyActivity | undefined {
     if (operation === 'list') {
         const scopes = SCOPES.filter(scope => value[scope] !== undefined);
         if (!scopes.length || Object.keys(value).some(key => !(SCOPES as readonly string[]).includes(key)))
@@ -49,10 +49,15 @@ export function formatMemory({ operation, value }: FormatContext): ClowdyActivit
     }
     if (operation === 'write' && (value.created !== undefined || value.updated !== undefined)) {
         const note = noteOf(value.created ?? value.updated);
+        // The body the agent wrote is not in the answer: it is the heredoc or the `--body` flag of the command.
+        const flag = args.findIndex(arg => arg === '--body');
+        const body =
+            stdin ??
+            (flag >= 0 ? args[flag + 1] : args.find(arg => arg.startsWith('--body='))?.slice('--body='.length));
         return {
             before: value.created !== undefined ? 'Saved memory note' : 'Updated memory note',
             after: note.name,
-            details: heading(note),
+            details: `${heading(note)}${body ? `\n\n${body}` : ''}`,
         };
     }
     if (operation === 'delete' && isRecord(value.deleted) && typeof value.deleted.name === 'string')

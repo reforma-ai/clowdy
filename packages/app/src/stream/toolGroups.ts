@@ -82,7 +82,6 @@ const CLOWDY_TOPICS: Record<string, { fallback: ClowdyClause; operations: Record
         fallback: m.desktop_tool_group_memory_fallback,
         operations: {
             read: m.desktop_tool_group_memory_read,
-            list: m.desktop_tool_group_memory_read,
             write: m.desktop_tool_group_memory_write,
             delete: m.desktop_tool_group_memory_delete,
         },

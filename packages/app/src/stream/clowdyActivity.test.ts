@@ -254,6 +254,21 @@ describe('Clowdy command activity', () => {
             clowdyActivity('exec_command', { cmd: `clowdy ${command}` }, JSON.stringify(output), 'done')?.before
         ).toBe(label);
     });
+    it('shows the body a memory write saved, from its heredoc', () => {
+        const note = { scope: 'space', name: 'payments-freeze', type: 'project', description: 'Payments frozen' };
+        const result = clowdyActivity(
+            'Bash',
+            {
+                command:
+                    "clowdy memory write payments-freeze --type project --description 'Payments frozen' --body-file - <<'EOF'\nNo deploys until the audit ends\nEOF",
+            },
+            JSON.stringify({ created: note }),
+            'done'
+        );
+        expect(result?.before).toBe('Saved memory note');
+        expect(result?.after).toBe('payments-freeze');
+        expect(result?.details).toContain('No deploys until the audit ends');
+    });
     it('keeps a task read from losing its places, references, workers and comments', () => {
         const result = clowdyActivity(
             'Bash',

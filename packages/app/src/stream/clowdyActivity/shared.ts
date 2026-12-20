@@ -7,6 +7,8 @@ export interface FormatContext {
     args: string[];
     value: Record<string, unknown>;
     externalInput: boolean;
+    /** The text of a quoted heredoc the command read through a `--<field>-file -` flag, when it had one. */
+    stdin?: string;
 }
 
 /** Include the request alongside a result when the operation carries important inputs. */

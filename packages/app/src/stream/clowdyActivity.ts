@@ -28,6 +28,15 @@ export function clowdyCommand(name: string, input: unknown): ClowdyCommand | und
     return { group, operation, args, externalInput: args.some(arg => /^--[^=]+-file(?:=|$)/.test(arg)) };
 }
 
+/** The body of the one quoted heredoc a command string ends with (`<<'EOF'` … `EOF`), as the command read it. */
+function heredocOf(command: string | readonly string[] | undefined): string | undefined {
+    if (typeof command !== 'string' || !command.includes('\n')) return undefined;
+    const [first = '', ...lines] = command.split('\n');
+    const marker = /<<\s*(['"])([A-Za-z_][A-Za-z0-9_]*)\1\s*$/.exec(first);
+    const end = marker ? lines.indexOf(marker[2]!) : -1;
+    return end < 0 ? undefined : lines.slice(0, end).join('\n');
+}
+
 /** Compact only when the complete result proves the expected operation returned. */
 export function clowdyActivity(
     name: string,
@@ -44,7 +53,14 @@ export function clowdyActivity(
     const value = parseOutput(output, command.group === 'workflow' && command.operation === 'list');
     if (!value) return undefined;
     const { group, operation, args } = command;
-    const context = { operation, args, value, externalInput: command.externalInput };
+    const stdin = command.externalInput ? heredocOf(extractShellCommand(name, input)) : undefined;
+    const context = {
+        operation,
+        args,
+        value,
+        externalInput: command.externalInput,
+        ...(stdin !== undefined && { stdin }),
+    };
     try {
         switch (group) {
             case 'task':

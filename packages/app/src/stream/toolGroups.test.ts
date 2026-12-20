@@ -155,6 +155,7 @@ describe('summarizeTools', () => {
                 clowdy('memory write payments-freeze --type project --description "Freeze" --body-file -'),
             ])
         ).toBe('Read 1 memory note, saved 2 memory notes');
+        expect(summarizeTools([clowdy('memory list')])).toBe('Used memory 1 time');
         expect(
             summarizeTools([
                 clowdy('thread spawn --title "Check"'),
