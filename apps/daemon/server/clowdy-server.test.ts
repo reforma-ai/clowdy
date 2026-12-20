@@ -608,8 +608,12 @@ describe('the machine', () => {
         expect(['x64', 'arm64']).toContain(sh('host_arch').out.trim());
     });
 
-    test('documents remote setup command and forwards remote to machine CLI', () => {
+    test('documents unified pair command and forwards pair and remote to machine CLI', () => {
+        expect(sh('cmd_help').out).toContain('pair [--code <code>]');
         expect(sh('cmd_help').out).toContain('remote [--url <url>]');
+        const paired = sh('cmd_machine() { printf "%s\\n" "$*"; }; cmd_pair --code=ABCD');
+        expect(paired.code).toBe(0);
+        expect(paired.out.trim()).toBe('pair --code=ABCD');
         const called = sh('cmd_machine() { printf "%s\\n" "$*"; }; cmd_remote --name box');
         expect(called.code).toBe(0);
         expect(called.out.trim()).toBe('remote --name box');

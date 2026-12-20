@@ -9,6 +9,7 @@ import {
     isThisComputer,
     machineDescription,
     pairCommand,
+    remotePairCommand,
 } from './backendsView';
 import { DOWN, LOCAL, machine, TEAM_BACKEND } from './testing';
 
@@ -119,22 +120,30 @@ describe('wording', () => {
         expect(expiryLabel(NOW - 1, NOW)).toBe('Code expired');
     });
 
-    it('builds the server package command, named after the host unless a name is given', () => {
-        expect(pairCommand('https://b.example', 'CODE')).toBe('clowdy-server machine pair https://b.example CODE');
+    it('builds the server package command, omitting --url for the default Clowdy Cloud origin', () => {
+        expect(pairCommand('https://cloud.clowdy.app', 'CODE')).toBe('clowdy-server pair --code=CODE');
+        expect(pairCommand('https://b.example', 'CODE')).toBe('clowdy-server pair --url=https://b.example --code=CODE');
         expect(pairCommand('https://b.example', 'CODE', { name: "Max's Mac" })).toBe(
-            "clowdy-server machine pair https://b.example CODE 'Max'\\''s Mac'"
+            "clowdy-server pair --url=https://b.example --code=CODE --name='Max'\\''s Mac'"
+        );
+        expect(remotePairCommand('https://cloud.clowdy.app')).toBe('clowdy-server pair');
+        expect(remotePairCommand('https://b.example', { pinnedCa: true })).toBe(
+            'clowdy-server pair --url=https://b.example --ca ca.pem'
         );
     });
 
     it('builds the source checkout command on request', () => {
+        expect(pairCommand('https://cloud.clowdy.app', 'CODE', { form: 'source' })).toBe(
+            'bun src/backend/worker/cli.ts pair --code=CODE'
+        );
         expect(pairCommand('https://b.example', 'CODE', { form: 'source' })).toBe(
-            'bun src/backend/worker/cli.ts pair https://b.example CODE'
+            'bun src/backend/worker/cli.ts pair --url=https://b.example --code=CODE'
         );
     });
 
     it('asks for the pinned certificate authority on the host when the backend has one', () => {
         expect(pairCommand('https://b.example', 'CODE', { name: 'Box', pinnedCa: true })).toBe(
-            "clowdy-server machine pair https://b.example CODE 'Box' --ca ca.pem"
+            "clowdy-server pair --url=https://b.example --code=CODE --name='Box' --ca ca.pem"
         );
     });
 });

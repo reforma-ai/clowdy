@@ -98,7 +98,7 @@ A machine is an execution daemon paired with a backend. Routes and messages are 
 
 ```sh
 # on the worker host (CLOWDY_DATA_DIR or the daemon's default data folder)
-bun src/backend/worker/cli.ts pair https://backend.example:8443 CODE 'Mac mini' [--ca cert.pem]
+bun src/backend/worker/cli.ts pair --url=https://backend.example:8443 --code=CODE --name='Mac mini' [--ca cert.pem]
 bun src/backend/worker/cli.ts memberships | leave BACKEND_ID
 bun src/backend/worker/cli.ts link PROJECT_ID BACKEND_ID SPACE_ID
 bun src/backend/worker/main.ts   # the machine role alone; the daemon runs the same worker itself

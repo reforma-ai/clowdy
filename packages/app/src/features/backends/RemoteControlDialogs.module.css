@@ -12,16 +12,6 @@
     gap: var(--spacing-md);
 }
 
-.waitingBar {
-    display: flex;
-    align-items: center;
-    gap: var(--spacing-sm);
-    padding: var(--spacing-md) var(--spacing-lg);
-    border-radius: calc(var(--radius-lg) * var(--squircle-radius-factor));
-    corner-shape: superellipse(var(--squircle-value));
-    background: var(--color-secondary-muted-light);
-}
-
 .guideLinkRow {
     display: flex;
     justify-content: center;
