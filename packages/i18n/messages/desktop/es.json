@@ -4173,5 +4173,27 @@
     "desktop_connecting_to_devices": "Conectando con tus dispositivos…",
     "desktop_loading_chats_from_device": "Cargando chats de {machine}…",
     "desktop_loading_chats": "Cargando chats…",
-    "desktop_loading_details": "Cargando detalles…"
+    "desktop_loading_details": "Cargando detalles…",
+    "desktop_workspace_archive_completed_tasks": "Archivar tareas completadas",
+    "desktop_workspace_archive_completed_question": [
+        {
+            "declarations": ["input count", "local category = count: plural"],
+            "selectors": ["category"],
+            "match": {
+                "category=one": "¿Archivar 1 tarea completada?",
+                "category=*": "¿Archivar {count} tareas completadas?"
+            }
+        }
+    ],
+    "desktop_workspace_archive_completed_message": "Las subtareas completadas de tareas abiertas permanecen en el tablero. Puedes restaurar las tareas archivadas desde el archivo en cualquier momento.",
+    "desktop_workspace_archive_completed_done": [
+        {
+            "declarations": ["input count", "local category = count: plural"],
+            "selectors": ["category"],
+            "match": {
+                "category=one": "Se archivó 1 tarea completada",
+                "category=*": "Se archivaron {count} tareas completadas"
+            }
+        }
+    ]
 }

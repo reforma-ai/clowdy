@@ -2,10 +2,11 @@ import { toast } from '@clowdy/components/Toast';
 import * as m from '@clowdy/i18n/messages';
 
 import { type UndoStack, undoStack } from '../../hotkeys/undo';
-import { archiveReply, archiveWording, cancelDialog, openWork } from './archiveRules';
+import { archivableCompletedTasks, archiveReply, archiveWording, cancelDialog, openWork } from './archiveRules';
 import { sendEach } from './commands';
 import { TaskTree } from './taskTree';
 import { recordUndo, showUndone } from './taskUndo';
+import { activeExecutors, runsByTask } from './taskView';
 
 import type { OpenConfirmModalOptions } from '@clowdy/components/modals';
 import type { CommandResult, Task, TaskId } from '@clowdy/protocol';
@@ -166,6 +167,104 @@ export function archiveTasks({ root, project, ui, confirm, stack }: ArchiveConte
     }
 
     confirm({ ...cancelDialog(targets, openIds.size), destructive: true, onConfirm: run });
+}
+
+/** Tasks with a live claim (backend Space) or an active non-terminal assigned run (local daemon). */
+export function activeRunTaskIdsOf(project: ProjectState): Set<TaskId> {
+    const runsOfTask = project.source
+        ? project.claimRunsByTask
+        : runsByTask(project.runTaskLinks.values(), project.runs);
+    const active = new Set<TaskId>();
+
+    for (const [taskId, runs] of runsOfTask) {
+        if (activeExecutors(runs).length > 0) active.add(taskId);
+    }
+
+    return active;
+}
+
+/**
+ * Confirms and archives all eligible completed (`done` or `canceled`) task subtrees on the board in one batch,
+ * preserving closed sub-tasks of still-open parents and skipping any subtree with an active run or live claim.
+ * Uses `BackendTaskSource.archiveBatch` on backend Spaces (with compatibility fallback) and `task.archive` commands
+ * on local daemon Spaces, recording one Undo entry for the whole batch.
+ */
+export function archiveCompletedTasks({ root, project, ui, confirm, stack }: ArchiveContext): void {
+    if (project.source && !project.source.supports('archive')) return;
+
+    const initial = archivableCompletedTasks(project.taskList, project.statuses, activeRunTaskIdsOf(project));
+
+    if (initial.roots.length === 0) return;
+
+    const run = async () => {
+        const latest = archivableCompletedTasks(project.taskList, project.statuses, activeRunTaskIdsOf(project));
+
+        if (latest.roots.length === 0) return;
+
+        const targetStack = stack ?? undoStack;
+
+        if (project.source) {
+            const reply = await project.source.archiveBatch(latest.roots.map(task => task.id));
+
+            if (reply.error) {
+                toast.error({
+                    message:
+                        reply.failedCount && reply.archived.length > 0
+                            ? `${reply.failedCount} of ${latest.roots.length} changes failed: ${reply.error}`
+                            : reply.error,
+                });
+            }
+
+            const archivedSet = new Set(reply.archived);
+
+            if (ui.taskId !== null && archivedSet.has(ui.taskId)) ui.openTask(null);
+
+            const archivedRoots: Archived[] = latest.roots
+                .filter(task => archivedSet.has(task.id))
+                .map(task => ({ task, canceled: [] }));
+
+            if (archivedRoots.length > 0 && archivedSet.size > 0) {
+                const label = m.desktop_workspace_archive_completed_done({ count: archivedSet.size });
+
+                recordUndo(targetStack, project.id, label, () => unarchive(root, project, archivedRoots, label));
+            }
+
+            return;
+        }
+
+        const results = await sendEach(
+            root,
+            latest.roots.map((task): CommandInput => ({ type: 'task.archive', taskId: task.id })),
+            project
+        );
+        const archivedSet = new Set<TaskId>();
+        const archivedRoots: Archived[] = [];
+
+        latest.roots.forEach((task, index) => {
+            const result = results[index];
+            const reply = result?.ok ? archiveReply(result.data) : undefined;
+
+            if (!reply || reply.archived.length === 0) return;
+
+            reply.archived.forEach(id => archivedSet.add(id));
+            archivedRoots.push({ task, canceled: [] });
+        });
+
+        if (ui.taskId !== null && archivedSet.has(ui.taskId)) ui.openTask(null);
+
+        if (archivedRoots.length > 0 && archivedSet.size > 0) {
+            const label = m.desktop_workspace_archive_completed_done({ count: archivedSet.size });
+
+            recordUndo(targetStack, project.id, label, () => unarchive(root, project, archivedRoots, label));
+        }
+    };
+
+    confirm({
+        title: m.desktop_workspace_archive_completed_question({ count: initial.totalCount }),
+        message: m.desktop_workspace_archive_completed_message(),
+        confirmLabel: m.desktop_workspace_archive_action(),
+        onConfirm: run,
+    });
 }
 
 /**
