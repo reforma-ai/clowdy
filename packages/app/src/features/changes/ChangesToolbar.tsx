@@ -123,6 +123,7 @@ export function ChangesToolbar({
                         isPressed={showFilter}
                         className={styles.activeToggle}
                         onPress={toggleFilter}
+                        data-changes-filter-toggle=""
                     >
                         <Search />
                     </PanelHeader.Button>
