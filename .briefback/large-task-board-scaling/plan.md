@@ -33,11 +33,11 @@
 
 **This stage:** Remove the `'write'` global lock from backend task GET endpoints, eliminate N+1 SQL queries in `BackendTasks.board()`, `archived()`, and `chatTasks()`, and gzip large HTTP JSON responses in `backend/server.ts`.
 
-- [ ] Complete
-  - [ ] Task GET routes (`/tasks`, `/revision`, `/archive`, `/chats/:chat/tasks`, `/tasks/:task`, `/tasks/:task/chats`, `/folders`, `/assignees`, `/ai-members`) run in read transactions without `'write'` advisory lock (initializing missing `task_spaces` only if absent)
-  - [ ] `BackendTasks.board()`, `archived()`, and `chatTasks()` hydrate tasks via a shared bulk `hydrateTasks()` helper (space-scoped `JOIN`/batched queries preserving Postgres `insertionOrder` / SQLite `rowid` / `position` order, `NOT EXISTS` for archive)
-  - [ ] `apps/daemon/src/backend/server.ts` compresses JSON responses (>1 KB) with `gzip` when `Accept-Encoding` advertises `gzip` (adding `Content-Encoding: gzip` and `Vary: Accept-Encoding`)
-  - [ ] Focused backend tests pass and code review finds no defects
+- [x] Complete
+  - [x] Task GET routes (`/tasks`, `/revision`, `/archive`, `/chats/:chat/tasks`, `/tasks/:task`, `/tasks/:task/chats`, `/folders`, `/assignees`, `/ai-members`) run in read transactions without `'write'` advisory lock (initializing missing `task_spaces` only if absent)
+  - [x] `BackendTasks.board()`, `archived()`, and `chatTasks()` hydrate tasks via a shared bulk `hydrateTasks()` helper (space-scoped `JOIN`/batched queries preserving Postgres `insertionOrder` / SQLite `rowid` / `position` order, `NOT EXISTS` for archive)
+  - [x] `apps/daemon/src/backend/server.ts` compresses JSON responses (>1 KB) with `gzip` when `Accept-Encoding` advertises `gzip` (adding `Content-Encoding: gzip` and `Vary: Accept-Encoding`)
+  - [x] Focused backend tests pass and code review finds no defects
 
 **Read**
 
@@ -53,6 +53,7 @@
 
 **Done when:** Fetching a 1,000-task board uses O(1) SQL queries in a read-only transaction and compresses JSON responses over `Accept-Encoding: gzip`, passing all backend task tests.
 **Verify:** `bun --cwd apps/daemon test test/backend-tasks.test.ts test/backend-tasks-runtime.test.ts test/task-archive.test.ts --timeout 20000 && bun run --cwd apps/daemon typecheck`
+**Commits:** `304dd2333` (`perf(daemon): run task GETs in read tx with bulk hydration and gzip JSON`) + header polish — `backend-tasks.test.ts`, `backend-tasks-runtime.test.ts`, `task-archive.test.ts` passed (64 pass, 9 postgres-skipped), Biome + typecheck exit 0, Stage 1 code review passed.
 
 ## Stage 2 — Startup task deferral, coalesced reads, and smart polling
 

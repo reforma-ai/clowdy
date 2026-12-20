@@ -65,10 +65,12 @@ const GZIP_MIN_BYTES = 1024;
 function acceptsGzip(request: Request): boolean {
     const header = request.headers.get('accept-encoding');
     if (!header) return false;
+    let gzipQ: number | undefined;
+    let starQ: number | undefined;
     for (const part of header.split(',')) {
         const [rawCoding, ...params] = part.split(';');
         const coding = rawCoding?.trim().toLowerCase();
-        if (coding !== 'gzip' && coding !== 'x-gzip') continue;
+        if (!coding) continue;
         let q = 1;
         for (const param of params) {
             const [key, value] = param.split('=');
@@ -77,9 +79,13 @@ function acceptsGzip(request: Request): boolean {
                 if (Number.isFinite(parsed)) q = parsed;
             }
         }
-        if (q > 0) return true;
+        if (coding === 'gzip' || coding === 'x-gzip') {
+            gzipQ = Math.max(gzipQ ?? 0, q);
+        } else if (coding === '*') {
+            starQ = q;
+        }
     }
-    return false;
+    return (gzipQ ?? starQ ?? 0) > 0;
 }
 
 function jsonResponse(request: Request, data: unknown, init?: ResponseInit): Response {
@@ -90,11 +96,13 @@ function jsonResponse(request: Request, data: unknown, init?: ResponseInit): Res
     const headers = new Headers(init?.headers);
     headers.set('content-type', 'application/json; charset=utf-8');
     const raw = Buffer.from(json, 'utf8');
-    if (raw.byteLength >= GZIP_MIN_BYTES && acceptsGzip(request)) {
-        const compressed = Bun.gzipSync(raw);
-        headers.set('content-encoding', 'gzip');
+    if (raw.byteLength >= GZIP_MIN_BYTES) {
         if (!headers.get('vary')?.toLowerCase().includes('accept-encoding')) headers.append('vary', 'Accept-Encoding');
-        return new Response(compressed, { status: init?.status ?? 200, headers });
+        if (acceptsGzip(request)) {
+            const compressed = Bun.gzipSync(raw);
+            headers.set('content-encoding', 'gzip');
+            return new Response(compressed, { status: init?.status ?? 200, headers });
+        }
     }
     return new Response(raw, { status: init?.status ?? 200, headers });
 }
