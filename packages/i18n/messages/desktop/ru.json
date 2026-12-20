@@ -1474,7 +1474,7 @@
     "desktop_connections_turn_off_remote_connections_to_v0": "Выключить удалённые подключения к {v0}?",
     "desktop_connections_connected_devices_will_lose_remote_access_to_v0_immediately": "Подключённые устройства сразу потеряют удалённый доступ к {v0}",
     "desktop_connections__v0_will_no_longer_be_able_to_control_v1": "{v0} больше не сможет управлять {v1}",
-    "desktop_connections_allow_other_devices_to_control_v0": "Разрешить другим устройствам управлять {v0}",
+    "desktop_connections_remote_access_clients": "Разрешить управление из приложения для компьютера или браузера (мобильное приложение скоро выйдет)",
     "desktop_connections_keep_v0_awake": "Не давать {v0} переходить в спящий режим",
     "desktop_connections_use_a_pairing_code_to_access_v0_from_another_device": "Используйте код сопряжения для доступа к {v0} с другого устройства",
     "desktop_connections_last_seen_v0": "Последнее подключение: {v0}",

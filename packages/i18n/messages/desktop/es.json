@@ -1432,7 +1432,7 @@
     "desktop_connections_turn_off_remote_connections_to_v0": "¿Desactivar las conexiones remotas a {v0}?",
     "desktop_connections_connected_devices_will_lose_remote_access_to_v0_immediately": "Los dispositivos conectados perderán el acceso remoto a {v0} de inmediato",
     "desktop_connections__v0_will_no_longer_be_able_to_control_v1": "{v0} ya no podrá controlar {v1}",
-    "desktop_connections_allow_other_devices_to_control_v0": "Permitir que otros dispositivos controlen {v0}",
+    "desktop_connections_remote_access_clients": "Permitir el control remoto desde la aplicación de escritorio o un navegador (aplicación móvil próximamente)",
     "desktop_connections_keep_v0_awake": "Mantener {v0} activo",
     "desktop_connections_use_a_pairing_code_to_access_v0_from_another_device": "Usa un código de vinculación para acceder a {v0} desde otro dispositivo",
     "desktop_connections_last_seen_v0": "Última conexión {v0}",

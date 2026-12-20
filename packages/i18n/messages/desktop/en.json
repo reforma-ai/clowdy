@@ -1438,7 +1438,7 @@
     "desktop_connections_turn_off_remote_connections_to_v0": "Turn off remote connections to {v0}?",
     "desktop_connections_connected_devices_will_lose_remote_access_to_v0_immediately": "Connected devices will lose remote access to {v0} immediately",
     "desktop_connections__v0_will_no_longer_be_able_to_control_v1": "{v0} will no longer be able to control {v1}",
-    "desktop_connections_allow_other_devices_to_control_v0": "Allow other devices to control {v0}",
+    "desktop_connections_remote_access_clients": "Allow remote control from the desktop app or a browser (mobile app coming soon)",
     "desktop_connections_keep_v0_awake": "Keep {v0} awake",
     "desktop_connections_use_a_pairing_code_to_access_v0_from_another_device": "Use a pairing code to access {v0} from another device",
     "desktop_connections_last_seen_v0": "Last seen {v0}",

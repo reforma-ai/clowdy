@@ -341,9 +341,7 @@ export const MachinesPage = observer(function MachinesPage() {
                                         <SettingsLayout.Row
                                             icon={<Plug size={16} />}
                                             title={m.desktop_connections_remote_access()}
-                                            description={m.desktop_connections_allow_other_devices_to_control_v0({
-                                                v0: computerPhrase,
-                                            })}
+                                            description={m.desktop_connections_remote_access_clients()}
                                         >
                                             <Switch
                                                 size="sm"
