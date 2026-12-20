@@ -1,0 +1,19 @@
+---
+- name: Restore a Cloud backup to a fresh host
+  hosts: clowdy_cloud
+  become: true
+  vars_files:
+    - vars/cloud.yml
+  tasks:
+    - name: Validate the backup directory
+      ansible.builtin.assert:
+        that:
+          - clowdy_backup_dir | default('') is match('^/.+')
+        fail_msg: Set clowdy_backup_dir to the private backup directory on the new host
+
+    - name: Restore PostgreSQL, backend identity and task attachments
+      ansible.builtin.script:
+        cmd: >-
+          files/restore-cloud.sh {{ clowdy_backup_dir | quote }} {{ clowdy_data_dir | quote }}
+          {{ clowdy_restore_state | quote }} {{ clowdy_pg_port | quote }}
+      when: not ansible_check_mode

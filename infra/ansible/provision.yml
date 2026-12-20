@@ -1,0 +1,268 @@
+---
+- name: Prepare a Clowdy Cloud host
+  hosts: clowdy_cloud
+  become: true
+  vars_files:
+    - vars/cloud.yml
+  vars:
+    clowdy_target: "linux-{{ {'x86_64': 'x64', 'aarch64': 'arm64'}[ansible_facts.architecture] }}"
+    clowdy_bundle: "clowdy-server-{{ clowdy_release_version }}-{{ clowdy_target }}"
+    clowdy_cache: "/var/cache/clowdy-ansible/{{ clowdy_release_sha256 }}"
+    clowdy_activation_requested: "{{ clowdy_activate | default(false) | bool }}"
+    clowdy_user_systemd:
+      XDG_RUNTIME_DIR: "/run/user/{{ clowdy_account.uid }}"
+      DBUS_SESSION_BUS_ADDRESS: "unix:path=/run/user/{{ clowdy_account.uid }}/bus"
+  tasks:
+    - name: Validate the host and release settings
+      ansible.builtin.assert:
+        that:
+          - ansible_facts.distribution == 'Debian'
+          - ansible_facts.distribution_major_version == '13'
+          - ansible_facts.architecture in ['x86_64', 'aarch64']
+          - clowdy_public_host | default('') is match('^[a-z0-9][a-z0-9.-]*[.][a-z0-9]+$')
+          - clowdy_release_version | default('') is match('^[0-9]+([.][0-9]+)+$')
+          - clowdy_release_sha256 | default('') is match('^[0-9a-f]{64}$')
+          - (clowdy_tls_cert is defined) == (clowdy_tls_key is defined)
+          - clowdy_tls_cert | default('/etc/caddy/fullchain.pem') is match('^/[a-zA-Z0-9._/-]+$')
+          - clowdy_tls_key | default('/etc/caddy/privkey.pem') is match('^/[a-zA-Z0-9._/-]+$')
+        fail_msg: Provide a Debian 13 host, public hostname, numeric bundle version, SHA-256 and optional TLS file pair
+
+    - name: Validate the database password and optional environment values
+      ansible.builtin.assert:
+        that:
+          - clowdy_postgres_password | default('') is match('^[A-Za-z0-9_-]{24,}$')
+          - clowdy_backend_extra_env | default({}) is mapping
+          - extra_env | selectattr('key', 'match', extra_key) | list | length == extra_env | length
+          - extra_env | selectattr('value', 'match', extra_value) | list | length == extra_env | length
+      vars:
+        extra_env: "{{ clowdy_backend_extra_env | default({}) | dict2items }}"
+        extra_key: '^CLOWDY_BACKEND_(AUTH_MODE|PUBLIC_SIGNUP|MAIL|MAIL_[A-Z0-9_]+|SMTP_[A-Z0-9_]+|GOOGLE_[A-Z0-9_]+|GITHUB_[A-Z0-9_]+)\Z'
+        extra_value: '^[^\r\n\x00\x22\x27\x5c]*\Z'
+      no_log: true
+
+    - name: Inspect the installed Clowdy release
+      ansible.builtin.stat:
+        path: "{{ clowdy_server }}"
+        follow: true
+      register: clowdy_installed
+
+    - name: Check an existing installation before configuring the host
+      when: clowdy_installed.stat.exists
+      block:
+        - name: Read the installed release and roles
+          ansible.builtin.slurp:
+            src: "{{ clowdy_share_dir }}/server/{{ item }}"
+          loop:
+            - current/VERSION
+            - roles
+          register: clowdy_installation
+
+        - name: Require the selected backend-only installation
+          ansible.builtin.assert:
+            that:
+              - clowdy_installation.results[0].content | b64decode | trim == clowdy_release_version
+              - clowdy_installation.results[1].content | b64decode | trim == 'backend'
+            fail_msg: Use the installed backend release in the variables or update it with clowdy-server before reapplying
+
+        - name: Check whether the backend was already activated
+          ansible.builtin.stat:
+            path: "{{ clowdy_home }}/.config/systemd/user/default.target.wants/clowdy-backend.service"
+          register: clowdy_enabled
+
+        - name: Require explicit activation on a live host
+          ansible.builtin.assert:
+            that: clowdy_activation_requested or not clowdy_enabled.stat.exists
+            fail_msg: Use clowdy_activate=true when reapplying Ansible to an already activated host
+
+    - name: Verify the controller's bundle before a fresh install
+      ansible.builtin.stat:
+        path: "{{ clowdy_release_archive }}"
+        checksum_algorithm: sha256
+      delegate_to: localhost
+      become: false
+      register: clowdy_archive
+      when: not clowdy_installed.stat.exists
+
+    - name: Require the SHA-256 of the intended release
+      ansible.builtin.assert:
+        that:
+          - clowdy_archive.stat.isreg | default(false)
+          - clowdy_archive.stat.checksum == clowdy_release_sha256
+      when: not clowdy_installed.stat.exists
+
+    - name: Install PostgreSQL, Caddy and host dependencies
+      ansible.builtin.apt:
+        name:
+          - acl
+          - ca-certificates
+          - caddy
+          - dbus-user-session
+          - git
+          - postgresql-17
+          - python3-psycopg2
+        update_cache: true
+        cache_valid_time: 3600
+        policy_rc_d: 101
+
+    - name: Keep the new host's proxy disabled until activation
+      ansible.builtin.systemd_service:
+        name: caddy.service
+        enabled: false
+        state: stopped
+      when: not clowdy_installed.stat.exists
+
+    - name: Keep PostgreSQL on loopback
+      ansible.builtin.copy:
+        dest: /etc/postgresql/17/main/conf.d/clowdy.conf
+        content: |
+          listen_addresses = '127.0.0.1'
+          port = {{ clowdy_pg_port }}
+        owner: root
+        group: postgres
+        mode: '0640'
+      register: clowdy_pg_config
+
+    - name: Start PostgreSQL
+      ansible.builtin.systemd_service:
+        name: postgresql@17-main.service
+        enabled: true
+        state: "{{ 'restarted' if clowdy_pg_config.changed else 'started' }}"
+
+    - name: Configure the database role and database
+      become_user: postgres
+      block:
+        - name: Set the Clowdy database role
+          community.postgresql.postgresql_user:
+            name: clowdy
+            login_port: "{{ clowdy_pg_port }}"
+            password: "{{ clowdy_postgres_password }}"
+            role_attr_flags: LOGIN,NOSUPERUSER,NOCREATEDB,NOCREATEROLE,NOREPLICATION,NOBYPASSRLS
+          no_log: true
+
+        - name: Create the Clowdy database
+          community.postgresql.postgresql_db:
+            name: clowdy
+            login_port: "{{ clowdy_pg_port }}"
+            owner: clowdy
+
+    - name: Create the Clowdy service account
+      ansible.builtin.user:
+        name: clowdy
+        home: "{{ clowdy_home }}"
+        shell: /bin/bash
+        password_lock: true
+      register: clowdy_account
+
+    - name: Enable the Clowdy user service manager at boot
+      ansible.builtin.command: loginctl enable-linger clowdy
+      args:
+        creates: /var/lib/systemd/linger/clowdy
+
+    - name: Wait for the Clowdy user service manager
+      ansible.builtin.wait_for:
+        path: "/run/user/{{ clowdy_account.uid }}/bus"
+        timeout: 30
+
+    - name: Install a pinned Clowdy bundle on a fresh host
+      when: not clowdy_installed.stat.exists
+      block:
+        - name: Create a cache for the verified bundle
+          ansible.builtin.file:
+            path: "{{ clowdy_cache }}"
+            state: directory
+            mode: '0755'
+
+        - name: Upload the verified bundle
+          ansible.builtin.copy:
+            src: "{{ clowdy_release_archive }}"
+            dest: "{{ clowdy_cache }}/{{ clowdy_bundle }}.tar.gz"
+            mode: '0644'
+
+        - name: Unpack the bundle
+          ansible.builtin.unarchive:
+            src: "{{ clowdy_cache }}/{{ clowdy_bundle }}.tar.gz"
+            dest: "{{ clowdy_cache }}"
+            remote_src: true
+
+        - name: Install the backend without starting it
+          become_user: clowdy
+          environment: "{{ clowdy_user_systemd }}"
+          ansible.builtin.command:
+            argv:
+              - "{{ clowdy_cache }}/{{ clowdy_bundle }}/install.sh"
+              - --fresh-only
+              - --no-service
+              - --roles
+              - backend
+            creates: "{{ clowdy_server }}"
+
+    - name: Write the private backend configuration
+      ansible.builtin.template:
+        src: backend.env.j2
+        dest: "{{ clowdy_home }}/.config/clowdy/backend.env"
+        owner: clowdy
+        mode: '0600'
+      no_log: true
+      diff: false
+      register: clowdy_backend_config
+
+    - name: Create the user unit directory
+      ansible.builtin.file:
+        path: "{{ clowdy_home }}/.config/systemd/user"
+        state: directory
+        owner: clowdy
+        mode: '0755'
+
+    - name: Render the packaged backend service unit
+      become_user: clowdy
+      environment: "{{ clowdy_user_systemd }}"
+      ansible.builtin.command:
+        argv: ["{{ clowdy_server }}", backend, print-unit]
+      changed_when: false
+      register: clowdy_unit
+
+    - name: Install the backend service unit
+      ansible.builtin.copy:
+        content: "{{ clowdy_unit.stdout }}\n"
+        dest: "{{ clowdy_home }}/.config/systemd/user/clowdy-backend.service"
+        owner: clowdy
+        mode: '0644'
+      register: clowdy_backend_unit
+
+    - name: Install the HTTPS reverse proxy configuration
+      ansible.builtin.template:
+        src: Caddyfile.j2
+        dest: /etc/caddy/Caddyfile
+        owner: root
+        group: caddy
+        mode: '0640'
+        validate: /usr/bin/caddy validate --adapter caddyfile --config %s
+      register: clowdy_proxy_config
+
+    - name: Activate the restored or empty backend explicitly
+      when: clowdy_activation_requested
+      block:
+        - name: Enable and start the backend
+          ansible.builtin.script:
+            cmd: >-
+              files/activate-cloud.sh {{ clowdy_restore_state | quote }}
+              {{ 'restart' if clowdy_backend_config.changed or clowdy_backend_unit.changed else 'start' }}
+          register: clowdy_activation
+          changed_when: "'Backend service changed' in clowdy_activation.stdout"
+
+        - name: Wait for the packaged backend health check
+          become_user: clowdy
+          environment: "{{ clowdy_user_systemd }}"
+          ansible.builtin.command:
+            argv: ["{{ clowdy_server }}", backend, status]
+          changed_when: false
+          register: clowdy_health
+          until: clowdy_health.rc == 0
+          retries: 15
+          delay: 2
+
+        - name: Enable and start the public HTTPS proxy
+          ansible.builtin.systemd_service:
+            name: caddy.service
+            enabled: true
+            state: "{{ 'restarted' if clowdy_proxy_config.changed else 'started' }}"
