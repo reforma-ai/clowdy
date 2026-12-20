@@ -134,3 +134,13 @@
 **Done when:** Web startup executes auth+spaces+machines concurrently, fetches only the active Space's chat snapshot without tasks, loads the open chat's messages before firing worktree/Git/Info queries, and passes all targeted suites.
 **Verify:** `bun run --cwd apps/web test && bun run --cwd apps/web typecheck && bun run --cwd apps/web build && bun run --cwd packages/app test -- src/features/backends/webBackends.test.ts src/features/agents/CloudOnlyMode.test.tsx src/features/agents/EnrolledSpace.test.tsx src/features/chats/ChatSummaryColumn.test.tsx src/stores/RootStore.test.ts`
 **Commits:** `09eb5be54` (`feat(web,app): prioritize active space startup and defer secondary reads`) — `apps/web` test (8 files, 78/78), `apps/web` typecheck & build exit 0, `packages/app` focused tests (5 files, 74/74), Biome 16 files clean.
+
+## Post-stage polish & review fixes
+
+- `143d7bbbd`: Resolve active cloud/enrolled device transport in `UsageStatus` so provider usage badges render and refresh in the web header (`TitleBand`).
+- `bbbb0a8f1`: Remove disabled `Available on this Mac only` menu/button placeholders (`LocalProgramsItem` in `OpenWithMenu` / `WorktreeMenu`, disabled `Locate` button in `SpaceFoldersEditor`) on remote/web transports.
+- `f17c6449f`: Resolve all code review & visual review findings (`Screen.tsx` `autoEnsureTarget` & second-machine loading, `RootStore.refreshSharedSpaces` `#sharedRead` guard, non-mutating `StreamStore.peek` + observable `#streams`, `App.tsx` `tokenMode` cancellation, `UsageStatus` `transportOf` identity, `Shell` bare title band/transparent outlet while loading, `Loader` static SVG fallback + `decorative` mode for single `role="status"` regions, `InfoTab` `desktop_loading_details` copy).
+- `a75fbd08f`: Center sidebar device separator headers with symmetric hairlines and platform OS icons (`Apple` for macOS, `OsWindows` for Windows, `Server` for Linux).
+- `24b9eca23`: Hide `.end` (`UsageStatus`) below `480px` in `TitleBand.module.css` so narrow mobile `SpaceSwitcher` tabs stay unclipped.
+
+**Final reviews:** Code Review (`cht_01MAAARN48RX1VXK6P5SC6PSYD`) Passed; Visual Review in live Chrome for Testing (`cht_01MAAARQBPSW535V6256ZWFH2E`) Passed.
