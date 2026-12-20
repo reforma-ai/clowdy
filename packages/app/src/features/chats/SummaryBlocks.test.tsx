@@ -1439,6 +1439,29 @@ describe('the rows of the changes group', () => {
         await vi.waitFor(() => expect(text('Changed files')).not.toContain('7.txt'));
     });
 
+    it('labels truncated file expansion as Show first N files without a floating note', async () => {
+        await start({
+            wrap: base =>
+                overrideTransport(base, {
+                    getGitChanges: async (...args) => {
+                        const result = await base.getGitChanges(...args);
+                        if (!result.isRepository || args[2] !== 'all') return result;
+                        const files = Array.from({ length: 8 }, (_, index) => ({
+                            ...result.files[0]!,
+                            path: `extra/${index}.txt`,
+                        }));
+                        return { ...result, files, fileCount: 2068, truncated: true };
+                    },
+                }),
+        });
+        await open();
+        const section = text('Changed files');
+        expect(section).toContain('2068');
+        expect(section).toContain('Show first 8 files');
+        expect(section).not.toContain('Show all 8 files');
+        expect(section).not.toContain('Showing the first files');
+    });
+
     it('keeps commits and expanded files in place when switching chats in the same worktree', async () => {
         await start({
             tweak: data => {

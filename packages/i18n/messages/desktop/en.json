@@ -389,7 +389,7 @@
     "desktop_conversation_selected_text": "Selected text",
     "desktop_conversation_send": "Send",
     "desktop_conversation_several_files_match": "Several files match",
-    "desktop_conversation_showing_the_first_files": "Showing the first files",
+    "desktop_conversation_show_first_files": "Show first {count} files",
     "desktop_conversation_space_menu": "Space menu",
     "desktop_conversation_spaces": "Spaces",
     "desktop_conversation_star_on_github": "Star on GitHub",

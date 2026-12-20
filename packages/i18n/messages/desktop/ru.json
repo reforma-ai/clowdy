@@ -385,7 +385,17 @@
     "desktop_conversation_selected_text": "Выделенный текст",
     "desktop_conversation_send": "Отправить",
     "desktop_conversation_several_files_match": "Найдено несколько подходящих файлов",
-    "desktop_conversation_showing_the_first_files": "Показаны первые файлы",
+    "desktop_conversation_show_first_files": [
+        {
+            "declarations": ["input count", "local category = count: plural"],
+            "selectors": ["category"],
+            "match": {
+                "category=one": "Показать первые {count} файл",
+                "category=few": "Показать первые {count} файла",
+                "category=*": "Показать первые {count} файлов"
+            }
+        }
+    ],
     "desktop_conversation_space_menu": "Меню Space",
     "desktop_conversation_spaces": "Spaces",
     "desktop_conversation_star_on_github": "Поставить звезду на GitHub",

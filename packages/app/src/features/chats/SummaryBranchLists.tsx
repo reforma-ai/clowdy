@@ -39,6 +39,7 @@ export function SummaryBranchLists({
     const state = summaryGitState(git);
     const base = state.kind === 'repository' ? state.status.base : undefined;
     const files = changes ? (allFiles ? changes.files : changes.files.slice(0, 5)) : [];
+    const truncated = Boolean(changes && (changes.truncated || changes.files.length < changes.fileCount));
     const incomplete = changes && !changes.statsComplete ? m.desktop_files_not_counted() : undefined;
     if (!base) return null;
     const openChanges = (scope: string, path?: string) => {
@@ -141,7 +142,11 @@ export function SummaryBranchLists({
                                         >
                                             {allFiles
                                                 ? m.desktop_conversation_show_fewer_files()
-                                                : `Show all ${changes.files.length} files`}
+                                                : truncated
+                                                  ? m.desktop_conversation_show_first_files({
+                                                        count: changes.files.length,
+                                                    })
+                                                  : `Show all ${changes.files.length} files`}
                                         </Text>
                                     </GridListItem>
                                 )}
@@ -155,9 +160,6 @@ export function SummaryBranchLists({
                                   ? m.desktop_conversation_reading_changed_files()
                                   : "Couldn't read changed files"}
                         </SummaryNote>
-                    )}
-                    {changes && (changes.truncated || changes.files.length < changes.fileCount) && (
-                        <SummaryNote>{m.desktop_conversation_showing_the_first_files()}</SummaryNote>
                     )}
                 </SummaryGroup>
             </div>
