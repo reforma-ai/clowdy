@@ -8,14 +8,15 @@
     container-type: inline-size;
 }
 
-/* Compact branch and comparison base rows separated above the Sync split button. */
+/* Each picker is one flex item so the comparison can only wrap as a unit. */
 .branchRows {
     /* The picker border takes 1px of the remaining space before the text. */
     --branch-picker-padding-inline: calc(var(--spacing-4) - 1px);
 
     display: flex;
-    flex-direction: column;
-    align-items: flex-start;
+    flex-wrap: wrap;
+    align-items: center;
+    column-gap: var(--spacing-4);
     flex-shrink: 0;
     min-width: 0;
     padding: var(--spacing-8);
@@ -32,16 +33,10 @@
     min-width: 0;
 }
 
-.baseRow {
-    display: flex;
-    align-items: center;
-    gap: var(--spacing-4);
-    max-width: 100%;
-}
-
-.baseBadge {
-    display: inline-flex;
-    flex: none;
+.baseRelation {
+    flex-shrink: 0;
+    /* Keep room for the base label and chevron even when a translation or count is very long. */
+    max-width: calc(100% - var(--spacing-28));
 }
 
 .fallbackBranchRow {

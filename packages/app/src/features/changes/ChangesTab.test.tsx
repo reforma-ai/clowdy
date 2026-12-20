@@ -744,16 +744,10 @@ describe('comparison base', () => {
         await start();
         await draw();
         const baseButton = () => container.querySelector<HTMLButtonElement>('button[aria-label^="Comparison base:"]')!;
-        expect(baseButton().textContent).toBe('main');
+        expect(baseButton().textContent).toBe('is 2 ahead, 1 behind main');
         expect(baseButton().getAttribute('aria-label')).toBe('Comparison base: main');
-        const badge = baseButton().nextElementSibling;
-        const behind = badge?.querySelector('[data-commit-count="down"]');
-        const ahead = badge?.querySelector('[data-commit-count="up"]');
-        expect(behind?.textContent).toBe('1');
-        expect(ahead?.textContent).toBe('2');
-        expect(behind?.parentElement).toBe(ahead?.parentElement);
-        expect(badge?.getAttribute('aria-label')).toBe(
-            'Comparison branch: clowdy/ab12cd34 is 1 commit behind and 2 commits ahead of main'
+        expect(document.getElementById(baseButton().getAttribute('aria-describedby') ?? '')?.textContent).toBe(
+            'clowdy/ab12cd34 is 2 ahead, 1 behind main'
         );
         await press(baseButton());
         await vi.waitFor(() => expect(document.querySelector('[role="option"][data-key="dev"]')).toBeTruthy());
@@ -770,14 +764,14 @@ describe('comparison base', () => {
                 }).base
             ).toMatchObject({ name: 'dev' })
         );
-        expect(baseButton().textContent).toBe('dev');
+        expect(baseButton().textContent).toContain('dev');
         expect(baseButton().getAttribute('aria-label')).toBe('Comparison base: dev');
         const menuButton = button('More source control actions');
         await press(menuButton);
         expect(document.querySelector('[role="menuitem"][data-key="change-base"]')).toBeNull();
     });
 
-    it('shows Synced for an even comparison and hides it if the comparison becomes stale', async () => {
+    it('reads as up to date only while the even comparison is fresh', async () => {
         let failStatus = false;
         await start({
             wrap: base =>
@@ -792,9 +786,11 @@ describe('comparison base', () => {
         });
         await draw();
 
-        const badge = () => button('Comparison base: main').nextElementSibling;
-        expect(badge()?.textContent).toBe('Synced');
-        expect(badge()?.getAttribute('aria-label')).toBe('Comparison branch: clowdy/ab12cd34 is in sync with main');
+        const baseButton = () => button('Comparison base: main');
+        expect(baseButton().textContent).toBe('is up to date with main');
+        expect(document.getElementById(baseButton().getAttribute('aria-describedby') ?? '')?.textContent).toBe(
+            'clowdy/ab12cd34 is up to date with main'
+        );
 
         failStatus = true;
         act(() =>
@@ -805,7 +801,8 @@ describe('comparison base', () => {
             })
         );
         await settle();
-        expect(badge()).toBeNull();
+        expect(baseButton().textContent).toBe('main');
+        expect(baseButton().hasAttribute('aria-describedby')).toBe(false);
     });
 
     it('can change the comparison base while it matches the current branch', async () => {

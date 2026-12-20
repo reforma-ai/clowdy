@@ -4,14 +4,13 @@ import { Panel, PanelHeader } from '@clowdy/components/Panel';
 import { Popover, PopoverTrigger } from '@clowdy/components/Popover';
 import { Scrollable } from '@clowdy/components/Scrollable';
 import { Text } from '@clowdy/components/Text';
-import { Tooltip } from '@clowdy/components/Tooltip';
 import * as m from '@clowdy/i18n/messages';
 import { ChevronDown } from '@clowdy/icons/8';
 import { Globe } from '@clowdy/icons/14';
 import { Github, Gitlab } from '@clowdy/icons/logo';
 import { cn } from '@clowdy/lib';
 import { observer } from 'mobx-react-lite';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useRef, useState } from 'react';
 
 import { usePlaceTransport } from '../../daemon/usePlaceTransport';
 import { useGitHubRepositoryAccess } from '../../shared/GitHubRepositoryAccess';
@@ -25,7 +24,6 @@ import { comparisonBaseLabel } from './baseName';
 import { branchPullRequestsOf, useBranchPullRequests } from './branchPullRequests';
 import styles from './ChangesSidebar.module.css';
 import { CommitBox } from './CommitBox';
-import { CommitCountBadge } from './CommitCountBadge';
 import { ComparisonBaseContent } from './ComparisonBasePicker';
 import { CreatePullRequest } from './CreatePullRequest';
 import { changeComparisonBase } from './changeComparisonBase';
@@ -76,6 +74,7 @@ const ComparisonBaseControl = observer(function ComparisonBaseControl({
 }) {
     const root = useRootStore();
     const [isOpen, setIsOpen] = useState(false);
+    const descriptionId = useId();
 
     const base = facts.base;
     const selectedBase = base && 'name' in base ? base.name : undefined;
@@ -83,78 +82,67 @@ const ComparisonBaseControl = observer(function ComparisonBaseControl({
     const label = `${m.desktop_workspace_comparison_base()}: ${baseLabel}`;
     const ahead = base?.state === 'ready' ? base.ahead : 0;
     const behind = base?.state === 'ready' ? base.behind : 0;
-    const comparison =
+    const relation =
         ahead > 0 && behind > 0
-            ? m.desktop_workspace_comparison_base_diverged({
-                  current,
-                  base: baseLabel,
-                  ahead: commitsWords(ahead),
-                  behind: commitsWords(behind),
-              })
+            ? m.desktop_workspace_comparison_relation_diverged({ ahead, behind })
             : behind > 0
-              ? m.desktop_workspace_comparison_base_behind({ current, base: baseLabel, behind: commitsWords(behind) })
+              ? m.desktop_workspace_comparison_relation_behind({ commits: commitsWords(behind) })
               : ahead > 0
-                ? m.desktop_workspace_comparison_base_ahead({ current, base: baseLabel, ahead: commitsWords(ahead) })
-                : base?.state === 'ready' && !facts.status.stale && ahead === 0 && behind === 0
-                  ? m.desktop_workspace_comparison_base_in_sync({ current, base: baseLabel })
+                ? m.desktop_workspace_comparison_relation_ahead({ commits: commitsWords(ahead) })
+                : base?.state === 'ready' && !facts.status.stale
+                  ? m.desktop_workspace_comparison_relation_up_to_date()
                   : undefined;
+    const comparison = relation === undefined ? undefined : `${current} ${relation} ${baseLabel}`;
 
     return (
-        <div className={styles.baseRow}>
-            <PopoverTrigger isOpen={isOpen} onOpenChange={setIsOpen}>
-                <Button
-                    variant="filling"
-                    color="secondary"
-                    size="xs"
-                    className={branchStyles.trigger}
-                    contentClassName={branchStyles.content}
-                    isPending={facts.changingBase}
-                    isDisabled={facts.switching || facts.creatingPullRequest}
-                    spinnerPlacement="start"
-                    aria-label={label}
-                    tooltip={label}
-                    tooltipPlacement="bottom"
-                    tooltipDisabled={isOpen}
-                >
-                    <Text weight="medium" truncate className={branchStyles.label}>
-                        {baseLabel}
+        <PopoverTrigger isOpen={isOpen} onOpenChange={setIsOpen}>
+            <Button
+                variant="filling"
+                color="secondary"
+                size="xs"
+                className={branchStyles.trigger}
+                contentClassName={branchStyles.content}
+                isPending={facts.changingBase}
+                isDisabled={facts.switching || facts.creatingPullRequest}
+                disabledReason={comparison && `${comparison}. ${m.desktop_git_checkout_busy()}`}
+                spinnerPlacement="start"
+                aria-label={label}
+                aria-describedby={comparison === undefined ? undefined : descriptionId}
+                tooltip={comparison ?? label}
+                tooltipPlacement="bottom"
+                tooltipDisabled={isOpen}
+            >
+                {relation && (
+                    <Text variant="xs" color="secondary" weight="normal" truncate className={styles.baseRelation}>
+                        {relation}{' '}
                     </Text>
-                    <ChevronDown size={8} aria-hidden="true" className={branchStyles.chevron} />
-                </Button>
-                <Popover
-                    placement="bottom start"
-                    width={288}
-                    spacing="xs"
-                    aria-label={m.desktop_workspace_comparison_base()}
-                >
-                    <ComparisonBaseContent
-                        facts={facts}
-                        selected={selectedBase}
-                        onPick={nextBase => {
-                            setIsOpen(false);
-                            void changeComparisonBase(root, facts, nextBase);
-                        }}
-                    />
-                </Popover>
-            </PopoverTrigger>
-            {comparison && (
-                <Tooltip content={comparison} placement="bottom" nonInteractiveTrigger>
-                    <span
-                        className={styles.baseBadge}
-                        role="group"
-                        // biome-ignore lint/a11y/noNoninteractiveTabindex: Keep the tooltip reachable while the picker is disabled.
-                        tabIndex={0}
-                        aria-label={comparison}
-                    >
-                        <CommitCountBadge
-                            ahead={ahead}
-                            behind={behind}
-                            zeroLabel={m.desktop_workspace_comparison_base_synced()}
-                        />
-                    </span>
-                </Tooltip>
+                )}
+                <Text weight="medium" truncate className={branchStyles.label}>
+                    {baseLabel}
+                </Text>
+                <ChevronDown size={8} aria-hidden="true" className={branchStyles.chevron} />
+            </Button>
+            <Popover
+                placement="bottom start"
+                width={288}
+                spacing="xs"
+                aria-label={m.desktop_workspace_comparison_base()}
+            >
+                <ComparisonBaseContent
+                    facts={facts}
+                    selected={selectedBase}
+                    onPick={nextBase => {
+                        setIsOpen(false);
+                        void changeComparisonBase(root, facts, nextBase);
+                    }}
+                />
+            </Popover>
+            {comparison !== undefined && (
+                <span id={descriptionId} hidden>
+                    {comparison}
+                </span>
             )}
-        </div>
+        </PopoverTrigger>
     );
 });
 

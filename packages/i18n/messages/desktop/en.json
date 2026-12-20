@@ -3980,8 +3980,8 @@
     "desktop_workspace_scope_commit": "Commit {sha}",
     "desktop_settings_worktrees": "Worktrees",
     "desktop_workspace_comparison_base_ahead": "Comparison branch: {current} is {ahead} ahead of {base}",
-    "desktop_workspace_comparison_base_behind": "Comparison branch: {current} is {behind} behind {base}",
-    "desktop_workspace_comparison_base_diverged": "Comparison branch: {current} is {behind} behind and {ahead} ahead of {base}",
-    "desktop_workspace_comparison_base_synced": "Synced",
-    "desktop_workspace_comparison_base_in_sync": "Comparison branch: {current} is in sync with {base}"
+    "desktop_workspace_comparison_relation_ahead": "is {commits} ahead of",
+    "desktop_workspace_comparison_relation_behind": "is {commits} behind",
+    "desktop_workspace_comparison_relation_diverged": "is {ahead} ahead, {behind} behind",
+    "desktop_workspace_comparison_relation_up_to_date": "is up to date with"
 }

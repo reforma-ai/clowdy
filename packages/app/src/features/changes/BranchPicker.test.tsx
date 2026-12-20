@@ -566,7 +566,7 @@ describe("the branch of the Changes sidebar, for the folder's own checkout", () 
 
         expect(popover()).toBeNull();
         expect(branchLabel()).toBe('dev');
-        expect(container.querySelector('button[aria-label^="Comparison base:"]')?.textContent).toBe('main');
+        expect(container.querySelector('button[aria-label="Comparison base: main"]')).toBeTruthy();
         expect(status).toHaveBeenCalled();
         expect(info).toHaveBeenCalled();
     });
