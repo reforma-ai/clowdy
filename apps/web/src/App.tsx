@@ -241,31 +241,34 @@ export function AppContent() {
     }, []);
     useEffect(() => {
         void run(async () => {
-            let tokenMode = false;
-            try {
-                const result = await auth<BackendAuthCapabilities>('capabilities');
-                tokenMode = result.mode === 'token';
-                setCapabilities(
-                    tokenMode || result.publicOrigin === window.location.origin
-                        ? {
-                              ...result,
-                              registration: result.registration === true,
-                              passwordRecovery: result.passwordRecovery === true,
-                              emailVerification: result.emailVerification === true,
-                              organizationCreation: result.organizationCreation === true,
-                          }
-                        : null
-                );
-            } catch {
-                setCapabilities(null);
-            }
+            const capabilitiesPromise = auth<BackendAuthCapabilities>('capabilities').catch(() => null);
+            const sessionPromise = (async () => {
+                if (entry.social) {
+                    const code = entry.social;
+                    entry.social = null;
+                    await auth<Session>('social/exchange', { code });
+                }
+                await refresh();
+            })().then(
+                () => undefined,
+                cause => cause
+            );
+            const result = await capabilitiesPromise;
+            const tokenMode = result?.mode === 'token';
+            setCapabilities(
+                result && (tokenMode || result.publicOrigin === window.location.origin)
+                    ? {
+                          ...result,
+                          registration: result.registration === true,
+                          passwordRecovery: result.passwordRecovery === true,
+                          emailVerification: result.emailVerification === true,
+                          organizationCreation: result.organizationCreation === true,
+                      }
+                    : null
+            );
             if (tokenMode) return;
-            if (entry.social) {
-                const code = entry.social;
-                entry.social = null;
-                await auth<Session>('social/exchange', { code });
-            }
-            await refresh();
+            const sessionError = await sessionPromise;
+            if (sessionError !== undefined) throw sessionError;
             if (entry.socialError) setError(socialErrorMessage(entry.socialError, entry.socialProvider));
             if (entry.socialLinked) setNotice(m.web_provider_connected());
         });

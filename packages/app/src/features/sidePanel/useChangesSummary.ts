@@ -19,14 +19,20 @@ export interface RailChanges extends ChangesSummary {
  * same single branch pull request as the sidebar badge. Nothing while no project's screen is on show, the place is a worktree not made
  * yet, or it is no repository.
  */
-export function useChangesSummary(): RailChanges | undefined {
+export function useChangesSummary(enabled = true): RailChanges | undefined {
     const root = useRootStore();
-    const binding = root.projectScreenReady ? root.panelPlaceBinding(root.selectedProjectId ?? undefined) : undefined;
-    const project =
-        binding?.state ?? (root.projectScreenReady && !root.backendOnlySelected ? root.selectedProject : undefined);
-    const ui = root.selectedProjectId ? root.ui.forProject(root.selectedProjectId) : undefined;
+    const binding =
+        enabled && root.projectScreenReady ? root.panelPlaceBinding(root.selectedProjectId ?? undefined) : undefined;
+    const project = enabled
+        ? (binding?.state ?? (root.projectScreenReady && !root.backendOnlySelected ? root.selectedProject : undefined))
+        : undefined;
+    const ui = enabled && root.selectedProjectId ? root.ui.forProject(root.selectedProjectId) : undefined;
     const place = project && ui && project.project.folders.length > 0 ? currentPlace(project, ui) : undefined;
-    const facts = useGitFacts(project?.id, place, binding?.transport);
+    const facts = useGitFacts(
+        enabled && project ? project.id : undefined,
+        enabled ? place : undefined,
+        binding?.transport
+    );
     const status = facts?.status.value;
     const branch = status?.isRepository === true && status.head.kind === 'branch' ? status.head.name : undefined;
     const history = useBranchPullRequests(

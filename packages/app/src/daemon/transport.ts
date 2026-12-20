@@ -175,6 +175,10 @@ export interface ResolvedPath {
 export type AnnotationDraftState = { revision: number; annotations: import('@clowdy/protocol').BrowserAnnotation[] };
 export type AnnotationDraftStatus = { state: 'unbound' | 'discarded' } | { state: 'bound'; chatId: string };
 
+export interface ProjectSnapshotQuery {
+    omitTasks?: boolean;
+}
+
 /** The only way the UI talks to a daemon. */
 export interface Transport {
     /** Whether this transport talks to the daemon running on this computer (false for SSH and enrolled remote daemons). Defaults to true when omitted. */
@@ -182,7 +186,7 @@ export interface Transport {
     /** Optional diagnostics for a live HTTP connection. */
     subscribeCommunication?: (listener: (status: CommunicationStatus) => void) => () => void;
     getRootSnapshot: () => Promise<RootSnapshot>;
-    getProjectSnapshot: (projectId: ProjectId) => Promise<ProjectSnapshot>;
+    getProjectSnapshot: (projectId: ProjectId, query?: ProjectSnapshotQuery) => Promise<ProjectSnapshot>;
     /**
      * What the daemon reads about every project when asked: whether its folder is there, its git remote and branch, what it holds. In the order of the project list.
      * With a project id, that project alone.

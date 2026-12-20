@@ -54,6 +54,7 @@ export function WebWorkspace({
 
         const controller = createWebBackendsBridge({
             origin: window.location.origin,
+            initialSession: { backendId: session.backendId, userId: session.userId },
             getToken: () => (isCurrentSession() ? latest.current.getToken() : null),
             refreshToken: () =>
                 isCurrentSession()

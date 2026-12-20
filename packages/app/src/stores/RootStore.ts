@@ -4,7 +4,7 @@ import { makeAutoObservable, observable, observableRef, reaction, runInAction, w
 
 import { enrolledDaemonId, isValidDaemonId, LOCAL_DAEMON_ID, parseEnrolledDaemonId } from '../bridge/daemons';
 import { DaemonRegistry } from '../daemon/registry';
-import { chatOfRun, visibleChats } from '../features/agents/agentTree';
+import { chatOfRun, resolveSelection, visibleChats } from '../features/agents/agentTree';
 import { prepareLocalSpace, prepareRemoteSpace, prepareSpaceForMachine } from '../features/backends/backendActions';
 import { BackendRequestError } from '../features/backends/backendsStore';
 import { isConnected } from '../features/backends/backendsView';
@@ -827,6 +827,37 @@ export class RootStore {
         if (!conn || conn.kind === 'local') return false;
         if (conn.status === 'starting') return true;
         return isConnected(conn) && !this.#backends.directories.has(conn.id);
+    }
+
+    /**
+     * True once secondary worktree, Git, and side-panel reads can run without competing with the active Space's
+     * chat list or open chat messages. On local desktop connections this is always ready as soon as the project is.
+     */
+    get secondaryDataReady(): boolean {
+        if (!this.projectScreenReady || !this.hasActivePlace || !this.selectedProjectId) return false;
+        const binding = this.activePlaceBinding(this.selectedProjectId);
+        if (!this.cloudOnly && (binding?.isLocal ?? true)) return true;
+        const activeProject = binding?.state ?? this.selectedProject;
+        if (!activeProject || activeProject.status !== 'ready') return false;
+        const ui = this.ui.forProject(this.selectedProjectId);
+        const chats = visibleChats([...activeProject.chats.values()], ui.chatOrder);
+        const { chat, run } = resolveSelection(
+            activeProject.chats,
+            chats,
+            activeProject.runs,
+            ui.chatId,
+            ui.runId,
+            ui.draft
+        );
+        const streamRunId = run?.id ?? chat?.orchestratorRunId;
+        if (!streamRunId) return true;
+        const streams = this.streamsFor({
+            projectId: activeProject.id,
+            ...(chat && { chatId: chat.id }),
+            ...(binding && { transport: binding.transport }),
+        });
+        const stream = streams.of(streamRunId);
+        return stream.status === 'ready' || stream.status === 'failed';
     }
 
     /** A project's own screen can be drawn, with its side panel: the projects are loaded and the selected project has arrived. Settings is a window over it and does not end that. */
@@ -2569,7 +2600,13 @@ export class RootStore {
                 });
                 this.#followPeer(peer, snapshot.cursor);
                 void this.refreshPeerAgents(peer);
-                for (const uiProject of this.navigationProjects) {
+                const orderedProjects = this.selectedProjectId
+                    ? [
+                          ...this.navigationProjects.filter(project => project.id === this.selectedProjectId),
+                          ...this.navigationProjects.filter(project => project.id !== this.selectedProjectId),
+                      ]
+                    : this.navigationProjects;
+                for (const uiProject of orderedProjects) {
                     const space = this.spaceForUiProject(uiProject.id);
                     if (!space) continue;
                     const link = peer.spaceLinks.find(

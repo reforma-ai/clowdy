@@ -38,8 +38,9 @@ export function Screen() {
     const bindings = root.projectBindings(spaceProject.id);
     const machineChoices = root.spaceMachineChoices(spaceProject.id);
     const hasLocal = !spaceProject.backendOnly;
-    const localSidebarWorktrees = useSidebarWorktrees(ui.groupByWorktree && hasLocal);
-    const enrolledData = useEnrolledBindingsData(root, bindings, ui.groupByWorktree);
+    const secondaryReady = typeof root.secondaryDataReady === 'boolean' ? root.secondaryDataReady : true;
+    const localSidebarWorktrees = useSidebarWorktrees(ui.groupByWorktree && hasLocal && secondaryReady);
+    const enrolledData = useEnrolledBindingsData(root, bindings, ui.groupByWorktree && secondaryReady, secondaryReady);
     const [ensuringMachine, setEnsuringMachine] = useState<string | null>(null);
     const [machineError, setMachineError] = useState<string | null>(null);
     const pickAttemptRef = useRef(0);
@@ -84,6 +85,18 @@ export function Screen() {
         : { chat: undefined, run: undefined, draft: Boolean(ui.draft) };
     const { chat, run } = selection;
     const chatRun = chat && activeProject ? orchestratorOf(chat, activeProject.runs) : undefined;
+    const activeStreamRunId = activeProject?.status === 'ready' ? (run?.id ?? chat?.orchestratorRunId) : undefined;
+
+    useEffect(() => {
+        if (!activeStreamRunId || !activeProject) return;
+        const transport = activeTransport ?? root.transport;
+        const streams = typeof root.streamsFor === 'function' ? root.streamsFor({ transport }) : root.streams;
+        if (!streams) return;
+        const stream = streams.of(activeStreamRunId);
+        const release = streams.hold(stream);
+        void stream.load();
+        return release;
+    }, [root, activeStreamRunId, activeProject, activeTransport]);
 
     useEffect(() => {
         if (expanded || settingsOpen || run || !chat) return;
@@ -111,6 +124,7 @@ export function Screen() {
 
     // The list and the new-chat page share the read that detects folders gone from disk.
     const { info } = useProjectsInfo({
+        enabled: hasLocal && secondaryReady,
         poll: false,
         refreshOnFocus: hasLocal,
         ...(hasLocal && { refreshProjectId: spaceProject.id }),
