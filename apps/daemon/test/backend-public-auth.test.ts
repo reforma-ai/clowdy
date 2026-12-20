@@ -709,7 +709,7 @@ test('existing verified users get isolated Personal organizations and revoked me
     expect(directory).toMatchObject({
         account: { email: 'first@example.test' },
         organizations: [
-            { id: personal, name: 'Personal', role: 'admin' },
+            { id: personal, name: 'Personal', personal: true, role: 'admin' },
             { ...b.local.team, role: 'member' },
         ],
     });
@@ -721,6 +721,7 @@ test('existing verified users get isolated Personal organizations and revoked me
         {
             id: other.personalOrganizationId,
             name: 'Personal',
+            personal: true,
             role: 'admin',
             shortId: expect.stringMatching(/^[a-z0-9]{6}$/),
         },
