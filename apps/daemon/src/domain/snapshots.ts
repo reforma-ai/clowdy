@@ -130,21 +130,23 @@ export function projectSnapshot(
     store: Store,
     projectId: string,
     actor: ActorContext = LOCAL_OWNER_ACTOR,
-    worker?: WorkerStore
+    worker?: WorkerStore,
+    options?: { omitTasks?: boolean }
 ): ProjectSnapshot {
     return store.read(() => {
         assertProjectAccess(actor, projectId);
 
+        const omitTasks = options?.omitTasks === true;
         const chats = listChats(store.db, projectId, actor);
         const chatIds = new Set(chats.map(chat => chat.id));
         const backendLinks = worker?.projectTaskLinks(projectId, actor.backendId) ?? [];
         return {
             cursor: store.headCursor(),
             project: requireProject(store, projectId),
-            statuses: listStatuses(store.db, projectId),
-            labels: listLabels(store.db, projectId),
+            statuses: omitTasks ? [] : listStatuses(store.db, projectId),
+            labels: omitTasks ? [] : listLabels(store.db, projectId),
             chats,
-            tasks: listTasks(store.db, projectId),
+            tasks: omitTasks ? [] : listTasks(store.db, projectId),
             runs: listRuns(store.db, projectId, actor),
             chatTaskLinks: [
                 ...listChatTaskLinks(store.db, projectId, actor),
