@@ -14,7 +14,7 @@ import { join } from 'node:path';
 import { CommandError } from '../src/errors';
 import { CloneOutput, GitClone, repositoryName } from '../src/git/clone';
 import { isolated } from './gitRepos';
-import { cleanTempDirs, git, makeRepo, startHarness, tempDir, waitFor } from './helpers';
+import { cleanTempDirs, git, makeRepo, REAL_GIT, startHarness, tempDir, waitFor } from './helpers';
 
 import type { GitCloneEvent, GitCloneTarget } from '@clowdy/protocol';
 import type { Harness } from './helpers';
@@ -617,7 +617,7 @@ withScripts('what git is run with', () => {
         const bin = join(dir, 'bin');
         const log = join(dir, 'argv.log');
         const envLog = join(dir, 'env.log');
-        const real = Bun.which('git') as string;
+        const real = REAL_GIT;
 
         mkdirSync(bin);
         writeFileSync(

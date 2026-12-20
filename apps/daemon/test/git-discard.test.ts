@@ -22,7 +22,7 @@ import { resolvePlace } from '../src/domain/places';
 import { requireProject } from '../src/domain/projects';
 import { GitDiscard } from '../src/git/discard';
 import { WriteEnvironment } from '../src/git/writeEnv';
-import { cleanTempDirs, git, makeRepo, startHarness, tempDir, waitFor } from './helpers';
+import { cleanTempDirs, git, makeRepo, REAL_GIT, startHarness, tempDir, waitFor } from './helpers';
 
 import type { GitDiscardResult } from '@clowdy/protocol';
 import type { Harness } from './helpers';
@@ -934,7 +934,7 @@ withPosix("GitDiscard on the place's line of writes", () => {
         const bin = join(dir, 'bin');
 
         mkdirSync(bin);
-        const real = Bun.which('git') as string;
+        const real = REAL_GIT;
 
         writeFileSync(join(bin, 'git'), ['#!/bin/sh', `echo "$@" >> '${argvLog}'`, `exec '${real}' "$@"`].join('\n'));
         chmodSync(join(bin, 'git'), 0o755);

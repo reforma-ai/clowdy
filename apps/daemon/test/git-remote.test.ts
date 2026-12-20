@@ -18,7 +18,7 @@ import { PullRequests } from '../src/git/pullRequest';
 import { GitRemote, remoteFailureLine } from '../src/git/remote';
 import { WriteEnvironment } from '../src/git/writeEnv';
 import { FakeGitHub } from './githubFake';
-import { cleanTempDirs, git, makeRepo, startHarness, tempDir, waitFor } from './helpers';
+import { cleanTempDirs, git, makeRepo, REAL_GIT, startHarness, tempDir, waitFor } from './helpers';
 
 import type {
     GitPushRequest,
@@ -1282,7 +1282,7 @@ withScripts('POST /v1/projects/:id/git/fetch, pull and push', () => {
             const before = git(path, 'rev-parse', 'HEAD');
             const bin = join(tempDir('git-wrapper'), 'bin');
             mkdirSync(bin);
-            const real = Bun.which('git') as string;
+            const real = REAL_GIT;
             writeFileSync(
                 join(bin, 'git'),
                 [
@@ -2047,7 +2047,7 @@ withScripts('GitRemote', () => {
         const dir = tempDir('git-remote');
         const bin = join(dir, 'bin');
         const log = join(dir, 'order.log');
-        const real = Bun.which('git') as string;
+        const real = REAL_GIT;
 
         mkdirSync(bin);
         // A `git` that says when each of its runs starts and ends, and takes a while, so a second run that was let in would show between the two.
@@ -2102,7 +2102,7 @@ withScripts('GitRemote', () => {
         const dir = tempDir('git-remote');
         const bin = join(dir, 'bin');
         const log = join(dir, 'argv.log');
-        const real = Bun.which('git') as string;
+        const real = REAL_GIT;
 
         mkdirSync(bin);
         writeFileSync(join(bin, 'git'), ['#!/bin/sh', `echo "$@" >> '${log}'`, `exec '${real}' "$@"`].join('\n'));
@@ -2155,7 +2155,7 @@ withScripts('GitRemote', () => {
     test('publishes the branch it judged, not the one that is checked out by the time git runs', async () => {
         const dir = tempDir('git-remote');
         const bin = join(dir, 'bin');
-        const real = Bun.which('git') as string;
+        const real = REAL_GIT;
 
         mkdirSync(bin);
         // A `git` that checks out another branch just before it pushes, as an agent working in the same place may.
@@ -2244,7 +2244,7 @@ withScripts('GitRemote', () => {
         const dir = tempDir('git-remote');
         const bin = join(dir, 'bin');
         const seen = join(dir, 'env.log');
-        const real = Bun.which('git') as string;
+        const real = REAL_GIT;
 
         mkdirSync(bin);
         writeFileSync(

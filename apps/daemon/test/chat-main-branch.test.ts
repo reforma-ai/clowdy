@@ -5,7 +5,17 @@ import { join } from 'node:path';
 import { executeCommandAsync } from '../src/commands';
 import { listChats } from '../src/db/chats';
 import { commitFile, hook, isolated, left, neighbour, refsOf, repository } from './gitRepos';
-import { cleanTempDirs, command, GateEngine, gateEngines, git, startHarness, tempDir, waitFor } from './helpers';
+import {
+    cleanTempDirs,
+    command,
+    GateEngine,
+    gateEngines,
+    git,
+    REAL_GIT,
+    startHarness,
+    tempDir,
+    waitFor,
+} from './helpers';
 
 import type { CommandResult } from '@clowdy/protocol';
 import type { Harness } from './helpers';
@@ -29,10 +39,7 @@ function recording() {
     const log = join(dir, 'argv.log');
 
     mkdirSync(bin);
-    writeFileSync(
-        join(bin, 'git'),
-        ['#!/bin/sh', `echo "$@" >> '${log}'`, `exec '${Bun.which('git') as string}' "$@"`].join('\n')
-    );
+    writeFileSync(join(bin, 'git'), ['#!/bin/sh', `echo "$@" >> '${log}'`, `exec '${REAL_GIT}' "$@"`].join('\n'));
     chmodSync(join(bin, 'git'), 0o755);
 
     return {

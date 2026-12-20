@@ -8,7 +8,7 @@ import { Glab } from '../src/gitlab/glab';
 import { GitLabHosts } from '../src/gitlab/hosts';
 import { GitLabSetupService } from '../src/gitlab/setup';
 import { runProgram } from '../src/process/run';
-import { cleanTempDirs, startHarness, tempDir } from './helpers';
+import { cleanTempDirs, REAL_GIT, startHarness, tempDir } from './helpers';
 
 import type { GitLabSetup, TerminalInfo } from '@clowdy/protocol';
 import type { OperationRunner } from '../src/providers/maintenance';
@@ -30,7 +30,7 @@ afterEach(async () => {
 
 const CAT = ['/bin/cat', '/usr/bin/cat'].find(path => existsSync(path)) ?? '/bin/cat';
 const SLEEP = ['/bin/sleep', '/usr/bin/sleep'].find(path => existsSync(path)) ?? '/bin/sleep';
-const GIT = Bun.which('git') ?? '/usr/bin/git';
+const GIT = REAL_GIT;
 
 /**
  * A `glab` that answers from files in `state/`: `login-<host>` holds the username signed in there, `protocol` glab's git protocol. Every call is logged with the GitLab

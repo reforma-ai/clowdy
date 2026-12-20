@@ -27,6 +27,7 @@ import {
     git,
     latch,
     makeRepo,
+    REAL_GIT,
     ScriptEngine,
     scriptEngines,
     startHarness,
@@ -220,7 +221,7 @@ describe('workspace.remove', () => {
             { mode: 0o755 }
         );
         const previousPath = process.env.PATH;
-        process.env.REMOVAL_TEST_GIT = Bun.which('git')!;
+        process.env.REMOVAL_TEST_GIT = REAL_GIT;
         process.env.REMOVAL_TEST_GATE = bin;
         process.env.PATH = `${bin}:${previousPath}`;
         const removing = remove(path, { deleteBranch: true, expectedBranch: { name: 'late', commit: tip } });
@@ -1343,7 +1344,7 @@ describe('explicit worktree disposition', () => {
             { mode: 0o755 }
         );
         const environment = { ...process.env };
-        process.env.REMOVAL_TEST_GIT = Bun.which('git')!;
+        process.env.REMOVAL_TEST_GIT = REAL_GIT;
         process.env.REMOVAL_TEST_GATE = bin;
         process.env.PATH = `${bin}:${environment.PATH}`;
 
@@ -1729,7 +1730,7 @@ describe('tidy removal', () => {
             { mode: 0o755 }
         );
         const previousPath = process.env.PATH;
-        process.env.REMOVAL_TEST_GIT = Bun.which('git')!;
+        process.env.REMOVAL_TEST_GIT = REAL_GIT;
         process.env.REMOVAL_TEST_GATE = bin;
         process.env.PATH = `${bin}:${previousPath}`;
         const removing = remove(path, { tidy: true, deleteBranch: true });

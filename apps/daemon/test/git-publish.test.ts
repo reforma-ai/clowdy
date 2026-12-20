@@ -6,7 +6,7 @@ import { GitPublish } from '../src/git/nativePublish';
 import { PullRequests } from '../src/git/nativePullRequest';
 import { GitRemote } from '../src/git/remote';
 import { WriteEnvironment } from '../src/git/writeEnv';
-import { cleanTempDirs, git, makeRepo, startHarness, tempDir } from './helpers';
+import { cleanTempDirs, git, makeRepo, REAL_GIT, startHarness, tempDir } from './helpers';
 
 import type { GitHubAccountResult, GitPublishRequest, GitPublishResult, GitRemoteResult } from '@clowdy/protocol';
 import type { Place } from '../src/domain/places';
@@ -35,7 +35,7 @@ interface Failure {
 const quoted = (text: string) => `'${text.replaceAll("'", "'\\''")}'`;
 
 /** The one `git` the stand-in uses to make a repository on its "GitHub": the real one, by its path, since the stand-in's `PATH` holds little else. */
-const GIT = Bun.which('git') ?? '/usr/bin/git';
+const GIT = REAL_GIT;
 
 /**
  * A `gh` that is a shell script, with a GitHub of local bare repositories behind it. It answers what `gh` is asked here: `--version`, `auth status` (a login unless the folder holds
