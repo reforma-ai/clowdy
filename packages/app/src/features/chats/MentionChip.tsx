@@ -4,7 +4,8 @@ import { Message, Page } from '@clowdy/icons/14';
 
 import { taskChipIcon } from '../../shared/TaskChip';
 import { TaskPreview } from '../../shared/TaskPreview';
-import { useProjectState } from '../../stores';
+import { useOptionalProjectState, useProjectState } from '../../stores';
+import { ChatIcon } from '../agents/ChatIcon';
 import { statusTone } from '../tasks/status';
 
 import type { ComposerMentionAttrs, RichInputMentionRenderProps } from '@clowdy/components/RichInput';
@@ -64,12 +65,32 @@ export function SkillChip({ name, description }: { name: string; description?: s
     );
 }
 
+/** A chat mention: shows the referenced chat's provider mark once started, falling back to a speech bubble. */
+function ChatMentionChip({ mention }: Pick<RichInputMentionRenderProps, 'mention'>) {
+    const project = useOptionalProjectState();
+    const data = mention.data as { chatId?: unknown; title?: unknown } | null;
+    const chatId = typeof data?.chatId === 'string' ? data.chatId : undefined;
+    const chat = chatId ? project?.chats?.get(chatId) : undefined;
+    const run = chat?.orchestratorRunId ? project?.runs?.get(chat.orchestratorRunId) : undefined;
+
+    return (
+        <Chip
+            data-chip
+            icon={chat ? <ChatIcon chat={chat} run={run} showStatus={false} size={ICON_SIZE} /> : mentionIcon(mention)}
+            title={typeof data?.title === 'string' ? data.title : undefined}
+        >
+            {mention.label}
+        </Chip>
+    );
+}
+
 /**
  * A mention inside the text: the same plate as a task chip in the chat, with what it points at as its hover title. A native title, since a chip with a tooltip
  * would be a stop of its own inside the text.
  */
 export function MentionChip({ mention }: RichInputMentionRenderProps) {
     if (mention.kind === 'task') return <TaskMentionChip mention={mention} />;
+    if (mention.kind === 'chat') return <ChatMentionChip mention={mention} />;
 
     const title =
         (mention.data as { title?: unknown; path?: unknown } | null)?.title ??

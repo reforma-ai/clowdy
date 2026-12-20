@@ -2,6 +2,7 @@ import { FileIcon } from '@clowdy/components/FileIcon';
 import * as m from '@clowdy/i18n/messages';
 import { folderNames } from '@clowdy/protocol';
 
+import { ChatIcon } from '../agents/ChatIcon';
 import { compareDocs } from '../files/docsScope';
 import { StatusIcon } from '../tasks/status';
 import { mentionIcon } from './MentionChip';
@@ -14,6 +15,7 @@ import type {
     FolderId,
     ProjectFileMatch,
     ProjectFolder,
+    Run,
     SkillEntry,
     Task,
     TaskStatus,
@@ -63,7 +65,12 @@ export function taskItems(
 }
 
 /** Other chats of this project, most recently active first. Archived chats are searchable by title too. */
-export function chatItems(chats: readonly Chat[], query: string, currentChatId?: string): RichInputTriggerItem[] {
+export function chatItems(
+    chats: readonly Chat[],
+    query: string,
+    currentChatId?: string,
+    runs?: { get(id: string): Run | undefined }
+): RichInputTriggerItem[] {
     const words = wordsOf(query);
 
     return chats
@@ -80,7 +87,13 @@ export function chatItems(chats: readonly Chat[], query: string, currentChatId?:
                 value: `chat:${chat.id}`,
                 label: chat.title,
                 description: chat.archivedAt !== undefined ? 'Archived' : undefined,
-                icon: mentionIcon({ kind: 'chat', data }, 14),
+                icon: (
+                    <ChatIcon
+                        chat={chat}
+                        run={chat.orchestratorRunId ? runs?.get(chat.orchestratorRunId) : undefined}
+                        showStatus={false}
+                    />
+                ),
                 section: m.desktop_conversation_chats(),
                 kind: 'chat',
                 displayText: chat.title,

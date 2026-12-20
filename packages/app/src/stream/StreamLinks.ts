@@ -1,6 +1,16 @@
 import { createContext } from 'react';
 
-import type { Attachment, BrowserAnnotation, Chat, ChatId, RunId, SkillEntry, Task, TaskId } from '@clowdy/protocol';
+import type {
+    Attachment,
+    BrowserAnnotation,
+    Chat,
+    ChatId,
+    EngineId,
+    RunId,
+    SkillEntry,
+    Task,
+    TaskId,
+} from '@clowdy/protocol';
 
 /** What a message's text may point at inside the app. Without it, task keys and chat references stay plain text and a thread's name opens nothing. */
 export interface StreamLinks {
@@ -23,8 +33,8 @@ export interface StreamLinks {
     attachmentBlob?: (attachment: Attachment, signal?: AbortSignal) => Promise<Blob>;
     /** Whether the project still has the chat a thread's card names: a deleted one is plain text. */
     hasChat?: (chatId: ChatId) => boolean;
-    /** The current title of a chat named by a message reference. */
-    chatOfId?: (chatId: ChatId) => Pick<Chat, 'id' | 'title'> | undefined;
+    /** The current title and started provider of a chat named by a message reference. */
+    chatOfId?: (chatId: ChatId) => (Pick<Chat, 'id' | 'title'> & { engine?: EngineId }) | undefined;
     agentNameOfChat?: (chatId: ChatId) => string | undefined;
     /** Opens a referenced chat or a chat a thread's card names (the thread that wrote, or the one that stopped). */
     onOpenChat?: (chatId: ChatId) => void;

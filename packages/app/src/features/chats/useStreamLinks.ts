@@ -4,7 +4,7 @@ import { usePlaceTransport } from '../../daemon/usePlaceTransport';
 import { useProjectState, useProjectUi, useRootStore } from '../../stores';
 import { chatPlace, placePath } from '../sidePanel/currentPlace';
 import { openChat, openRun } from './archiveChat';
-import { chatProvider } from './chatProvider';
+import { chatProvider, startedChatProvider } from './chatProvider';
 import { openMessage } from './messageNavigation';
 import { useSkillLookup } from './useSkillLookup';
 
@@ -62,7 +62,13 @@ export function useStreamLinks(chat?: Chat): ConversationLinks {
             attachmentBlob,
             imagePathBlob,
             hasChat: (chatId: string) => project.chats.has(chatId),
-            chatOfId: (chatId: string) => project.chats.get(chatId),
+            chatOfId: (chatId: string) => {
+                const target = project.chats.get(chatId);
+                if (!target) return undefined;
+                const run = target.orchestratorRunId ? project.runs.get(target.orchestratorRunId) : undefined;
+                const engine = startedChatProvider(target, run);
+                return engine === target.engine ? target : { ...target, engine };
+            },
             agentNameOfChat: (chatId: string) => {
                 const source = project.chats.get(chatId);
                 if (!source) return undefined;

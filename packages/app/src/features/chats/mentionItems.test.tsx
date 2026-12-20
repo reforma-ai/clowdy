@@ -1,8 +1,9 @@
+import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 
 import { chatItems, docItems, docPaths, fileItems, skillItems, skillName, taskItems } from './mentionItems';
 
-import type { Chat, DocNode, DocsSource, ProjectFolder, SkillEntry, Task } from '@clowdy/protocol';
+import type { Chat, DocNode, DocsSource, ProjectFolder, Run, SkillEntry, Task } from '@clowdy/protocol';
 
 const task = (number: number, title: string): Task =>
     ({ id: `t-${number}`, number, key: `CAR-${number}`, title }) as Task;
@@ -79,6 +80,20 @@ describe('chatItems', () => {
             kind: 'chat',
             data: { chatId: 'c-4', title: 'Old architecture review' },
         });
+    });
+
+    it('renders the started provider mark and leaves unstarted chats with a speech bubble', () => {
+        const started: Chat = { ...chat('c-s', 'Claude chat', 5), orchestratorRunId: 'r-s', engine: 'claude' };
+        const legacy: Chat = { ...chat('c-l', 'Legacy codex chat', 4), orchestratorRunId: 'r-l' };
+        const unstarted: Chat = { ...chat('c-u', 'Unstarted chat', 3), engine: 'claude' };
+        const runs = new Map<string, Run>([['r-l', { engine: 'codex' } as Run]]);
+
+        const items = chatItems([started, legacy, unstarted], '', 'c-1', runs);
+        const markups = items.map(item => renderToStaticMarkup(item.icon));
+
+        expect(markups[0]).toContain('data-provider="claude"');
+        expect(markups[1]).toContain('data-provider="codex"');
+        expect(markups[2]).not.toContain('data-provider');
     });
 });
 

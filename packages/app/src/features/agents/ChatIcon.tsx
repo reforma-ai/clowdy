@@ -4,6 +4,7 @@ import { BoltBordered, Edit } from '@clowdy/icons/12';
 import { shownRunStatus } from '@clowdy/protocol';
 
 import { RUN_STATUS_VIEW, StatusDot } from '../../shared';
+import { startedChatProvider } from '../chats/chatProvider';
 import { AgentMark } from './AgentMark';
 import { chatDotTone, type ThreadsActivity } from './agentTree';
 import styles from './ChatIcon.module.css';
@@ -19,14 +20,16 @@ export function ChatIcon({
     threads,
     showStatus = true,
     unread = false,
+    size = 14,
 }: {
-    chat: Chat;
-    run: Run | undefined;
+    chat: Pick<Chat, 'engine' | 'orchestratorRunId'>;
+    run?: Run;
     threads?: ThreadsActivity;
     showStatus?: boolean;
     unread?: boolean;
+    size?: number;
 }) {
-    const icon = <AgentMark engine={chat.orchestratorRunId ? (chat.engine ?? run?.engine) : undefined} />;
+    const icon = <AgentMark engine={startedChatProvider(chat, run)} size={size} />;
     if (!showStatus || !chatDotTone(run, threads, false, unread)) return icon;
 
     return (

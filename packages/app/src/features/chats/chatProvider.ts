@@ -22,8 +22,16 @@ export type ChatWritability =
 const WRITABLE: ChatWritability = { writable: true };
 
 /** The agent a chat runs on: its own `engine`, or the one its orchestrator runs on for a chat from before the chat kept one. */
-export function chatProvider(chat: Chat, run: Run | undefined): EngineId | undefined {
+export function chatProvider(chat: Pick<Chat, 'engine'>, run: Pick<Run, 'engine'> | undefined): EngineId | undefined {
     return chat.engine ?? run?.engine;
+}
+
+/** The agent mark a chat displays once it has started: none before its first orchestrator run. */
+export function startedChatProvider(
+    chat: Pick<Chat, 'engine' | 'orchestratorRunId'>,
+    run: Pick<Run, 'engine'> | undefined
+): EngineId | undefined {
+    return chat.orchestratorRunId ? chatProvider(chat, run) : undefined;
 }
 
 /** The agent the chat with this id runs on, for a place that names a chat it does not hold (a card, a row of the queue): none for a chat the project no longer has. */

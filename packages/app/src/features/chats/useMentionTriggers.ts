@@ -86,7 +86,7 @@ export function useMentionTriggers(
 
                 return [
                     ...taskItems(project.taskList, query, project.statuses),
-                    ...chatItems(project.chatList, query, currentChatId),
+                    ...chatItems(project.chatList, query, currentChatId, project.runs),
                     ...docs,
                     ...files,
                 ];
