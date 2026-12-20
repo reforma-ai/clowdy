@@ -724,8 +724,8 @@ export interface Chat {
     autopilotPolicy?: AutopilotPolicy;
     /**
      * The agent that answers this chat, with the model and reasoning level it runs on, in the agent's own spelling.
-     * Chosen with the chat, fixed once the first message started the orchestrator; `model` and `effort` may change at any time and
-     * apply from the next turn. Absent on a chat that has not been given one: the first message then takes the project's or the daemon's.
+     * Chosen with the chat or by a message that hands off to a fresh provider session. `model` and `effort` may change between turns.
+     * Absent on a chat that has not been given one: the first message then takes the project's or the daemon's.
      */
     engine?: EngineId;
     model?: string;
@@ -1430,6 +1430,8 @@ export type StreamItemBody =
           handoffDoc?: unknown;
       }
     | { kind: 'assistant'; text: string; done: boolean }
+    /** A fresh provider session starts at the message after this boundary in the same chat. */
+    | { kind: 'session-handoff'; reason: 'provider' | 'idle'; engine: EngineId; providerName: string }
     /**
      * What the agent thought between its other steps, in its own words as it streams (`done` once it moved on to something else), and how long it took
      * (`durationMs`, set with `done`). Not part of the story the agent is told again, and not an answer: it is shown folded, as the work of a turn.

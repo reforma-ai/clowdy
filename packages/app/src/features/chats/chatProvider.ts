@@ -57,8 +57,8 @@ export function canCompactChat(chat: Chat, run: Run | undefined, agents: readonl
 }
 
 /**
- * Whether a message can be sent to the chat now, and when not why. The provider is fixed by the first message, so only a chat that
- * has an orchestrator can be stuck on one that cannot run; before that the picker may still change it. Whatever is not known yet
+ * Whether the chat's current provider can take a message, and when not why. A chat with an orchestrator can stage a handoff in the picker if another
+ * provider is available. Whatever is not known yet
  * counts as writable, so the notice never flashes while the agents load, while an account is still being read, or for a chat
  * whose provider cannot be told: the daemon refuses a message that cannot go anyway.
  */

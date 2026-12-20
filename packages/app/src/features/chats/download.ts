@@ -76,6 +76,12 @@ export function downloadTranscript(chat: Chat, items: readonly StreamItem[]): st
                 );
             if (body.kind === 'user' && body.attachments?.length)
                 sections.push(`Attachment metadata (bytes not included):\n\n${block(value(body.attachments))}\n`);
+        } else if (body.kind === 'session-handoff') {
+            sections.push(
+                body.reason === 'provider'
+                    ? `## Chat handed off to ${line(body.providerName)}\n`
+                    : '## Context refreshed after inactivity\n'
+            );
         } else if (body.kind === 'note' || body.kind === 'error') {
             sections.push(`## ${body.kind === 'note' ? 'Note' : 'Error'}\n\n${block(body.text)}\n`);
         }

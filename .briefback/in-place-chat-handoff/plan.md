@@ -1,0 +1,58 @@
+# Continue a chat across provider sessions
+
+**Goal** Keep one chat and one visible history when changing providers or resuming a large idle context.
+
+**Approach** Keep the chat and its orchestrator stream stable while starting a fresh provider session on the next user message. Hand over a bounded excerpt and a history reference through the previous message.
+
+**Tasks** CLO-809
+
+## Decisions
+
+- Reuse the new-chat model picker in existing chats. A cross-provider pick is staged until the next message. A same-provider model pick continues to use the existing model-change command.
+- Apply an explicit handoff at a turn boundary. A current answer must finish or be stopped before the handoff proceeds.
+- Use a durable, muted stream divider before the message that starts the new session.
+- Refresh automatically only when enabled, when the provider's declared cache lifetime has elapsed, and when the latest known context exceeds the configured threshold. Default to disabled and 200,000 tokens. Claude's native idle compaction continues independently.
+- Keep a single transcript, chat ID, worktree, task links, and message IDs. Provider-native rewind and fork points from an earlier session cannot be used in the new session.
+- Treat excerpts as historical reference and cap their size. Reuse the history tools with the previous message as an exclusive boundary for new turns. The tools check access and allow legitimate updates to earlier question cards.
+
+## Stage 1 — Switch providers in the existing chat
+
+**Tasks** CLO-736
+
+**Depends on** None.
+
+- [ ] Complete
+  - [ ] The daemon starts a fresh provider session on send without duplicating chat or history.
+  - [ ] The composer stages a cross-provider pick and the stream displays the transition.
+  - [ ] Focused checks cover history access, repeated switches and recoverable failures.
+
+**Read** `research/index.md`, `apps/daemon/AGENTS.md`, and `packages/components/AGENTS.md`.
+
+**Files** `packages/protocol/src` for send and stream contracts, `apps/daemon/src/runs` and `apps/daemon/src/commands/chat.ts` for the transaction and session lifecycle, and `packages/app/src/features/chats` and `packages/app/src/stream` for the picker and divider.
+
+**Done when** The next message reaches the selected provider with bounded history in the same existing chat.
+
+**Verify** Focused daemon and app tests and affected package type checks.
+
+**Commits** None yet.
+
+## Stage 2 — Renew a large idle session on send
+
+**Tasks** CLO-737
+
+**Depends on** Stage 1.
+
+- [ ] Complete
+  - [ ] Add the opt-in and editable threshold in chat settings.
+  - [ ] A qualifying send uses the same session handoff and the stream shows a context refresh.
+  - [ ] An updated context reading after native compaction prevents renewal below the threshold.
+
+**Read** `apps/daemon/src/runs/driver.ts`, `packages/app/src/features/settings/ChatPage.tsx`, and `packages/app/src/features/chats/ConversationView.tsx`.
+
+**Files** The existing chat settings, send command, and shared handoff from Stage 1.
+
+**Done when** Sending from an eligible idle chat starts exactly one fresh session, with native idle compaction operating independently.
+
+**Verify** Focused settings, daemon context and session handoff tests.
+
+**Commits** None yet.

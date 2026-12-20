@@ -16,7 +16,7 @@ import styles from './ChatView.module.css';
 import { Composer, type ComposerHandle } from './Composer';
 import { ConversationHeader } from './ConversationHeader';
 import { ConversationView } from './ConversationView';
-import { canCompactChat, chatProvider, chatWritability } from './chatProvider';
+import { canCompactChat, chatProvider, chatWritability, handoffAgents } from './chatProvider';
 import { isRunActive, overflowed } from './chatRun';
 import { chatScrollMemory } from './chatScrollMemory';
 import { perform } from './commands';
@@ -41,7 +41,7 @@ import type { ReactNode } from 'react';
 
 /**
  * One chat: the conversation page (`ConversationView`) with the composer banners above the message box (the ones the person did not switch off in Settings; the Info panel holds them all) and the composer in the box's place. When the chat's provider cannot run
- * (switched off, not installed, signed out) the stream stays as it is and a notice stands in place of the composer. A thread is a chat like
+ * (switched off, not installed, signed out) a notice explains why and the composer is available if another provider can take over. A thread is a chat like
  * any other, with the same header over its stream (`ConversationHeader`) that names the path down to it. `controls` are what the line under the message box holds at its
  * start (where the chat works, read only), the line the new-chat page drew with controls that change; the composer adds the mode at the end of that line, so a chat
  * that can be written to always has the line, and a read only one has it only when the caller has `controls`.
@@ -91,6 +91,7 @@ export function ChatView({
     const { agents, status: agentsStatus } = useAgents();
     const writability = chatWritability(chat, run, agents, agentsStatus);
     const { writable } = writability;
+    const canCompose = writable || (chat.workflowRunId === undefined && handoffAgents(agents, chat, run).length > 0);
     const progress = chatProgress(project.tasksOfChat(chat.id), project.statuses);
     // The question the orchestrator waits on is answered in the box under the chat, in place of the message field. A chat that is read only has no box, so its question stays in the stream.
     const asked = run?.status === 'waiting_user' && writable && stream ? openQuestion(stream.items) : undefined;
@@ -213,7 +214,7 @@ export function ChatView({
     return (
         <div className={styles.page}>
             <ChatDropZone
-                disabled={!writable}
+                disabled={!canCompose}
                 onFiles={files => composer.current?.addFiles(files)}
                 onPasteFiles={files => composer.current?.pasteFiles(files)}
             >
@@ -279,36 +280,35 @@ export function ChatView({
                         </>
                     }
                     bottom={
-                        // The composer draws the line under its box itself, with the mode at the end of it; a chat that is read only has no mode to show.
-                        writable ? (
-                            <Composer
-                                ref={composer}
-                                simplified={sideChat}
-                                chat={chat}
-                                run={run}
-                                controls={controls}
-                                hideContextRing={summaryColumn && !!run?.context && run.context.size > 0}
-                                suppressSuggestions={edit.session !== undefined}
-                                onSendMessage={followLatest}
-                                recallMessage={recallMessage}
-                                hidden={asked !== undefined}
-                                questionNote={
-                                    asked?.acceptsNote
-                                        ? {
-                                              questionId: asked.questionId,
-                                              draftKey: questionNoteKey(chat.id, asked.questionId),
-                                              focus: setFocusedNoteRound,
-                                          }
-                                        : undefined
-                                }
-                            />
-                        ) : (
-                            <>
-                                <ReadOnlyNotice chat={chat} run={run} message={writability.message} />
-
-                                {controls && <ChatControls>{controls}</ChatControls>}
-                            </>
-                        )
+                        <>
+                            {!writable && <ReadOnlyNotice chat={chat} run={run} message={writability.message} />}
+                            {canCompose ? (
+                                <Composer
+                                    ref={composer}
+                                    simplified={sideChat}
+                                    chat={chat}
+                                    run={run}
+                                    controls={controls}
+                                    providerUnavailable={writable ? undefined : writability.message}
+                                    hideContextRing={summaryColumn && !!run?.context && run.context.size > 0}
+                                    suppressSuggestions={edit.session !== undefined}
+                                    onSendMessage={followLatest}
+                                    recallMessage={recallMessage}
+                                    hidden={asked !== undefined}
+                                    questionNote={
+                                        asked?.acceptsNote
+                                            ? {
+                                                  questionId: asked.questionId,
+                                                  draftKey: questionNoteKey(chat.id, asked.questionId),
+                                                  focus: setFocusedNoteRound,
+                                              }
+                                            : undefined
+                                    }
+                                />
+                            ) : (
+                                controls && <ChatControls>{controls}</ChatControls>
+                            )}
+                        </>
                     }
                 />
             </ChatDropZone>

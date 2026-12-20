@@ -60,6 +60,7 @@ const isThought = (item: StreamItem) => item.body.kind === 'reasoning';
 /** What the person must see even in a turn that is over: a failure, a question put to them, and a request for permission that still waits (a refused one is work like any call, an allowed one is not drawn). */
 const needsAttention = (item: StreamItem) =>
     item.body.kind === 'error' ||
+    item.body.kind === 'session-handoff' ||
     item.body.kind === 'question' ||
     (item.body.kind === 'tool' &&
         !isImageView(item.body) &&
@@ -161,7 +162,7 @@ function splitTurns(items: readonly StreamItem[]): StreamItem[][] {
     for (const item of items) {
         if (isAllowedApproval(item)) continue;
 
-        if (item.body.kind === 'user' || turns.length === 0) turns.push([item]);
+        if (item.body.kind === 'user' || item.body.kind === 'session-handoff' || turns.length === 0) turns.push([item]);
         else turns.at(-1)!.push(item);
     }
 

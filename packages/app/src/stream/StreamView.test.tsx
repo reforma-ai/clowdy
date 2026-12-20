@@ -1019,6 +1019,28 @@ describe('StreamView', () => {
         expect(container.textContent).not.toContain('Compact conversation');
     });
 
+    it('keeps the provider handoff visible between the previous answer and the next message', async () => {
+        const handoff = item(4, {
+            kind: 'session-handoff',
+            reason: 'provider',
+            engine: 'antigravity',
+            providerName: 'Antigravity',
+        });
+        const message = item(5, { kind: 'user', text: 'Continue the work' });
+
+        await act(async () => root.render(<StreamView items={[...items, handoff, message]} active />));
+
+        const marker = Array.from(container.querySelectorAll('[role="status"]')).find(
+            element =>
+                element.textContent === m.desktop_conversation_handed_off_to_provider({ provider: 'Antigravity' })
+        );
+        expect(marker).toBeDefined();
+        const transcript = container.textContent ?? '';
+        const boundary = transcript.indexOf(marker!.textContent!);
+        expect(boundary).toBeGreaterThan(transcript.indexOf('The form is fixed.'));
+        expect(boundary).toBeLessThan(transcript.indexOf('Continue the work'));
+    });
+
     it('only renders history from the penultimate completed compaction until expanded', async () => {
         const compact = (n: number, state: 'done' | 'running') =>
             item(n, { kind: 'tool', name: 'compact', toolCallId: `compact-${n}`, input: {}, state });

@@ -6,6 +6,7 @@ import { saveDraftStorage } from './draftStorage';
 import type { BrowserAnnotation, Command, QueuedMessage } from '@clowdy/protocol';
 import type { ReplyMessage } from '../../stream/MessageActions';
 import type { DraftFile } from './composerFiles';
+import type { ModelChoice } from './modelSelection';
 
 type Send = Extract<Command, { type: 'chat.send' }>;
 export interface PendingSend {
@@ -22,6 +23,8 @@ interface State {
     annotationEdit?: { id?: string; text: string };
     annotationCaptures?: readonly string[];
     pending?: PendingSend;
+    /** A cross-provider model choice to apply with the next message from this draft. */
+    sessionHandoff?: { from: string; choice: ModelChoice };
     pendingQueueEdit?: { command: Extract<Command, { type: 'chat.removeQueued' }>; item: QueuedMessage };
     reply?: ReplyMessage;
 }

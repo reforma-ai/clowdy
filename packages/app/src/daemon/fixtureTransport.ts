@@ -4033,10 +4033,11 @@ export class FixtureTransport implements Transport {
                     command.chatId,
                     command.text,
                     command.attachmentIds ?? [],
-                    command.mode ?? 'queue',
+                    command.mode === 'handoff' ? 'queue' : (command.mode ?? 'queue'),
                     command.reply,
                     command.annotations,
-                    command.annotationRevision
+                    command.annotationRevision,
+                    command.sessionHandoff
                 );
             case 'chat.removeQueued':
                 return this.#removeQueued(command.chatId, command.itemId, command.keepFiles === true);
@@ -4607,13 +4608,26 @@ export class FixtureTransport implements Transport {
         mode: QueuedMessageMode,
         reply?: ReplyReference,
         annotations: import('@clowdy/protocol').BrowserAnnotation[] = [],
-        annotationRevision?: number
+        annotationRevision?: number,
+        sessionHandoff?: Extract<CommandInput, { type: 'chat.send' }>['sessionHandoff']
     ): Outcome {
         const data = this.#data;
         const chat = data.chats.find(candidate => candidate.id === chatId);
         const text = rawText.trim();
 
         if (!chat) return fail('not_found', 'No such chat');
+
+        const existing = data.runs.find(candidate => candidate.id === chat.orchestratorRunId);
+        const destination = sessionHandoff && data.agents.find(agent => agent.id === sessionHandoff.engine);
+        if (sessionHandoff) {
+            if (chat.workflowRunId !== undefined) return fail('invalid', 'This chat cannot switch providers');
+            if (!existing || !isTerminalRunStatus(existing.status))
+                return fail('conflict', 'Wait for the current turn to finish before switching providers');
+            if (existing.engine === sessionHandoff.engine)
+                return fail('conflict', 'This chat is already using the selected provider');
+            if (!destination?.enabled || destination.status !== 'ready' || destination.signIn?.status === 'signed-out')
+                return fail('unavailable', 'The selected provider is unavailable');
+        }
 
         if (!text && attachmentIds.length === 0 && !annotations.length) return fail('invalid', 'The message is empty');
         const annotationKey = JSON.stringify([chat.projectId, chatId]);
@@ -4645,8 +4659,6 @@ export class FixtureTransport implements Transport {
             this.#annotationDraftStates.set(annotationKey, { revision: annotationState.revision + 1, annotations: [] });
 
         const attachments = files.map(stored => structuredClone(stored.attachment));
-        const existing = data.runs.find(candidate => candidate.id === chat.orchestratorRunId);
-
         chat.updatedAt = Date.now();
 
         // A busy orchestrator gets the message later: it waits in the chat's queue, and a steer is taken a moment later, as an agent would.
@@ -4671,6 +4683,24 @@ export class FixtureTransport implements Transport {
         }
 
         let run = existing;
+
+        if (run && sessionHandoff && destination && run.engine !== destination.id) {
+            const { engine, model, effort, fast } = sessionHandoff;
+            Object.assign(chat, { engine, model, effort, fast });
+            Object.assign(run, { engine, model, effort, fast });
+            delete run.context;
+            delete run.sessionId;
+            for (const item of data.items[run.id] ?? []) {
+                if (item.canEdit || item.canFork)
+                    this.#saveItem(run, { ...item, canEdit: undefined, canFork: undefined });
+            }
+            this.#appendItem(run, {
+                kind: 'session-handoff',
+                reason: 'provider',
+                engine,
+                providerName: destination.name,
+            });
+        }
 
         if (!run) {
             const number = data.runs.filter(candidate => candidate.role === 'orchestrator').length + 1;

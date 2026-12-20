@@ -1581,6 +1581,23 @@ export class RunService {
         });
     }
 
+    /** Changes the provider session behind the same stream and task links, keeping accrued usage. */
+    handOffSession(runId: string, choice: Pick<Run, 'engine' | 'model' | 'effort' | 'fast'>): Run {
+        this.update(runId, run => {
+            const { sessionId: _session, context: _context, ...rest } = run;
+            return { ...rest, ...choice };
+        });
+        setRunWork(this.store.db, runId, {
+            nextPrompt: null,
+            nextAttachments: null,
+            lostBackground: null,
+            pendingEditItemId: null,
+            strictModel: null,
+        });
+        this.store.afterCommit(() => this.grants.delete(runId));
+        return this.require(runId);
+    }
+
     /** Remembers the engine process of a run, for killing it after a cancel or a crash. */
     setProcess(runId: string, engineProcess: RunProcess | null): void {
         setRunWork(this.store.db, runId, { process: engineProcess });

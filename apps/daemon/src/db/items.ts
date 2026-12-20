@@ -46,7 +46,10 @@ const FLAGGED = `
             SELECT p.provider_ref IS NOT NULL FROM stream_items p
             WHERE p.run_id = s.run_id AND p.seq < s.seq AND json_extract(p.body, '$.kind') NOT IN ('note', 'reasoning')
             ORDER BY p.seq DESC LIMIT 1
-        ), 1) OR (${CAN_REUSE_PENDING_SESSION}) ELSE 0 END AS opens
+        ), NOT EXISTS (
+            SELECT 1 FROM stream_items h
+            WHERE h.run_id = s.run_id AND h.seq > s.seq AND json_extract(h.body, '$.kind') = 'session-handoff'
+        )) OR (${CAN_REUSE_PENDING_SESSION}) ELSE 0 END AS opens
     FROM stream_items s`;
 
 /**
@@ -168,6 +171,16 @@ export function firstUserItem(db: Database, runId: string): StreamItem | undefin
         .get(runId) as ItemRow | null;
 
     return row ? toItem(row, false) : undefined;
+}
+
+/** The latest fresh-session boundary in the visible chat, or zero before any handoff. */
+export function lastSessionHandoffSeq(db: Database, runId: string): number {
+    const row = db
+        .query<{ seq: number }, [string]>(
+            "SELECT seq FROM stream_items WHERE run_id = ? AND json_extract(body, '$.kind') = 'session-handoff' ORDER BY seq DESC LIMIT 1"
+        )
+        .get(runId);
+    return row?.seq ?? 0;
 }
 
 export function findQuestion(db: Database, runId: string, questionId: string): StreamItem | undefined {

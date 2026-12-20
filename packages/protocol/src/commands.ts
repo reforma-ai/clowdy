@@ -889,25 +889,39 @@ export const commandSchema = z.discriminatedUnion('type', [
      * `text` may be empty when `attachmentIds` (files uploaded to the chat's project, not sent yet) name at least one file. A chat at rest (no orchestrator yet,
      * a finished one, or one waiting for background work) gets the message at once, whatever `mode` says. A busy orchestrator gets it later: `mode` puts it in the
      * chat's queue as a steer of the running turn or as a next turn (`queue` when left out), and it shows in the stream once the agent has it.
+     * `handoff` starts a fresh provider session in a finished chat and requires a destination.
      */
-    z.object({
-        ...base,
-        type: z.literal('chat.send'),
-        chatId: z.string(),
-        text: z.string(),
-        attachmentIds: z.array(z.string()).max(MAX_ATTACHMENTS_PER_MESSAGE).optional(),
-        annotations: z.array(browserAnnotationSchema).max(MAX_BROWSER_COMMENTS).optional(),
-        annotationRevision: z.number().int().nonnegative().optional(),
-        mode: queuedMode.optional(),
-        editorContext: editorContext.optional(),
-        browserContext: browserContext.optional(),
-        reply: replyReference.optional(),
-        handoffs: z
-            .array(z.object({ chatId: z.string(), through: z.string(), checkpoint: z.string() }))
-            .max(20)
-            .optional(),
-        handoffDoc: z.unknown().optional(),
-    }),
+    z
+        .object({
+            ...base,
+            type: z.literal('chat.send'),
+            chatId: z.string(),
+            text: z.string(),
+            attachmentIds: z.array(z.string()).max(MAX_ATTACHMENTS_PER_MESSAGE).optional(),
+            annotations: z.array(browserAnnotationSchema).max(MAX_BROWSER_COMMENTS).optional(),
+            annotationRevision: z.number().int().nonnegative().optional(),
+            mode: queuedMode.or(z.literal('handoff')).optional(),
+            sessionHandoff: z
+                .object({
+                    engine,
+                    model: model.optional(),
+                    effort: effort.optional(),
+                    fast: z.boolean().optional(),
+                })
+                .optional(),
+            editorContext: editorContext.optional(),
+            browserContext: browserContext.optional(),
+            reply: replyReference.optional(),
+            handoffs: z
+                .array(z.object({ chatId: z.string(), through: z.string(), checkpoint: z.string() }))
+                .max(20)
+                .optional(),
+            handoffDoc: z.unknown().optional(),
+        })
+        .refine(command => (command.mode === 'handoff') === (command.sessionHandoff !== undefined), {
+            message: 'Provider handoff requires a handoff send mode and a destination',
+            path: ['sessionHandoff'],
+        }),
     /**
      * Takes a message out of the chat's queue. Its files are deleted with it, or, with `keepFiles`, go back to being uploaded and not sent, so a message box
      * can take them again (the person edits the message).

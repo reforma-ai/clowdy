@@ -269,6 +269,8 @@ export interface ComposerProps {
     chat: Chat | undefined;
     /** The chat's orchestrator, once the first message started one. While it works the mode still changes, from its next message on. */
     run: Run | undefined;
+    /** Why the current provider cannot accept another message until a different provider is picked. */
+    providerUnavailable?: string;
     /**
      * For the new-chat page: the project the chat is made in, the folder of it the chat works in (none: the main folder) and where in that folder (`workspace`: a
      * worktree the chat makes or one that exists; none: the folder's own checkout), what to do once its first message is sent, and the new chat's
@@ -345,6 +347,7 @@ export interface ComposerProps {
 export function Composer({
     chat,
     run,
+    providerUnavailable,
     start,
     minLines,
     editMode,
@@ -545,6 +548,15 @@ export function Composer({
     );
     const picker = useRef<HTMLInputElement>(null);
     const existingPending = chat && !editMode ? existingState(key).pending : undefined;
+    const modelLocked = Boolean(chat && (checking || inFlight || existingPending));
+    const currentProviderUnavailable =
+        model.choice?.engine === (chat?.engine ?? run?.engine) ? providerUnavailable : undefined;
+    const handoffBlocked =
+        editMode || existingPending
+            ? undefined
+            : model.handoff && running
+              ? m.desktop_conversation_wait_to_switch_providers()
+              : currentProviderUnavailable;
     const annotations = useAnnotations(key);
     const noteDraftKey = questionNote?.draftKey;
     const noteQuestionId = questionNote?.questionId;
@@ -600,7 +612,7 @@ export function Composer({
             ? NO_PROVIDER_HINT
             : existingPending
               ? undefined
-              : (uploadHint ?? (target ? undefined : start?.waiting));
+              : (handoffBlocked ?? uploadHint ?? (target ? undefined : start?.waiting));
 
     // A message of this chat that has not reached the daemon (it could not be reached): the box is empty again, so it says what Send will do.
     const retryNote =
@@ -829,6 +841,7 @@ export function Composer({
                 !transitionExisting(chatKey, {
                     ...current,
                     pending: undefined,
+                    ...(result.ok && pending.command.sessionHandoff && { sessionHandoff: undefined }),
                     doc: restoredDoc,
                     files,
                     reply,
@@ -843,6 +856,9 @@ export function Composer({
             syncFiles(chatKey, files);
             syncReplyQuote();
             if (result.ok) {
+                if (pending.command.sessionHandoff && activeKey.current === chatKey) {
+                    model.acceptHandoff(pending.command.sessionHandoff);
+                }
                 if (animateFirst && activeKey.current === chatKey) {
                     const { runId } = result.data as { runId?: string };
                     if (runId) {
@@ -885,6 +901,7 @@ export function Composer({
             start?.disabled ||
             (!message && held.length === 0 && (editMode || annotationsOf(key).length === 0) && !pending) ||
             held.some(file => file.status !== 'ready') ||
+            handoffBlocked !== undefined ||
             (model.noProvider && !pending) ||
             (!target && start?.waiting !== undefined && !pending)
         )
@@ -993,7 +1010,8 @@ export function Composer({
                 }),
                 ...(heldAnnotations.length && { annotations: structuredClone([...heldAnnotations]) }),
                 ...(annotationRevision !== undefined && { annotationRevision }),
-                mode: sendMode(busyEnter.mode, mod),
+                mode: model.handoff ? ('handoff' as const) : sendMode(busyEnter.mode, mod),
+                ...(model.handoff && { sessionHandoff: model.handoff }),
                 ...(editorContext && { editorContext }),
                 ...(browserContext && { browserContext }),
                 ...(handoffs.length && {
@@ -1908,9 +1926,12 @@ export function Composer({
                                                 ) : !start?.disabled ? (
                                                     <ModelPicker
                                                         allowFast
+                                                        disabled={modelLocked}
                                                         choice={model.choice}
                                                         providers={model.providers}
-                                                        onPick={model.pick}
+                                                        onPick={next => {
+                                                            if (!modelLocked) model.pick(next);
+                                                        }}
                                                     />
                                                 ) : null}
                                             </>
@@ -1929,7 +1950,7 @@ export function Composer({
                                             label={editMode ? m.desktop_conversation_submit_edit() : undefined}
                                             isPending={editMode?.isPending || inFlight || checking}
                                             running={running && !editMode}
-                                            waits={busy && !editMode ? busyEnter.mode : undefined}
+                                            waits={busy && !editMode && !model.handoff ? busyEnter.mode : undefined}
                                             isStopping={isStopping}
                                             onSend={() => {
                                                 const words = currentDoc();

@@ -307,12 +307,13 @@ export const chatHandlers: Pick<Handlers, ChatCommand> = {
         const { chatId, runId, projectId } = sendMessage(services, command.chatId, {
             text: command.text,
             attachmentIds: command.attachmentIds,
-            mode: command.mode,
+            mode: command.mode === 'handoff' ? undefined : command.mode,
             editorContext: command.editorContext,
             browserContext: command.browserContext,
             annotations: command.annotations,
             annotationRevision: command.annotationRevision,
             reply: command.reply,
+            sessionHandoff: command.sessionHandoff,
             handoffs: command.handoffs,
             handoffDoc: command.handoffDoc,
         });

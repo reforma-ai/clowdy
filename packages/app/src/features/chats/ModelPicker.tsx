@@ -56,7 +56,7 @@ export interface PickerProvider {
 export interface ModelPickerProps {
     /** What the picker holds. Without one there is nothing to show. */
     choice: ModelChoice | undefined;
-    /** The providers the list offers, in order. More than one makes a strip of their marks above the list; a chat that has started has the one it runs on. */
+    /** The providers the list offers, in order. More than one makes a strip of their marks above the list. */
     providers: readonly PickerProvider[];
     /** The person picked a model (with the level it starts on) or moved the slider (the same model and provider, another level). */
     onPick: (choice: ModelChoice) => void;

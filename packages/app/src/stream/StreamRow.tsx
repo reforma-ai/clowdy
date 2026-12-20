@@ -1,3 +1,5 @@
+import { Marker, MarkerContent } from '@clowdy/components/Marker';
+import * as m from '@clowdy/i18n/messages';
 import { Fragment, useEffect, useMemo, useState } from 'react';
 
 import { i18nDaemon } from '../shared/i18nDaemon';
@@ -129,6 +131,16 @@ export function StreamRow({
             );
         case 'reasoning':
             return <ReasoningLine body={body} />;
+        case 'session-handoff':
+            return (
+                <Marker variant="separator" role="status">
+                    <MarkerContent>
+                        {body.reason === 'provider'
+                            ? m.desktop_conversation_handed_off_to_provider({ provider: body.providerName })
+                            : m.desktop_conversation_context_refreshed_after_inactivity()}
+                    </MarkerContent>
+                </Marker>
+            );
         case 'tool':
             // A call that started a sub-agent is that agent's card, a compaction is a quiet line of its own; every other call is a tool line.
             if (

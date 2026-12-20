@@ -152,6 +152,10 @@ export function describeItem({ body }: StreamItem): string {
         }
         case 'approval':
             return `approval: ${clip(oneLine(body.title), 200)} (${body.state === 'decided' ? `decided: ${body.decision}` : body.state})`;
+        case 'session-handoff':
+            return body.reason === 'provider'
+                ? `Chat handed off to ${body.providerName}`
+                : 'Context refreshed after inactivity';
         default:
             return `${body.kind}: ${clip(oneLine(body.text), 300)}`;
     }

@@ -1,9 +1,10 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 
 import { usePlaceTransport } from '../../daemon/usePlaceTransport';
 import { useAgentModels, useAgents, useRootStore } from '../../stores';
 import { isUsableProvider, providerAgents } from '../settings/providers/providerView';
 import { perform } from './commands';
+import { existingState, updateExisting } from './existingChatJournal';
 import {
     legalEffort,
     type ModelChoice,
@@ -53,19 +54,23 @@ interface ModelChoiceArgs {
 export interface ModelChoiceState {
     /** What the picker holds and the first message creates the chat with. Nothing for a chat that has no choice of its own. */
     choice: ModelChoice | undefined;
-    /** The providers the picker lists: those that can be used, or the chat's own once its orchestrator has started. */
+    /** The providers the picker lists, including the chat's current one even if it is unavailable. */
     providers: PickerProvider[];
     /** The new-chat page has no provider to start the chat on. */
     noProvider: boolean;
     /** The person picked a model, or another level of it. */
     pick: (next: ModelChoice) => void;
+    /** The provider and model staged for the next message. */
+    handoff: ModelChoice | undefined;
+    /** Show the accepted choice while the chat update is on its way. */
+    acceptHandoff: (next: ModelChoice) => void;
 }
 
 /**
  * The model choice behind the composer's picker. On the new-chat page it starts on the preferred provider, else from what the
  * person last picked on this machine (`startingChoice`), looks again as the models arrive until they pick, and holds their pick from then on. In a chat it is the chat's
- * own (`engine`, `model`, `effort`, from the store as they change), and a pick sends `chat.setModel`; before the orchestrator has
- * started the provider may change too. Every pick is remembered for the next new chat.
+ * own (`engine`, `model`, `effort`, from the store as they change), and a pick sends `chat.setModel` unless the started chat
+ * needs a new provider session. In that case the next message carries the choice.
  */
 export function useModelChoice({
     chat,
@@ -80,11 +85,12 @@ export function useModelChoice({
     const { agents, status } = useAgents();
     const [remembered] = useState(readRemembered);
     const [picked, setPicked] = useState<ModelChoice>();
+    const [, reviseDraft] = useState(0);
     // What a chat was picked onto, until the store brings the chat's own record: `from` is what the store held when it was picked.
     const [pending, setPending] = useState<{ chatId: string; from: string; choice: ModelChoice }>();
     const target = chat ?? made;
-    // From the first message on, the provider is fixed.
     const started = target?.orchestratorRunId !== undefined;
+    const fixedProvider = started && target?.workflowRunId !== undefined;
     const usable = providerAgents(agents).filter(isUsableProvider);
     // Settings may turn off the provider picked on this new-chat page. Keep a pick through loading or a failed read, but
     // once a successful read confirms it is unavailable, start from a usable provider instead of sending to the old one.
@@ -98,7 +104,18 @@ export function useModelChoice({
     if (heldPick && heldPick.from !== choiceKey(stored)) setPending(undefined);
 
     const waiting = heldPick && heldPick.from === choiceKey(stored) ? heldPick.choice : undefined;
-    const fixed = chat ? (waiting ?? stored) : (picked ?? choiceOf(made));
+    const current = waiting ?? stored ?? choiceOf(made);
+    const chatId = chat?.id;
+    const currentEngine = current?.engine;
+    const staged = chatId && started ? existingState(chatId).sessionHandoff : undefined;
+    const handoff = !fixedProvider && staged?.from === currentEngine ? staged?.choice : undefined;
+    useEffect(() => {
+        if (chatId && staged && currentEngine && !handoff && existingState(chatId).sessionHandoff === staged) {
+            updateExisting(chatId, { sessionHandoff: undefined });
+        }
+    }, [chatId, staged, currentEngine, handoff]);
+
+    const fixed = chat ? (handoff ?? current) : (picked ?? current);
     const starting = !chat && !fixed;
     const engine = starting
         ? startingEngine(
@@ -128,7 +145,9 @@ export function useModelChoice({
                 : (unlistedSource ?? startingChoice(engine, models, remembered))
             : undefined
         : fixed;
-    const offered = started ? (choice ? [choice.engine] : []) : usable.map(agent => agent.id);
+    const offered = fixedProvider ? [] : usable.map(agent => agent.id);
+    if (started && current && !offered.includes(current.engine)) offered.push(current.engine);
+    if (handoff && !offered.includes(handoff.engine)) offered.push(handoff.engine);
     const offeredKey = offered.join('\n');
     // The same array until the agents change, so the picker's effects do not run on every render.
     const modelsStore = typeof root.modelsFor === 'function' ? root.modelsFor({ transport }) : root.models;
@@ -142,27 +161,47 @@ export function useModelChoice({
         [offeredKey, agents, modelsStore]
     );
 
-    const pick = (next: ModelChoice) => {
-        const keep = () => writeRemembered(remember(readRemembered(), next));
+    const keep = (next: ModelChoice) => writeRemembered(remember(readRemembered(), next));
+    const acceptHandoff = (next: ModelChoice) => {
+        if (!chat) return;
+        setPending({ chatId: chat.id, from: choiceKey(stored), choice: next });
+        keep(next);
+    };
 
+    const pick = (next: ModelChoice) => {
         if (!target) {
             setPicked(next);
             onModelPick?.(next);
-            keep();
+            keep(next);
 
             return;
         }
 
+        if (fixedProvider && next.engine !== currentEngine) return;
+
+        if (chat && started && current) {
+            if (next.engine !== current.engine) {
+                updateExisting(chat.id, { sessionHandoff: { from: current.engine, choice: next } });
+                reviseDraft(previous => previous + 1);
+                return;
+            }
+            if (handoff) {
+                updateExisting(chat.id, { sessionHandoff: undefined });
+                reviseDraft(previous => previous + 1);
+                if (choiceKey(next) === choiceKey(current)) return;
+            }
+        }
+
+        const before = handoff ? current : choice;
         void (async () => {
             const result = await perform(root, {
                 type: 'chat.setModel',
                 chatId: target.id,
-                // Only a chat that has not started lists another provider, so another provider here is a change the daemon allows.
-                ...(next.engine !== choice?.engine && { engine: next.engine }),
-                ...(next.model ? { model: next.model } : next.engine === choice?.engine ? { model: null } : {}),
+                ...(next.engine !== before?.engine && { engine: next.engine }),
+                ...(next.model ? { model: next.model } : next.engine === before?.engine ? { model: null } : {}),
                 // A model with no levels leaves none to carry over.
                 effort: next.effort ?? null,
-                ...(next.fast !== choice?.fast && { fast: next.fast === true }),
+                ...(next.fast !== before?.fast && { fast: next.fast === true }),
             });
 
             if (!result.ok) return;
@@ -171,9 +210,16 @@ export function useModelChoice({
             if (chat) setPending({ chatId: chat.id, from: choiceKey(stored), choice: next });
             else setPicked(next);
 
-            keep();
+            keep(next);
         })();
     };
 
-    return { choice, providers, noProvider: !chat && !made && usable.length === 0 && status !== 'loading', pick };
+    return {
+        choice,
+        providers,
+        noProvider: !chat && !made && usable.length === 0 && status !== 'loading',
+        pick,
+        handoff,
+        acceptHandoff,
+    };
 }

@@ -1051,31 +1051,99 @@ describe('in a chat', () => {
         expect(stored()).toBeNull();
     });
 
-    it("lists the models of the chat's provider alone, with no strip, once its orchestrator has started", async () => {
-        await mount({
-            chat: chatOn({ engine: 'codex', model: 'gpt-6-sol', effort: 'high' }),
-            run: runOf({ engine: 'codex' }),
-        });
+    it('offers other providers and switches on the next message in the same chat', async () => {
+        const chat = chatOn();
+        await mount({ chat, run: runOf() });
         await openPicker();
         await press(selectModel());
 
-        expect(tabs()).toEqual([]);
-        expect(options().length).toBeGreaterThan(0);
-        expect(
-            options()
-                .filter(option => option.hasAttribute('data-engine'))
-                .every(option => option.getAttribute('data-engine') === 'codex')
-        ).toBe(true);
+        expect(tabNames()).toEqual(['Claude Code', 'Codex', 'Cursor']);
+        await press(tabs()[1]);
+        await press(optionNamed('GPT-6.2 Sol'));
+        expect(sent).toEqual([]);
 
-        await press(reveal());
-        await settle();
+        type('Continue here');
+        await pressEnter();
+        expect(sent[0]).toMatchObject({
+            type: 'chat.send',
+            chatId: chat.id,
+            text: 'Continue here',
+            mode: 'handoff',
+            sessionHandoff: { engine: 'codex', model: 'gpt-6.2-sol', effort: 'high' },
+        });
 
-        // The rest of Codex's models, and nothing of another provider's.
-        expect(
-            options()
-                .slice(-3)
-                .map(option => option.textContent)
-        ).toEqual(['GPT-5.5', 'GPT-5.5 Mini', 'GPT-5.4']);
+        // A second message can be sent while the provider change is still on its way through the feed.
+        type('Follow up');
+        await pressEnter();
+        expect(sent[1]).toMatchObject({ type: 'chat.send', chatId: chat.id, text: 'Follow up' });
+        expect(sent[1]).not.toHaveProperty('sessionHandoff');
+        expect(sent[1]).not.toHaveProperty('mode', 'handoff');
+    });
+
+    it('keeps workflow workers on their configured provider', async () => {
+        const chat = chatOn({ workflowRunId: 'workflow-1' });
+        await mount({ chat, run: runOf() });
+        await openPicker();
+        await press(selectModel());
+
+        expect(tabNames()).toEqual([]);
+        await press(optionNamed('Fable 5.2'));
+        expect(sent).toEqual([{ type: 'chat.setModel', chatId: chat.id, model: 'fable', effort: 'high' }]);
+    });
+
+    it('keeps a handoff message in the draft until the current turn finishes', async () => {
+        const chat = chatOn();
+        const { update } = await mount({ chat, run: runOf({ status: 'running' }) });
+        await openPicker();
+        await pickModel('GPT-6.2 Sol', 'Codex');
+        type('Send after the current turn');
+        await pressEnter();
+        expect(sent).toEqual([]);
+
+        await update({ run: runOf() });
+        await pressEnter();
+        expect(sent[0]).toMatchObject({
+            type: 'chat.send',
+            mode: 'handoff',
+            text: 'Send after the current turn',
+            sessionHandoff: { engine: 'codex' },
+        });
+    });
+
+    it('can return to the current provider without handing off on send', async () => {
+        const chat = chatOn();
+        await mount({ chat, run: runOf() });
+        await openPicker();
+        await pickModel('GPT-6.2 Sol', 'Codex');
+        await pickModel('Opus 5.5', 'Claude Code');
+
+        type('Keep this provider');
+        await pressEnter();
+        expect(sent).toEqual([
+            expect.objectContaining({ type: 'chat.send', chatId: chat.id, text: 'Keep this provider' }),
+        ]);
+        expect(sent[0]).not.toHaveProperty('sessionHandoff');
+        expect(sent[0]).not.toHaveProperty('mode', 'handoff');
+    });
+
+    it('keeps the message and destination when a handoff is refused and the draft is reopened', async () => {
+        const chat = chatOn();
+        const { update } = await mount({ chat, run: runOf(), answer: () => refused });
+        await openPicker();
+        await pickModel('GPT-6.2 Sol', 'Codex');
+        type('Try again in this chat');
+        await pressEnter();
+
+        await update({ chat: chatOn() });
+        await update({ chat, answer: () => accepted() });
+        await pressEnter();
+        expect(sent[1]).toMatchObject({
+            type: 'chat.send',
+            chatId: chat.id,
+            mode: 'handoff',
+            text: 'Try again in this chat',
+            sessionHandoff: { engine: 'codex' },
+        });
     });
 
     it('can change the provider too while there is no orchestrator yet, and sends it', async () => {
@@ -1148,14 +1216,18 @@ describe('in a chat', () => {
             expect(dialog()!.textContent).not.toContain('Reasoning effort');
         });
 
-        it("lists the chat's provider alone, checks no row, and sends the pick as the chat's first model", async () => {
+        it("starts on the chat's provider and sends the pick as the chat's first model", async () => {
             const chat = bare();
 
             await mount({ chat, run: runOf({ model: undefined, effort: undefined }) });
             await openPicker();
             await press(selectModel());
 
-            expect(tabs()).toEqual([]);
+            expect(
+                tabs()
+                    .find(tab => tab.getAttribute('aria-selected') === 'true')
+                    ?.getAttribute('aria-label')
+            ).toBe('Claude Code');
             expect(options().filter(option => option.getAttribute('aria-selected') === 'true')).toEqual([]);
 
             await press(optionNamed('Sonnet 5.5'));

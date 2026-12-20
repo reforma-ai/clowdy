@@ -34,6 +34,26 @@ import {
 
 const base = { requestId: 'req-00000001' };
 
+describe('chat.send provider handoff', () => {
+    const send = { ...base, type: 'chat.send', chatId: 'c1', text: 'Continue' };
+
+    test('requires a destination and an explicit handoff send mode together', () => {
+        const sessionHandoff = { engine: 'antigravity', model: 'gemini' };
+
+        expect([
+            commandSchema.safeParse({ ...send, mode: 'handoff', sessionHandoff }).success,
+            commandSchema.safeParse({ ...send, mode: 'handoff' }).success,
+            commandSchema.safeParse({ ...send, mode: 'queue', sessionHandoff }).success,
+        ]).toEqual([true, false, false]);
+    });
+
+    test('preserves the choice through the remote command tunnel', () => {
+        const command = { ...send, mode: 'handoff', sessionHandoff: { engine: 'antigravity' } };
+
+        expect(JSON.parse(parseBackendWorkspaceBody('workspace-command', JSON.stringify(command))!)).toEqual(command);
+    });
+});
+
 describe('agent.maintain installation mode', () => {
     const install = { ...base, type: 'agent.maintain', id: 'codex', action: 'install' };
     test('accepts only the explicit global installation mode', () => {

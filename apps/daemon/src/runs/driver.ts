@@ -20,7 +20,7 @@ import {
 } from '../db/appSettings';
 import { getAttachment } from '../db/attachments';
 import { getChat } from '../db/chats';
-import { findQuestion, listItems, listPendingQuestionAnswers, nextSeq } from '../db/items';
+import { findQuestion, lastSessionHandoffSeq, listItems, listPendingQuestionAnswers, nextSeq } from '../db/items';
 import { getRun, getRunWork, listActiveRuns, listRunsWithProcess, setRunWork } from '../db/runs';
 import { getWorkflowCall, getWorkflowRun } from '../db/workflowRuns';
 import { getWorkspace } from '../db/workspaces';
@@ -40,7 +40,7 @@ import { COMPACT_TOOL } from '../engine/acp/mapper-core';
 import { conflict, EngineFailure, errorMessage } from '../errors';
 import { isBelow } from '../fs/paths';
 import { TurnSnapshots, type TurnTrees } from '../git/snapshot';
-import { conversationRecord } from './history';
+import { conversationRecord, sessionHandoffRecord } from './history';
 import { backoffDelay, engineName, formatMoment, parseLimit, sleep } from './limits';
 import { NativeAgents } from './native';
 import { describeProcess, killSurvivor, mayBeSameProcess } from './processes';
@@ -438,6 +438,12 @@ export class RunDriver {
             this.live.set(runId, live);
             this.flights.set(runId, flight);
         });
+    }
+
+    /** A stopped turn must finish writing before its history becomes the next provider's handoff. */
+    canHandOffSession(runId: string): boolean {
+        const live = this.live.get(runId);
+        return !live || live.idleLease === true || live.writer === undefined;
     }
 
     /** After a restart: runs that were only waiting for a slot or retry are launched again. */
@@ -1103,11 +1109,16 @@ export class RunDriver {
                 work.nextPrompt?.startsWith(FORKED_THREAD_ASSIGNMENT) === true,
             reconstruct: reconstruction !== undefined || undefined,
             ...(run.sessionId && {
-                history: () =>
-                    conversationRecord(
-                        listItems(store.db, runId, 0).filter(item => item.seq <= told),
+                history: () => {
+                    const boundary = lastSessionHandoffSeq(store.db, runId);
+                    const recent = conversationRecord(
+                        listItems(store.db, runId, boundary).filter(item => item.seq <= told),
                         incoming
-                    ),
+                    );
+                    const earlier =
+                        boundary && run.chatId ? sessionHandoffRecord(store, run.chatId, runId, boundary) : undefined;
+                    return [earlier, recent].filter(Boolean).join('\n\n') || undefined;
+                },
             }),
             model: run.model,
             strictModel: work.strictModel,
@@ -1238,6 +1249,19 @@ export class RunDriver {
                     delayMs: backoffDelay(failures + 1, config.timings.retryBaseMs),
                     message: error.message,
                 };
+            }
+
+            // Keep an undelivered bootstrap if the provider failed before opening its fresh session.
+            if (
+                this.live.get(runId) === live &&
+                !signal.aborted &&
+                !runs.require(runId).sessionId &&
+                work.nextPrompt &&
+                lastSessionHandoffSeq(store.db, runId)
+            ) {
+                store.tx(() =>
+                    setRunWork(store.db, runId, { nextPrompt: work.nextPrompt, nextAttachments: work.nextAttachments })
+                );
             }
 
             throw error;
@@ -1536,6 +1560,7 @@ export class RunDriver {
 
         try {
             for await (const event of session) {
+                if (this.live.get(run.id) !== live) break;
                 if (live.idleLease) {
                     if (live.ended?.aborted || !getRun(this.deps.store.db, run.id)) continue;
                     if (event.type === 'tool' && event.name === 'compact') writer.tool(event);
@@ -1697,7 +1722,7 @@ export class RunDriver {
         } finally {
             // However the turn ended (a result, a failure, a cancel, an engine that threw), the number shown afterwards is the last one it reported,
             // whatever the throttle skipped on the way, and what the last list lost is gone for good.
-            if (context && getRun(this.deps.store.db, run.id)) {
+            if (context && this.live.get(run.id) === live && getRun(this.deps.store.db, run.id)) {
                 runs.setContext(run.id, context, true);
             }
 
