@@ -1096,18 +1096,18 @@ describe('in a chat', () => {
         const chat = chatOn();
         await mount({ chat, run: runOf() });
         try {
-            type('Continue normally');
-            await pressEnter();
-            idleContextPreference.setEnabled(true);
             idleContextPreference.setThreshold(250_000);
-            type('Continue with context renewal enabled');
+            type('Continue with context refresh');
+            await pressEnter();
+            idleContextPreference.setEnabled(false);
+            type('Continue with context refresh off');
             await pressEnter();
 
             expect(sent).toHaveLength(2);
-            expect(sent[0]).not.toHaveProperty('idleContextThreshold');
-            expect(sent[1]).toMatchObject({ type: 'chat.send', chatId: chat.id, idleContextThreshold: 250_000 });
+            expect(sent[0]).toMatchObject({ type: 'chat.send', chatId: chat.id, idleContextThreshold: 250_000 });
+            expect(sent[1]).not.toHaveProperty('idleContextThreshold');
         } finally {
-            idleContextPreference.setEnabled(false);
+            idleContextPreference.setEnabled(true);
             idleContextPreference.setThreshold(200_000);
         }
     });
@@ -1131,7 +1131,7 @@ describe('in a chat', () => {
             });
             expect(sent[1]).not.toHaveProperty('idleContextThreshold');
         } finally {
-            idleContextPreference.setEnabled(false);
+            idleContextPreference.setEnabled(true);
         }
     });
 

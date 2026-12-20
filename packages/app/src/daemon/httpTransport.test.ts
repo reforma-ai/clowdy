@@ -656,6 +656,22 @@ describe('HttpTransport commands', () => {
         expect(calls).toHaveLength(1);
     });
 
+    it.each([
+        { error: 'invalid', message: 'This daemon request body is not supported' },
+        { ok: false, error: { code: 'invalid', message: 'This daemon request body is not supported' } },
+    ])('sends normally when an older remote tunnel refuses the optional idle threshold (%j)', async refusal => {
+        const command = { type: 'chat.send', chatId: 'c1', text: 'Continue', requestId: 'idle-refresh-1' } as const;
+        const accepted = { ok: true, requestId: command.requestId, data: {} };
+        const { fetchImpl, calls } = scriptedFetch([json(refusal, 400), json(accepted)]);
+        const transport = new TestHttpTransport({ url: 'http://d', token: 't', fetch: fetchImpl });
+
+        await expect(transport.command({ ...command, idleContextThreshold: 200_000 })).resolves.toEqual(accepted);
+        expect(calls.map(call => JSON.parse(String(call.init.body)))).toEqual([
+            { ...command, idleContextThreshold: 200_000 },
+            command,
+        ]);
+    });
+
     it('reuses a caller-supplied request id after the caller restarts', async () => {
         const answer = (call: FetchCall) =>
             json({ ok: true, requestId: JSON.parse(String(call.init.body)).requestId, data: {} });

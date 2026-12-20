@@ -16,7 +16,7 @@ export class IdleContextPreference {
         const value = readStored(storage, STORAGE_KEY);
         const saved =
             value && typeof value === 'object' ? (value as { enabled?: unknown; threshold?: unknown }) : undefined;
-        this.enabled = saved?.enabled === true;
+        this.enabled = saved?.enabled !== false;
         this.threshold = validThreshold(saved?.threshold) ? saved.threshold : DEFAULT_THRESHOLD;
         makeAutoObservable(this);
     }

@@ -84,8 +84,9 @@ function reset() {
     for (const block of SUMMARY_BLOCKS) composerBannerPreferences.setVisibility(block, 'always');
     swipeToReply.setEnabled(true);
     recapPreference.setEnabled(true);
-    idleContextPreference.setEnabled(false);
-    idleContextPreference.setThreshold(200_000);
+    const idleDefaults = new IdleContextPreference(undefined);
+    idleContextPreference.setEnabled(idleDefaults.enabled);
+    idleContextPreference.setThreshold(idleDefaults.threshold);
     newChatDefaults.setEngine(undefined);
     newChatDefaults.setMode(undefined);
     chatListPreferences.setShowFinishedThreads(true);
@@ -124,20 +125,21 @@ afterEach(async () => {
 });
 
 describe('ChatPage', () => {
-    it('saves an opt-in threshold for refreshing an idle context', async () => {
+    it('enables idle refresh by default and keeps the threshold when turned off', async () => {
         const toggle = named<HTMLInputElement>(container, 'input', m.desktop_settings_chat_idle_context())!;
         const threshold = () =>
             named<HTMLInputElement>(container, 'input', m.desktop_settings_chat_idle_context_threshold());
 
-        expect([toggle.checked, threshold()]).toEqual([false, null]);
-        await act(async () => toggle.click());
+        expect([toggle.checked, threshold()?.value]).toEqual([true, '200000']);
         await act(async () => {
             threshold()!.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', shiftKey: true, bubbles: true }));
         });
+        await act(async () => toggle.click());
+        expect(threshold()).toBeNull();
 
         const reloaded = new IdleContextPreference(window.localStorage);
         expect({ enabled: reloaded.enabled, threshold: reloaded.threshold }).toEqual({
-            enabled: true,
+            enabled: false,
             threshold: 200_010,
         });
     });

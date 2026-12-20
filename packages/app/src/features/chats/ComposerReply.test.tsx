@@ -329,7 +329,7 @@ describe('sending a reply', () => {
         type('Why?');
         await pressEnter();
 
-        expect(sent).toEqual([
+        expect(sent).toMatchObject([
             {
                 type: 'chat.send',
                 chatId: chat.id,
@@ -384,7 +384,7 @@ describe('sending a reply', () => {
         await reply(person);
         await act(async () => sendButton().click());
 
-        expect(sent).toEqual([
+        expect(sent).toMatchObject([
             {
                 type: 'chat.send',
                 chatId: chat.id,

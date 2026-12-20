@@ -1663,8 +1663,7 @@ export class HttpTransport implements Transport {
         // One id for the whole user action: a retry after a lost response must not act twice.
         const requestId = command.requestId ?? crypto.randomUUID();
         const body = JSON.stringify({ ...command, requestId });
-        const needsSessionHandoff =
-            command.type === 'chat.send' && (command.mode === 'handoff' || command.idleContextThreshold !== undefined);
+        const send = command.type === 'chat.send' ? command : undefined;
         let failure: unknown;
 
         const attempts = command.type === 'workspace.remove' && command.expectedOrigin ? 1 : COMMAND_ATTEMPTS;
@@ -1681,26 +1680,34 @@ export class HttpTransport implements Transport {
                     .json()
                     .catch(() => undefined);
 
-                // The daemon refused the command (400, 404, 409 ...) with a result; that is an answer, not a failure.
-                if (isCommandResult(result)) return result;
+                const error =
+                    result && typeof result === 'object' && 'error' in result && typeof result.error === 'object'
+                        ? result.error
+                        : result;
 
-                // An older workspace tunnel rejects the new fields before forwarding the message. Restore the draft and let the user change the choice.
+                // Older workspace gateways and workers can reject these fields before delivering the message.
                 if (
-                    needsSessionHandoff &&
+                    send &&
+                    (send.mode === 'handoff' || send.idleContextThreshold !== undefined) &&
                     response.status === 400 &&
-                    result &&
-                    typeof result === 'object' &&
-                    'error' in result &&
-                    result.error === 'invalid' &&
-                    'message' in result &&
-                    result.message === 'This daemon request body is not supported'
+                    error &&
+                    typeof error === 'object' &&
+                    ('code' in error ? error.code === 'invalid' : 'error' in error && error.error === 'invalid') &&
+                    'message' in error &&
+                    error.message === 'This daemon request body is not supported'
                 ) {
+                    if (send.mode !== 'handoff') {
+                        return this.command({ ...send, requestId, idleContextThreshold: undefined });
+                    }
                     return {
                         ok: false,
                         requestId,
                         error: { code: 'unavailable', message: m.desktop_conversation_update_remote_session_handoff() },
                     };
                 }
+
+                // A structured refusal from the daemon is a command result.
+                if (isCommandResult(result)) return result;
 
                 failure = new TransportError(`The daemon answered ${response.status}`, response.status);
             } catch (error) {
